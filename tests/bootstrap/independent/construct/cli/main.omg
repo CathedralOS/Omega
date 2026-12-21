@@ -215,7 +215,19 @@ machine main()
             false ->
                 match options.is_ocreq && options.epsilon_compiler_path.length > 0u64 {
                     true -> mark_parse_error(move options, "--epsilon-compiler consumes closed-set packets, use --ocreq without it"),
-                    false -> move options
+                    false ->
+                        match options.is_ocreq && (options.verify_after || options.has_prepared_revision) {
+                            true ->
+                                mark_parse_error(
+                                    move options,
+                                    "--verify and --prepared-revision check closed-set packets. Use the fixed-point gate to verify an Alpha request."
+                                ),
+                            false ->
+                                match options.is_ocreq && options.revision.length > 0u64 {
+                                    true -> mark_parse_error(move options, "--ocreq captures an installed working tree. Use --repo-root to select a checkout."),
+                                    false -> move options
+                                }
+                        }
                 }
         }
     }
@@ -1262,13 +1274,16 @@ machine main()
                 let in_path_slice: @[u8] = @in_path_storage[0..options.input_path.length];
                 let out_path_slice: @[u8] = @out_path_storage[0..options.output_path.length];
                 let compiler_slice: @[u8] = @compiler_storage[0..options.epsilon_compiler_path.length];
-                match blocks? |capture_lib|::capture_deployment_packet(
+                let format: |capture_lib|::CaptureFormat = match options.is_ocreq {
+                    true -> |capture_lib|::CaptureFormat::Alpha,
+                    false -> |capture_lib|::CaptureFormat::Deployment { purpose: options.purpose, builds: options.include_build }
+                };
+                match blocks? |capture_lib|::capture_selected(
                         root_slice,
                         rev_slice,
                         active_graph,
                         target_slice,
-                        options.purpose,
-                        options.include_build,
+                        format,
                         @entry_path_storage[0..options.entry_path.length],
                         @entry_sym_storage[0..options.entry_symbol.length],
                         imports_slice
@@ -1317,7 +1332,7 @@ machine main()
             true -> {
                 let pkt_slice: @[u8] = @pkt_storage[0..pkt_len];
                 transition options.is_ocreq {
-                    true -> blocks? handle_ocreq_mode(pkt_slice, target_slice, in_path_slice, out_path_slice),
+                    true -> blocks? handle_ocreq_mode(pkt_slice, in_path_slice, out_path_slice),
                     false ->
                         match compiler_slice.length > 0u64 {
                             true -> blocks? handle_compiler_mode(pkt_slice, target_slice, in_path_slice, out_path_slice, compiler_slice, options),
@@ -1330,7 +1345,6 @@ machine main()
 
     machine handle_ocreq_mode(
         pkt_slice: @[u8],
-        target_slice: @[u8],
         in_path_slice: @[u8],
         out_path_slice: @[u8]
     ) -> i32
@@ -1340,7 +1354,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let ocreq_init: |buffer_lib|::ByteBuffer = open_buffer("");
-        match |alpha_ocreq|::ocreq_frame_subject(pkt_slice, 0u32, target_slice, move ocreq_init) {
+        match |alpha_ocreq|::ocreq_frame_subject(pkt_slice, 4u32, "alpha_bootstrap", move ocreq_init) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |stderr_console|::ErrorConsole::write_line("failed framing Alpha OCREQ V1 request");

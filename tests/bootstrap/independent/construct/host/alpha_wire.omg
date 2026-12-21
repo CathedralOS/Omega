@@ -1,0 +1,262 @@
+use alpha_order.omg as model;
+use {compiler_cases}/buffer.omg as buf;
+use {construct_lib}/alpha_ocreq.omg as alpha;
+use {construct_lib}/hosted_graph.omg as graph;
+use {omega}/language/core/memory/run.omg;
+
+// Snapshot bytes and lineages share an append-only arena. No package body
+// moves while identities, graph indices and final ordinals are resolved.
+machine append(
+    output: @mutable |buf|::ByteBuffer,
+    value: @[u8]
+) -> bool8
+    reaches none {
+    let position: u64 = output.length;
+    transition position <= |alpha|::OCREQ_SUBJECT_LIMIT && value.length <= |alpha|::OCREQ_SUBJECT_LIMIT - position {
+        false -> false,
+        true -> {
+            output.length = position + value.length;
+            |buf|::buffer_write_bytes_at(output, position, value)
+        }
+    }
+}
+
+machine word(
+    output: @mutable |buf|::ByteBuffer,
+    value: u64
+) -> bool8
+    reaches none {
+    let position: u64 = output.length;
+    transition value <= 4294967295u64 && position <= |alpha|::OCREQ_SUBJECT_LIMIT - 4u64 {
+        false -> false,
+        true -> {
+            output.length = position + 4u64;
+            |buf|::buffer_write_u32_le_at(output, position, value as u32)
+        }
+    }
+}
+
+machine field(
+    output: @mutable |buf|::ByteBuffer,
+    value: @[u8]
+) -> bool8
+    reaches none {
+    word(output, value.length) && append(output, value)
+}
+
+machine order_packages(
+    subject: @mutable |model|::Subject,
+    names: @[u8],
+    store: @mutable |buf|::ByteBuffer,
+    index: u64,
+    total: u64
+) -> bool8
+    terminates?
+    reaches none {
+    transition index >= total {
+        true -> true,
+        false ->
+            match index < 2048u64 {
+                false -> false,
+                true ->
+                    match subject.selected[index] {
+                        false -> order_packages(subject, names, store, index + 1u64, total),
+                        true -> {
+                            let pkg: |model|::Package = subject.packages[index];
+                            let bundled: bool8 = pkg.role >= 2u32;
+                            let start: u64 = store.length;
+                            let family: [u8; 1] = [match bundled { true -> |alpha|::LINEAGE_BUNDLED, false -> |alpha|::LINEAGE_WORKSPACE }];
+                            let wrote: bool8 = pkg.member_start < pkg.member_end && pkg.member_end <= names.length && append(store, @family[..])
+                                && (
+                                match bundled {
+                                    true -> append(store, @subject.library [..]) == true,
+                                    false -> append(store, @subject.workspace[..]) == true
+                                }
+                            ) && field(store, @names[pkg.member_start..pkg.member_end]);
+                            let end: u64 = store.length;
+                            let raw: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.run);
+                            transition wrote && start <= end && end <= raw.length && pkg.name_start < pkg.name_end && pkg.name_end <= names.length {
+                                false -> false,
+                                true -> {
+                                    subject.packages[index].lineage_start = start;
+                                    subject.packages[index].lineage_end = end;
+                                    match |alpha|::blake3_package_key(
+                                            @names[pkg.name_start..pkg.name_end],
+                                            @raw[start..end],
+                                            @mutable subject.packages[index].key
+                                        ) && |model|::insert_package(subject, index) {
+                                        false -> false,
+                                        true -> order_packages(subject, names, store, index + 1u64, total)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine order_edges(
+    subject: @mutable |model|::Subject,
+    names: @[u8],
+    scope: u32,
+    table: @|buf|::ByteBuffer,
+    offset: u64
+) -> bool8
+    terminates?
+    reaches none {
+    let rows: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@table.run);
+    transition offset == table.length {
+        true -> true,
+        false ->
+            match offset <= table.length && table.length <= rows.length && table.length - offset >= 16u64 && rows.length >= 4u64 && offset <= rows.length - 4u64
+                    && offset +| 4u64 <= rows.length - 4u64 && offset +| 8u64 <= rows.length - 4u64 && offset +| 12u64 <= rows.length - 4u64 {
+                false -> false,
+                true -> {
+                    let owner: u64 = |buf|::read_u32_le(rows, offset) as u64;
+                    let target: u64 = |buf|::read_u32_le(rows, offset +| 4u64) as u64;
+                    transition owner < 2048u64 && target < 2048u64 {
+                        false -> false,
+                        true -> {
+                            let kept: bool8 = !subject.selected[owner] || (subject.selected[target] && |model|::insert_edge(
+                                subject,
+                                names,
+                                |model|::Edge {
+                                    owner: subject.ordinal[owner],
+                                    target: subject.ordinal[target],
+                                    scope: scope,
+                                    start: |buf|::read_u32_le(rows, offset +| 8u64) as u64,
+                                    end: |buf|::read_u32_le(rows, offset +| 12u64) as u64
+                                }
+                            ));
+                            match kept {
+                                false -> false,
+                                true -> order_edges(subject, names, scope, table, offset +| 16u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine write_packages(
+    subject: @|model|::Subject,
+    names: @[u8],
+    snapshots: @[u8],
+    output: @mutable |buf|::ByteBuffer,
+    position: u64
+) -> bool8
+    terminates?
+    reaches none {
+    transition position >= subject.count {
+        true -> true,
+        false ->
+            match position < 2048u64 && subject.order[position] < 2048u64 && subject.core < 2048u64 {
+                false -> false,
+                true -> {
+                    let index: u64 = subject.order[position];
+                    let pkg: |model|::Package = subject.packages[index];
+                    let bundled: bool8 = pkg.role >= 2u32;
+                    let role: u64 = match index == subject.root {
+                        true -> 2u64,
+                        false -> 1u64
+                    };
+                    let header: bool8 = word(output, 1u64) && word(output, pkg.build as u64) && append(output, @subject.packages[subject.core].tree[..])
+                        && (pkg.build != 2u32 || append(output, @subject.default_digest[..]));
+                    let identity: bool8 = header && write_span(output, names, pkg.name_start, pkg.name_end, true) && write_span(
+                        output,
+                        snapshots,
+                        pkg.lineage_start,
+                        pkg.lineage_end,
+                        true
+                    ) && (
+                        match bundled {
+                            true -> word(output, 0u64) == true,
+                            false -> field(output, @subject.workspace[..]) == true
+                        }
+                    ) && field(output, @pkg.tree[..]) && field(output, @pkg.content[..]) && (
+                        match bundled {
+                            true -> word(output, 0u64) == true,
+                            false -> write_span(output, names, pkg.member_start, pkg.member_end, true) == true
+                        }
+                    );
+                    match identity && word(output, role) && write_span(output, snapshots, pkg.snapshot_start, pkg.snapshot_end, false) {
+                        false -> false,
+                        true -> write_packages(subject, names, snapshots, output, position + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine write_span(
+    output: @mutable |buf|::ByteBuffer,
+    source: @[u8],
+    start: u64,
+    end: u64,
+    prefixed: bool8
+) -> bool8
+    reaches none {
+    transition start <= end && end <= source.length {
+        false -> false,
+        true ->
+            match prefixed {
+                true -> field(output, @source[start..end]),
+                false -> append(output, @source[start..end])
+            }
+    }
+}
+
+machine write_edges(
+    subject: @|model|::Subject,
+    names: @[u8],
+    output: @mutable |buf|::ByteBuffer,
+    position: u64
+) -> bool8
+    terminates?
+    reaches none {
+    transition position >= subject.edge_count {
+        true -> true,
+        false ->
+            match position < 8192u64 {
+                false -> false,
+                true -> {
+                    let edge: |model|::Edge = subject.edges[position];
+                    match edge.start <= edge.end && edge.end <= names.length && word(output, edge.owner) && word(output, edge.scope as u64) && field(
+                            output,
+                            @names[edge.start..edge.end]
+                        ) && word(output, edge.target) {
+                        false -> false,
+                        true -> write_edges(subject, names, output, position + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine encode(
+    subject: @mutable |model|::Subject,
+    inventory: @|graph|::HostedGraph,
+    names: @[u8],
+    store: @mutable |buf|::ByteBuffer,
+    output: @mutable |buf|::ByteBuffer
+) -> bool8
+    terminates?
+    reaches none {
+    let ordered: bool8 = order_packages(subject, names, store, 0u64, |graph|::hosted_graph_package_count(inventory)) && order_edges(
+        subject,
+        names,
+        1u32,
+        @inventory.product_edges,
+        0u64
+    ) && order_edges(subject, names, 2u32, @inventory.build_edges, 0u64);
+    let raw: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.run);
+    ordered && subject.root < 2048u64 && subject.selected[subject.root] && store.length <= raw.length && word(output, subject.count) && write_packages(
+        subject,
+        names,
+        @raw[0..store.length],
+        output,
+        0u64
+    ) && word(output, subject.edge_count) && write_edges(subject, names, output, 0u64) && word(output, subject.ordinal[subject.root]) && word(output, 2u64)
+}
