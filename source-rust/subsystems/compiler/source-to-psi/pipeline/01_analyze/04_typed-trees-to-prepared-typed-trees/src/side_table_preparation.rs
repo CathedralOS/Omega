@@ -53,7 +53,7 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
 mod build_prelude;
-pub use build_prelude::prepare_appended_build_entry;
+pub use build_prelude::{PreparedBuildPrelude, prepare_appended_build_entry};
 mod const_eval;
 mod const_ops;
 mod declaration_index;
@@ -213,6 +213,25 @@ pub fn prepare_syntax_side_table_with_adapters(
     options: PreparationOptions<'_>,
     callable_adapters: &[CallableAdapterRequest],
 ) -> PreparedSideTable {
+    prepare_indexed(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        options,
+        callable_adapters,
+    )
+    .0
+}
+
+fn prepare_indexed(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    options: PreparationOptions<'_>,
+    callable_adapters: &[CallableAdapterRequest],
+) -> (PreparedSideTable, DeclarationIndex) {
     let requests = options.specialization_requests;
     let mut index = DeclarationIndex::build(syntax, dense_index, resolved, typed);
     let mut prepared = PreparedSideTable::with_capacity(
@@ -724,5 +743,5 @@ pub fn prepare_syntax_side_table_with_adapters(
         &index,
         &mut prepared,
     );
-    prepared
+    (prepared, index)
 }

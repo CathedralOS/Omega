@@ -13,8 +13,12 @@ pub(crate) struct BuildPrelude {
     files: Vec<SourceFile>,
     imports: Vec<SourceScopedTopLevelBinding>,
     symbols: BuildPreludeSymbols,
-    program: TypedSyntaxProgram,
-    prepared: prepared_source::side_table::PreparedSideTable,
+    ast: syntax_trees::SyntaxTrees,
+    tables: storage::BuildTables,
+    symbol_count: u64,
+    node_count: u64,
+    declarations: symbol_resolved_trees_to_typed_trees::BuildTypeDeclarations,
+    prepared: typed_trees_to_prepared_typed_trees::PreparedBuildPrelude,
 }
 
 // Count new slots at the stage that creates them. Lowering still sees the
@@ -24,19 +28,29 @@ fn symbols(table: &symbol_resolved_trees::side_table::ResolvedSideTable) -> u64 
 }
 
 fn nodes(program: &TypedSyntaxProgram) -> u64 {
-    crate::TypedStageCounts::from_side_table(&program.typed).total_node_count
+    let typed = &program.typed;
+    (typed.expr_types.len() + typed.local_types.len() + typed.type_ref_types.len()) as u64
 }
 
-fn type_counts(program: &TypedSyntaxProgram, base: Option<&TypedSyntaxProgram>) -> BoundaryCounts {
+fn type_counts(program: &TypedSyntaxProgram, base: Option<&BuildPrelude>) -> BoundaryCounts {
     BoundaryCounts::new(
-        symbols(&program.resolved) - base.map_or(0, |prefix| symbols(&prefix.resolved)),
+        symbols(&program.resolved) - base.map_or(0, |prefix| prefix.symbol_count),
         "symbols",
-        nodes(program) - base.map_or(0, nodes),
+        nodes(program) - base.map_or(0, |prefix| prefix.node_count),
         "typed_nodes",
     )
 }
 
 impl BuildPrelude {
+    pub(super) fn recycle(
+        &self,
+        mut program: TypedSyntaxProgram,
+        prepared: prepared_source::side_table::PreparedSideTable,
+    ) {
+        self.tables.recycle(&mut program);
+        self.prepared.recycle(prepared);
+    }
+
     fn compile(
         parsed: &ParsedStageSources,
         imports: Vec<SourceScopedTopLevelBinding>,
@@ -73,16 +87,17 @@ impl BuildPrelude {
                     })
             },
         )?;
-        let program = timings.record_scope_counted(
+        let (program, declarations) = timings.record_scope_counted(
             source::TYPE,
-            |_| TypedSyntaxProgram::from_resolved_program(resolved),
-            |program| type_counts(program, None),
+            |_| TypedSyntaxProgram::type_build_prelude(resolved),
+            |(program, _)| type_counts(program, None),
         );
+        let declarations = declarations?;
         require_typed(&program).ok()?;
         let prepared = timings.record_scope_counted(
             source::PREPARE,
             |_| {
-                typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+                typed_trees_to_prepared_typed_trees::PreparedBuildPrelude::prepare(
                     &program.ast,
                     &program.dense_index,
                     &program.resolved,
@@ -93,7 +108,7 @@ impl BuildPrelude {
                 BoundaryCounts::new(
                     nodes(&program),
                     "typed_nodes",
-                    prepared.specs.len() as u64,
+                    prepared.body_count() as u64,
                     "prepared_bodies",
                 )
             },
@@ -102,7 +117,11 @@ impl BuildPrelude {
             files,
             imports,
             symbols: index,
-            program,
+            declarations,
+            symbol_count: symbols(&program.resolved),
+            node_count: nodes(&program),
+            ast: program.ast,
+            tables: storage::BuildTables::new(program.resolved, program.typed),
             prepared,
         })
     }
@@ -220,18 +239,18 @@ impl BuildStageSource {
         {
             return None;
         }
-        let base = &prefix.program;
-        appended.trees = Arc::new(base.ast.clone());
+        appended.trees = Arc::new(prefix.ast.clone());
         appended.set_primary_source(source);
         appended.materialize_all_deferred(timings).ok()?;
         let ast = Arc::unwrap_or_clone(appended.trees);
+        let (bindings, types) = prefix.tables.checkout();
         let resolved = timings.record_scope_counted(
             source::RESOLVE,
             |_| {
                 prefix.symbols.append_entry(
-                    &base.resolved,
+                    bindings,
                     ast,
-                    base.ast.root_item_count(),
+                    prefix.ast.root_item_count(),
                     files,
                     &local,
                 )
@@ -241,9 +260,10 @@ impl BuildStageSource {
                     .as_ref()
                     .map_or_else(BoundaryCounts::none, |program| {
                         BoundaryCounts::new(
-                            (program.ast.syntax_node_count() - base.ast.syntax_node_count()) as u64,
+                            (program.ast.syntax_node_count() - prefix.ast.syntax_node_count())
+                                as u64,
                             "syntax_nodes",
-                            symbols(&program.side_table) - symbols(&base.resolved),
+                            symbols(&program.side_table) - prefix.symbol_count,
                             "symbols",
                         )
                     })
@@ -251,17 +271,23 @@ impl BuildStageSource {
         )?;
         let program = timings.record_scope_counted(
             source::TYPE,
-            |_| base.append_build_entry(resolved),
+            |_| {
+                TypedSyntaxProgram::append_build_entry(
+                    resolved,
+                    &prefix.declarations,
+                    types,
+                    prefix.ast.root_item_count(),
+                )
+            },
             |result| {
                 result
                     .as_ref()
                     .map_or_else(BoundaryCounts::none, |program| {
-                        type_counts(program, Some(base))
+                        type_counts(program, Some(prefix))
                     })
             },
         )?;
         let providers = BuildProviders::resolve(&program, files, providers).ok()?;
-        let counts = base.dense_index.table_counts();
         let prepared = timings.record_scope_counted(
             source::PREPARE,
             |_| {
@@ -271,8 +297,6 @@ impl BuildStageSource {
                     &program.resolved,
                     &program.typed,
                     &prefix.prepared,
-                    counts,
-                    base.typed.type_pool.rows.len(),
                 )
             },
             |result| {
@@ -280,9 +304,9 @@ impl BuildStageSource {
                     .as_ref()
                     .map_or_else(BoundaryCounts::none, |prepared| {
                         BoundaryCounts::new(
-                            nodes(&program) - nodes(base),
+                            nodes(&program) - prefix.node_count,
                             "typed_nodes",
-                            (prepared.specs.len() - prefix.prepared.specs.len()) as u64,
+                            (prepared.specs.len() - prefix.prepared.body_count()) as u64,
                             "prepared_bodies",
                         )
                     })
@@ -297,6 +321,7 @@ impl BuildStageSource {
             imports: parsed.imports.clone(),
             build_file_aliases: self.file_aliases(),
             appended: Some(prepared),
+            frontend: Some(frontends.clone()),
         })
     }
 

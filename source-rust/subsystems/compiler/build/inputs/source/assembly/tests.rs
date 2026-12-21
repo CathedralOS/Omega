@@ -831,6 +831,8 @@ fn build_prelude_keeps_entry_identity_and_refuses_bad_suffixes() {
     for (package, value) in [
         ("first", "\"first\""),
         ("second", "\"second\""),
+        ("short", "\"short\""),
+        ("equal", "\"equal\""),
         ("bad", "false"),
     ] {
         let path = directory.path().join(package);
@@ -882,7 +884,13 @@ fn build_prelude_keeps_entry_identity_and_refuses_bad_suffixes() {
         stage.reuse_build_catalog(&catalog);
     }
     assert_ne!(stages[0].entry.source_id, stages[1].entry.source_id);
-    for (index, stage) in stages[..2].iter().enumerate() {
+    // Grow, shrink, then reuse the same column lengths with different
+    // source identities. Keep an interval live across a second checkout.
+    let held = stages[0]
+        .clone()
+        .prepare_in_project(&frontend, &providers, &mut timings)
+        .unwrap();
+    for stage in &stages[..4] {
         let reference = publish(
             stage
                 .clone()
@@ -899,7 +907,7 @@ fn build_prelude_keeps_entry_identity_and_refuses_bad_suffixes() {
         assert_eq!(actual.invocation.entry_span, stage.entry);
         assert_eq!(actual.stats.lowered_psi, reference.stats.lowered_psi);
         assert_eq!(actual.stats.typed, reference.stats.typed);
-        if index == 1 {
+        {
             let resolution = measured
                 .phases()
                 .iter()
@@ -911,6 +919,7 @@ fn build_prelude_keeps_entry_identity_and_refuses_bad_suffixes() {
             );
         }
     }
+    assert_eq!(publish(held).invocation.entry_span, stages[0].entry);
     let bad = stages.pop().unwrap();
     let reference = bad
         .clone()

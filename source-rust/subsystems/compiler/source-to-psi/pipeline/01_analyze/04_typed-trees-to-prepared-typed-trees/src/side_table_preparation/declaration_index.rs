@@ -119,6 +119,9 @@ pub(super) struct ConformanceMethodRecord {
 
 #[derive(Debug, Default)]
 pub(super) struct DeclarationIndex {
+    // Appended Build scripts add only free machines and references. All
+    // nominal declarations, constants and conformance members remain here.
+    installed: Option<std::sync::Arc<DeclarationIndex>>,
     // Sorted by (resolved symbol, source order). A symbol can have multiple
     // roots, and some lookups select the first root of a particular kind.
     roots_by_symbol: Vec<(u32, u32)>,
@@ -192,46 +195,7 @@ impl DeclarationIndex {
         index.roots_by_symbol.sort_unstable();
         index.aliases_by_source.sort_unstable();
         for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
-            match node {
-                TypeReferenceNode::Named(ident) => {
-                    if is_builtin_atomic_type_name(ident.as_str(syntax))
-                        && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
-                    {
-                        index.atomic_type_symbols.push(symbol.raw());
-                    }
-                }
-                TypeReferenceNode::Generic { base_name, .. } => {
-                    if is_builtin_atomic_type_name(base_name.as_str(syntax))
-                        && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
-                    {
-                        index.atomic_type_symbols.push(symbol.raw());
-                    }
-                }
-                TypeReferenceNode::FixedArray {
-                    length: FixedArrayLength::Expression(length),
-                    ..
-                } => {
-                    if let TypeReferenceNode::ConstExpression(expression) =
-                        syntax.type_references.type_reference(*length)
-                        && matches!(
-                            syntax.expressions.expression(*expression),
-                            ExpressionNode::Call(_)
-                        )
-                    {
-                        index.fixed_array_extent_calls.push(*expression);
-                    }
-                }
-                TypeReferenceNode::Reference { .. }
-                | TypeReferenceNode::Constrained { .. }
-                | TypeReferenceNode::FixedArray { .. }
-                | TypeReferenceNode::Slice { .. }
-                | TypeReferenceNode::StaticSelection(_)
-                | TypeReferenceNode::ConstructorCarrier(_)
-                | TypeReferenceNode::Callable { .. }
-                | TypeReferenceNode::ConstExpression(_)
-                | TypeReferenceNode::SomeOpening(_)
-                | TypeReferenceNode::Unit => {}
-            }
+            index.index_type(syntax, dense_index, resolved, type_ref_handle, node);
         }
         index
             .trait_items
@@ -349,6 +313,109 @@ impl DeclarationIndex {
         index.atomic_type_symbols.sort_unstable();
         index.atomic_type_symbols.dedup();
         index
+    }
+
+    pub(super) fn catalog(&self) -> &Self {
+        self.installed.as_deref().unwrap_or(self)
+    }
+
+    fn index_type(
+        &mut self,
+        syntax: &SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        type_ref_handle: TypeReferenceHandle,
+        node: &TypeReferenceNode,
+    ) {
+        match node {
+            TypeReferenceNode::Named(ident) => {
+                if is_builtin_atomic_type_name(ident.as_str(syntax))
+                    && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
+                {
+                    self.atomic_type_symbols.push(symbol.raw());
+                }
+            }
+            TypeReferenceNode::Generic { base_name, .. } => {
+                if is_builtin_atomic_type_name(base_name.as_str(syntax))
+                    && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
+                {
+                    self.atomic_type_symbols.push(symbol.raw());
+                }
+            }
+            TypeReferenceNode::FixedArray {
+                length: FixedArrayLength::Expression(length),
+                ..
+            } => {
+                if let TypeReferenceNode::ConstExpression(expression) =
+                    syntax.type_references.type_reference(*length)
+                    && matches!(
+                        syntax.expressions.expression(*expression),
+                        ExpressionNode::Call(_)
+                    )
+                {
+                    self.fixed_array_extent_calls.push(*expression);
+                }
+            }
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
+        }
+    }
+
+    pub(super) fn append_machines(
+        installed: &std::sync::Arc<Self>,
+        inputs: PreparationInputs<'_>,
+        first_root: usize,
+        first_reference: usize,
+    ) -> Option<Self> {
+        let mut index = Self {
+            installed: Some(std::sync::Arc::clone(installed)),
+            ..Self::default()
+        };
+        let syntax = inputs.syntax;
+        for (ordinal, &handle) in syntax.roots.items.iter().enumerate().skip(first_root) {
+            match syntax.root_item(handle) {
+                Item::Use(_) => {}
+                // index_item also visits nested machines. The worklist
+                // checks generic and enclosing parameters on every record.
+                Item::Machine(machine) if machine.type_parameters.is_empty() => {}
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => return None,
+            }
+            index.index_item(inputs, handle, Some(u32::try_from(ordinal).ok()?), 0, &[]);
+        }
+        let references = &inputs.dense_index.type_references;
+        for slot in first_reference..references.len() {
+            let handle = references.handle_at(slot)?;
+            index.index_type(
+                syntax,
+                inputs.dense_index,
+                inputs.resolved,
+                handle,
+                syntax.type_references.type_reference(handle),
+            );
+        }
+        index.atomic_type_symbols.sort_unstable();
+        index.roots_by_symbol.sort_unstable();
+        index
+            .machines
+            .sort_unstable_by_key(|record| record.symbol_id);
+        Some(index)
     }
 
     fn index_item(
@@ -535,9 +602,10 @@ impl DeclarationIndex {
     ) -> impl Iterator<Item = TypeReferenceHandle> + 'a {
         let source = name.source_span().source_id.0;
         let start = self
+            .catalog()
             .aliases_by_source
             .partition_point(|&(key, _)| key < source);
-        self.aliases_by_source[start..]
+        self.catalog().aliases_by_source[start..]
             .iter()
             .take_while(move |&&(key, _)| key == source)
             .filter_map(move |&(_, ordinal)| {
@@ -560,12 +628,18 @@ impl DeclarationIndex {
         syntax: &'a SyntaxTrees,
         symbol: u32,
     ) -> impl Iterator<Item = ItemHandle> + 'a {
-        let start = self
-            .roots_by_symbol
-            .partition_point(|&(key, _)| key < symbol);
-        self.roots_by_symbol[start..]
+        self.installed
             .iter()
-            .take_while(move |&&(key, _)| key == symbol)
+            .map(|index| index.as_ref())
+            .chain(std::iter::once(self))
+            .flat_map(move |index| {
+                let start = index
+                    .roots_by_symbol
+                    .partition_point(|&(key, _)| key < symbol);
+                index.roots_by_symbol[start..]
+                    .iter()
+                    .take_while(move |&&(key, _)| key == symbol)
+            })
             .map(|&(_, ordinal)| syntax.roots.items[ordinal as usize])
     }
 
@@ -592,45 +666,60 @@ impl DeclarationIndex {
     #[inline]
     pub(super) fn trait_by_symbol(&self, symbol_id: u32) -> Option<ItemHandle> {
         let position = self
+            .catalog()
             .trait_items
             .binary_search_by_key(&symbol_id, |&(id, _)| id)
             .ok()?;
-        Some(self.trait_items[position].1)
+        Some(self.catalog().trait_items[position].1)
     }
 
     #[inline]
     pub(super) fn data_items_for_symbol(&self, symbol_id: u32) -> &[(u32, ItemHandle)] {
-        let start = self.data_items.partition_point(|&(id, _)| id < symbol_id);
-        let end = self.data_items.partition_point(|&(id, _)| id <= symbol_id);
-        &self.data_items[start..end]
+        let start = self
+            .catalog()
+            .data_items
+            .partition_point(|&(id, _)| id < symbol_id);
+        let end = self
+            .catalog()
+            .data_items
+            .partition_point(|&(id, _)| id <= symbol_id);
+        &self.catalog().data_items[start..end]
     }
 
     #[inline]
     pub(super) fn is_atomic_type_symbol(&self, symbol_id: u32) -> bool {
-        symbol_id != NONE_SENTINEL && self.atomic_type_symbols.binary_search(&symbol_id).is_ok()
+        symbol_id != NONE_SENTINEL
+            && (self.atomic_type_symbols.binary_search(&symbol_id).is_ok()
+                || self.installed.as_ref().is_some_and(|index| {
+                    index.atomic_type_symbols.binary_search(&symbol_id).is_ok()
+                }))
     }
 
     #[inline]
     pub(super) fn const_by_symbol(&self, symbol_id: u32) -> Option<ConstDeclRecord> {
         // Body-local symbols follow the declarations, so most names can
         // bypass a binary search without indexing the whole symbol space.
-        if symbol_id > self.consts.last()?.symbol_id {
+        if symbol_id > self.catalog().consts.last()?.symbol_id {
             return None;
         }
         let position = self
+            .catalog()
             .consts
             .binary_search_by_key(&symbol_id, |record| record.symbol_id)
             .ok()?;
-        Some(self.consts[position])
+        Some(self.catalog().consts[position])
     }
 
     #[inline]
     pub(super) fn machine_by_symbol(&self, symbol_id: u32) -> Option<MachineTemplateRecord> {
-        let position = self
-            .machines
-            .binary_search_by_key(&symbol_id, |record| record.symbol_id)
-            .ok()?;
-        Some(self.machines[position])
+        let lookup = |index: &Self| {
+            let position = index
+                .machines
+                .binary_search_by_key(&symbol_id, |record| record.symbol_id)
+                .ok()?;
+            Some(index.machines[position])
+        };
+        lookup(self).or_else(|| lookup(self.installed.as_deref()?))
     }
 
     fn conformance_method_name<'a>(
@@ -662,12 +751,14 @@ impl DeclarationIndex {
             return None;
         }
         let start = self
+            .catalog()
             .conformance_methods
             .partition_point(|record| record.receiver_type_id < receiver_type_id);
         let end = self
+            .catalog()
             .conformance_methods
             .partition_point(|record| record.receiver_type_id <= receiver_type_id);
-        for record in &self.conformance_methods[start..end] {
+        for record in &self.catalog().conformance_methods[start..end] {
             if self.conformance_method_name(syntax, record) == Some(method_name) {
                 return self.machine_by_symbol(record.method_symbol_id);
             }
@@ -684,7 +775,7 @@ impl DeclarationIndex {
         if conformance_name.is_empty() || method_name.is_empty() {
             return None;
         }
-        for record in &self.conformance_methods {
+        for record in &self.catalog().conformance_methods {
             let Item::Conformance(conformance) = syntax.items.item(record.conformance_item) else {
                 continue;
             };
@@ -713,7 +804,7 @@ impl DeclarationIndex {
             TypeId::new(raw_tag).and_then(|argument| typed.type_pool.row(argument))
             && matches!(descriptor.kind, TypeKind::Data | TypeKind::GenericInstance)
         {
-            let member = self.conformance_methods.iter().find(|record| {
+            let member = self.catalog().conformance_methods.iter().find(|record| {
                 record.conformance_symbol_id == descriptor.data_first
                     && self.conformance_method_name(syntax, record) == Some(method_name)
             })?;
@@ -723,7 +814,7 @@ impl DeclarationIndex {
             ));
         }
         let selected = prepared_source::side_table::decode_spec_symbol(raw_tag)?;
-        let mut members = self.conformance_methods.iter().filter(|record| {
+        let mut members = self.catalog().conformance_methods.iter().filter(|record| {
             record.conformance_symbol_id == selected
                 && self.conformance_method_name(syntax, record) == Some(method_name)
         });
@@ -743,7 +834,9 @@ impl DeclarationIndex {
         record: MachineTemplateRecord,
     ) -> Option<&'a Machine> {
         match record.body_source {
-            MachineBodySource::TraitDefault { header, .. } => self.default_headers.get(header),
+            MachineBodySource::TraitDefault { header, .. } => {
+                self.catalog().default_headers.get(header)
+            }
             MachineBodySource::RootItem(item_handle) => {
                 let Item::Machine(machine) = syntax.items.item(item_handle) else {
                     return None;

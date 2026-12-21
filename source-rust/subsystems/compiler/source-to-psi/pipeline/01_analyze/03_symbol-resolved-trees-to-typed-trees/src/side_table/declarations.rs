@@ -1927,13 +1927,14 @@ impl<'input> SideTableTyper<'input> {
                 None,
             );
         } else {
+            let lifetimes = self.callback_lifetimes(
+                conformance.lifetime_parameters.len(),
+                self.ast
+                    .type_references
+                    .type_reference_handles(conformance.trait_arguments),
+            );
             self.conformance_keys.push(ConformanceKeyEntry {
-                lifetimes: self.callback_lifetimes(
-                    conformance.lifetime_parameters.len(),
-                    self.ast
-                        .type_references
-                        .type_reference_handles(conformance.trait_arguments),
-                ),
+                lifetimes,
                 trait_symbol,
                 alias_symbol,
                 argument_types: lowered_trait_args.clone(),
@@ -2928,17 +2929,18 @@ impl<'input> SideTableTyper<'input> {
                 );
                 continue;
             };
+            let lifetimes = self.callback_lifetimes(
+                machine.lifetime_parameters.len(),
+                self.ast
+                    .type_references
+                    .type_reference_handles(clause.arguments),
+            );
             self.machine_satisfies.push((
                 machine_symbol,
                 required,
                 req_name,
                 trait_args,
-                self.callback_lifetimes(
-                    machine.lifetime_parameters.len(),
-                    self.ast
-                        .type_references
-                        .type_reference_handles(clause.arguments),
-                ),
+                lifetimes,
             ));
         }
         for (index, param) in self
@@ -3044,6 +3046,7 @@ impl<'input> SideTableTyper<'input> {
             let machine_name = machine.name.as_str(self.ast);
             let machine_index = self.top_level_machines.len();
             self.top_level_machines.push(RegisteredMachine {
+                item_slot,
                 declaration: machine,
                 symbol,
                 signature: machine_type,
