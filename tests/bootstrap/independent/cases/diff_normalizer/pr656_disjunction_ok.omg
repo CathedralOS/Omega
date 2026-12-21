@@ -1,0 +1,12 @@
+machine accept(first: u64, last: u64) -> u8 requires first <= last { 42u8 }
+machine chain(first: u64, middle: u64, last: u64, flag: u64) -> u8 {
+    match first > middle || middle > last ||
+        flag == 1u64 || flag == 2u64 || flag == 3u64 || flag == 4u64 ||
+        flag == 5u64 || flag == 6u64 || flag == 7u64 || flag == 8u64 ||
+        flag == 9u64 || flag == 10u64 || flag == 11u64 || flag == 12u64 ||
+        flag == 13u64 || flag == 14u64 || flag == 15u64 || flag == 16u64 {
+        true -> 7u8,
+        _ -> accept(first, last)
+    }
+}
+machine main() -> u8 { chain(1u64, 2u64, 3u64, 0u64) }

@@ -21,3 +21,17 @@ nested-short	refuse	2	0	accept(first, last)
 nested-expression	exit	42
 stale	refuse	2	0	accept(first, last)
 false-disjunction	exit	42
+pr650_field_ok	exit	42
+pr650_field_bad	refuse	2	0	accept(first + 7u64, last)
+pr651_slice_ok	exit	42
+pr651_slice_bad	refuse	2	0	bytes[first + 4u64]
+pr652_narrow_ok	exit	42
+pr652_narrow_bad	refuse	2	0	(selected + 6u64) as u8
+pr653_entry_ok	exit	42
+pr653_entry_bad	refuse	2	0	accept(bounds.start + 10u64, last)
+pr654_mutated_ok	exit	42
+pr654_mutated_bad	refuse	2	0	accept(saved, last)
+pr655_slack_ok	exit	42
+pr655_slack_bad	refuse	2	0	+ 4u64
+pr656_disjunction_ok	exit	42
+pr656_disjunction_bad	refuse	2	0	accept(first, last)

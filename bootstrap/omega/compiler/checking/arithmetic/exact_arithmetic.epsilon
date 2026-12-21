@@ -35,7 +35,10 @@ machine OmegaScalarCompiler::prove_literal_sum(
     }
     machine successor(base_expr: i32, low: i32, high: i32, retry: i32) {
         transition (high == 0) && (low >= 1) &&
-            ((self.formal_offset_bound(source, state_index, before, base_expr, low) == 1) ||
+            (((omega_unsigned_width(self.cell_types[98304 + base_expr]) == carrier) &&
+              (self.difference_query(state_index, before, base_expr, -1, -1, 1, 0 - low,
+                  self.value_guard.condition, self.value_guard.truth) == 1)) ||
+             (self.formal_offset_bound(source, state_index, before, base_expr, low) == 1) ||
              (((carrier == 64) || (carrier == 32)) && ((self.guard_implies(OmegaGuardGoal::U64BelowMax(state_index, before, base_expr, low),
                  self.value_guard.condition, self.value_guard.truth) == 1) ||
               (self.statement_arm_stable_goal(state_index, before,

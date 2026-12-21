@@ -1836,6 +1836,17 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
+    transition self.prove_actual_scalar_order_direct(source, state_index, before,
+        left, right, guard, truth, strict) {
+        1 -> 1
+        _ -> self.prove_difference(state_index, before, left, right, 0 - strict, guard, truth)
+    }
+}
+
+machine OmegaScalarCompiler::prove_actual_scalar_order_direct(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
     let minimum: i32 = self.interval_literal(left);
     let maximum: i32 = self.interval_literal(right);
     transition (minimum >= 0) && (minimum <= 2147483647 - strict) {
@@ -2596,7 +2607,10 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_local_check(origin: i32, row: OmegaBinaryExpressionSyntax, slot: i32) {
         let hi: i32 = self.midpoint_upper_operand(source, state_index, self.local_befores[slot],
             row.left, row.right, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], strict, 1);
-        transition hi >= 0 {
+        // The local proof names the endpoint as it was at initialization.
+        // Only relate that endpoint to a current value if it survived.
+        transition (hi >= 0) &&
+            (self.expr_unchanged_between(state_index, self.local_befores[slot], before, hi) == 1) {
             true -> midpoint_compare(origin, row, hi, 0)
             _ -> midpoint_varsum(origin, row, self.variable_sum_upper_slot(source, state_index, before,
                 row.left, row.right, guard, truth, strict, 0))
@@ -4458,9 +4472,37 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
 
 machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8], state_index: i32, before: i32,
     index: i32, slot: i32, guard: i32, truth: i32, strict: i32) -> i32 {
-    transition self.value_kinds[index] {
-        OmegaCheckedValueKind::Borrow -> borrow_place(self.value_payloads[index])
-        _ -> check_literal()
+    transition self.prove_index_at_length_direct(source, state_index, before,
+        index, slot, guard, truth, strict) {
+        1 -> 1
+        _ -> (slot >= 0) &&
+            (self.difference_query(state_index, before, index, -1, slot, 0, 0 - strict, guard, truth) == 1)
+    }
+}
+
+machine OmegaScalarCompiler::prove_index_at_length_direct(@mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, guard: i32, truth: i32, strict: i32) -> i32 {
+    // A copied sum retains its old value. If an operand changed, check
+    // at the copy site or use facts about the alias itself in the graph.
+    let origin: i32 = self.immutable_value_source(index);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::ExactAddition -> snapshot(origin)
+        OmegaCheckedValueKind::ExactWordArithmetic -> snapshot(origin)
+        OmegaCheckedValueKind::WidthBoundArithmetic -> snapshot(origin)
+        _ -> current()
+    }
+    machine snapshot(origin: i32) {
+        transition (origin == index) ||
+            (self.expr_unchanged_between(state_index, self.value_befores[origin], before, origin) == 1) {
+            true -> current()
+            _ -> local_snapshot_check()
+        }
+    }
+    machine current() {
+        transition self.value_kinds[index] {
+            OmegaCheckedValueKind::Borrow -> borrow_place(self.value_payloads[index])
+            _ -> check_literal()
+        }
     }
     machine borrow_place(place: i32) {
         let pkind: i32 = self.place_types[place];
@@ -5013,7 +5055,10 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine midpoint_len_local_eval(expr: i32, row: OmegaBinaryExpressionSyntax, lslot: i32) {
         let hi: i32 = self.midpoint_upper_operand(source, state_index, self.local_befores[lslot],
             row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], strict, 1);
-        transition hi >= 0 {
+        // The local proof names the endpoint as it was at initialization.
+        // Only relate that endpoint to a current value if it survived.
+        transition (hi >= 0) &&
+            (self.expr_unchanged_between(state_index, self.local_befores[lslot], before, hi) == 1) {
             true -> midpoint_len_check(expr, row, hi, 0)
             _ -> midpoint_len_varsum(expr, row, self.variable_sum_upper_slot(source, state_index, before,
                 row.left, row.right, guard, truth, strict, 0))

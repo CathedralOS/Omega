@@ -1,0 +1,9 @@
+machine chain(first: u64, lower: u64, middle: u64, upper: u64) -> u64 {
+    match first < lower && lower < middle && middle < upper {
+        true -> first + 4u64,
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    match chain(39u64, 40u64, 41u64, 42u64) == 42u64 { true -> 42u8, _ -> 7u8 }
+}

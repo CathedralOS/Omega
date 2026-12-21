@@ -1,0 +1,8 @@
+data Limits { pivot: u64; }
+machine accept(first: u64, last: u64) -> u8 requires first <= last { 42u8 }
+machine chain(first: u64, last: u64) -> u8 {
+    let limits: Limits = Limits { pivot: first };
+    let saved: u64 = limits.pivot;
+    match limits.pivot <= last { true -> accept(saved, last), _ -> 7u8 }
+}
+machine main() -> u8 { chain(2u64, 2u64) }
