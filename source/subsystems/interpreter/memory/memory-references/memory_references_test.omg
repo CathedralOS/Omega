@@ -2,6 +2,7 @@
 // fragment bit-coverage, captured byte origin indexing, region return windows,
 // and identity-prefix referent counting / return validation.
 
+use {omega}/language/core/types/option.omg;
 use views/aggregate_views.omg as av;
 use views/capture.omg as cap;
 use memory_references.omg as mrefe;
@@ -849,72 +850,56 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     scalar_ref.source_byte_length = 128u64;
     mutable slot22: |pl|::AccessViewPlanSlot = slots[22u64];
     slot22.region_byte_offset = 88u64;
+    let read_boundary: |psc|::ScalarBoundary = |psc|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: false,
+        operation_result_is_unit: false,
+        accessor_kind: |pl|::ACCESSOR_READ
+    };
+    let no_arguments: |psc|::ScalarArguments = |psc|::ScalarArguments {
+        count: 0u64,
+        incoming_scalar_type: 0u64,
+        incoming_satisfies_field: false
+    };
     let scalar_plan_ok: |psc|::PlacedScalarExecutionPlan = |mrefe|::mref_plan_placed_scalar_execution_slice(
-        true,
-        false,
-        false,
-        |pl|::ACCESSOR_READ,
+        read_boundary,
         scalar_ref,
         slot22,
         @ram_fields[..],
-        24u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        |option|::Optional::None,
         true,
         true,
         false,
-        0u64,
-        0u64,
-        false
+        no_arguments
     );
     assert_true(scalar_plan_ok.ok && scalar_plan_ok.storage_route == |psc|::SCALAR_ROUTE_RAM_DIRECT_FIELD && scalar_plan_ok.selected_byte_offset == 88u64
         && scalar_plan_ok.transfer_byte_width == 4u64 && scalar_plan_ok.source_field == 2022u64);
 
     // Negative twin: slot 20 has codec_is_structural == true -> MALFORMED
     let scalar_plan_struct: |psc|::PlacedScalarExecutionPlan = |mrefe|::mref_plan_placed_scalar_execution_slice(
-        true,
-        false,
-        false,
-        |pl|::ACCESSOR_READ,
+        read_boundary,
         scalar_ref,
         slots[20u64],
         @ram_fields[..],
-        24u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        |option|::Optional::None,
         true,
         true,
         false,
-        0u64,
-        0u64,
-        false
+        no_arguments
     );
     assert_true(!scalar_plan_struct.ok && scalar_plan_struct.error_code == |pl|::PLACED_ERR_MALFORMED);
 
-    // Negative twin: slot 22 truncated at 8-row count -> MALFORMED
+    // The first eight rows omit slot 22.
     let scalar_plan_short: |psc|::PlacedScalarExecutionPlan = |mrefe|::mref_plan_placed_scalar_execution_slice(
-        true,
-        false,
-        false,
-        |pl|::ACCESSOR_READ,
+        read_boundary,
         scalar_ref,
         slots[22u64],
-        @ram_fields[..],
-        8u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @ram_fields[0u64..8u64],
+        |option|::Optional::None,
         true,
         true,
         false,
-        0u64,
-        0u64,
-        false
+        no_arguments
     );
     assert_true(!scalar_plan_short.ok && scalar_plan_short.error_code == |pl|::PLACED_ERR_MALFORMED);
 }

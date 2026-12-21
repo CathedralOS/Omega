@@ -1,6 +1,7 @@
 // Unit tests for newly ported interpreter/memory-references modules:
 // capture, projection, placed, placed_scalar, and placed_transfer.
 
+use {omega}/language/core/types/option.omg;
 use views/aggregate_views.omg;
 use views/capture.omg;
 use views/origin_backings.omg;
@@ -1057,7 +1058,6 @@ public machine test_placed_scalar_routes_and_cell_operations()
     slot.observation = |placed|::OBSERVATION_STABLE;
     slot.has_field_region = false;
 
-    let empty_row: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
     let scalar_row: |placed|::AccessRamFieldRow = |placed|::AccessRamFieldRow {
         source_field: 15u64,
         byte_offset: 4u64,
@@ -1068,36 +1068,29 @@ public machine test_placed_scalar_routes_and_cell_operations()
         transfer_width_bits: 32u16,
         codec_is_structural: false
     };
-    let rows: [|placed|::AccessRamFieldRow; 8] = [
-        scalar_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row
-    ];
+    let rows: [|placed|::AccessRamFieldRow; 1] = [scalar_row];
 
-    let swap_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
-        true,
-        false,
-        false,
-        |placed|::ACCESSOR_SWAP,
+    let swap_boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: false,
+        operation_result_is_unit: false,
+        accessor_kind: |placed|::ACCESSOR_SWAP
+    };
+    let write_argument: |placed_scalar|::ScalarArguments = |placed_scalar|::ScalarArguments {
+        count: 1u64,
+        incoming_scalar_type: 32u64,
+        incoming_satisfies_field: true
+    };
+    let swap_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        swap_boundary,
         ram_ref,
         slot,
-        rows,
-        1u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @rows[..],
+        |option|::Optional::None,
         true,
         true,
         true,
-        1u64,
-        32u64,
-        true
+        write_argument
     );
     assert_condition(swap_plan.ok && swap_plan.storage_route == |placed_scalar|::SCALAR_ROUTE_RAM_DIRECT_FIELD && swap_plan.performs_read && swap_plan.performs_write
         && swap_plan.transfer_byte_width == 4u64);
@@ -1106,25 +1099,22 @@ public machine test_placed_scalar_routes_and_cell_operations()
     assert_condition(swap_outcome.ok && swap_outcome.result_kind == |placed_scalar|::EFFECT_RESULT_SCALAR && swap_outcome.returned_value == 100u64
         && swap_outcome.updated_cell_value == 250u64);
 
-    let write_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
-        true,
-        true,
-        true,
-        |placed|::ACCESSOR_WRITE,
+    let write_boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: true,
+        operation_result_is_unit: true,
+        accessor_kind: |placed|::ACCESSOR_WRITE
+    };
+    let write_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        write_boundary,
         ram_ref,
         slot,
-        rows,
-        1u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @rows[..],
+        |option|::Optional::None,
         true,
         true,
         true,
-        1u64,
-        32u64,
-        true
+        write_argument
     );
     assert_condition(write_plan.ok && !write_plan.performs_read && write_plan.performs_write && write_plan.result_kind == |placed_scalar|::EFFECT_RESULT_UNIT);
     let write_outcome: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(write_plan, 250u64, false, 777u64);
@@ -1133,73 +1123,74 @@ public machine test_placed_scalar_routes_and_cell_operations()
     // Qualified RAM write is rejected with UNSUPPORTED_VARIANT, while read succeeds.
     mutable qualified_ref: |placed|::AccessReference = ram_ref;
     qualified_ref.source_has_qualifications = true;
-    let qual_write: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
-        true,
-        true,
-        true,
-        |placed|::ACCESSOR_WRITE,
+    let qual_write: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        write_boundary,
         qualified_ref,
         slot,
-        rows,
-        1u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @rows[..],
+        |option|::Optional::None,
         true,
         true,
         true,
-        1u64,
-        32u64,
-        true
+        write_argument
     );
     assert_condition(!qual_write.ok && qual_write.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
 
-    let qual_read: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
-        true,
-        false,
-        false,
-        |placed|::ACCESSOR_READ,
+    let read_boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: false,
+        operation_result_is_unit: false,
+        accessor_kind: |placed|::ACCESSOR_READ
+    };
+    let no_arguments: |placed_scalar|::ScalarArguments = |placed_scalar|::ScalarArguments {
+        count: 0u64,
+        incoming_scalar_type: 0u64,
+        incoming_satisfies_field: false
+    };
+    let qual_read: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        read_boundary,
         qualified_ref,
         slot,
-        rows,
-        1u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @rows[..],
+        |option|::Optional::None,
         true,
         true,
         true,
-        0u64,
-        0u64,
-        false
+        no_arguments
     );
     assert_condition(qual_read.ok && qual_read.performs_read && !qual_read.performs_write);
 
     mutable resident_ref: |placed|::AccessReference = ram_ref;
     resident_ref.storage_kind = |placed|::ACCESS_STORAGE_RESIDENT;
-    let resident_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
-        true,
-        false,
-        false,
-        |placed|::ACCESSOR_READ,
+    let resident_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        read_boundary,
         resident_ref,
         slot,
-        rows,
-        1u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @rows[..],
+        |option|::Optional::None,
         true,
         true,
         true,
-        0u64,
-        0u64,
-        false
+        no_arguments
     );
     assert_condition(resident_plan.ok && resident_plan.storage_route == |placed_scalar|::SCALAR_ROUTE_PROVIDER_RESIDENT);
+
+    // A borrowed provider uses the same swap contract without any RAM fields.
+    mutable borrowed_reference: |placed|::AccessReference = ram_ref;
+    borrowed_reference.storage_kind = |placed|::ACCESS_STORAGE_EXTERNAL;
+    let borrowed_swap: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        swap_boundary,
+        borrowed_reference,
+        slot,
+        @rows[0u64..0u64],
+        |option|::Optional::None,
+        false,
+        false,
+        false,
+        write_argument
+    );
+    assert_condition(borrowed_swap.ok && borrowed_swap.storage_route == |placed_scalar|::SCALAR_ROUTE_PROVIDER_BORROWED && borrowed_swap.performs_read
+        && borrowed_swap.performs_write && borrowed_swap.result_kind == |placed_scalar|::EFFECT_RESULT_SCALAR);
 }
 
 public machine test_placed_transfer_geometry_overlap_and_custody()
@@ -1507,80 +1498,85 @@ public machine test_placed_transfer_geometry_overlap_and_custody()
     assert_condition(|placed|::validate_access_backing(bad_ref, true, true, 0u64, true, true, priv_table, 0u64) == |placed|::PLACED_ERR_MALFORMED);
 
     let empty_ram_field: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
-    let ram_fields: [|placed|::AccessRamFieldRow; 8] = [
-        empty_ram_field,
-        empty_ram_field,
-        empty_ram_field,
-        empty_ram_field,
-        empty_ram_field,
-        empty_ram_field,
-        empty_ram_field,
-        empty_ram_field
-    ];
+    let ram_fields: [|placed|::AccessRamFieldRow; 1] = [empty_ram_field];
     bad_ref.storage_kind = |placed|::ACCESS_STORAGE_RESIDENT;
-    let bad_scalar_accessor: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
-        true,
-        false,
-        false,
-        99u8,
+    let unknown_boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: false,
+        operation_result_is_unit: false,
+        accessor_kind: 99u8
+    };
+    let no_arguments: |placed_scalar|::ScalarArguments = |placed_scalar|::ScalarArguments {
+        count: 0u64,
+        incoming_scalar_type: 0u64,
+        incoming_satisfies_field: true
+    };
+    let bad_scalar_accessor: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        unknown_boundary,
         bad_ref,
         bad_slot,
-        ram_fields,
-        0u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @ram_fields[0u64..0u64],
+        |option|::Optional::None,
         true,
         true,
         true,
-        0u64,
-        0u64,
-        true
+        no_arguments
     );
     assert_condition(!bad_scalar_accessor.ok && bad_scalar_accessor.error_code == |placed|::PLACED_ERR_MALFORMED);
     bad_ref.storage_kind = 99u8;
-    let bad_scalar_storage: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution(
-        true,
-        false,
-        false,
-        |placed|::ACCESSOR_READ,
+    let read_boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: false,
+        operation_result_is_unit: false,
+        accessor_kind: |placed|::ACCESSOR_READ
+    };
+    let bad_scalar_storage: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        read_boundary,
         bad_ref,
         bad_slot,
-        ram_fields,
-        0u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        @ram_fields[0u64..0u64],
+        |option|::Optional::None,
         true,
         true,
         true,
-        0u64,
-        0u64,
-        true
+        no_arguments
     );
     assert_condition(!bad_scalar_storage.ok && bad_scalar_storage.error_code == |placed|::PLACED_ERR_MALFORMED);
 }
 
-public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
+machine plan_projected_write(
+    reference: |placed|::AccessReference,
+    slot: |placed|::AccessViewPlanSlot,
+    fields: @[|placed|::AccessRamFieldRow],
+    projection: |option|::Optional<|placed_scalar|::ScalarProjection>,
+    arguments: |placed_scalar|::ScalarArguments
+) -> |placed_scalar|::PlacedScalarExecutionPlan {
+    let boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: true,
+        operation_result_is_unit: true,
+        accessor_kind: |placed|::ACCESSOR_WRITE
+    };
+    |placed_scalar|::plan_placed_scalar_execution_slice(boundary, reference, slot, fields, projection, true, true, true, arguments)
+}
+
+public machine test_projected_scalar_write_requires_matching_leaf()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap {
-    // 1. Projected scalar write/swap must validate incoming_scalar_type against projected_logical_scalar.
-    mutable proj_ref: |placed|::AccessReference = |placed|::empty_access_reference();
-    proj_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
-    proj_ref.ram_home_kind = |placed|::RAM_HOME_FRAME;
-    proj_ref.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
-    proj_ref.source_byte_length = 16u64;
-    proj_ref.projection_length = 1u64;
-    proj_ref.projection_0 = 2u64;
+    mutable projected_reference: |placed|::AccessReference = |placed|::empty_access_reference();
+    projected_reference.storage_kind = |placed|::ACCESS_STORAGE_RAM;
+    projected_reference.ram_home_kind = |placed|::RAM_HOME_FRAME;
+    projected_reference.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+    projected_reference.source_byte_length = 16u64;
+    projected_reference.projection_length = 1u64;
+    projected_reference.projection_0 = 2u64;
 
-    mutable proj_slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
-    proj_slot.access_slot = 0u32;
-    proj_slot.has_field_region = true;
-    proj_slot.region_byte_offset = 0u64;
-    proj_slot.region_byte_length = 16u64;
-    proj_slot.observation = |placed|::OBSERVATION_STABLE;
+    mutable region_slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    region_slot.access_slot = 0u32;
+    region_slot.has_field_region = true;
+    region_slot.region_byte_offset = 0u64;
+    region_slot.region_byte_length = 16u64;
+    region_slot.observation = |placed|::OBSERVATION_STABLE;
 
     let parent_row: |placed|::AccessRamFieldRow = |placed|::AccessRamFieldRow {
         source_field: 1u64,
@@ -1594,54 +1590,90 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     };
     let ram_rows: [|placed|::AccessRamFieldRow; 1] = [parent_row];
 
-    // Supplying parent's logical_scalar (64) instead of projected_logical_scalar (16) must fail.
-    let wrong_proj_type: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
-        true,
-        true,
-        true,
-        |placed|::ACCESSOR_WRITE,
-        proj_ref,
-        proj_slot,
-        @ram_rows[..],
-        1u64,
-        true,
-        4u64,
-        16u64,
-        16u64,
-        true,
-        true,
-        true,
-        1u64,
-        64u64,
-        true
-    );
-    assert_condition(!wrong_proj_type.ok && wrong_proj_type.error_code == |placed|::PLACED_ERR_MALFORMED);
+    let projected_leaf: |placed_scalar|::ScalarProjection = |placed_scalar|::ScalarProjection {
+        byte_offset: 4u64,
+        logical_scalar: 16u64,
+        stored_scalar: 16u64
+    };
+    let parent_argument: |placed_scalar|::ScalarArguments = |placed_scalar|::ScalarArguments {
+        count: 1u64,
+        incoming_scalar_type: 64u64,
+        incoming_satisfies_field: true
+    };
+    let leaf_argument: |placed_scalar|::ScalarArguments = |placed_scalar|::ScalarArguments {
+        count: 1u64,
+        incoming_scalar_type: 16u64,
+        incoming_satisfies_field: true
+    };
 
-    // Supplying projected_logical_scalar (16) succeeds and selects projected_byte_offset (4).
-    let right_proj_type: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
-        true,
-        true,
-        true,
-        |placed|::ACCESSOR_WRITE,
-        proj_ref,
-        proj_slot,
+    let wrong_type: |placed_scalar|::PlacedScalarExecutionPlan = plan_projected_write(
+        projected_reference,
+        region_slot,
         @ram_rows[..],
-        1u64,
-        true,
-        4u64,
-        16u64,
-        16u64,
-        true,
-        true,
-        true,
-        1u64,
-        16u64,
-        true
+        |option|::Optional::Some { value: projected_leaf },
+        parent_argument
     );
-    assert_condition(right_proj_type.ok && right_proj_type.storage_route == |placed_scalar|::SCALAR_ROUTE_RAM_PROJECTED_FRAME && right_proj_type.selected_byte_offset == 4u64
-        && right_proj_type.logical_scalar == 16u64);
+    assert_condition(!wrong_type.ok && wrong_type.error_code == |placed|::PLACED_ERR_MALFORMED);
+    let write: |placed_scalar|::PlacedScalarExecutionPlan = plan_projected_write(
+        projected_reference,
+        region_slot,
+        @ram_rows[..],
+        |option|::Optional::Some { value: projected_leaf },
+        leaf_argument
+    );
+    assert_condition(write.ok && write.storage_route == |placed_scalar|::SCALAR_ROUTE_RAM_PROJECTED_FRAME && write.selected_byte_offset == 4u64
+        && write.logical_scalar == 16u64 && write.stored_scalar == 16u64 && write.transfer_byte_width == 2u64);
 
-    // 2. observe_private_entry_ram_bytes_into must leave out_buffer untouched when a later field is malformed.
+    // Projection presence must agree with the reference in both directions.
+    let missing_leaf: |placed_scalar|::PlacedScalarExecutionPlan = plan_projected_write(
+        projected_reference,
+        region_slot,
+        @ram_rows[..],
+        |option|::Optional::None,
+        leaf_argument
+    );
+    assert_condition(!missing_leaf.ok && missing_leaf.error_code == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+    mutable direct_reference: |placed|::AccessReference = projected_reference;
+    direct_reference.projection_length = 0u64;
+    let extra_leaf: |placed_scalar|::PlacedScalarExecutionPlan = plan_projected_write(
+        direct_reference,
+        region_slot,
+        @ram_rows[..],
+        |option|::Optional::Some { value: projected_leaf },
+        leaf_argument
+    );
+    assert_condition(!extra_leaf.ok && extra_leaf.error_code == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+
+    mutable changed_leaf: |placed_scalar|::ScalarProjection = projected_leaf;
+    changed_leaf.stored_scalar = 32u64;
+    let changed_codec: |placed_scalar|::PlacedScalarExecutionPlan = plan_projected_write(
+        projected_reference,
+        region_slot,
+        @ram_rows[..],
+        |option|::Optional::Some { value: changed_leaf },
+        leaf_argument
+    );
+    assert_condition(!changed_codec.ok && changed_codec.error_code == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+
+    // A descriptor with the same coordinates cannot establish a repeated region.
+    mutable descriptor_slot: |placed|::AccessViewPlanSlot = region_slot;
+    descriptor_slot.has_field_region = false;
+    descriptor_slot.field_byte_offset = 4u64;
+    descriptor_slot.expected_width_bits = 16u16;
+    let missing_region: |placed_scalar|::PlacedScalarExecutionPlan = plan_projected_write(
+        projected_reference,
+        descriptor_slot,
+        @ram_rows[..],
+        |option|::Optional::Some { value: projected_leaf },
+        leaf_argument
+    );
+    assert_condition(!missing_region.ok && missing_region.error_code == |placed|::PLACED_ERR_ACCESS_REFERENCE);
+}
+
+public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    // observe_private_entry_ram_bytes_into must leave out_buffer untouched when a later field is malformed.
     let bad_fields: [|placed|::PrivateEntryScalarField; 2] = [
         |placed|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 4u64, raw_bits: 12345u64 },
         |placed|::PrivateEntryScalarField { byte_offset: 6u64, byte_width: 4u64, raw_bits: 99u64 }
@@ -1658,10 +1690,10 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     assert_condition(!bad_obs.ok && bad_obs.error_code == |placed|::PLACED_ERR_MALFORMED);
     assert_condition(obs_buf[0u64] == 170u8 && obs_buf[7u64] == 170u8);
 
-    // 3. validate_capture_ram_home_geometry rejects zero allocation_alignment.
+    // validate_capture_ram_home_geometry rejects zero allocation_alignment.
     assert_condition(|placed|::validate_capture_ram_home_geometry(false, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 0u64, 8u64) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
 
-    // 4. plan_placed_transfer_custody_slice leaves remaining_claims_out untouched when undersized on reissue,
+    // plan_placed_transfer_custody_slice leaves remaining_claims_out untouched when undersized on reissue,
     //    and validate_placed_transfer_incoming_operand rejects overlong paths.
     let p_root: |placed_transfer|::TransferPath = |placed_transfer|::empty_transfer_path();
     let completions: [|placed_transfer|::LoanCompletionRecord; 1] = [|placed_transfer|::LoanCompletionRecord { place_id: 10u64, path: p_root }];
@@ -1719,7 +1751,7 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     };
     assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(50u64, 50u64, true, true, false, 1u64, 2u64, overlong_path, p_root) == |placed|::PLACED_ERR_MALFORMED);
 
-    // 5. Over-depth paths fail closed in key_starts_with_prefix and captured_byte_owner_binding_at_slice.
+    // Over-depth paths fail closed in key_starts_with_prefix and captured_byte_owner_binding_at_slice.
     let over_ref_key: |reference_returns|::ReferentKey = |reference_returns|::ReferentKey {
         opaque_identity: 7u64,
         path_len: 3u64,
@@ -1777,25 +1809,27 @@ public machine test_ram_transfer_alignment_width_and_wrapping_bounds()
     let scalar_rows: [|placed|::AccessRamFieldRow; 1] = [scalar_row];
     mutable wrapping_ref: |placed|::AccessReference = ram_ref;
     wrapping_ref.byte_offset = |placed|::PLACED_U64_MAX - 2u64;
+    let read_boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: false,
+        operation_result_is_unit: false,
+        accessor_kind: |placed|::ACCESSOR_READ
+    };
+    let no_arguments: |placed_scalar|::ScalarArguments = |placed_scalar|::ScalarArguments {
+        count: 0u64,
+        incoming_scalar_type: 0u64,
+        incoming_satisfies_field: true
+    };
     let wrap_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
-        true,
-        false,
-        false,
-        |placed|::ACCESSOR_READ,
+        read_boundary,
         wrapping_ref,
         region_slot,
         @scalar_rows[..],
-        1u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        |option|::Optional::None,
         true,
         true,
         true,
-        0u64,
-        0u64,
-        true
+        no_arguments
     );
     assert_condition(!wrap_plan.ok && wrap_plan.error_code == |placed|::PLACED_ERR_MALFORMED);
 
@@ -1803,24 +1837,15 @@ public machine test_ram_transfer_alignment_width_and_wrapping_bounds()
     mutable boundary_ref: |placed|::AccessReference = ram_ref;
     boundary_ref.byte_offset = |placed|::PLACED_U64_MAX - 4u64;
     let boundary_plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
-        true,
-        false,
-        false,
-        |placed|::ACCESSOR_READ,
+        read_boundary,
         boundary_ref,
         region_slot,
         @scalar_rows[..],
-        1u64,
-        false,
-        0u64,
-        0u64,
-        0u64,
+        |option|::Optional::None,
         true,
         true,
         true,
-        0u64,
-        0u64,
-        true
+        no_arguments
     );
     assert_condition(boundary_plan.ok && boundary_plan.error_code == |placed|::PLACED_ERR_OK);
 

@@ -7,6 +7,7 @@
 //   view projection, and reference returns (`aggregate_views`, `capture`,
 //   `origin_backings`, `projection`, `reference_returns`).
 
+use {omega}/language/core/types/option.omg;
 use placed/placed.omg as pl;
 use placed/placed_scalar.omg as psc;
 use placed/placed_transfer.omg as pt;
@@ -322,45 +323,26 @@ public machine mref_find_projection_boundary_slice(
 }
 
 public machine mref_plan_placed_scalar_execution_slice(
-    boundary_preflight_ok: bool8,
-    declaration_result_is_unit: bool8,
-    operation_result_is_unit: bool8,
-    accessor_kind: u8,
+    boundary: |psc|::ScalarBoundary,
     reference: |pl|::AccessReference,
     slot: |pl|::AccessViewPlanSlot,
     ram_fields: @[|pl|::AccessRamFieldRow],
-    ram_field_count: u64,
-    projected_region_valid: bool8,
-    projected_byte_offset: u64,
-    projected_logical_scalar: u64,
-    projected_stored_scalar: u64,
+    projection: |option|::Optional<|psc|::ScalarProjection>,
     source_is_record: bool8,
     source_field_exists: bool8,
     frame_home_scalar_matches: bool8,
-    scalar_argument_count: u64,
-    incoming_scalar_type: u64,
-    incoming_satisfies_field: bool8
-) -> |psc|::PlacedScalarExecutionPlan
-    requires ram_field_count <= ram_fields.length {
+    arguments: |psc|::ScalarArguments
+) -> |psc|::PlacedScalarExecutionPlan {
     |psc|::plan_placed_scalar_execution_slice(
-        boundary_preflight_ok,
-        declaration_result_is_unit,
-        operation_result_is_unit,
-        accessor_kind,
+        boundary,
         reference,
         slot,
         ram_fields,
-        ram_field_count,
-        projected_region_valid,
-        projected_byte_offset,
-        projected_logical_scalar,
-        projected_stored_scalar,
+        projection,
         source_is_record,
         source_field_exists,
         frame_home_scalar_matches,
-        scalar_argument_count,
-        incoming_scalar_type,
-        incoming_satisfies_field
+        arguments
     )
 }
 
