@@ -10316,6 +10316,64 @@ machine OmegaScalarCompiler::require_cell(
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
+// A branch establishes only the case of its tested place. Require the
+// same live path, and preserve its tag through intervening stores and calls.
+machine OmegaScalarCompiler::guarded_payload_field(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32,
+    declaration: i32, name: OmegaRelativeSpan
+) -> i32 {
+    let guard: OmegaBranchFact = self.value_guard;
+    transition guard.condition >= 0 {
+        true -> check(guard.condition)
+        _ -> -1
+    }
+    machine check(condition: i32) {
+        transition self.value_kinds[condition] {
+            OmegaCheckedValueKind::CaseMembership -> subject(condition,
+                self.parser.expressions[condition].payload0, self.value_payloads[condition])
+            _ -> -1
+        }
+    }
+    machine subject(condition: i32, read: i32, tag: i32) {
+        transition self.value_kinds[read] {
+            OmegaCheckedValueKind::Place -> same(condition, read, tag)
+            _ -> -1
+        }
+    }
+    machine same(condition: i32, read: i32, tag: i32) {
+        transition (self.value_states[condition] == state) &&
+            (self.place_types[read] == 100000 + declaration) &&
+            (self.place_roots[read] == self.place_roots[expression]) &&
+            (self.place_indirect[read] == self.place_indirect[expression]) &&
+            (self.place_offsets[read] == self.place_offsets[expression]) &&
+            (self.place_fields[read] == self.place_fields[expression]) {
+            true -> preserved(self.value_befores[condition], self.place_roots[read], self.place_offsets[read], tag)
+            _ -> -1
+        }
+    }
+    machine preserved(start: i32, root: i32, offset: i32, tag: i32) {
+        transition (self.place_unchanged_between(state, start, before, root, offset, 8) == 1) &&
+            (self.call_effects.preserves_since(state, before, before, root, offset) == 1) {
+            true -> select_case(tag, self.parser.data_items[declaration])
+            _ -> -1
+        }
+    }
+    // A negative test identifies a unique alternative only for a binary sum.
+    machine select_case(tag: i32, item: OmegaDataSyntax) {
+        transition self.value_guard.truth {
+            1 -> self.resolve_payload_field(source, item.first_case + tag, name.start, name.end)
+            0 -> other_case(tag, item)
+            _ -> -1
+        }
+    }
+    machine other_case(tag: i32, item: OmegaDataSyntax) {
+        transition item.case_count == 2 {
+            true -> self.resolve_payload_field(source, item.first_case + 1 - tag, name.start, name.end)
+            _ -> -1
+        }
+    }
+}
+
 // Resolve a structural place without reading it. The root identifies one
 // binding; each projection retains its declared field and offset. This never
 // manufactures an address from source integers or erases a field qualification.
@@ -10509,6 +10567,22 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine member(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
         let field: i32 = self.resolve_field(source, declaration, name.start, name.end);
         transition field >= 0 {
+            true -> placement(row, offset, declaration, field)
+            _ -> payload_read(row, offset, declaration, name)
+        }
+    }
+    // A payload is visible only under a conclusive case test on this same
+    // place. Restrict lookup to the final member of a read-only path.
+    machine payload_read(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
+        transition (access == 0) && (offset + 1 == row.payload1) &&
+            (self.affine_discardable_sum(100000 + declaration) == 1) {
+            true -> payload_slot(row, offset, declaration, name, self.guarded_payload_field(
+                source, state_index, before, expression, declaration, name))
+            _ -> missing(name.start)
+        }
+    }
+    machine payload_slot(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
+        transition field >= 16384 {
             true -> placement(row, offset, declaration, field)
             _ -> missing(name.start)
         }

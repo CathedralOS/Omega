@@ -2026,3 +2026,12 @@ tag-owner	refuse	1	0	in Other::Active
 pr326_tag40_sum_eq_chain_ok	exit	42
 pr326_tag40_sum_eq_wrong_const_bad	refuse	2	0	ensures result == pos + 9u64 {
 pr326_tag40_sum_eq_loose_bad	refuse	2	0	ensures result == pos + 8u64 {
+loan-active	exit	42
+loan-spaced	exit	42
+loan-inverse	exit	42
+loan-three	refuse	1	0	graph);
+loan-stale	refuse	1	0	graph);
+loan-cleared	refuse	1	0	graph);
+loan-sibling	refuse	1	0	graph);
+loan-root	refuse	1	0	graph);
+loan-samecall	refuse	1	0	graph);
