@@ -27,6 +27,8 @@ pub(crate) fn select_x86_forms(
         Some(&plan.contracts),
         &[X86TargetFeature::Avx, X86TargetFeature::Bmi1],
     );
+    let contracts = Arc::clone(&plan.contracts);
+    let mut machines = super::MachineContexts::new(&contracts, environment);
     let mut changed = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let function = &plan.functions[index];
@@ -43,9 +45,7 @@ pub(crate) fn select_x86_forms(
         }) {
             continue;
         }
-        let Some(machine) =
-            FunctionMachineContext::with_entry(function, &plan.contracts, environment, entry)
-        else {
+        let Some(machine) = machines.for_function(function, entry) else {
             continue;
         };
         let mut next_instruction = None;

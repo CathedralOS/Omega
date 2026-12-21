@@ -1923,3 +1923,192 @@ fn graph_search_preserves_function_order_and_scalar_cleanup_shares_canonical_bod
     };
     assert_eq!(run_with(1), run_with(2));
 }
+
+#[test]
+fn successive_machines_use_their_own_cfg_and_entry_proofs() {
+    use target::{X86FeatureSet, X86TargetFeature};
+    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+    let mut function = build_loop_function(&environment, 16, false);
+    let contracts = crate::machine_fixture::machine_contracts(
+        environment.target(),
+        function.machine,
+        calling_conventions::CallingPolicy::MicrosoftX64,
+    );
+    let mut machines = MachineContexts::new(&contracts, &environment);
+    let feature = X86TargetFeature::Avx2;
+    let guarded = X86FeatureSet::from_feature(feature);
+    let body = SelectedBlockId(2);
+    let initial = machines.for_function(&function, guarded).unwrap();
+    assert!(initial.x86_features_at_block(body).contains(feature));
+    // Bypass the loop body without changing its ID or the entry features.
+    let SelectedTerminator::ConditionalBranch {
+        when_nonzero,
+        when_zero,
+        ..
+    } = &mut function.blocks[1].terminator
+    else {
+        unreachable!()
+    };
+    *when_nonzero = when_zero.clone();
+    let revised = machines.for_function(&function, guarded).unwrap();
+    assert!(!revised.x86_features_at_block(body).contains(feature));
+    assert!(
+        revised
+            .x86_features_at_block(function.entry_block)
+            .contains(feature)
+    );
+    let ordinary = machines
+        .for_function(&function, X86FeatureSet::EMPTY)
+        .unwrap();
+    assert!(
+        !ordinary
+            .x86_features_at_block(function.entry_block)
+            .contains(feature)
+    );
+    Arc::make_mut(&mut function.contracts).machine = MachineId::new(2).unwrap();
+    assert!(
+        machines
+            .for_function(&function, X86FeatureSet::EMPTY)
+            .is_none()
+    );
+}
+
+#[test]
+fn cold_selected_rewrites() {
+    use std::time::Instant;
+    // The ordinary regression covers every loop shape and arithmetic chain.
+    // Request a dump to repeat the larger workload and compare across revisions.
+    let dump = std::env::var_os("OMEGA_SELECTED_BENCH_OUTPUT");
+    let (functions_per_run, parallel_workers, repetitions) = if dump.is_some() {
+        (768, 16, 6)
+    } else {
+        (24, 2, 1)
+    };
+    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+    let selected = selections(&[
+        Optimization::SelectedScalarCleanup,
+        Optimization::SelectedAcyclicCallInlining,
+        Optimization::SelectedPackedVectorPromotion,
+        Optimization::SelectedLoopOptimization,
+        Optimization::SelectedBoundedExactExtraction,
+        Optimization::SelectedPlacementRevisiting,
+        Optimization::SelectedReductionReassociation,
+        Optimization::SelectedPressureAwareScheduling,
+    ]);
+    let mut reference = None;
+    let mut reference_events = None;
+    let mut reference_bytes = None;
+    for workers in [1, parallel_workers] {
+        let mut samples = Vec::new();
+        for trial in 0..=repetitions {
+            let functions = (1..=functions_per_run)
+                .map(|number| {
+                    let swap = number % 3 == 0;
+                    let mut function =
+                        build_loop_function(&environment, if swap { 32 } else { 16 }, swap);
+                    let contracts = Arc::make_mut(&mut function.contracts);
+                    contracts.machine = MachineId::new(number).unwrap();
+                    let row = environment
+                        .constraint(environment.selected_keys().add_i64)
+                        .unwrap();
+                    let exit = &mut function.blocks[3];
+                    let SelectedTerminator::Return { instruction, .. } = &mut exit.terminator
+                    else {
+                        unreachable!()
+                    };
+                    let mut value = VirtualRegisterId(2);
+                    for index in 0..(number % 24) {
+                        let result = VirtualRegisterId(contracts.virtual_registers.len() as u32);
+                        contracts.virtual_registers.push(make_scratch(
+                            result,
+                            row.operands[2].class,
+                            instruction.id,
+                            2,
+                        ));
+                        exit.instructions.push(build_inst(
+                            instruction.id,
+                            SelectedInstructionKind::WrappingAddI64,
+                            row,
+                            &[value, VirtualRegisterId(6 + (index % 2) as u32), result],
+                        ));
+                        instruction.id.0 += 1;
+                        value = result;
+                    }
+                    *instruction = build_inst(
+                        instruction.id,
+                        SelectedInstructionKind::ReturnScalar,
+                        environment
+                            .constraint(environment.selected_keys().return_i64)
+                            .unwrap(),
+                        &[value],
+                    );
+                    function
+                })
+                .collect();
+            let mut input = program(environment.target(), functions);
+            let mut evidence = custody(&environment, &input);
+            evidence.budget_per_pass =
+                optimization_core::OptimizationWorkBudget::new(65536, 256, 65536, 64, 1).unwrap();
+            let (time, output, counts) = worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let events = (trial == repetitions)
+                        .then(|| worker_budget::begin_event_report().unwrap());
+                    let start = Instant::now();
+                    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+                        &mut input,
+                        &environment,
+                        &selected,
+                    )
+                    .unwrap();
+                    crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+                        &mut input,
+                        &environment,
+                        &selected,
+                    )
+                    .unwrap();
+                    let output = super::super::run_structural_rewrites(
+                        &input,
+                        evidence,
+                        &environment,
+                        &selected,
+                    )
+                    .unwrap()
+                    .unwrap();
+                    let elapsed = start.elapsed();
+                    (elapsed, output, events.map(|report| report.counts()))
+                });
+            if let Some(events) = counts {
+                eprintln!("workers={workers} stats={time:?} events={}", events.len());
+                assert!(!events.is_empty());
+                if let Some(expected) = &reference_events {
+                    assert_eq!(expected, &events);
+                }
+                reference_events = Some(events);
+            } else {
+                samples.push(time.as_secs_f64() * 1000.0);
+            }
+            if let Some(path) = &dump {
+                let bytes = format!("{:?}", output.functions);
+                if let Some(expected) = &reference_bytes {
+                    assert!(expected == &bytes);
+                } else {
+                    std::fs::write(path, &bytes).unwrap();
+                    reference_bytes = Some(bytes);
+                }
+            }
+            if let Some(expected) = &reference {
+                assert!(expected == &output);
+            } else {
+                reference = Some(output);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        eprintln!(
+            "workers={workers} min={:.3} avg={:.3} max={:.3}",
+            samples[0],
+            samples.iter().sum::<f64>() / samples.len() as f64,
+            samples.last().unwrap()
+        );
+    }
+}

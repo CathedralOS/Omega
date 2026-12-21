@@ -119,6 +119,7 @@ pub(crate) fn optimize_program_loops(
             X86TargetFeature::Avx512bw,
         ],
     );
+    let mut machines = contracts.map(|program| super::MachineContexts::new(program, environment));
     for (function, entry) in functions.iter_mut().zip(entries) {
         let is_checked_assembly = contracts
             .and_then(|program_contracts| program_contracts.function_abi(function.machine))
@@ -130,9 +131,8 @@ pub(crate) fn optimize_program_loops(
         }
         let structural = function.contracts.structural.clone();
         if is_x86_64
-            && let Some(machine) = contracts.and_then(|contracts| {
-                FunctionMachineContext::with_entry(function, contracts, environment, entry)
-            })
+            && let Some(machines) = &mut machines
+            && let Some(machine) = machines.for_function(function, entry)
         {
             let report = optimize_with_machine(
                 function,
@@ -183,7 +183,7 @@ pub(crate) fn optimize_function_loops_with_versioning(
     policy: CallingPolicy,
     allow_runtime_versioning: bool,
 ) -> FunctionLoopOptimizationReport {
-    let machine = FunctionMachineContext::from_policies(
+    let mut machine = FunctionMachineContext::from_policies(
         function,
         environment,
         policy,
@@ -194,7 +194,7 @@ pub(crate) fn optimize_function_loops_with_versioning(
         function,
         structural,
         environment,
-        machine,
+        &mut machine,
         allow_runtime_versioning,
     )
 }
@@ -203,7 +203,7 @@ fn optimize_with_machine(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     environment: &ValidatedTargetRegisterEnvironment,
-    mut machine: FunctionMachineContext,
+    machine: &mut FunctionMachineContext,
     allow_runtime_versioning: bool,
 ) -> FunctionLoopOptimizationReport {
     let discovered = discover_counted_128_loops(function);
@@ -220,7 +220,7 @@ fn optimize_with_machine(
         if changed {
             machine.refresh(function);
         }
-        let feature = LoopFeatureAvailability::from_machine(&machine, candidate.header_block);
+        let feature = LoopFeatureAvailability::from_machine(machine, candidate.header_block);
         let (decision, emit_action) = evaluate_loop_candidate_with_versioning(
             function,
             &candidate,
@@ -229,7 +229,7 @@ fn optimize_with_machine(
             &keys,
             profile,
             feature,
-            &machine,
+            machine,
             allow_runtime_versioning,
         );
         let emitted = match emit_action {

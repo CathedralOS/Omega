@@ -1,3 +1,4 @@
+use super::MachineContexts;
 use selected_instruction_analyses::FunctionMachineContext;
 #[path = "vectors/slp.rs"]
 mod slp;
@@ -205,23 +206,34 @@ pub(crate) fn promote_and_simplify_with_contracts(
             target::X86TargetFeature::Avx2,
         ],
     );
-    let run = |(index, function): (usize, &mut SelectedFunction)| {
+    let contexts = || contracts.map(|program| MachineContexts::new(program, environment));
+    let run = |machines: &mut Option<MachineContexts<'_>>,
+               (index, function): (usize, &mut SelectedFunction)| {
         if is_checked_assembly_function(contracts, function.machine) {
             return Ok(());
         }
-        if let Some(program) = contracts.filter(|program| program.allows_auto_vectorization())
-            && slp::has_candidates(function)
-            && let Some(machine) =
-                FunctionMachineContext::with_entry(function, program, environment, entries[index])
-        {
-            slp::pack(
-                function,
-                environment,
-                &constraints,
-                &machine,
-                program.profile(),
-            );
-        }
+        let mut isa = LoopIsa::Unavailable;
+        let admitted = if let (Some(program), Some(machines)) = (contracts, machines) {
+            let Some(machine) = machines.for_function(function, entries[index]) else {
+                return Ok(());
+            };
+            if program.allows_auto_vectorization() {
+                isa = LoopIsa::for_target(program.profile(), machine.deployment_x86_features());
+                if slp::has_candidates(function) {
+                    slp::pack(
+                        function,
+                        environment,
+                        &constraints,
+                        machine,
+                        program.profile(),
+                    );
+                    machine.refresh(function);
+                }
+            }
+            Some((program, machine))
+        } else {
+            None
+        };
         let ranges = contracts.and_then(|contracts| {
             crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
         });
@@ -232,20 +244,12 @@ pub(crate) fn promote_and_simplify_with_contracts(
             &packed_keys,
             vec128_class,
             gpr64_class,
-            PromotionMode::Explicit(
-                ranges,
-                contracts.map(|contracts| (contracts, entries[index])),
-            ),
+            PromotionMode::Explicit(ranges, admitted),
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
         // remains responsible for the last partial vector.
-        if let Some(contracts) = contracts.filter(|program| program.allows_auto_vectorization())
-            && let Some(machine) =
-                FunctionMachineContext::with_entry(function, contracts, environment, entries[index])
-            && let isa = LoopIsa::for_target(contracts.profile(), machine.deployment_x86_features())
-            && isa != LoopIsa::Unavailable
-        {
+        if isa != LoopIsa::Unavailable {
             use selected_instruction_analyses::auto_vectorize::{
                 LoopPass, VectorizationError, vectorize_scalar_loops,
             };
@@ -269,9 +273,17 @@ pub(crate) fn promote_and_simplify_with_contracts(
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;
-        functions.par_iter_mut().enumerate().try_for_each(run)?;
+        functions
+            .par_iter_mut()
+            .enumerate()
+            .map_init(contexts, run)
+            .collect::<Result<Vec<()>, StructuralRewriteError>>()?;
     } else {
-        functions.iter_mut().enumerate().try_for_each(run)?;
+        let mut machines = contexts();
+        functions
+            .iter_mut()
+            .enumerate()
+            .try_for_each(|item| run(&mut machines, item))?;
     }
     if let Some(contracts) = contracts
         && environment.target().architecture == target::Architecture::X86_64
@@ -298,18 +310,20 @@ fn for_each_proven_x86_block(
         return;
     }
     let entries = FunctionMachineContext::entry_features(functions, Some(contracts), &[feature]);
+    let mut machines = MachineContexts::new(contracts, environment);
     for (function, entry) in functions.iter_mut().zip(entries) {
         if is_checked_assembly_function(Some(contracts), function.machine) {
             continue;
         }
-        let Some(machine) =
-            FunctionMachineContext::with_entry(function, contracts, environment, entry)
-        else {
+        let Some(machine) = machines.for_function(function, entry) else {
             continue;
         };
-        for block in &mut function.blocks {
-            if machine.x86_features_at_block(block.id).contains(feature) {
-                promote(block);
+        for index in 0..function.blocks.len() {
+            if machine
+                .x86_features_at_block(function.blocks[index].id)
+                .contains(feature)
+            {
+                promote(&mut function.blocks[index]);
             }
         }
     }
@@ -1964,7 +1978,7 @@ enum PromotionMode<'a> {
         Option<crate::aegraph::EntryRanges<'a>>,
         Option<(
             &'a selected_instructions::SelectedProgramContracts,
-            target::X86FeatureSet,
+            &'a mut FunctionMachineContext,
         )>,
     ),
 }
@@ -1978,33 +1992,29 @@ fn promote_function(
     gpr64_class: RegisterClassId,
     mode: PromotionMode<'_>,
 ) -> Result<(), StructuralRewriteError> {
-    let (proved_value_ranges, fold_rotates, publication, contracts, features) = match mode {
-        PromotionMode::Baseline(contracts) => (
-            None,
-            false,
-            contracts.map(|program| program.publication()),
-            contracts,
-            target::X86FeatureSet::EMPTY,
-        ),
-        PromotionMode::Explicit(ranges, contracts) => (
-            ranges,
-            true,
-            contracts.map(|(contracts, _)| contracts.publication()),
-            contracts.map(|(contracts, _)| contracts),
-            contracts.map_or(target::X86FeatureSet::EMPTY, |(_, features)| features),
-        ),
-    };
     if function.blocks.is_empty() {
         return Ok(());
     }
-    let context = |function: &SelectedFunction| match contracts {
-        Some(program) => {
-            FunctionMachineContext::with_entry(function, program, environment, features)
+    let mut baseline;
+    let (proved_value_ranges, fold_rotates, publication, machine) = match mode {
+        PromotionMode::Explicit(ranges, Some((program, machine))) => {
+            (ranges, true, Some(program.publication()), machine)
         }
-        None => Some(FunctionMachineContext::baseline(function, environment)),
-    };
-    let Some(mut machine) = context(function) else {
-        return Ok(());
+        PromotionMode::Baseline(Some(program)) => {
+            let Some(context) = FunctionMachineContext::new(function, program, environment) else {
+                return Ok(());
+            };
+            baseline = context;
+            (None, false, Some(program.publication()), &mut baseline)
+        }
+        PromotionMode::Baseline(None) => {
+            baseline = FunctionMachineContext::baseline(function, environment);
+            (None, false, None, &mut baseline)
+        }
+        PromotionMode::Explicit(ranges, None) => {
+            baseline = FunctionMachineContext::baseline(function, environment);
+            (ranges, true, None, &mut baseline)
+        }
     };
     let has_foreign_call = function.blocks.iter().any(|b| {
         b.instructions.iter().any(|inst| {
@@ -2026,7 +2036,7 @@ fn promote_function(
             gpr64_class,
             proved_value_ranges,
             &crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target()),
-            &machine,
+            machine,
         ) {
             prune_dead_metadata(function);
             renumber_function(function);
@@ -2252,7 +2262,7 @@ fn promote_function(
         compute_chunk_liveness(function, &slot_sizes, &slot_analysis, packed_keys, &cfg)
     };
 
-    let mut parameter_budget = VectorParameterBudget::new(&machine, n);
+    let mut parameter_budget = VectorParameterBudget::new(machine, n);
     let mut new_vregs = Vec::new();
     let mut block_vec_param_offsets: Vec<usize> = Vec::new();
     let mut block_vec_params: Vec<VecBlockParam> = Vec::new();
@@ -3184,7 +3194,7 @@ fn promote_function(
     // out of call-free natural loops.
     machine.refresh(function);
     if licm::hoist_with_machine(
-        &machine,
+        machine,
         function,
         environment,
         vec128_class,
@@ -3512,7 +3522,7 @@ fn promote_function(
             proved_value_ranges
                 .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
             &model,
-            &machine,
+            machine,
         ) | strength_reduce::strength_reduce_constant_multiplies(
             function,
             environment,
@@ -4456,11 +4466,13 @@ fn insert_module_late_vzeroupper(
     //    entries, and any function tail-called from them). When `contracts` or its
     //    execution roots are absent (standalone unit tests), assume all functions
     //    may return to foreign code.
+    let mut machines = contracts.map(|program| MachineContexts::new(program, environment));
     let external_win64: Vec<_> = functions
         .iter()
         .map(|function| {
-            contracts
-                .and_then(|program| FunctionMachineContext::new(function, program, environment))
+            machines
+                .as_mut()
+                .and_then(|machines| machines.for_function(function, target::X86FeatureSet::EMPTY))
                 .is_some_and(|machine| machine.is_external_win64())
         })
         .collect();
