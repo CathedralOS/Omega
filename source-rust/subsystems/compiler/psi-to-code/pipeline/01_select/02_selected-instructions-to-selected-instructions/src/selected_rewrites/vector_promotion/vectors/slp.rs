@@ -86,12 +86,34 @@ impl Tree<'_> {
             self.next_instruction = self.next_instruction.checked_add(1)?;
             SelectedInstructionId(self.next_instruction)
         };
-        let mut provenance = SelectedInstructionProvenance::default();
+        let mut provenance = positions
+            .first()
+            .map(|&position| self.rows[position].provenance.clone())
+            .unwrap_or_default();
         for &position in positions {
             let scalar = &self.rows[position];
+            if scalar.provenance.inlined_machine() != provenance.inlined_machine()
+                || scalar.provenance.inlined_call_chain() != provenance.inlined_call_chain()
+            {
+                return None;
+            }
             self.first = self.first.min(position);
             self.plan.remap.push((scalar.id, id));
-            cleanup::merge_provenance_into(&mut provenance, scalar.provenance.clone());
+        }
+        if let Some((_, others)) = positions.split_first() {
+            cleanup::merge_transfers(
+                &mut provenance,
+                others
+                    .iter()
+                    .map(|&position| self.rows[position].provenance.clone()),
+            );
+            for &position in others {
+                provenance
+                    .values
+                    .extend_from_slice(&self.rows[position].provenance.values);
+            }
+            provenance.values.sort_unstable();
+            provenance.values.dedup();
         }
         let mut registers = inputs.to_vec();
         if !store {
@@ -219,17 +241,22 @@ impl Tree<'_> {
         let left = self.input(&positions, 0, depth + 1)?;
         let right = self.input(&positions, 1, depth + 1)?;
         let costs = self.facts.costs;
-        let cost = match scalar {
-            Kind::WrappingMultiplyI64 if self.lane == 2 => costs.mul_i16,
-            Kind::WrappingMultiplyI64 => costs.mul_i32,
-            Kind::NearestIeeeFloatArithmetic { form } | Kind::ScalarFloatBinaryReg { form } => {
-                if form.operation == selected_instructions::IeeeFloatArithmeticOperation::Multiply {
-                    costs.f32_mul
-                } else {
-                    costs.f32_alu
-                }
+        let cost = if scalar == Kind::WrappingMultiplyI64 {
+            if self.lane == 2 {
+                costs.mul_i16
+            } else {
+                costs.mul_i32
             }
-            _ => costs.int_alu,
+        } else if let Kind::NearestIeeeFloatArithmetic { form }
+        | Kind::ScalarFloatBinaryReg { form } = scalar
+        {
+            if form.operation == selected_instructions::IeeeFloatArithmeticOperation::Multiply {
+                costs.f32_mul
+            } else {
+                costs.f32_alu
+            }
+        } else {
+            costs.int_alu
         };
         self.emit(
             &positions,
@@ -260,11 +287,25 @@ impl Tree<'_> {
             return None;
         }
         for row in span {
+            // Nearest f32 arithmetic reads MXCSR or FPCR. No instruction
+            // in a closed tree may change the floating-point environment.
+            let implicit_reads = if matches!(
+                row.kind,
+                Kind::NearestIeeeFloatArithmetic { .. } | Kind::ScalarFloatBinaryReg { .. }
+            ) {
+                self.facts
+                    .environment
+                    .constraint(row.constraint)?
+                    .implicit_uses
+                    .as_slice()
+            } else {
+                &[]
+            };
             let store = matches!(row.kind, Kind::Store { .. });
             if row.provenance.has_any_obligations()
                 || !row.provenance.work.is_empty()
                 || !row.provenance.edges.is_empty()
-                || !row.implicit_uses.is_empty()
+                || row.implicit_uses != implicit_reads
                 || !row.implicit_defs.is_empty()
                 || (store && self.facts.origins.has_any(row.id))
                 || row.operands.iter().enumerate().any(|(index, operand)| {

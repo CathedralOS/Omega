@@ -111,30 +111,52 @@ impl<'input> StraightLinePack<'input> {
     }
 
     pub fn binary(&self, scalar: Kind) -> Option<Form> {
-        let operation = match scalar {
+        let operation = if matches!(
+            scalar,
             Kind::WrappingAddI64
-            | Kind::WrappingSubtractI64
-            | Kind::WrappingMultiplyI64
-            | Kind::BitwiseAndI64
-            | Kind::BitwiseOrI64
-            | Kind::BitwiseXorI64 => VectorBinaryOp::integer(scalar, self.lane_bytes)?,
-            Kind::NearestIeeeFloatArithmetic { form } | Kind::ScalarFloatBinaryReg { form }
-                if self.lane_bytes == 4 && form.format == IeeeFloatFormat::Binary32 =>
-            {
-                match form.operation {
-                    IeeeFloatArithmeticOperation::Add => VectorBinaryOp::AddF32x4,
-                    IeeeFloatArithmeticOperation::Subtract => VectorBinaryOp::SubF32x4,
-                    IeeeFloatArithmeticOperation::Multiply => VectorBinaryOp::MulF32x4,
-                    _ => return None,
-                }
-            }
-            _ => return None,
+                | Kind::WrappingSubtractI64
+                | Kind::WrappingMultiplyI64
+                | Kind::BitwiseAndI64
+                | Kind::BitwiseOrI64
+                | Kind::BitwiseXorI64
+        ) {
+            VectorBinaryOp::integer(scalar, self.lane_bytes)?
+        } else if let Kind::NearestIeeeFloatArithmetic { form }
+        | Kind::ScalarFloatBinaryReg { form } = scalar
+            && self.lane_bytes == 4
+            && form.format == IeeeFloatFormat::Binary32
+        {
+            use IeeeFloatArithmeticOperation as Float;
+            [
+                (Float::Add, VectorBinaryOp::AddF32x4),
+                (Float::Subtract, VectorBinaryOp::SubF32x4),
+                (Float::Multiply, VectorBinaryOp::MulF32x4),
+            ]
+            .into_iter()
+            .find(|(scalar, _)| *scalar == form.operation)?
+            .1
+        } else {
+            return None;
         };
         if operation == VectorBinaryOp::MulI32x4
             && let LoopIsa::X86(features) = self.isa
             && !features.contains(Feature::Sse4_1)
         {
             return None;
+        }
+        if self.memory.width == VectorWidth::Bits512 {
+            if operation == VectorBinaryOp::AddF32x4 {
+                return Some((
+                    Kind::PackedAddF32x16,
+                    self.constraints.keys.packed_add_f32x16?,
+                ));
+            }
+            if operation == VectorBinaryOp::MulF32x4 {
+                return Some((
+                    Kind::PackedMulF32x16,
+                    self.constraints.keys.packed_mul_f32x16?,
+                ));
+            }
         }
         self.memory.binary(operation, self.constraints)
     }

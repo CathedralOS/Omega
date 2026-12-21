@@ -254,10 +254,42 @@ fn slp_promotion_honors_selection_and_preserves_grouped_loads() {
 
 #[test]
 fn slp_nearest_float_keeps_lane_order() {
-    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+    use selected_instructions::IeeeFloatArithmeticOperation as Float;
+    for (target, bytes, operation, features, expected) in [
+        (
+            NativeTarget::linux_x64(),
+            16,
+            Float::Subtract,
+            X86FeatureSet::EMPTY,
+            Kind::PackedSseBinary128Reg {
+                operation: SseIntegerOp::SubFloat32,
+            },
+        ),
+        (
+            NativeTarget::linux_arm64(),
+            16,
+            Float::Subtract,
+            X86FeatureSet::EMPTY,
+            Kind::PackedSubF32x4Reg,
+        ),
+        (
+            NativeTarget::linux_x64(),
+            32,
+            Float::Multiply,
+            X86FeatureSet::from_feature(Feature::Avx2),
+            Kind::PackedMulF32x8Reg,
+        ),
+        (
+            NativeTarget::linux_x64(),
+            64,
+            Float::Add,
+            X86FeatureSet::from_feature(Feature::Avx512f),
+            Kind::PackedAddF32x16,
+        ),
+    ] {
         let environment =
             register_environment::baseline_target_register_environment(target).unwrap();
-        let mut function = scalar_map(&environment, 4, 16, false);
+        let mut function = scalar_map(&environment, 4, bytes, false);
         let constraint = environment.selected_keys().ieee_float_arithmetic.unwrap();
         let row = environment.constraint(constraint).unwrap();
         for binary in function.blocks[0]
@@ -268,7 +300,7 @@ fn slp_nearest_float_keeps_lane_order() {
         {
             binary.kind = Kind::NearestIeeeFloatArithmetic {
                 form: selected_instructions::IeeeFloatArithmeticForm {
-                    operation: selected_instructions::IeeeFloatArithmeticOperation::Subtract,
+                    operation,
                     format: semantic_vocabulary::IeeeFloatFormat::Binary32,
                 },
             };
@@ -285,16 +317,10 @@ fn slp_nearest_float_keeps_lane_order() {
             binary.implicit_defs = row.implicit_defs.clone();
             binary.implicit_uses = row.implicit_uses.clone();
         }
-        run(&mut function, &environment, X86FeatureSet::EMPTY);
+        run(&mut function, &environment, features);
         let rows = &function.blocks[0].instructions;
         assert_eq!(rows.len(), 4);
-        assert!(matches!(
-            rows[2].kind,
-            Kind::PackedSubF32x4Reg
-                | Kind::PackedSseBinary128Reg {
-                    operation: SseIntegerOp::SubFloat32
-                }
-        ));
+        assert_eq!(rows[2].kind, expected);
         for index in 0..2 {
             assert_eq!(
                 rows[index].operands[1].virtual_register,
@@ -343,7 +369,7 @@ fn slp_nested_tree_retains_every_scalar_operation() {
             .unwrap();
     let mut function = scalar_map(&environment, 4, 16, false);
     let mut rows = vec![];
-    for lane in function.blocks[0].instructions.clone().chunks_exact(4) {
+    for lane in function.blocks[0].instructions.clone().as_chunks::<4>().0 {
         rows.extend_from_slice(&lane[..3]);
         let mut extra = lane[2].clone();
         extra.id = SelectedInstructionId(17 + rows.len() as u32);
@@ -380,4 +406,44 @@ fn slp_nested_tree_retains_every_scalar_operation() {
         .collect::<Vec<_>>();
     operations.sort_unstable();
     assert_eq!(operations, function.provenance.operations);
+}
+
+#[test]
+fn slp_rehomes_scalar_memory_evidence() {
+    use selected_instructions::{SelectedMemoryAccess, SelectedMemoryAccessOrigin};
+    use semantic_vocabulary::{OperationId, PlaceId};
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let mut function = scalar_map(&environment, 4, 16, false);
+    for lane in 0..4u32 {
+        let operation = OperationId::new(u64::from(lane) + 1).unwrap();
+        let load = &mut function.blocks[0].instructions[lane as usize * 4];
+        load.provenance.operations.push(operation);
+        load.provenance
+            .values
+            .push(ValueId::new(10 + u64::from(lane)).unwrap());
+        let instruction = load.id;
+        function.provenance.operations.push(operation);
+        function.memory_accesses.push(SelectedMemoryAccess {
+            instruction,
+            origin: SelectedMemoryAccessOrigin::Operation(operation),
+            place: PlaceId::new(1).unwrap(),
+            byte_offset: lane * 4,
+            byte_count: 4,
+            role: SelectedMemoryAccessRole::ReadMeasuredSpan {
+                length: ValueId::new(1).unwrap(),
+            },
+        });
+    }
+    run(&mut function, &environment, X86FeatureSet::EMPTY);
+    let first = &function.blocks[0].instructions[0];
+    assert_eq!(first.kind, Kind::PackedLoad128 { byte_offset: 0 });
+    assert_eq!(first.provenance.values.len(), 4);
+    assert_eq!(function.memory_accesses.len(), 4);
+    for (index, access) in function.memory_accesses.iter().enumerate() {
+        assert_eq!(access.instruction, first.id);
+        assert_eq!(access.byte_offset, index as u32 * 4);
+        assert_eq!(access.byte_count, 4);
+    }
 }
