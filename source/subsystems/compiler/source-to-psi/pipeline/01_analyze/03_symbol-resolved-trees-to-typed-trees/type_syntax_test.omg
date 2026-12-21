@@ -5004,6 +5004,43 @@ public machine test_empty_data_requires_false_is_never_type_twins()
     require_ok(bad_joined == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
+public machine test_unify_match_arms_defers_fresh_truth_until_concrete_boolean_arm()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let byte: u32 = |tside|::intern_boolean(@mutable typed.pool, 8);
+    // 0: fresh literal `false`, 1: concrete `bool8` call/name, 2: stored `bool` name.
+    tables.expressions.count = 3;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.arm_count = 3;
+    tables.expressions.arms[0] = |exprs|::TableMatchArm { value: make_handle(0), .. };
+    tables.expressions.arms[1] = |exprs|::TableMatchArm { value: make_handle(1), .. };
+    tables.expressions.arms[2] = |exprs|::TableMatchArm { value: make_handle(2), .. };
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[1] = byte;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+
+    // Positive twin: fresh truth arm promotes to the later bool8 arm.
+    let match_pos: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(0, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_pos, |tside|::TYPE_NONE, @mutable typed) == byte);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == byte && typed.expr_types[1] == byte);
+
+    // Negative twin: stored bool followed by bool8 fails closed with TYPE_MISMATCH.
+    typed.expr_types[0] = byte;
+    tables.expressions.arms[0] = |exprs|::TableMatchArm { value: make_handle(2), .. };
+    tables.expressions.arms[1] = |exprs|::TableMatchArm { value: make_handle(1), .. };
+    let match_neg: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(0, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_neg, |tside|::TYPE_NONE, @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH && typed.expr_types[2] == |tside|::TYPE_BOOL);
+}
+
 public trait PolicyBinarySuppliedDomainTests {
     machine run()
         crashes? Trap;

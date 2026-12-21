@@ -174,10 +174,31 @@ machine unify_match_arms(
     transition {
         count == 0 -> |tside|::TYPE_UNIT,
         first > 0 && first <= tables.expressions.arms.length && count <= tables.expressions.arms.length - (first - 1) ->
-            join_arms(tables, resolved, first - 1, 0, count, |tside|::TYPE_NONE, generic_expected, expected_type, typed),
+            join_arms(tables, resolved, first - 1, 0, count, |tside|::TYPE_NONE, true, generic_expected, expected_type, typed),
         _ -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |tside|::TYPE_NONE
+        }
+    }
+
+    // Earlier fresh-truth arms stay TYPE_BOOL until a concrete boolean carrier arrives.
+    machine promote_deferred_truth(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        base: u64,
+        cursor: u64,
+        limit: u64,
+        target: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires cursor <= limit && base <= tables.expressions.arms.length
+        terminates by limit - cursor {
+        transition cursor < limit && cursor < tables.expressions.arms.length - base {
+            true -> {
+                _ = |destinations|::case_destination_type(tables, resolved, tables.expressions.arms[base + cursor].value, target, typed);
+                promote_deferred_truth(tables, resolved, base, cursor + 1u64, limit, target, typed)
+            },
+            false -> {}
         }
     }
 
@@ -188,6 +209,7 @@ machine unify_match_arms(
         offset: u64,
         count: u64,
         joined_type: u32,
+        deferred_truth: bool8,
         generic_expected: bool8,
         expected_type: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
@@ -198,12 +220,27 @@ machine unify_match_arms(
             true -> {
                 let arm_value: |rel|::PageHandle = tables.expressions.arms[base + offset].value;
                 let candidate: u32 = |destinations|::case_destination_type(tables, resolved, arm_value, expected_type, typed);
+                let arm_fresh: bool8 = candidate == |tside|::TYPE_BOOL && |queries|::fresh_truth(tables, resolved, arm_value, typed);
+                let concrete_bool: bool8 = candidate != |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, candidate);
+                let joined_bool: bool8 = joined_type != |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, joined_type);
                 let unified: u32 = match {
                     generic_expected && candidate != |tside|::TYPE_NONE -> expected_type,
                     offset == 0 -> candidate,
                     |tside|::is_never_type(typed, joined_type) && candidate != |tside|::TYPE_NONE -> candidate,
                     |tside|::is_never_type(typed, candidate) && joined_type != |tside|::TYPE_NONE -> joined_type,
+                    deferred_truth && joined_type == |tside|::TYPE_BOOL && concrete_bool -> {
+                        promote_deferred_truth(tables, resolved, base, 0, offset, candidate, typed);
+                        candidate
+                    },
+                    arm_fresh && joined_bool -> |destinations|::case_destination_type(tables, resolved, arm_value, joined_type, typed),
                     _ -> |tside|::unify_types(@typed.pool, joined_type, candidate)
+                };
+                let next_deferred: bool8 = match {
+                    generic_expected && candidate != |tside|::TYPE_NONE -> false,
+                    |tside|::is_never_type(typed, candidate) -> deferred_truth,
+                    offset == 0 || |tside|::is_never_type(typed, joined_type) -> arm_fresh,
+                    deferred_truth && joined_type == |tside|::TYPE_BOOL && arm_fresh -> true,
+                    _ -> false
                 };
                 match unified == |tside|::TYPE_NONE {
                     true -> {
@@ -217,7 +254,7 @@ machine unify_match_arms(
                         );
                         |tside|::TYPE_NONE
                     },
-                    false -> join_arms(tables, resolved, base, offset + 1u64, count, unified, generic_expected, expected_type, typed)
+                    false -> join_arms(tables, resolved, base, offset + 1u64, count, unified, next_deferred, generic_expected, expected_type, typed)
                 }
             },
             // Only an anonymous integer join can take its enclosing
