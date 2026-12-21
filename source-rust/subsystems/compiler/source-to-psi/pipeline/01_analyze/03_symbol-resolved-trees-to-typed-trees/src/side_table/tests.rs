@@ -6639,3 +6639,50 @@ fn boolean_conditions_preserve_nested_match_carrier_widths() {
         non_boolean.typing_diagnostics()
     );
 }
+
+#[test]
+fn match_defers_fresh_truth_arms_until_a_concrete_boolean_arm_arrives() {
+    for source in [
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> a == 0 && flag, false -> flag } }",
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> a == b, false -> flag } }",
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> false, false -> flag } }",
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> a == b, false -> false, _ -> flag } }",
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool1) -> bool1 { a < b && match cond { true -> a == b, false -> flag } }",
+        "machine f(cond: bool8, a: u64, b: u64) -> bool8 { a < b && match cond { true -> a == b, false -> false } }",
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+
+    for invalid in [
+        "domain f64::Marked;
+         machine == Marked::same(a: f64 in Marked, b: f64 in Marked) -> bool { true }
+         machine f(cond: bool8, left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool8 {
+             cond && match cond { true -> left == right, false -> flag }
+         }",
+        "machine legacy() -> bool { true }
+         machine f(cond: bool8, flag: bool8) -> bool8 {
+             cond && match cond { true -> legacy(), false -> flag }
+         }",
+        "machine f(cond: bool8, a: u64, b: u64) -> bool8 {
+             cond && match cond { true -> a == b, false -> 1u8 }
+         }",
+        "machine f(cond: bool8, flag8: bool8, flag16: bool16) -> bool8 {
+             cond && match cond { true -> flag8, false -> flag16 }
+         }",
+    ] {
+        let program = parse_resolve_and_type(invalid);
+        assert!(
+            program
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+            "{invalid}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+}

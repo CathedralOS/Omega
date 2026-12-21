@@ -3849,6 +3849,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn type_binary_expression(
         &mut self,
+        expression: ExpressionHandle,
         left_handle: ExpressionHandle,
         operator: BinaryOperator,
         right_handle: ExpressionHandle,
@@ -3869,7 +3870,12 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::GreaterOrEqual => {
                 match self.comparison_argument(left_handle, operator, right_handle, span)? {
                     OverloadArgument::Fixed(ty) => Some(ty),
-                    OverloadArgument::Truth => Some(self.truth_type(expected_type)),
+                    OverloadArgument::Truth => {
+                        if expected_type.is_none() {
+                            self.last_builtin_truth_comparison = Some(expression);
+                        }
+                        Some(self.truth_type(expected_type))
+                    }
                 }
             }
             BinaryOperator::Add
