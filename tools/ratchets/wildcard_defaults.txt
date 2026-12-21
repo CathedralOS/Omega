@@ -160,7 +160,6 @@
 3 source/subsystems/interpreter/embedding/instance-and-program/program_execution.omg
 2 source/subsystems/interpreter/embedding/instance-and-program/storage_observation.omg
 5 source/subsystems/interpreter/engine.omg
-1 source/subsystems/interpreter/facade/memory_and_records.omg
 6 source/subsystems/interpreter/host/native-worker/filesystem/host_filesystem.omg
 1 source/subsystems/interpreter/memory/memory-primitives/primitive_storage/primitive_storage.omg
 1 source/subsystems/interpreter/memory/memory-primitives/storage/overlay.omg

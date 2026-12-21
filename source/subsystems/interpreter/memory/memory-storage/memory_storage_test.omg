@@ -1,5 +1,3 @@
-use memory_storage.omg as mse;
-use arena/psi_mem_arena.omg as pma;
 use arena/resident_custody.omg as rc;
 use arena/runtime_rows.omg as rr;
 use scalars/scalar_slots.omg as slots;
@@ -924,6 +922,62 @@ public machine test_byte_sequence_read_storage_and_concat()
     assert_true(cat_ok.status == |bso|::BSO_OK && cat_ok.total_length == 4u64 && cat_buf[0u64] == 65u8 && cat_buf[3u64] == 68u8);
 }
 
+public machine test_write_checks_the_entire_operand_and_window_before_mutation()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 12] = [99u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 55u8];
+    mutable write: |bso|::ByteSequenceWrite = |bso|::ByteSequenceWrite {
+        result_is_unit: true,
+        has_segment: true,
+        segment_is_borrowed_carrier: true,
+        claimed_length: 10u64,
+        byte_index: 6u64,
+        is_unsigned: true,
+        is_address: false,
+        bits: 32u16,
+        value: 305419896u64
+    };
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_OK);
+    assert_true(bytes[7u64] == 120u8 && bytes[8u64] == 86u8 && bytes[9u64] == 52u8 && bytes[10u64] == 18u8);
+    write.value = 4294967296u64;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.bits = 8u16;
+    write.value = 256u64;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.bits = 16u16;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.bits = 64u16;
+    write.value = 0u64;
+    write.byte_index = 3u64;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.byte_index = 18446744073709551615u64;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.byte_index = 2u64;
+    write.claimed_length = 11u64;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.claimed_length = 10u64;
+    write.is_address = true;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.is_address = false;
+    write.is_unsigned = false;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.is_unsigned = true;
+    write.segment_is_borrowed_carrier = false;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    write.has_segment = false;
+    write.result_is_unit = false;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_ERR_MALFORMED);
+    assert_true(bytes[7u64] == 120u8 && bytes[8u64] == 86u8 && bytes[9u64] == 52u8 && bytes[10u64] == 18u8);
+    write.result_is_unit = true;
+    write.value = 18446744073709551615u64;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_OK);
+    write.bits = 8u16;
+    write.byte_index = 9u64;
+    write.value = 17u64;
+    assert_true(|bso|::execute_byte_sequence_write(@mutable bytes[1u64..11u64], write) == |bso|::BSO_OK);
+    assert_true(bytes[0u64] == 99u8 && bytes[2u64] == 0u8 && bytes[3u64] == 255u8 && bytes[9u64] == 255u8 && bytes[10u64] == 17u8 && bytes[11u64] == 55u8);
+}
+
 public machine test_byte_sequence_subslice_write_store_and_fields()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap {
@@ -1010,17 +1064,7 @@ public machine test_byte_sequence_subslice_write_store_and_fields()
     };
     assert_true(|bso|::plan_narrow_byte_sequence_binding(narrow_owner_part).status == |bso|::BSO_ERR_MALFORMED);
 
-    // 2. Write width, LE byte write, and retained byte write routing.
-    assert_true(|bso|::byte_write_width_for_scalar(true, false, 8u16) == 1u64);
-    assert_true(|bso|::byte_write_width_for_scalar(true, false, 32u16) == 4u64);
-    assert_true(|bso|::byte_write_width_for_scalar(true, false, 64u16) == 8u64);
-    assert_true(|bso|::byte_write_width_for_scalar(true, true, 64u16) == 0u64);
-    assert_true(|bso|::byte_write_width_for_scalar(true, false, 16u16) == 0u64);
-    assert_true(|bso|::admit_byte_sequence_write(true, 4u64, 8u64, 8u64, 4u64, false, false) == |bso|::BSO_OK);
-    assert_true(|bso|::admit_byte_sequence_write(true, 5u64, 8u64, 8u64, 4u64, false, false) == |bso|::BSO_ERR_MALFORMED);
-    mutable wbuf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    assert_true(|bso|::execute_byte_sequence_write_le(@mutable wbuf[..], 2u64, 6u64, 1u64, 4u64, 305419896u64) == |bso|::BSO_OK);
-    assert_true(wbuf[3u64] == 120u8 && wbuf[4u64] == 86u8 && wbuf[5u64] == 52u8 && wbuf[6u64] == 18u8);
+    // 2. Retained byte write routing.
     let wr_field: |bso|::WriteRetainedOutcome = |bso|::admit_write_retained_byte(|bsb|::BSB_BINDING_MUTABLE_FIELD, 0u32, 0u64, 8u64, 2u64);
     assert_true(wr_field.status == |bso|::BSO_OK && wr_field.invalidates_provenance);
 
@@ -2089,120 +2133,6 @@ public machine test_scalar_array_packed_simd_and_clmul()
     assert_true(|sao|::packed_uqrshrn_u16x8_to_u8x8(uq_in, 9u8).status == |sao|::SAO_ERR_MALFORMED);
 }
 
-public machine test_memory_storage_entrypoints_facade_wiring()
-    satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap {
-    // 1. scalar_slots + runtime_rows
-    let sl_ok: |mse|::SlotAndLeaseOutcome = |mse|::admit_dense_scalar_slot_and_lease(2u64, 777u64, 8u64, 1u64, 1u64);
-    assert_true(sl_ok.status == |mse|::MSE_OK && sl_ok.dense_slot_index == 1u64 && sl_ok.stored_value == 777u64 && sl_ok.leased_cells == 2u64);
-    let sl_bad_acct: |mse|::SlotAndLeaseOutcome = |mse|::admit_dense_scalar_slot_and_lease(2u64, 777u64, 8u64, 1u64, 2u64);
-    assert_true(sl_bad_acct.status == |mse|::MSE_ERR_SCALAR_SLOT_OR_LEASE);
-
-    // 2. scalar_storage + structural_identities + resident_custody
-    let shared_loan: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess {
-        borrow: |ss|::ACCESS_SHARED,
-        has_atomic: false,
-        atomic_carrier: 0u64,
-        has_bounds: false,
-        min_val: 0u64,
-        max_val: 0u64
-    };
-    let transfer_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
-        accessor_kind: |rc|::ACCESSOR_KIND_READ,
-        argument_count: 1u64,
-        second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
-        projection_is_active: true,
-        selected_type_matches_value_type: true,
-        declaration_is_copyable: true,
-        expected_claim_count: 0u64,
-        field_is_vacant: false,
-        store_value_discardable: true,
-        operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
-        has_decoded_value: true,
-        result_place_in_use: false,
-        result_type_matches: true,
-        decoded_type_matches: true,
-        result_multiplicity_matches: true,
-        result_establishments_empty: true,
-        result_qualifications_covered: true
-    };
-    let lic_ok: |mse|::LoanIdentityAndCustodyOutcome = |mse|::admit_scalar_loan_identity_and_custody(shared_loan, shared_loan, 105u64, transfer_ok);
-    assert_true(lic_ok.status == |mse|::MSE_OK && lic_ok.loans_alias);
-    let lic_bad: |mse|::LoanIdentityAndCustodyOutcome = |mse|::admit_scalar_loan_identity_and_custody(shared_loan, shared_loan, 50u64, transfer_ok);
-    assert_true(lic_bad.status == |mse|::MSE_ERR_LOAN_IDENTITY_OR_CUSTODY);
-
-    // 3. byte_sequence_binding + byte_sequence_ops
-    let bs_ok: |mse|::ByteSequenceWriteOutcome = |mse|::admit_byte_sequence_reborrow_and_write(
-        |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        64u64,
-        32u16,
-        4660u64,
-        0u64
-    );
-    assert_true(bs_ok.status == |mse|::MSE_OK && bs_ok.write_width_bytes == 4u64 && bs_ok.live_bytes_after == 8u64 && bs_ok.first_written_byte == 52u8);
-    let bs_bad: |mse|::ByteSequenceWriteOutcome = |mse|::admit_byte_sequence_reborrow_and_write(
-        |bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        |bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        4u64,
-        32u16,
-        4660u64,
-        0u64
-    );
-    assert_true(bs_bad.status == |mse|::MSE_ERR_BYTE_SEQUENCE);
-
-    // 4. element_views_core + element_views_representation
-    let ev_ok: |mse|::ElementViewAndRepOutcome = |mse|::admit_element_view_and_representation(1u64, 5u64, |evr|::BINDING_IMMUTABLE, 4u64, 2u64, 52u8, 18u8);
-    assert_true(ev_ok.status == |mse|::MSE_OK && ev_ok.subslice_window_start == 1u64 && ev_ok.subslice_window_end == 5u64 && ev_ok.rep_element_length == 8u64
-        && ev_ok.decoded_scalar_bits == 4660u64);
-    let ev_bad: |mse|::ElementViewAndRepOutcome = |mse|::admit_element_view_and_representation(6u64, 3u64, |evr|::BINDING_IMMUTABLE, 4u64, 2u64, 52u8, 18u8);
-    assert_true(ev_bad.status == |mse|::MSE_ERR_ELEMENT_VIEW_OR_REP);
-
-    // 5. scalar_array_bindings + scalar_array_ops + record_construction + structural_storage
-    let ars_ok: |mse|::ArrayRecordAndStorageOutcome = |mse|::admit_array_record_and_structural_storage(16u64, 4u64, 3u64, 2u64, 17u64, 2u64, 90u64, 91u64);
-    assert_true(ars_ok.status == |mse|::MSE_OK && ars_ok.live_binding_token == 555u64 && ars_ok.cow_copied_backing && ars_ok.leaf_dim0 == 1u64
-        && ars_ok.leaf_dim1 == 1u64 && ars_ok.leaf_dim2 == 1u64);
-    let ars_bad: |mse|::ArrayRecordAndStorageOutcome = |mse|::admit_array_record_and_structural_storage(16u64, 4u64, 3u64, 2u64, 17u64, 2u64, 90u64, 90u64);
-    assert_true(ars_bad.status == |mse|::MSE_ERR_ARRAY_RECORD_OR_STORAGE);
-
-    // 6. psi_mem_arena
-    mutable arena: |pma|::PsiMemArena;
-    mutable spill: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let ar_ok: |mse|::ArenaExtentRoundtripOutcome = |mse|::execute_arena_extent_and_scalar_roundtrip(
-        @mutable arena,
-        @mutable spill[..],
-        128u64,
-        48u64,
-        987654321u64
-    );
-    assert_true(ar_ok.status == |mse|::MSE_OK && ar_ok.loaded_u64 == 987654321u64 && ar_ok.left_extent_len == 48u64 && ar_ok.right_extent_len == 80u64);
-    let ar_bad: |mse|::ArenaExtentRoundtripOutcome = |mse|::execute_arena_extent_and_scalar_roundtrip(
-        @mutable arena,
-        @mutable spill[..],
-        128u64,
-        200u64,
-        987654321u64
-    );
-    assert_true(ar_bad.status == |mse|::MSE_ERR_ARENA_OR_EXTENT);
-}
-
 machine fill_unbounded_claim_fixture(
     transported: @mutable [|rcon|::TransportedClaim],
     result_claims: @mutable [|rcon|::ResultClaimSpec],
@@ -2245,7 +2175,7 @@ public machine test_record_construction_unbounded_claims_with_scratch()
     fill_unbounded_claim_fixture(@mutable transported[..], @mutable result_claims[..], @mutable consumed_scratch[..], 0u64, 24u64);
 
     // 1. 24 claims (> legacy 16-claim cap) succeed via facade even when `consumed_scratch` starts dirty (all true).
-    let ok_out: |rcon|::BindClaimsOutcome = |mse|::bind_constructor_claims_with_scratch(
+    let ok_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
         |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
         7u64,
         @transported[..],
@@ -2259,7 +2189,7 @@ public machine test_record_construction_unbounded_claims_with_scratch()
     assert_true(bound_rows[0u64].claim_id == 100u64 && bound_rows[23u64].claim_id == 169u64 && bound_rows[23u64].result_slot == 7u64);
 
     // 2. Undersized scratch fails closed.
-    let short_out: |rcon|::BindClaimsOutcome = |mse|::bind_constructor_claims_with_scratch(
+    let short_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
         |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
         7u64,
         @transported[..],
@@ -2272,7 +2202,7 @@ public machine test_record_construction_unbounded_claims_with_scratch()
     assert_true(short_out.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH && short_out.bound_count == 0u64);
 
     // 3. Unconsumed transported claim fails closed when only 23 result claims are requested.
-    let leftover_out: |rcon|::BindClaimsOutcome = |mse|::bind_constructor_claims_with_scratch(
+    let leftover_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
         |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
         7u64,
         @transported[..],
@@ -2308,7 +2238,7 @@ machine insert_140_whole_identities(
     transition id_cursor < id_count {
         false -> true,
         true -> {
-            let ok: bool8 = |mse|::retained_insert_whole_in_slices(header, whole_slots, 1000u64 + id_cursor);
+            let ok: bool8 = |sstor|::retained_insert_whole_in_slices(header, whole_slots, 1000u64 + id_cursor);
             match ok {
                 false -> false,
                 true -> insert_140_whole_identities(header, whole_slots, id_cursor + 1u64, id_count)
@@ -2341,7 +2271,7 @@ machine insert_70_partial_regions(
                 step0: zero_step,
                 step1: zero_step
             };
-            let ok: bool8 = |mse|::retained_insert_region_in_slices(header, whole_slots, regions, region);
+            let ok: bool8 = |sstor|::retained_insert_region_in_slices(header, whole_slots, regions, region);
             match ok {
                 false -> false,
                 true -> insert_70_partial_regions(header, whole_slots, regions, region_cursor + 1u64, region_count)
@@ -2361,7 +2291,7 @@ machine insert_40_frame_arrays(
     transition entry_cursor < entry_count {
         false -> true,
         true -> {
-            let ok: bool8 = |mse|::retained_insert_frame_array_in_slices(header, frame_arrays, entry_cursor + 1u64, 900u64 + entry_cursor);
+            let ok: bool8 = |sstor|::retained_insert_frame_array_in_slices(header, frame_arrays, entry_cursor + 1u64, 900u64 + entry_cursor);
             match ok {
                 false -> false,
                 true -> insert_40_frame_arrays(header, frame_arrays, entry_cursor + 1u64, entry_count)
@@ -2380,21 +2310,21 @@ public machine test_retained_tracker_unbounded_slices()
     mutable regions: [|sstor|::RetainedRegion; 70];
     mutable frame_arrays: [|sstor|::FrameArrayEntry; 40];
 
-    assert_true(|mse|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
-    assert_true(!|mse|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
+    assert_true(|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
+    assert_true(!|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
     assert_true(insert_140_whole_identities(@mutable header, @mutable whole_slots[..], 0u64, 140u64));
     assert_true(header.whole_has_zero && header.whole_count == 140u64);
-    assert_true(|mse|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1000u64));
-    assert_true(|mse|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1139u64));
-    assert_true(!|mse|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1140u64));
+    assert_true(|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1000u64));
+    assert_true(|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1139u64));
+    assert_true(!|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1140u64));
     // Duplicate whole identity rejected.
-    assert_true(!|mse|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 1139u64));
+    assert_true(!|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 1139u64));
 
     // 70 partial regions (> legacy 64 cap) inserted and queried via facade.
     assert_true(insert_70_partial_regions(@mutable header, @mutable whole_slots[..], @mutable regions[..], 0u64, 70u64));
     assert_true(header.region_count == 70u64);
-    assert_true(|mse|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5069u64));
-    assert_true(!|mse|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5070u64));
+    assert_true(|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5069u64));
+    assert_true(!|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5070u64));
 
     let f70: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 70u64 };
     let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
@@ -2406,8 +2336,8 @@ public machine test_retained_tracker_unbounded_slices()
         opaque_identity: 5069u64,
         seg: |sstor|::SegChain3 { len: 2u32, s0: f70, s1: idx0, s2: idx0 }
     };
-    assert_true(|mse|::retained_reference_is_retained_in_slices(@header, @whole_slots[..], @regions[..], exact_q));
-    assert_true(|mse|::retained_view_is_retained_in_slices(@header, @whole_slots[..], @regions[..], elem_q));
+    assert_true(|sstor|::retained_reference_is_retained_in_slices(@header, @whole_slots[..], @regions[..], exact_q));
+    assert_true(|sstor|::retained_view_is_retained_in_slices(@header, @whole_slots[..], @regions[..], elem_q));
 
     // 71st distinct region fails closed when caller slice is full.
     let extra_step: |sstor|::OriginStep = |sstor|::OriginStep { kind: 0u32, exact: f70 };
@@ -2423,15 +2353,15 @@ public machine test_retained_tracker_unbounded_slices()
         step0: extra_step,
         step1: extra_step
     };
-    assert_true(!|mse|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], extra_region));
+    assert_true(!|sstor|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], extra_region));
 
     // 40 frame arrays (> legacy 32 cap) inserted, queried, deduplicated, and fail-closed on overflow.
     assert_true(insert_40_frame_arrays(@mutable header, @mutable frame_arrays[..], 0u64, 40u64));
     assert_true(header.frame_array_count == 40u64);
-    assert_true(|mse|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 40u64, 939u64));
-    assert_true(!|mse|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 41u64, 940u64));
-    assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 40u64, 939u64));
-    assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 41u64, 940u64));
+    assert_true(|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 40u64, 939u64));
+    assert_true(!|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 41u64, 940u64));
+    assert_true(!|sstor|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 40u64, 939u64));
+    assert_true(!|sstor|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 41u64, 940u64));
 }
 
 machine publish_48_bindings_loop(
@@ -2445,7 +2375,7 @@ machine publish_48_bindings_loop(
     transition index < 48u64 {
         false -> {},
         true -> {
-            assert_true(|mse|::sab_publish_packed_slice(header, rows, 100u64 + index, 500u64 + index, 3u64) == |sab|::SAB_OK);
+            assert_true(|sab|::sab_publish_packed_slice(header, rows, 100u64 + index, 500u64 + index, 3u64) == |sab|::SAB_OK);
             publish_48_bindings_loop(header, rows, index + 1u64)
         }
     }
@@ -2462,7 +2392,7 @@ machine remove_16_bindings_loop(
     transition index < 16u64 {
         false -> {},
         true -> {
-            assert_true(|mse|::sab_remove_slice(header, rows, 100u64 + index));
+            assert_true(|sab|::sab_remove_slice(header, rows, 100u64 + index));
             remove_16_bindings_loop(header, rows, index + 1u64)
         }
     }
@@ -2494,45 +2424,45 @@ public machine test_scalar_array_bindings_unbounded_slices_48_and_coverage_100()
     assert_true(hdr.row_count == 48u64 && hdr.live_count == 48u64 && hdr.live_cells == 192u64 && hdr.peak_live_cells == 192u64);
 
     // Negative twin: 49th publish fails closed with SAB_ERR_STORAGE_LIMIT on a 48-row slice.
-    assert_true(|mse|::sab_publish_packed_slice(@mutable hdr, @mutable rows[..], 999u64, 1u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
+    assert_true(|sab|::sab_publish_packed_slice(@mutable hdr, @mutable rows[..], 999u64, 1u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
 
-    let hit47: |sab|::BindingLookupOutcome = |mse|::sab_get_live_slice(@hdr, @rows[..], 147u64);
+    let hit47: |sab|::BindingLookupOutcome = |sab|::sab_get_live_slice(@hdr, @rows[..], 147u64);
     assert_true(hit47.found && hit47.live && hit47.payload_token == 547u64 && hit47.cell_count == 3u64);
 
     // Retire slots 100..115 (16 retired); retain 4 of them during collection -> 12 dropped, 36 kept (144 live cells).
     remove_16_bindings_loop(@mutable hdr, @mutable rows[..], 0u64);
     assert_true(hdr.row_count == 48u64 && hdr.live_count == 32u64 && |sab|::sab_has_retired_header(@hdr));
-    assert_true(!|mse|::sab_get_live_slice(@hdr, @rows[..], 100u64).found);
-    assert_true(|mse|::sab_retains_retired_slice(@hdr, @rows[..], 100u64));
+    assert_true(!|sab|::sab_get_live_slice(@hdr, @rows[..], 100u64).found);
+    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 100u64));
 
     let retained: [u64; 4] = [100u64, 105u64, 110u64, 115u64];
-    let dropped: u64 = |mse|::sab_collect_retired_slice(@mutable hdr, @mutable rows[..], @retained[..]);
+    let dropped: u64 = |sab|::sab_collect_retired_slice(@mutable hdr, @mutable rows[..], @retained[..]);
     assert_true(dropped == 12u64 && hdr.row_count == 36u64 && hdr.live_count == 32u64 && hdr.live_cells == 144u64 && hdr.peak_live_cells == 192u64);
-    assert_true(|mse|::sab_retains_retired_slice(@hdr, @rows[..], 105u64));
-    assert_true(!|mse|::sab_retains_retired_slice(@hdr, @rows[..], 101u64));
-    let backing_retired: |sab|::BindingLookupOutcome = |mse|::sab_get_backing_slice(@hdr, @rows[..], 105u64);
+    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 105u64));
+    assert_true(!|sab|::sab_retains_retired_slice(@hdr, @rows[..], 101u64));
+    let backing_retired: |sab|::BindingLookupOutcome = |sab|::sab_get_backing_slice(@hdr, @rows[..], 105u64);
     assert_true(backing_retired.found && !backing_retired.live && backing_retired.payload_token == 505u64);
-    assert_true(!|mse|::sab_get_backing_slice(@hdr, @rows[..], 101u64).found);
-    assert_true(|mse|::sab_get_live_slice(@hdr, @rows[..], 147u64).found);
+    assert_true(!|sab|::sab_get_backing_slice(@hdr, @rows[..], 101u64).found);
+    assert_true(|sab|::sab_get_live_slice(@hdr, @rows[..], 147u64).found);
 
     // 2. Multi-word coverage check for 100 elements (> legacy 64-bit cap).
     mutable indices100: [u64; 100] = zero_value::<[u64; 100]>();
     fill_indices_100_loop(@mutable indices100[..], 0u64);
     mutable seen_words: [u64; 2] = zero_value::<[u64; 2]>();
-    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_OK);
+    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_OK);
 
     // Negative twin: missing one element (duplicate 0 replacing 99) -> SAB_ERR_NOT_COVERED.
     indices100[0u64] = 0u64;
-    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_NOT_COVERED);
+    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_NOT_COVERED);
 
     // Negative twin: out-of-range element 100 -> SAB_ERR_MALFORMED.
     indices100[0u64] = 100u64;
-    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_MALFORMED);
 
     // Negative twin: undersized 1-word bitset for 100 elements -> SAB_ERR_MALFORMED.
     indices100[0u64] = 99u64;
     mutable narrow_words: [u64; 1] = zero_value::<[u64; 1]>();
-    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable narrow_words[..]) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable narrow_words[..]) == |sab|::SAB_ERR_MALFORMED);
 }
 
 public machine test_storage_atomicity_bounds_and_validation_hardening()
