@@ -61,6 +61,7 @@ machine encode_x86_64_instruction(
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,
+    slot_calls: @mutable [|thk|::SlotCallSite],
     call_patch_offsets: @mutable [u64],
     calls: @mutable [|physical|::PhysicalStackCall]
 ) -> |text|::EncodeCursor {
@@ -1646,7 +1647,7 @@ machine encode_x86_64_instruction(
             let iat_slot: u64 = workspace.slot_call_count;
             let import_idx: u64 = inst.call_target_id;
             let linux: bool8 = import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
-            transition import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= workspace.slot_calls.length) {
+            transition import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1681,9 +1682,9 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            match !linux && iat_slot < workspace.slot_calls.length {
+                            match !linux && iat_slot < slot_calls.length {
                                 true -> {
-                                    workspace.slot_calls[iat_slot] = |thk|::SlotCallSite { text_offset: call_site_offset, import_index: import_idx };
+                                    slot_calls[iat_slot] = |thk|::SlotCallSite { text_offset: call_site_offset, import_index: import_idx };
                                     workspace.slot_call_count = iat_slot + 1u64;
                                 },
                                 false -> {}

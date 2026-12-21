@@ -1,3 +1,4 @@
+use {native_image}/imports_and_thunks.omg as thk;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
 use emit_pipeline.omg as pipeline;
@@ -24,6 +25,7 @@ machine emit_hosted_image(
     workspace: @mutable |pipeline|::EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u64],
+    slot_calls: @mutable [|thk|::SlotCallSite],
     call_patch_offsets: @mutable [u64],
     calls: @mutable [|physical|::PhysicalStackCall],
     nodes: @mutable [|demand|::VisitNode],
@@ -81,6 +83,7 @@ machine emit_hosted_image(
                         workspace,
                         functions,
                         function_offsets,
+                        slot_calls,
                         call_patch_offsets,
                         calls
                     );
@@ -143,6 +146,7 @@ machine emit_hosted_image(
                                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                         false ->
                                             |container|::emit_container(
+                                                @slot_calls[..],
                                                 @bound.external_imports,
                                                 text_store,
                                                 selected_profile,
@@ -176,6 +180,7 @@ machine emit_hosted_image(
         ws: @mutable |pipeline|::EmitScratch,
         functions: @mutable [|physical|::PhysicalStackFunction],
         function_offsets: @mutable [u64],
+        slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u64],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
@@ -301,6 +306,7 @@ machine emit_hosted_image(
                                             fn_cursor,
                                             @mutable flag_events[..],
                                             ws,
+                                            slot_calls,
                                             call_patch_offsets,
                                             calls
                                         );
@@ -338,6 +344,7 @@ machine emit_hosted_image(
                                                             ws,
                                                             functions,
                                                             function_offsets,
+                                                            slot_calls,
                                                             call_patch_offsets,
                                                             calls
                                                         )
@@ -384,6 +391,7 @@ machine emit_hosted_image(
         cursor: |text|::EncodeCursor,
         flag_events: @mutable [u8],
         ws: @mutable |pipeline|::EmitScratch,
+        slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u64],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
@@ -436,6 +444,7 @@ machine emit_hosted_image(
                             ilen,
                             cursor,
                             ws,
+                            slot_calls,
                             call_patch_offsets,
                             calls
                         );
@@ -536,6 +545,7 @@ machine emit_hosted_image(
                                             after_term,
                                             flag_events,
                                             ws,
+                                            slot_calls,
                                             call_patch_offsets,
                                             calls
                                         )
@@ -564,6 +574,7 @@ machine emit_hosted_image(
         ilen: u64,
         cursor: |text|::EncodeCursor,
         ws: @mutable |pipeline|::EmitScratch,
+        slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u64],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
@@ -606,6 +617,7 @@ machine emit_hosted_image(
                             ilen,
                             next_cursor,
                             ws,
+                            slot_calls,
                             call_patch_offsets,
                             calls
                         )
@@ -744,6 +756,7 @@ machine emit_hosted_image(
                                                     islot,
                                                     pre_cursor,
                                                     ws,
+                                                    slot_calls,
                                                     call_patch_offsets,
                                                     calls
                                                 ),
@@ -764,6 +777,7 @@ machine emit_hosted_image(
                                                     islot,
                                                     pre_cursor,
                                                     ws,
+                                                    slot_calls,
                                                     call_patch_offsets,
                                                     calls
                                                 )
@@ -778,6 +792,7 @@ machine emit_hosted_image(
                                             islot,
                                             pre_cursor,
                                             ws,
+                                            slot_calls,
                                             call_patch_offsets,
                                             calls
                                         )
@@ -832,6 +847,7 @@ machine emit_hosted_image(
                                             ilen,
                                             next_cursor,
                                             ws,
+                                            slot_calls,
                                             call_patch_offsets,
                                             calls
                                         )

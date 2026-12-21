@@ -259,6 +259,7 @@ machine patch_macho_call_sites(
 }
 
 machine emit_container(
+    slot_calls: @[|thk|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     selected_profile: u8,
@@ -313,7 +314,7 @@ machine emit_container(
             let import_count: u64 = imports.count;
             let iat_count: u64 = workspace.slot_call_count;
             transition {
-                import_count > |publication|::MAX_EXTERNAL_IMPORTS || iat_count > workspace.slot_calls.length || (iat_count > 0 && import_count == 0) ->
+                import_count > |publication|::MAX_EXTERNAL_IMPORTS || iat_count > slot_calls.length || (iat_count > 0 && import_count == 0) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
                     mutable specs: [|pe_imports|::PeImportSpec; |publication|::MAX_EXTERNAL_IMPORTS];
@@ -340,7 +341,7 @@ machine emit_container(
                         @imports.name_pool[..pool_len],
                         @specs[..import_count],
                         @empty_thunks[..],
-                        @workspace.slot_calls[..iat_count],
+                        @slot_calls[..iat_count],
                         @mutable scratch_groups[..],
                         @mutable scratch_next[..import_count],
                         @mutable scratch_hints[..import_count],
@@ -434,7 +435,7 @@ machine emit_container(
             let import_count: u64 = imports.count;
             let call_count: u64 = workspace.slot_call_count;
             transition {
-                import_count > |publication|::MAX_EXTERNAL_IMPORTS || call_count > workspace.slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
+                import_count > |publication|::MAX_EXTERNAL_IMPORTS || call_count > slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
                     let pool_len: u64 = imports.name_len;
@@ -524,7 +525,7 @@ machine emit_container(
                                                     patch_macho_call_sites(
                                                         native_target.architecture,
                                                         @mutable text_store[..text_length],
-                                                        @workspace.slot_calls[..call_count],
+                                                        @slot_calls[..call_count],
                                                         import_count,
                                                         pre_plan.text_address,
                                                         pre_plan.data_address,
