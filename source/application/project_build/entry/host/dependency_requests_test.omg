@@ -276,6 +276,15 @@ public machine test_reject_substituted_receiver_or_request(
     crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
+    // Reject a packed Boolean and a noncanonical byte before issuing a marker.
+    buffers.vm.tmp_scalars[0].width_bits = 1;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_scalars[0] = |values|::bool_val(false);
+    buffers.vm.tmp_scalars[0].lo = 2;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_scalars[0] = |values|::bool_val(false);
     // A field destination cannot accept an opaque dependency marker.
     // It still consumes this single-use serial, without issuing a marker.
     buffers.vm.waiting.call.aggregate = true;

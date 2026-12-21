@@ -57,7 +57,7 @@ machine field(
 ) -> |publish|::PublishedStructuralField {
     let start: u64 = |publish|::push_name_bytes(input, name);
     let ty: |fields|::FieldType = match nested == 0 {
-        true -> |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 1 }),
+        true -> |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 8 }),
         false -> |fields|::FieldType::Structural { type_id: nested }
     };
     |publish|::PublishedStructuralField {

@@ -246,8 +246,7 @@ machine observe(
                     result.members[slot].word = scalar.lo;
                     true
                 },
-                kind != |queries|::VALUE_SHAPE_BOOLEAN || scalar.tag != |values|::VAL_BOOL || scalar.sign != 0 || scalar.width_bits != 1 || scalar.hi != 0 || scalar.lo > 1 ->
-                    false,
+                kind != |queries|::VALUE_SHAPE_BOOLEAN || !|arguments|::boolean(scalar) -> false,
                 _ -> {
                     result.members[slot].flag = scalar.lo == 1;
                     true
