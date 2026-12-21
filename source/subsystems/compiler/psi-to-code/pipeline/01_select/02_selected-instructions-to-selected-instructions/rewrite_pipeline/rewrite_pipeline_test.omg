@@ -47,6 +47,16 @@ machine require_ok(
     }
 }
 
+machine single_function(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    entry: u64,
+    blocks: u64
+) {
+    program.function_count = 1;
+    program.block_count = blocks;
+    program.functions[0] = |selected_ir|::SelectedFunctionEntry { entry_block_id: entry, blocks_len: blocks, .. };
+}
+
 machine seed_selected_for_rewrite(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     target_arch: u8
@@ -55,8 +65,7 @@ machine seed_selected_for_rewrite(
     program.refusal_code = |selected_ir|::SELECT_OK;
     program.target_arch = target_arch;
     program.entry_machine_id = 1u64;
-    program.function_count = 1u64;
-    program.block_count = 1u64;
+    single_function(program, 1, 1);
     program.instruction_count = 4u64;
     program.vreg_count = 4u64;
     program.strength_reductions = 0u64;
@@ -1126,8 +1135,7 @@ public machine test_jump_threading_signed_shr_fold_and_absorbing_identities(
     //    B3: RETURN_VALUE(v0)
     //    After DCE + jump threading, both arms of B0 resolve to B3 -> B0 collapses to JUMP(B3)!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    bufs.selected_program.block_count = 4u64;
-    bufs.selected_program.functions[0u64].blocks_len = 4u64;
+    single_function(@mutable bufs.selected_program, 0, 4u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -1242,8 +1250,7 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
     // 2. Constant CMP_RI(42, 42) + SEL_TERM_FUSED_CMP_BRANCH(EQ, taken=1, fallthrough=2)
     //    folds directly to SEL_TERM_JUMP(1) and removes the dead CMP + dead constants (0 instructions left!).
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -1419,8 +1426,7 @@ public machine test_prunes_unreachable_blocks_and_threads_multifunc_block_ids(
     //    B2: RETURN_VALUE(v0)
     //    Pruning B1 before DCE drops B1's use of v1, so DCE removes `v1 = v0 + 99` from B0 too!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -1707,8 +1713,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     // 1. Direct fusion: CMP_RR(v0, v1) + MAT_BOOL(v2, ILT) + COND_BRANCH(v2, NE=2)
     //    -> FUSED_CMP_BRANCH(ILT=5), dead MAT_BOOL swept by DCE -> 1 instruction remains in B0!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -1775,8 +1780,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     // 2. Inverted fusion: CMP_RI(v0, 10) + MAT_BOOL(v2, ULT=2) + COND_BRANCH(v2, EQ=3)
     //    -> FUSED_CMP_BRANCH(UGE=6), dead MAT_BOOL swept by DCE -> 1 instruction remains in B0!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -1843,8 +1847,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     // 3. Signed ILE/IGT fusion: CMP_RI(v0, 5) + MAT_BOOL(v2, ILE=3) + COND_BRANCH(v2, EQ=3)
     //    -> FUSED_CMP_BRANCH(IGT=11), dead MAT_BOOL swept by DCE -> 1 instruction remains in B0!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -2648,8 +2651,7 @@ public machine test_fuses_single_bit_and_branch_to_test_bit_branch(
     // 1. v2 = AND_RI(v0, 8) (bit 3) + COND_BRANCH(v2, NE=2, B1, B2)
     //    -> SEL_TERM_TEST_BIT_BRANCH(v0, 64|3 = 67, B1, B2), dead AND_RI swept -> 0 instructions in B0!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -2712,8 +2714,7 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
     // 1. Multi-bit mask `v2 = AND_RI(v0, 7)` + `COND_BRANCH(v2, EQ=3, B1, B2)` where v2 is dead after branch
     //    -> `SEL_OP_TEST_RI(v0, 7)` + `SEL_TERM_FUSED_CMP_BRANCH(EQ=3)`!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -2772,8 +2773,7 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
 
     // 2. Negative check: when `v2 = AND_RR(v0, v1)` IS live-out (returned by B1), do NOT fuse to TEST_RR!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -3271,9 +3271,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
     //   B0: CMP_RR(v0, v1); CSEL(v2, v0, v1, ILT=5); RETURN_VALUE(v2)
     //   (B1 and B2 pruned as unreachable!)
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
-    bufs.selected_program.functions[0u64].entry_block_id = 1u64;
+    single_function(@mutable bufs.selected_program, 1u64, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -3329,9 +3327,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
 
     // 2. Boolean COND_BRANCH(v0, NE=2, B1(ret v1), B2(ret v2)) -> CMP_ZERO(v0) + CSEL(v3, v1, v2, NE=2) + RETURN_VALUE(v3)!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
-    bufs.selected_program.functions[0u64].entry_block_id = 1u64;
+    single_function(@mutable bufs.selected_program, 1u64, 3u64);
     bufs.selected_program.instruction_count = 0u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -3379,9 +3375,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
 
     // 3. Same-vreg TEST_BIT_BRANCH(v0, bit 3, B1(ret v1), B2(ret v1)) -> collapses directly to RETURN_VALUE(v1) with 0 instructions!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
-    bufs.selected_program.functions[0u64].entry_block_id = 1u64;
+    single_function(@mutable bufs.selected_program, 1u64, 3u64);
     bufs.selected_program.instruction_count = 0u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -4093,8 +4087,7 @@ public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hois
     //    Both MOV_IMM64s MUST be hoisted BEFORE CMP_RR so x86-64 `XOR r32, r32` for 0 never clobbers flags!
     //    Block 0 becomes: MOV_IMM64 100, MOV_IMM64 0, CMP_RR(v0, v1), CSEL -> RETURN_VALUE; blocks 1 & 2 pruned.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -4166,8 +4159,7 @@ public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hois
 
     // 2. Identical constant arms (both return MOV_IMM64 42): collapses without CSEL!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -4289,8 +4281,7 @@ public machine test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool(
 
     // 2. FUSED_CMP_BRANCH(ILT=5) returning 1 / 0 -> CMP_RR + MAT_BOOL(ILT=1) + RETURN_VALUE (zero MOV_IMM64s!).
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -4451,8 +4442,7 @@ public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
 
     // 3. CMP_ZERO(v0) + MAT_BOOL(EQ=0) + XOR_RI(1) + COND_BRANCH(NE) -> CMP_ZERO(v0) + FUSED_CMP_BRANCH(NE=2) (with non-empty arms).
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 5u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -4725,8 +4715,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
     crashes? Trap {
     // 1. Dead trailing `SUB_RR(v0, v1)` + `COND_BRANCH(Z=3)` -> `CMP_RR(v0, v1)` + `FUSED_CMP_BRANCH(3)`.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -4781,8 +4770,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
 
     // 2. Dead trailing `ADD_RI(v0, 5)` + `COND_BRANCH(Z=3)` -> `CMP_RI(v0, -5)` (AArch64 CMN #5) + `FUSED_CMP_BRANCH(3)`.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -4837,8 +4825,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
 
     // 3. Dead trailing `NEG(v0)` + `COND_BRANCH(NZ=2)` -> NEG dropped (`instructions_len == 0`) + `COND_BRANCH(v0, 2)`.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -4886,8 +4873,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
 
     // 4. Live `XOR_RR(v0, v1)` (returned in B1) MUST NOT be fused!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
@@ -5357,8 +5343,7 @@ machine seed_add_cmp_branch_case(
 ) {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
     bufs.selected_program.blocks[0u64].block_id = 0u64;
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.blocks[0u64].instructions_start = 0u64;
     bufs.selected_program.blocks[0u64].instructions_len = 2u64;
@@ -5647,8 +5632,7 @@ public machine test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr
     // -> `CMP_ZERO(v0)` + `CSINV(v1, XZR, NE=2)` with ZERO hoisted MOV_IMM64!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.blocks[0u64].block_id = 0u64;
-    bufs.selected_program.block_count = 3u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.blocks[0u64].instructions_start = 0u64;
     bufs.selected_program.blocks[0u64].instructions_len = 1u64;
@@ -6122,9 +6106,8 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
     // 1. AArch64 abs(v0): if v0 >= 0 { return v0; } else { return -v0; }
     //    -> CMP_ZERO(v0) + CSNEG(v0, v0, IGE=7) + RETURN_VALUE (1 block, 2 insns).
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
         instructions_start: 0u64,
@@ -6186,9 +6169,8 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
     // 2. AArch64 taken-arm ADD_RI(v0, 1): if v0 == 0 { return v0 + 1; } else { return v0; }
     //    -> CMP_ZERO(v0) + CSINC(v0, v0, NE=2) + RETURN_VALUE!
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
         instructions_start: 0u64,
@@ -6249,9 +6231,8 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
 
     // 3. An unsupported immediate tag cannot become a wrapping CSINC.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    bufs.selected_program.block_count = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
         instructions_start: 0u64,
@@ -6309,9 +6290,8 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
 
     // 4. Negative: x86-64 abs(v0) must NOT emit AArch64 CSNEG.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    bufs.selected_program.block_count = 3u64;
+    single_function(@mutable bufs.selected_program, 0, 3);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.selected_program.functions[0u64].blocks_len = 3u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 0u64,
         instructions_start: 0u64,
@@ -7107,9 +7087,8 @@ public machine test_pack_spans_and_refuse_unadmitted_program(
         }
     );
 
-    // rewrite_pipeline: unadmitted zeroed program fails closed on both rewrite and DCE
+    // Reject unadmitted programs before packing.
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) != 0u32);
-    require_ok(|stage02|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) != 0u32);
 }
 
 public machine test_rewrite_empty_selections_is_identity(
@@ -7181,8 +7160,7 @@ public machine test_reachability_across_word_boundary(
     crashes? Trap {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_ALPHA);
     bufs.selected_program.instruction_count = 0;
-    bufs.selected_program.block_count = 66;
-    bufs.selected_program.functions[0] = |selected_ir|::SelectedFunctionEntry { entry_block_id: 1, blocks_len: 66, .. };
+    single_function(@mutable bufs.selected_program, 1, 66);
     seed_blocks(@mutable bufs.selected_program, 0);
     bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_JUMP,

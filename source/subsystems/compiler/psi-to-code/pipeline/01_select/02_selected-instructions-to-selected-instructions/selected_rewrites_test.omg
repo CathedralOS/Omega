@@ -559,6 +559,7 @@ public machine test_rewrite_and_dead_code_elimination(
     bufs.selected_program.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
     bufs.selected_program.entry_machine_id = 1u64;
     bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.functions[0] = |selected_ir|::SelectedFunctionEntry { entry_block_id: 1, blocks_len: 1, .. };
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 4u64;
     bufs.selected_program.vreg_count = 5u64;
@@ -638,19 +639,18 @@ public machine test_rewrite_and_dead_code_elimination(
         ..
     };
     bufs.selected_program.terminators[0u64].condition_vreg = 1u64;
-    let dce_status: u32 = |pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program);
+    let dce_status: u32 = |pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel);
     require_ok(dce_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
 
     // Reject an unadmitted program and an oversized block count.
     bufs.selected_program.block_count = |selected_ir|::MAX_SELECTED_BLOCKS + 1u64;
-    let bad_span: u32 = |pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program);
+    let bad_span: u32 = |pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel);
     require_ok(bad_span == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
 
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.admitted = false;
     require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
-    require_ok(|pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
 }
 
 public machine test_aegraph_dp_extract()
@@ -973,10 +973,11 @@ public machine test_dead_chains_and_return_dependencies(
     satisfies SelectedProgramTests::run
     crashes? Trap {
     bufs.selected_program.admitted = true;
-    bufs.selected_program.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
+    // Alpha keeps the chains intact through local rewriting.
+    let all_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+    bufs.selected_program.target_arch = |selected_ir|::SEL_ARCH_ALPHA;
     bufs.selected_program.function_count = 1;
-    bufs.selected_program.functions[0].blocks_start = 0;
-    bufs.selected_program.functions[0].blocks_len = 1;
+    bufs.selected_program.functions[0] = |selected_ir|::SelectedFunctionEntry { entry_block_id: 1, blocks_len: 1, .. };
     bufs.selected_program.block_count = 1;
     bufs.selected_program.instruction_count = 18;
     bufs.selected_program.vreg_count = 20;
@@ -1002,7 +1003,7 @@ public machine test_dead_chains_and_return_dependencies(
         high_result_vreg: 16,
         ..
     };
-    require_ok(|pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_OK);
+    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 8);
     require_ok(bufs.selected_program.instructions[0].destination_vreg == 9);
     require_ok(bufs.selected_program.instructions[7].destination_vreg == 16);
@@ -1032,7 +1033,7 @@ public machine test_dead_chains_and_return_dependencies(
         ..
     };
     bufs.selected_program.terminators[2] = bufs.selected_program.terminators[1];
-    require_ok(|pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_OK);
+    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.blocks[1].instructions_len == 8);
     require_ok(bufs.selected_program.blocks[2].instructions_len == 8);
 
@@ -1060,4 +1061,39 @@ public machine test_dead_chains_and_return_dependencies(
             }
         }
     }
+}
+
+public machine test_reject_missing_function_spans_before_rewriting(
+    bufs: @mutable Stage02RewriteTestBufs
+)
+    satisfies SelectedProgramTests::run
+    crashes? Trap {
+    let empty: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+    let all_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+    bufs.selected_program.admitted = true;
+    bufs.selected_program.target_arch = |selected_ir|::SEL_ARCH_X86_64;
+    bufs.selected_program.function_count = 1;
+    bufs.selected_program.block_count = 1;
+    bufs.selected_program.instruction_count = 1;
+    bufs.selected_program.functions[0] = |selected_ir|::SelectedFunctionEntry { entry_block_id: 1, .. };
+    bufs.selected_program.blocks[0] = |selected_ir|::SelectedBlockEntry { block_id: 1, instructions_len: 1, .. };
+    bufs.selected_program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 1,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
+    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(!bufs.selected_program.admitted && bufs.selected_program.blocks[0].instructions_len == 1);
+    bufs.selected_program.admitted = true;
+    bufs.selected_program.function_count = 0;
+    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, empty) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    bufs.selected_program.admitted = true;
+    bufs.selected_program.function_count = 2;
+    bufs.selected_program.functions[0].blocks_len = 1;
+    bufs.selected_program.functions[1] = bufs.selected_program.functions[0];
+    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    bufs.selected_program.admitted = true;
+    bufs.selected_program.function_count = |selected_ir|::MAX_SELECTED_FUNCTIONS + 1;
+    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
 }
