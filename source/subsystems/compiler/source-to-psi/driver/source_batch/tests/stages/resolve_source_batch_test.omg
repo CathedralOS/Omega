@@ -1669,3 +1669,67 @@ public machine test_aliases_are_local_across_large_import_batches()
         }
     }
 }
+
+public machine test_sparse_import_targets_keep_distinct_scopes()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "use a.omg as first; use b.omg as second;";
+    // Select IDs 1 and 5. They share an initial bucket in the four-slot index.
+    let files: [|custody|::SourceFile; 6] = [
+        file(0, 0, bytes.length),
+        file(1, 0, 0),
+        file(2, 0, 0),
+        file(3, 0, 0),
+        file(4, 0, 0),
+        file(5, 0, 0)
+    ];
+    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 6, .. };
+    selection.flags[0] = true;
+    selection.flags[1] = true;
+    selection.flags[5] = true;
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable entry: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @selection, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    mutable imports: [|sources|::SourceImportBinding; 2] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 0,
+            declaration_source_id: 5
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 1,
+            declaration_source_id: 1
+        }
+    ];
+    check(|resolve_batch|::resolve_imported_with_entry(
+        bytes,
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable entry,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(bindings[0].module_scope > |side|::ROOT_SYMBOL && bindings[1].module_scope > |side|::ROOT_SYMBOL);
+    check(bindings[0].module_scope != bindings[1].module_scope);
+    check(symbols.file_alias_count == 2 && symbols.file_aliases[0].scope == bindings[1].module_scope && symbols.file_aliases[1].scope == bindings[0].module_scope);
+    imports[0].declaration_source_id = 3;
+    check(|resolve_batch|::resolve_imported_with_entry(
+        bytes,
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable entry,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::InvalidPage);
+}
