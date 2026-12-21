@@ -253,6 +253,21 @@ impl RepresentationView {
         ))
     }
 
+    fn view_element_offset(
+        &self,
+        view: &ElementView,
+        index: usize,
+        stride: usize,
+    ) -> Result<usize, TerminalInterpretError> {
+        let element = view
+            .window
+            .start
+            .checked_add(index)
+            .filter(|element| *element < view.window.end && *element < self.length)
+            .ok_or(malformed())?;
+        self.element_byte_offset(element, stride).ok_or(malformed())
+    }
+
     fn leaf_position(
         &self,
         view: &ElementView,
@@ -260,23 +275,14 @@ impl RepresentationView {
         leaf: &RepresentationScalarLeaf,
         closed_expected: ClosedScalarType,
     ) -> Result<usize, TerminalInterpretError> {
-        if index >= view.len() {
-            return Err(malformed());
-        }
-        let element = view
-            .window
-            .start
-            .checked_add(index)
-            .filter(|index| *index < self.length)
-            .ok_or(malformed())?;
         let stride = usize::try_from(self.layout.size).map_err(|_| malformed())?;
         let offset = usize::try_from(leaf.offset).map_err(|_| malformed())?;
         let width = scalar_width(closed_expected)?;
         if offset.checked_add(width).is_none_or(|end| end > stride) {
             return Err(malformed());
         }
-        self.element_byte_offset(element, stride)
-            .and_then(|position| position.checked_add(offset))
+        self.view_element_offset(view, index, stride)?
+            .checked_add(offset)
             .ok_or(malformed())
     }
 }
@@ -632,7 +638,7 @@ impl TerminalExecution<'_> {
         index: usize,
         byte: u8,
     ) -> Result<(), TerminalInterpretError> {
-        if view.access != StructuralAccess::MutableBorrow || index >= view.len() {
+        if view.access != StructuralAccess::MutableBorrow {
             return Err(malformed());
         }
         let ElementViewBacking::Representation(representation) = &view.backing else {
@@ -641,7 +647,7 @@ impl TerminalExecution<'_> {
         if !is_single_unsigned_byte_layout(&representation.layout) {
             return Err(malformed());
         }
-        let position = representation.start.checked_add(index).ok_or(malformed())?;
+        let position = representation.view_element_offset(view, index, 1)?;
         match &representation.storage {
             ByteStorage::Provider {
                 allocation,
@@ -682,7 +688,6 @@ impl TerminalExecution<'_> {
         index: usize,
     ) -> Result<u8, TerminalInterpretError> {
         if !crate::storage::reference::access_covers(view.access(), StructuralAccess::SharedBorrow)
-            || index >= view.len()
         {
             return Err(malformed());
         }
@@ -692,7 +697,7 @@ impl TerminalExecution<'_> {
         if !is_single_unsigned_byte_layout(&representation.layout) {
             return Err(malformed());
         }
-        let position = representation.start.checked_add(index).ok_or(malformed())?;
+        let position = representation.view_element_offset(view, index, 1)?;
         self.representation_storage_byte(&representation.storage, position)
     }
 }
@@ -910,6 +915,133 @@ mod closed_geometry_tests {
                 ),
             }],
         }
+    }
+
+    #[test]
+    fn mutable_byte_view_reborrows_the_run_window_without_upgrading_shared_access() {
+        use crate::storage_providers::{ProviderStorageSlot, backing::ProviderBytes};
+        use std::sync::Arc;
+        use terminal_psi::{ByteSequenceCarrier, StructuralMultiplicity};
+        use terminal_semantics::{CollectionBacking, CollectionExtent, CollectionStorage};
+
+        let mut program = crate::engine::calls::frames::tests::empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        let slice = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: slice,
+                identity: Default::default(),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let home = TerminalStructuralValue::minted(17, slice, Vec::new());
+        execution
+            .structural_values
+            .insert(place, home.clone())
+            .unwrap();
+        let allocation =
+            execution
+                .provider_storage
+                .allocations
+                .insert(ProviderStorageSlot::CoreBacking {
+                    bytes: ProviderBytes::Owned((0..11).collect()),
+                });
+        let layout = RepresentationElementLayout {
+            size: 1,
+            alignment: 1,
+            leaves: vec![RepresentationScalarLeaf {
+                path: Vec::new(),
+                offset: 0,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                ),
+            }],
+        };
+        // Run::as_mut_slice publishes a byte descriptor over provider storage.
+        let representation =
+            RepresentationView::of_provider_bytes(allocation, 7, 4, layout).unwrap();
+        let view = ElementView::representation(
+            representation,
+            home.clone(),
+            StructuralAccess::MutableBorrow,
+            PlaceId::new(2).unwrap(),
+        );
+        let shared = view
+            .subslice(0, 4, StructuralAccess::SharedBorrow)
+            .unwrap()
+            .with_descriptor_home(home);
+        let mut establish = |view| {
+            execution
+                .byte_sequence_values
+                .insert(place, ByteSequenceBinding::Representation(Arc::new(view)))
+                .unwrap();
+            execution.establish_byte_array_binding(
+                &StructuralArgument::whole(place, StructuralAccess::MutableBorrow),
+                &TerminalStructuralValue::minted(18, slice, Vec::new()),
+                &CollectionBacking {
+                    storage: CollectionStorage::Borrowed,
+                    extent: CollectionExtent::StoredLength,
+                },
+                &mut None,
+            )
+        };
+        let (descriptor, binding) = establish(view).unwrap();
+        let ByteSequenceBinding::Representation(reborrow) = binding else {
+            panic!("mutable reborrow must retain provider storage");
+        };
+        assert!(reborrow.matches_descriptor_home(&descriptor));
+        assert_eq!(reborrow.access(), StructuralAccess::MutableBorrow);
+        assert_eq!(
+            reborrow.provider_byte_window().unwrap(),
+            Some((allocation, 7, 4))
+        );
+        assert!(establish(shared).is_err());
+        let window = reborrow
+            .subslice(1, 4, StructuralAccess::MutableBorrow)
+            .unwrap()
+            .subslice(1, 2, StructuralAccess::MutableBorrow)
+            .unwrap();
+        assert_eq!(
+            execution.read_raw_representation_byte(&window, 0).unwrap(),
+            9
+        );
+        assert!(execution.read_raw_representation_byte(&window, 1).is_err());
+        assert!(execution.write_representation_byte(&window, 1, 42).is_err());
+        execution.write_representation_byte(&window, 0, 42).unwrap();
+        assert_eq!(
+            execution
+                .read_raw_representation_byte(&reborrow, 2)
+                .unwrap(),
+            42
+        );
+        assert_eq!(
+            execution
+                .read_raw_representation_byte(&reborrow, 0)
+                .unwrap(),
+            7
+        );
     }
 
     #[test]
