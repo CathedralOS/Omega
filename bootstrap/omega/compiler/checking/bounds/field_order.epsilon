@@ -722,11 +722,19 @@ machine OmegaScalarCompiler::scalar_field_order(@mutable self, source: @[u8], st
         }
     }
     machine snapshot_same_match(value: i32) {
-        transition (self.place_indirect[value] == 0) &&
-            (self.place_roots[value] == root) &&
+        transition (self.place_roots[value] == root) &&
             (self.place_offsets[value] == offset) &&
             (self.place_fields[value] == field) &&
-            (self.stable_bound_argument(state, value) == 1) {
+            (self.stable_bound_argument(state, value) == 1) &&
+            ((self.place_indirect[value] == 0) ||
+             (self.immutable_record_field_cell(state, root, offset, field, self.place_types[value]) == 1)) {
+            true -> 1
+            _ -> local_snapshot_match()
+        }
+    }
+    machine local_snapshot_match() {
+        transition (strict == 0) &&
+            (self.scalar_matches_preserved_field(state, before, left, root, offset, field) == 1) {
             true -> 1
             _ -> local_or_guard()
         }
@@ -873,9 +881,11 @@ machine OmegaScalarCompiler::scalar_matches_preserved_field(
         }
     }
     machine place_check(expr: i32) {
-        transition (self.place_indirect[expr] == 0) && (self.place_roots[expr] == root) &&
+        transition (self.place_roots[expr] == root) &&
             (self.place_offsets[expr] == offset) && (self.place_fields[expr] == field) &&
-            (self.place_extent[expr] == 8) {
+            (self.place_extent[expr] == 8) &&
+            ((self.place_indirect[expr] == 0) ||
+             (self.immutable_record_field_cell(state, root, offset, field, self.place_types[expr]) == 1)) {
             true -> 1
             _ -> local_snapshot(expr, self.place_roots[expr])
         }
@@ -954,9 +964,11 @@ machine OmegaScalarCompiler::scalar_matches_preserved_field(
     }
     machine local_init_place(init: i32) {
         transition self.value_kinds[init] {
-            OmegaCheckedValueKind::Place -> (self.place_indirect[init] == 0) &&
-                (self.place_roots[init] == root) && (self.place_offsets[init] == offset) &&
-                (self.place_fields[init] == field) && (self.place_extent[init] == 8)
+            OmegaCheckedValueKind::Place -> (self.place_roots[init] == root) &&
+                (self.place_offsets[init] == offset) &&
+                (self.place_fields[init] == field) && (self.place_extent[init] == 8) &&
+                ((self.place_indirect[init] == 0) ||
+                 (self.immutable_record_field_cell(state, root, offset, field, self.place_types[init]) == 1))
             _ -> 0
         }
     }
