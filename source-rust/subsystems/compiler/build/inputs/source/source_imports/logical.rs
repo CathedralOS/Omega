@@ -130,17 +130,19 @@ pub(super) fn owner_inventory<'a>(
             })
             .flatten();
         if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount.as_ref()) {
-            let shared_hit = shared
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .iter()
-                .find(|entry| {
-                    entry.root == root
-                        && entry.mount_root == *mount_root
-                        && entry.tree == *tree
-                        && entry.excluded_paths == combined_excluded
-                })
-                .map(|entry| (Arc::clone(&entry.units), Arc::clone(&entry.by_path)));
+            let shared_hit = {
+                let entries = shared.lock().unwrap_or_else(|error| error.into_inner());
+                let start = entries.partition_point(|entry| entry.root.as_path() < root);
+                entries[start..]
+                    .iter()
+                    .take_while(|entry| entry.root == root)
+                    .find(|entry| {
+                        entry.mount_root == *mount_root
+                            && entry.tree == *tree
+                            && entry.excluded_paths == combined_excluded
+                    })
+                    .map(|entry| (Arc::clone(&entry.units), Arc::clone(&entry.by_path)))
+            };
             if let Some((units, by_path)) = shared_hit {
                 owner.logical_inventory = Some(LogicalSourceInventory {
                     filesystem: filesystem.clone(),
@@ -180,21 +182,27 @@ pub(super) fn owner_inventory<'a>(
             if shared_units.len() == parsed.units.len() {
                 let by_path: Arc<[u32]> = Arc::from(parsed.by_path.as_slice());
                 let mut entries = shared.lock().unwrap_or_else(|error| error.into_inner());
-                let already_present = entries.iter().any(|entry| {
-                    entry.root == root
-                        && entry.mount_root == mount_root
-                        && entry.tree == tree
-                        && entry.excluded_paths == combined_excluded
-                });
-                if !already_present {
-                    entries.push(crate::source_assembly::SharedLogicalInventoryRecord {
-                        root: root.to_path_buf(),
-                        mount_root,
-                        tree,
-                        excluded_paths: combined_excluded,
-                        units: shared_units,
-                        by_path,
+                let start = entries.partition_point(|entry| entry.root.as_path() < root);
+                let already_present = entries[start..]
+                    .iter()
+                    .take_while(|entry| entry.root == root)
+                    .any(|entry| {
+                        entry.mount_root == mount_root
+                            && entry.tree == tree
+                            && entry.excluded_paths == combined_excluded
                     });
+                if !already_present {
+                    entries.insert(
+                        start,
+                        crate::source_assembly::SharedLogicalInventoryRecord {
+                            root: root.to_path_buf(),
+                            mount_root,
+                            tree,
+                            excluded_paths: combined_excluded,
+                            units: shared_units,
+                            by_path,
+                        },
+                    );
                 }
             }
         }

@@ -433,6 +433,28 @@ impl PackageCompilationInputs {
             .map(|(_, bundle)| bundle)
     }
 
+    /// Look up one reachable import before mapping its scope to the activation
+    /// purpose. A Build can map both scopes to the same handoff.
+    pub(crate) fn dependency_build_handoff_for_import(
+        &self,
+        package: PackageKeyIdentity,
+        scope: DependencyPurpose,
+    ) -> Option<&PackageBuildHandoff> {
+        super::lookup_sorted(self.dependency_source_instances(), &(package, scope))?;
+        self.handoff_for_instance(package, scope)
+    }
+
+    fn handoff_for_instance(
+        &self,
+        package: PackageKeyIdentity,
+        scope: DependencyPurpose,
+    ) -> Option<&PackageBuildHandoff> {
+        let key = (package, self.instance_purpose(scope));
+        let handoffs = &self.target.dependency_build_handoffs;
+        super::lookup_sorted_by(handoffs, |(existing, _)| existing.cmp(&key))
+            .map(|index| &handoffs[index].1)
+    }
+
     pub fn dependency_build_handoff_instances(
         &self,
     ) -> impl Iterator<Item = (DependencyPurpose, &PackageBuildHandoff)> {
@@ -440,11 +462,8 @@ impl PackageCompilationInputs {
             .iter()
             .copied()
             .filter_map(|(package, scope)| {
-                let key = (package, self.instance_purpose(scope));
-                super::lookup_sorted_by(&self.target.dependency_build_handoffs, |(existing, _)| {
-                    existing.cmp(&key)
-                })
-                .map(|index| (scope, &self.target.dependency_build_handoffs[index].1))
+                self.handoff_for_instance(package, scope)
+                    .map(|handoff| (scope, handoff))
             })
     }
 

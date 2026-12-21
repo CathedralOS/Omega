@@ -635,13 +635,32 @@ fn cold_dependency_open() {
     let elapsed = started.elapsed();
     let product = std::hint::black_box(products.select(profile).unwrap());
     let inputs = product.package_inputs().unwrap();
-    let names = inputs
-        .packages()
-        .filter_map(|(id, _)| inputs.package_name(id))
-        .collect::<Vec<_>>();
-    for index in 0..100 {
-        assert!(names.contains(&format!("child_{index}").as_str()));
+    assert!(product.evaluated().configuration.config.grants.is_empty());
+    let mut children = Vec::new();
+    for handoff in inputs.dependency_build_handoffs() {
+        children.push(inputs.package_name(handoff.package()).unwrap());
+        assert_eq!(handoff.target(), profile);
+        assert!(handoff.sources().is_empty());
+        assert!(handoff.provider_selections().is_empty());
+        assert!(handoff.enabled_unsafe_atoms().is_empty());
     }
+    children.sort_unstable();
+    let mut expected = (0..100)
+        .map(|index| format!("child_{index}"))
+        .collect::<Vec<_>>();
+    expected.sort_unstable();
+    assert_eq!(children, expected);
+    let opened = product
+        .handoff_timings()
+        .phases()
+        .iter()
+        .find(|phase| {
+            phase
+                .phase
+                .starts_with("dependency handoff / open Product:")
+        })
+        .unwrap();
+    assert_eq!(opened.measurements, 100);
     let phases = product.dependency_timings().phases();
     let checked = phases
         .iter()
@@ -655,6 +674,7 @@ fn cold_dependency_open() {
         .phases()
         .iter()
         .chain(product.dependency_timings().phases())
+        .chain(product.handoff_timings().phases())
     {
         eprintln!("{phase:?}");
     }

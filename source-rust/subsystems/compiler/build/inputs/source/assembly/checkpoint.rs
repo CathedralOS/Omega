@@ -631,10 +631,7 @@ impl ImmutableSourceParseCheckpoint {
         &self,
         package_inputs: Option<&PackageCompilationInputs>,
     ) -> Result<(), Vec<Diagnostic>> {
-        if package_inputs
-            .map(PackageCompilationInputs::source_inputs)
-            .as_deref()
-            != self.package_source_inputs.as_deref()
+        if package_inputs.map(PackageCompilationInputs::source_inputs) != self.package_source_inputs
         {
             return Err(vec![
                 Diagnostic::error(
