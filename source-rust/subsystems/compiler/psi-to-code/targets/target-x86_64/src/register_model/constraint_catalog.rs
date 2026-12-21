@@ -26,14 +26,14 @@ use crate::register_model::{
     X86_64_SHIFT_I64, X86_64_STORE, X86_64_STORE_ENCODED_SCALAR, X86_64_STORE_FLOAT64_FRAME,
     X86_64_STORE_INDEXED, X86_64_STORE8_FRAME, X86_64_STORE16_FRAME, X86_64_STORE32_FRAME,
     X86_64_STORE64, X86_64_SUBTRACT_I64, X86_64_SUBTRACT_I64_IMMEDIATE, X86_64_SYSTEM_V_CALL,
-    X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64, X86_64_SYSTEM_V_RETURN, X86_64_SYSTEM_V_RETURN_UNIT,
-    X86_64_TRAPPING_BINARY, X86_64_TRAPPING_CONVERT, X86_64_TRAPPING_FIXED_PAIR,
-    X86_64_TRAPPING_SHIFT, X86_64_ZERO_BYTES, canonical_x86_64_physical_register_model_identity,
-    validated_x86_64_physical_register_model, x86_64_microsoft_aggregate_call_keys,
-    x86_64_microsoft_aggregate_return_keys, x86_64_microsoft_register_call_keys,
-    x86_64_microsoft_register_unit_call_keys, x86_64_required_register_constraints,
-    x86_64_system_v_aggregate_call_keys, x86_64_system_v_aggregate_return_keys,
-    x86_64_system_v_register_call_keys, x86_64_system_v_register_unit_call_keys,
+    X86_64_SYSTEM_V_RETURN, X86_64_SYSTEM_V_RETURN_UNIT, X86_64_TRAPPING_BINARY,
+    X86_64_TRAPPING_CONVERT, X86_64_TRAPPING_FIXED_PAIR, X86_64_TRAPPING_SHIFT, X86_64_ZERO_BYTES,
+    canonical_x86_64_physical_register_model_identity, validated_x86_64_physical_register_model,
+    x86_64_microsoft_aggregate_call_keys, x86_64_microsoft_aggregate_return_keys,
+    x86_64_microsoft_register_call_keys, x86_64_microsoft_register_unit_call_keys,
+    x86_64_required_register_constraints, x86_64_system_v_aggregate_call_keys,
+    x86_64_system_v_aggregate_return_keys, x86_64_system_v_register_call_keys,
+    x86_64_system_v_register_unit_call_keys,
 };
 use crate::register_model::{
     float_scalar_calls, indirect_results, mixed_aggregate_calls, mixed_calls, packed_constraints,
@@ -595,18 +595,6 @@ pub fn x86_64_register_constraint_catalog(
             implicit_defs: units(&["rsp", "rip"]),
             clobbers: call_clobbers(microsoft, &["rax"]),
         },
-        RegisterInstructionConstraint {
-            id: RegisterConstraintId(18),
-            key: X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64,
-            operands: vec![
-                fixed(0, Access::Use, "rdi"),
-                fixed(1, Access::Use, "rsi"),
-                fixed(2, Access::Def, "rax"),
-            ],
-            implicit_uses: units(&["rsp", "rip"]),
-            implicit_defs: units(&["rsp", "rip"]),
-            clobbers: call_clobbers(sysv, &["rax"]),
-        },
         return_row(
             RegisterConstraintId(2),
             X86_64_SYSTEM_V_RETURN,
@@ -900,9 +888,6 @@ pub fn x86_64_register_constraint_catalog(
     const MICROSOFT_ARGS: &[&str] = &["rcx", "rdx", "r8", "r9"];
     const RETURN_REGS: &[&str] = &["rax", "rdx"];
     for (arity, key) in x86_64_system_v_register_call_keys().into_iter().enumerate() {
-        if key == X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64 {
-            continue;
-        }
         constraints.push(register_call_row(key, sysv, &SYSV_ARGS[..arity], &["rax"]));
     }
 

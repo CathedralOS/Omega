@@ -2,14 +2,13 @@
 // completeness, and target-semantics corruption rejection.
 
 use super::{
-    AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64, AARCH64_AAPCS64_RETURN,
-    AARCH64_ADD_I64, AARCH64_ADD_I64_IMMEDIATE, AARCH64_COMPARE_I64_ZERO,
-    AARCH64_CONDITIONAL_BRANCH, AARCH64_COPY_I64, AARCH64_LINUX_SYSTEM_CALL,
-    AARCH64_MATERIALIZE_I64, AARCH64_REQUIRED_REGISTER_CONSTRAINTS, AARCH64_SUBTRACT_I64,
-    Aarch64RegisterConstraintCatalogValidationError, aarch64_aapcs64_mixed_unit_call_keys,
-    aarch64_aapcs64_normalized_foreign_call_keys, aarch64_darwin_mixed_unit_call_keys,
-    aarch64_darwin_normalized_foreign_call_keys, aarch64_fixed_register_view,
-    aarch64_float_scalar_call_keys, aarch64_float_scalar_return_keys,
+    AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_RETURN, AARCH64_ADD_I64, AARCH64_ADD_I64_IMMEDIATE,
+    AARCH64_COMPARE_I64_ZERO, AARCH64_CONDITIONAL_BRANCH, AARCH64_COPY_I64,
+    AARCH64_LINUX_SYSTEM_CALL, AARCH64_MATERIALIZE_I64, AARCH64_REQUIRED_REGISTER_CONSTRAINTS,
+    AARCH64_SUBTRACT_I64, Aarch64RegisterConstraintCatalogValidationError,
+    aarch64_aapcs64_mixed_unit_call_keys, aarch64_aapcs64_normalized_foreign_call_keys,
+    aarch64_darwin_mixed_unit_call_keys, aarch64_darwin_normalized_foreign_call_keys,
+    aarch64_fixed_register_view, aarch64_float_scalar_call_keys, aarch64_float_scalar_return_keys,
     aarch64_indirect_aggregate_call_keys, aarch64_mixed_aggregate_call_keys,
     aarch64_physical_register_model, aarch64_preservation_convention_for_target,
     aarch64_register_aggregate_call_keys, aarch64_register_aggregate_return_keys,
@@ -55,7 +54,7 @@ fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
 }
 
 #[test]
-fn private_one_word_aggregate_results_use_the_scalar_register_contract() {
+fn one_word_aggregate_results_use_the_scalar_register_contract() {
     let model = crate::validated_aarch64_physical_register_model();
     let catalog = aarch64_register_constraint_catalog(model);
     for darwin in [false, true] {
@@ -65,8 +64,17 @@ fn private_one_word_aggregate_results_use_the_scalar_register_contract() {
             crate::aarch64_aapcs64_register_call_keys()
         };
         let aggregate_keys = aarch64_register_aggregate_call_keys(darwin);
-        assert_eq!(aggregate_keys[18..].len(), 7);
-        for (arity, &key) in (9..=15).zip(&aggregate_keys[18..]) {
+        for keys in [&scalar_keys, &aggregate_keys] {
+            assert!(
+                keys.windows(2)
+                    .all(|pair| pair[0].variant + 1 == pair[1].variant)
+            );
+        }
+        assert_eq!(scalar_keys.len(), 16);
+        assert_eq!(aggregate_keys.len(), 25);
+        // The nine two-word rows sit between ordinary and private one-word rows.
+        let one_word = aggregate_keys[..9].iter().chain(&aggregate_keys[18..]);
+        for (arity, &key) in one_word.enumerate() {
             let actual = catalog.constraint(key).unwrap();
             let scalar = catalog.constraint(scalar_keys[arity]).unwrap();
             assert_eq!(actual.operands, scalar.operands);
@@ -172,7 +180,10 @@ fn register_constraint_catalog_closes_the_required_aarch64_inventory() {
     assert_eq!(
         catalog.required.len(),
         AARCH64_REQUIRED_REGISTER_CONSTRAINTS.len()
-            + 4 * 7 // private scalar and unit calls on both ABIs
+            + crate::aarch64_aapcs64_register_call_keys().len()
+            + crate::aarch64_darwin_register_call_keys().len()
+            + crate::aarch64_aapcs64_register_unit_call_keys().len()
+            + crate::aarch64_darwin_register_unit_call_keys().len()
             + aarch64_indirect_aggregate_call_keys(false).len()
             + aarch64_indirect_aggregate_call_keys(true).len()
             + aarch64_float_scalar_call_keys(false).len()
@@ -215,8 +226,11 @@ fn register_constraint_catalog_closes_the_required_aarch64_inventory() {
         );
     }
 
-    let scalar_call = row(catalog, AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64);
-    assert_eq!(scalar_call.key, AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64);
+    let scalar_call = row(catalog, crate::aarch64_aapcs64_register_call_keys()[2]);
+    assert_eq!(
+        scalar_call.key,
+        crate::aarch64_aapcs64_register_call_keys()[2]
+    );
     assert_eq!(scalar_call.operands.len(), 3);
     assert_eq!(
         scalar_call.operands[0].fixed_view,

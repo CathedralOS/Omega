@@ -772,12 +772,12 @@ public machine test_calling_and_keys(
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
     let a64: |tp|::NativeTarget = |tp|::target_linux_arm64();
 
-    // ABI selection & required key inventory total (1040 keys).
+    // ABI selection & required key inventory total (1066 keys).
     assert_true(|ck|::x86_64_selected_abi(lin) == |ck|::ABI_SYSTEM_V);
     assert_true(|ck|::x86_64_selected_abi(mac) == |ck|::ABI_SYSTEM_V);
     assert_true(|ck|::x86_64_selected_abi(win) == |ck|::ABI_MICROSOFT);
     assert_true(|ck|::x86_64_selected_abi(a64) == |ck|::ABI_NONE);
-    assert_true(|ck|::x86_64_required_constraint_total() == 1040u64);
+    assert_true(|ck|::x86_64_required_constraint_total() == 1066u64);
     assert_true(|ck|::INSN_ATOMIC_FENCE == 801u32 && |ck|::INSN_MEMORY_FENCE == 809u32);
 
     // Per-target selected key counts.
@@ -786,13 +786,24 @@ public machine test_calling_and_keys(
     let kw: |ck|::TargetX86KeyCounts = |ck|::x86_64_selected_key_counts(win);
     assert_true(kl.valid && kl.has_hosted_io && kl.has_linux_syscalls && kl.call_normalized_foreign_count == 15u64);
     assert_true(km.valid && km.has_hosted_io && !km.has_linux_syscalls && km.call_normalized_foreign_count == 1u64);
-    assert_true(kl.call_aggregate_count == 243u64 && kl.return_aggregate_count == 3u64 && kl.call_scalar_count == 126u64);
-    assert_true(kw.valid && !kw.has_hosted_io && kw.call_aggregate_count == 46u64 && kw.return_aggregate_count == 1u64 && kw.call_scalar_count == 62u64);
+    assert_true(kl.call_unit_count == 10u64 && kl.call_aggregate_count == 252u64 && kl.return_aggregate_count == 3u64 && kl.call_scalar_count == 129u64);
+    assert_true(kw.valid && !kw.has_hosted_io && kw.call_unit_count == 15u64 && kw.call_aggregate_count == 298u64 && kw.return_aggregate_count == 4u64
+        && kw.call_scalar_count == 191u64);
+    assert_true(kw.call_normalized_foreign_count == 1u64 && kw.return_i64.variant == |ck|::RET_MICROSOFT_I64);
 
-    // Indexed key helpers.
-    assert_true(|ck|::system_v_register_call_key_at(2u64).key.variant == 3u32);
-    assert_true(|ck|::microsoft_register_unit_call_key_at(2u64).key.variant == 700u32);
-    assert_true(|ck|::microsoft_register_unit_call_key_at(3u64).key.variant == 723u32);
+    // Calls use argument order, including the private System V tail.
+    assert_true(|ck|::register_call_key_at(false, 2u64).key.variant == 4u32);
+    assert_true(|ck|::register_call_key_at(false, 9u64).key.variant == 11u32);
+    assert_true(!|ck|::register_call_key_at(false, 10u64).some);
+    assert_true(|ck|::register_call_key_at(true, 0u64).key.variant == 12u32);
+    assert_true(!|ck|::register_call_key_at(true, 5u64).some);
+    assert_true(|ck|::register_unit_call_key_at(true, 2u64).key.variant == 722u32);
+    assert_true(|ck|::register_unit_call_key_at(false, 9u64).key.variant == 749u32);
+    assert_true(|ck|::register_aggregate_call_key_at(false, 10u64).key.variant == 1010u32);
+    assert_true(|ck|::register_aggregate_call_key_at(false, 19u64).key.variant == 1019u32);
+    assert_true(|ck|::register_aggregate_call_key_at(true, 4u64).key.variant == 1024u32);
+    assert_true(!|ck|::register_aggregate_call_key_at(true, 18446744073709551615u64).some);
+    assert_true(|ck|::indirect_aggregate_call_key_at(false, 56u64).key.variant == 2256u32);
     assert_true(|ck|::mixed_unit_call_key_at(false, 55u64).key.variant == 855u32);
     assert_true(|ck|::mixed_unit_call_key_at(true, 25u64).key.variant == 925u32);
     assert_true(|ck|::float_scalar_call_key_at(false, 118u64).key.variant == 1718u32);

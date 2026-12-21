@@ -2,9 +2,8 @@
 // base roster of required constraints.
 
 use crate::register_model::{
-    AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64, AARCH64_AAPCS64_RETURN,
-    AARCH64_AAPCS64_RETURN_UNIT, AARCH64_DARWIN_CALL, AARCH64_DARWIN_RETURN,
-    AARCH64_DARWIN_RETURN_UNIT,
+    AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_RETURN, AARCH64_AAPCS64_RETURN_UNIT, AARCH64_DARWIN_CALL,
+    AARCH64_DARWIN_RETURN, AARCH64_DARWIN_RETURN_UNIT,
 };
 use register_model::RegisterConstraintKey;
 
@@ -768,45 +767,9 @@ pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
 
 // Static base roster of required AArch64 constraints; `constraint_catalog`
 // appends dynamic call-family and Linux syscall keys to `catalog.required`.
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 429] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 393] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
-    AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
-    RegisterConstraintKey::call(3),
-    RegisterConstraintKey::call(4),
-    RegisterConstraintKey::call(5),
-    RegisterConstraintKey::call(6),
-    RegisterConstraintKey::call(7),
-    RegisterConstraintKey::call(8),
-    RegisterConstraintKey::call(9),
-    RegisterConstraintKey::call(10),
-    RegisterConstraintKey::call(11),
-    RegisterConstraintKey::call(12),
-    RegisterConstraintKey::call(13),
-    RegisterConstraintKey::call(14),
-    RegisterConstraintKey::call(15),
-    RegisterConstraintKey::call(16),
-    RegisterConstraintKey::call(17),
-    RegisterConstraintKey::call(18),
-    RegisterConstraintKey::call(19),
-    RegisterConstraintKey::call(700),
-    RegisterConstraintKey::call(701),
-    RegisterConstraintKey::call(702),
-    RegisterConstraintKey::call(703),
-    RegisterConstraintKey::call(704),
-    RegisterConstraintKey::call(705),
-    RegisterConstraintKey::call(706),
-    RegisterConstraintKey::call(707),
-    RegisterConstraintKey::call(708),
-    RegisterConstraintKey::call(720),
-    RegisterConstraintKey::call(721),
-    RegisterConstraintKey::call(722),
-    RegisterConstraintKey::call(723),
-    RegisterConstraintKey::call(724),
-    RegisterConstraintKey::call(725),
-    RegisterConstraintKey::call(726),
-    RegisterConstraintKey::call(727),
-    RegisterConstraintKey::call(728),
     AARCH64_AAPCS64_RETURN,
     AARCH64_DARWIN_RETURN,
     AARCH64_AAPCS64_RETURN_UNIT,

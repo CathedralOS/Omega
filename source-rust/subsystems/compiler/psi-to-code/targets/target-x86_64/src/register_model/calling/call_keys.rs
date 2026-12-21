@@ -1,11 +1,9 @@
-// Defines stable `RegisterConstraintKey` constants and ranges for System V AMD64 and Microsoft x64 calls and returns.
+// Defines `RegisterConstraintKey` constants and ranges for System V AMD64 and Microsoft x64 calls and returns.
 
 use register_model::{
     PreservationConvention, RegisterConstraintKey as Key, ValidatedPhysicalRegisterModel,
 };
 use target::{Architecture, NativeTarget, ObjectFormat};
-
-pub const X86_64_MICROSOFT_CALL_UNIT: Key = Key::call(700);
 
 pub fn x86_64_preservation_convention_for_target(
     model: &ValidatedPhysicalRegisterModel,
@@ -29,7 +27,7 @@ pub const X86_64_SYSTEM_V_CALL: Key = Key::call(0);
 pub const X86_64_MICROSOFT_CALL: Key = Key::call(1);
 
 pub fn x86_64_microsoft_register_call_keys() -> Vec<Key> {
-    (10..=14).map(Key::call).collect()
+    (12..17).map(Key::call).collect()
 }
 
 pub(super) fn system_v_abi_unit_keys() -> Vec<Key> {
@@ -47,29 +45,17 @@ pub fn x86_64_system_v_register_unit_call_keys() -> Vec<Key> {
         .collect()
 }
 
-// Arity 2 retains legacy key `700` (`X86_64_MICROSOFT_CALL_UNIT`); other arities use `720 + arity`.
 pub fn x86_64_microsoft_register_unit_call_keys() -> Vec<Key> {
-    (0..=4)
-        .map(|arity| Key::call(if arity == 2 { 700 } else { 720 + arity }))
-        .collect()
+    (720..725).map(Key::call).collect()
 }
 
-// Arity 2 retains legacy key `3` (`X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64`).
 pub fn x86_64_system_v_register_call_keys() -> Vec<Key> {
-    [4, 5, 3, 6, 7, 8, 9, 15, 16, 17]
-        .into_iter()
-        .map(Key::call)
-        .collect()
+    (2..12).map(Key::call).collect()
 }
 
 pub fn x86_64_system_v_aggregate_call_keys() -> Vec<Key> {
-    // Keep the existing keys for both result widths.
-    (1000..1007)
-        .chain(1014..1017)
-        .chain(1007..1014)
-        .chain(1017..1020)
-        .map(Key::call)
-        .collect()
+    // Each result width has ten rows, in argument order including private calls.
+    (1000..1020).map(Key::call).collect()
 }
 
 pub fn x86_64_system_v_aggregate_return_keys() -> Vec<Key> {
@@ -91,8 +77,6 @@ pub fn x86_64_system_v_normalized_foreign_call_keys() -> Vec<Key> {
 pub fn x86_64_microsoft_normalized_foreign_call_keys() -> Vec<Key> {
     vec![Key::call(3300)]
 }
-
-pub const X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64: Key = Key::call(3);
 
 pub const X86_64_SYSTEM_V_RETURN: Key = Key::ret(0);
 

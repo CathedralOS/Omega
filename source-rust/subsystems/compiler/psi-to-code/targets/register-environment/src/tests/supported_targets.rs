@@ -8,7 +8,7 @@ use target_aarch64::{
 };
 use target_x86_64::{
     X86_64_ADD_I64, X86_64_ADD_I64_IMMEDIATE, X86_64_COPY_I64, X86_64_FRAME_ADDRESS, X86_64_LOAD64,
-    X86_64_MICROSOFT_CALL_UNIT, X86_64_STORE64, X86_64_SUBTRACT_I64,
+    X86_64_STORE64, X86_64_SUBTRACT_I64,
 };
 
 #[test]
@@ -192,9 +192,6 @@ fn every_supported_native_target_builds_a_matching_closed_environment() {
         assert!(unit_keys.len() < native.call_scalar.len());
         for (arity, key) in native.call_scalar.iter().take(unit_keys.len()).enumerate() {
             eq!(environment.constraint(*key).unwrap().operands.len() => arity + 1);
-        }
-        if microsoft {
-            assert_eq!(unit_keys[2], X86_64_MICROSOFT_CALL_UNIT);
         }
         for (arity, key) in unit_keys.iter().enumerate() {
             let row = environment.constraint(*key).unwrap();
