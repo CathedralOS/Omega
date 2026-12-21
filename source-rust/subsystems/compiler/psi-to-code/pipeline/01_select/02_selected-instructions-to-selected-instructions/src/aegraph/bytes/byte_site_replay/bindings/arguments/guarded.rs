@@ -376,7 +376,7 @@ mod tests {
             + concat!(
                 "!CopyI64~0,~2,~v1,;CopyI64~1,~3,~v2,;CopyI64~2,~4,~;CopyI64~3,~5,~;",
                 "CompareI64Immediate{immediate:Unsigned(1)}~4,~~;ConditionalBranchU64GreaterOrEqual~~~;~~~;~~~;",
-                "!!flow2~0;5~uge,2,1~1,2,~4~[]~[RegisterUnitId(96)]~[]~[RegisterUnitId(96),RegisterUnitId(98)]~[RegisterUnitId(98)]~[];",
+                "!!flow2~0;5~uge,2,1~1,2,~4~[]~[RegisterUnitId(160)]~[]~[RegisterUnitId(160),RegisterUnitId(162)]~[RegisterUnitId(162)]~[];",
                 "6~stop~~~[]~[]~[]~[]~[]~[];7~stop~~~[]~[]~[]~[]~[]~[];"
             )
     }

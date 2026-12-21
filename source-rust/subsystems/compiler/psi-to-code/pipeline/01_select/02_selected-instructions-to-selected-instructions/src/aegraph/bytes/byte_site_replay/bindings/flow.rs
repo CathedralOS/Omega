@@ -24,7 +24,7 @@ impl Definition {
 struct Test {
     source: usize,    // Register compared against `limit`
     limit: i128,      // Mathematical threshold (widened so `u64::MAX + 1` never wraps)
-    flags: u32,       // Architecture flag unit (`96` on x86-64, `97` on AArch64)
+    flags: u32,       // Architecture flag unit (`160` on x86-64, `97` on AArch64)
     taken_less: bool, // True when successor 0 is the `< limit` edge
     unsigned: bool,
 }
@@ -51,14 +51,14 @@ fn comparison(
     let ["[]", defined, "[]", used, counter, "[]"] = effects else {
         return None;
     };
-    // A conditional jump also consumes and updates RIP (98) or PC (100).
-    // @Volatile: unit IDs must match the x86-64 (96/98) and AArch64 (97/100) register tables.
+    // A conditional jump also consumes and updates RIP (162) or PC (100).
+    // @Volatile: unit IDs must match the x86-64 (160/162) and AArch64 (97/100) register tables.
     let flags = match (*defined, *used, *counter) {
         (
-            "[RegisterUnitId(96)]",
-            "[RegisterUnitId(96),RegisterUnitId(98)]",
-            "[RegisterUnitId(98)]",
-        ) => 96,
+            "[RegisterUnitId(160)]",
+            "[RegisterUnitId(160),RegisterUnitId(162)]",
+            "[RegisterUnitId(162)]",
+        ) => 160,
         (
             "[RegisterUnitId(97)]",
             "[RegisterUnitId(97),RegisterUnitId(100)]",
@@ -117,7 +117,7 @@ fn comparison(
 
 fn flag_unit(flags: &str) -> Option<u32> {
     match flags {
-        "RegisterUnitId(96)" => Some(96),
+        "RegisterUnitId(160)" => Some(160),
         "RegisterUnitId(97)" => Some(97),
         _ => None,
     }
@@ -131,7 +131,7 @@ impl Flow {
                     && test.limit == i128::from(threshold)
                     && test.unsigned
                     && !test.taken_less
-                    && test.flags == 96
+                    && test.flags == 160
                     && self.successors[block][0] != self.successors[block][1]
             })
         })
@@ -480,7 +480,7 @@ mod tests {
     );
     fn replay(text: &str, roster: &str, target: usize) -> (Option<(i128, i128)>, bool) {
         let (flags, bytes) = match target {
-            0 => ("RegisterUnitId(96)", 3),
+            0 => ("RegisterUnitId(160)", 3),
             1 => ("RegisterUnitId(97)", 4),
             _ => unreachable!(),
         };
@@ -567,7 +567,7 @@ mod tests {
                 .replacen("BranchU64", "BranchI64", 1)
                 .replacen("~ult,", "~lt,", 1),
             original.replace("!!flow2", "!d1,!flow2"),
-            original.replace("Id(97)", "Id(96)"),
+            original.replace("Id(97)", "Id(160)"),
             original.replace("~stop~~~", "~jump,3~3,~~"),
             original.replace("flow2~0", "flow2~1"),
             original.replace("Bits(64)", "Bits(32)"),
@@ -634,7 +634,9 @@ mod tests {
                 .replace("ult,2,1~2,1,", "uge,2,1~1,2,")
                 .replace("ult,3,2~3,2,", "uge,3,2~2,3,");
             for arm in [original, reversed] {
-                let x86 = arm.replace("Id(97)", "Id(96)").replace("Id(100)", "Id(98)");
+                let x86 = arm
+                    .replace("Id(97)", "Id(160)")
+                    .replace("Id(100)", "Id(162)");
                 let expected = (Some((i128::from(low), i128::from(end) - 1)), true);
                 assert_eq!(replay(&arm, ROSTER, 1), expected);
                 assert_eq!(replay(&x86, ROSTER, 0), expected);
@@ -749,7 +751,7 @@ mod tests {
                 "[RegisterUnitId(97),RegisterUnitId(100)]",
                 "[RegisterUnitId(100)]",
             ),
-            original.replace("~[RegisterUnitId(97)]~", "~[RegisterUnitId(96)]~"),
+            original.replace("~[RegisterUnitId(97)]~", "~[RegisterUnitId(160)]~"),
             original
                 .replace("LessThan", "GreaterOrEqual")
                 .replace("~lt,", "~ge,")

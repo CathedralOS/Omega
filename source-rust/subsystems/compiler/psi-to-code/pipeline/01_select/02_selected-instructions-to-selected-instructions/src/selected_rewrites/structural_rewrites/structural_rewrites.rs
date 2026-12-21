@@ -19,6 +19,7 @@
 
 // Test-only repeatability and postcondition checks live in `checks.rs` and `tests.rs`.
 
+use super::MachineContexts;
 use crate::selected_rewrites::rewrites::SELECTED_LOWERING_RULE_CATALOG;
 use optimization_core::{Optimization, OptimizationExecutionPhase, OptimizationSelections};
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -118,16 +119,14 @@ impl StructuralRewrite {
                 model.search = policy.resolved();
                 // Assembly edges observe intermediate register versions even when
                 // the scalar result graph only consumes the final definition.
-                let optimize = |(index, function): (usize, &mut SelectedFunction)| {
+                let contexts = || MachineContexts::new(contracts, environment);
+                let optimize = |machines: &mut MachineContexts<'_>,
+                                index: usize,
+                                function: &mut SelectedFunction| {
                     if requires_assembly_sequence(function.machine) {
                         return;
                     }
-                    let Some(machine) = FunctionMachineContext::with_entry(
-                        function,
-                        contracts,
-                        environment,
-                        entries[index],
-                    ) else {
+                    let Some(machine) = machines.for_function(function, entries[index]) else {
                         return;
                     };
                     // Each preceding stage invalidates register ranges for changed bodies.
@@ -141,7 +140,7 @@ impl StructuralRewrite {
                         class,
                         ranges,
                         &model,
-                        &machine,
+                        machine,
                     ) {
                         selected_instructions::compaction::prune_dead_metadata(function);
                         selected_instructions::compaction::renumber_function(function);
@@ -151,9 +150,12 @@ impl StructuralRewrite {
                 // preserve the correspondence with entries and the publication order.
                 if functions.len() > 1 && worker_budget::current_workers() > 1 {
                     use worker_budget::prelude::*;
-                    functions.par_iter_mut().enumerate().for_each(optimize);
+                    functions.par_iter_mut().drive_with_init(contexts, optimize);
                 } else {
-                    functions.iter_mut().enumerate().for_each(optimize);
+                    let mut machines = contexts();
+                    for (index, function) in functions.iter_mut().enumerate() {
+                        optimize(&mut machines, index, function);
+                    }
                 }
                 Ok(Vec::new())
             }

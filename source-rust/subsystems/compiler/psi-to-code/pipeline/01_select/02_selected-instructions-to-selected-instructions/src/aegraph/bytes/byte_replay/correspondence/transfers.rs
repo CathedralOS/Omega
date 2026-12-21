@@ -317,7 +317,7 @@ pub(crate) fn verify(
         return Err(Invalid("missing transfer witness"));
     };
     let copy = match (premises.flags, *class) {
-        (Some("RegisterUnitId(96)"), "0") => 3,
+        (Some("RegisterUnitId(160)"), "0") => 3,
         (Some("RegisterUnitId(97)"), "0") => 4,
         _ => return Err(Invalid("unknown scalar transfer class")),
     };
@@ -361,7 +361,7 @@ pub(crate) fn verify(
                         && (matches!(fields[1], "BitwiseXorI64" | "WrappingMultiplyI64")
                             || fields[1].starts_with("BitwiseAndI64Mask{"))))
             {
-                "[RegisterUnitId(96)]"
+                "[RegisterUnitId(160)]"
             } else {
                 "[]"
             };

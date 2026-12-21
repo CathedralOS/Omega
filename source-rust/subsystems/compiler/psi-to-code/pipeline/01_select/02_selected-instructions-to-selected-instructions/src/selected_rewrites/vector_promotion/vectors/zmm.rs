@@ -197,13 +197,12 @@ pub(super) fn promote(
     use X86TargetFeature::{Avx512bw, Avx512f};
     let entries =
         FunctionMachineContext::entry_features(functions, Some(contracts), &[Avx512f, Avx512bw]);
+    let mut machines = MachineContexts::new(contracts, environment);
     for (function, entry) in functions.iter_mut().zip(entries) {
         if is_checked_assembly_function(Some(contracts), function.machine) {
             continue;
         }
-        let Some(machine) =
-            FunctionMachineContext::with_entry(function, contracts, environment, entry)
-        else {
+        let Some(machine) = machines.for_function(function, entry) else {
             continue;
         };
         let has_wide_storage = halves::Copies::has_wide_storage(function);

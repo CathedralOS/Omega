@@ -487,7 +487,7 @@ Use `gzip -n -9 -c` on each complete trace to produce `linux_arm64.trace.gz`
 and `linux_x86_64.trace.gz`. Review changes to the measured populations
 before updating the test and qualification expectations.
 
-Each capture contains 92 regions and four exact arithmetic inputs.
+Each capture contains 93 regions and four exact arithmetic inputs.
 The x86-64 capture exercises two indexed proof transports. The Arm64
 capture has none. Each has 30 function visits and 33 bound calls.
 The sealed invocation inventory also records three opaque boundary

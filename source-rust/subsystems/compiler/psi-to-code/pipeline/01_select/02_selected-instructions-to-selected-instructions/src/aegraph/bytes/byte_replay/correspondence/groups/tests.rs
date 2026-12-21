@@ -69,7 +69,7 @@ fn copy_roots_require_the_last_live_input_and_first_output() {
     );
     let plan = "rewrite 11 9 1/,1,2 0,0,0 Const(1)~1@5;input~0@0;input~0@0";
     let premises = Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         literals: vec![(1, 1, 11), (2, 1, 22)],
         ..Default::default()
     };
@@ -171,11 +171,11 @@ fn masked_select_checks_every_zero_leaf_and_output() {
 
 #[test]
 fn live_flags_cannot_cross_a_subtraction_on_either_side_of_a_select() {
-    let flags = "RegisterUnitId(96)";
-    let live = "[RegisterUnitId(96)]";
-    let subtract = "1~ExactSubtractI64{obligation:ObligationId(1),accepted_fact:AcceptedObligationFactIdentity([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31])}~1.0.Use,2.0.Use,3.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~;";
+    let flags = "RegisterUnitId(160)";
+    let live = "[RegisterUnitId(160)]";
+    let subtract = "1~ExactSubtractI64{obligation:ObligationId(1),accepted_fact:AcceptedObligationFactIdentity([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31])}~1.0.Use,2.0.Use,3.0.Def,~1~6~[]~[]~[RegisterUnitId(160)]~;";
     let select =
-        "2~SelectI64{condition:Equal}~1.0.Use,2.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;";
+        "2~SelectI64{condition:Equal}~1.0.Use,2.0.Use,4.0.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;";
     let parse =
         |text: &'static str, units: &str| super::rows(text, "0", units, Some(flags)).is_ok();
     assert!(parse(subtract, "[]"));
@@ -185,7 +185,7 @@ fn live_flags_cannot_cross_a_subtraction_on_either_side_of_a_select() {
         assert!(super::rows(&sequence, "0", live, Some(flags)).is_err());
         // Removing the clobber from the observation cannot make the
         // byte-priced operation flag-neutral.
-        let forged = sequence.replace("~[]~[]~[RegisterUnitId(96)]~", "~[]~[]~[]~");
+        let forged = sequence.replace("~[]~[]~[RegisterUnitId(160)]~", "~[]~[]~[]~");
         let rows = super::rows(&forged, "0", live, Some(flags)).unwrap();
         let inputs = vec![(1, super::Word::Input(1)), (2, super::Word::Input(2))];
         assert!(
@@ -209,7 +209,7 @@ fn sign_extended_literal_requires_seven_bytes_in_both_prices() {
     );
     let plan = "rewrite 13 9 1/,1,2 0,0,0 Const(18446744073709551615)~1@7;input~0@0;input~0@0";
     let premises = Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         literals: vec![(1, u64::MAX, 11), (2, u64::MAX, 22)],
         ..Default::default()
     };
@@ -240,7 +240,7 @@ fn unselected_register_add_requires_the_distinct_low_register_lea_price() {
         "Const(1)~1@5;input~0@0;input~0@0|input~0@0"
     );
     let premises = Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         literals: vec![(2, 1, 10), (3, 1, 11)],
         ..Default::default()
     };

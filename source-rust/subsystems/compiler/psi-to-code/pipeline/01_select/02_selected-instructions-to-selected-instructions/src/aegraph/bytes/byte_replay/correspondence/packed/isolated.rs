@@ -39,7 +39,7 @@ pub(in super::super) fn read<'row>(
 ) -> Check<Vec<Row<'row>>> {
     let vector = match (vector, flags, scalar) {
         (2, Some("RegisterUnitId(97)"), "0") => "2",
-        (5, Some("RegisterUnitId(96)"), "0") => "5",
+        (5, Some("RegisterUnitId(160)"), "0") => "5",
         _ => return Err(Invalid("invalid register banks")),
     };
     let mut instructions = Vec::new();
@@ -72,7 +72,7 @@ pub(in super::super) fn read<'row>(
             return Err(Unsupported);
         }
         let expected = if scalar_clobber && vector == "5" {
-            "[RegisterUnitId(96)]"
+            "[RegisterUnitId(160)]"
         } else {
             "[]"
         };
@@ -285,13 +285,13 @@ fn scalar_flags_cannot_change_a_neighboring_zero_or_its_class() {
     use super::super::{Premises, verify};
     for (witness, graph, origins, facts) in [
         (
-            "0![RegisterUnitId(28),RegisterUnitId(29),RegisterUnitId(30),RegisterUnitId(31)]!!0~CopyI64~0.0.Use,1.0.Def,~3~3~[]~[]~[]~;1~CopyI64~2.0.Use,4.0.Def,~1~3~[]~[]~[]~v1,;2~CopyI64~3.0.Use,5.0.Def,~1~3~[]~[]~[]~v2,;3~WrappingMultiplyI64~4.0.Use,5.0.Use,6.0.Def,~1~7~[]~[]~[RegisterUnitId(96)]~3,4,5,v5,v6,v7,;4~ShiftLeftI64Immediate{shift:2}~6.0.Use,7.0.Def,~1~7~[]~[]~[RegisterUnitId(96)]~6,7,v7,v8,v9,;5~MaterializeI64{value:Unsigned(64)}~8.0.Def,~1~5~[]~[]~[]~8,v10,;6~PackedMaterializeZero~10.5.Def,~1~4~[]~[]~[]~;!0,2,3,!0~CopyI64~0.0.Use,1.0.Def,~0~3~[]~[]~[]~3,4,5,6,7,8,v1,v2,v5,v6,v7,v8,v9,v10,;12~WrappingMultiplyI64~2.0.Use,3.0.Use,11.0.Def,~0~7~[]~[]~[RegisterUnitId(96)]~;4~WrappingMultiplyI64Immediate{immediate:4}~11.0.Use,7.0.Def,~0~4~[]~[]~[RegisterUnitId(96)]~6,7,v7,v8,v9,;5~MaterializeI64{value:Unsigned(64)}~8.0.Def,~0~5~[]~[]~[]~8,v10,;6~PackedMaterializeZero~10.5.Def,~0~4~[]~[]~[]~;",
+            "0![RegisterUnitId(28),RegisterUnitId(29),RegisterUnitId(30),RegisterUnitId(31)]!!0~CopyI64~0.0.Use,1.0.Def,~3~3~[]~[]~[]~;1~CopyI64~2.0.Use,4.0.Def,~1~3~[]~[]~[]~v1,;2~CopyI64~3.0.Use,5.0.Def,~1~3~[]~[]~[]~v2,;3~WrappingMultiplyI64~4.0.Use,5.0.Use,6.0.Def,~1~7~[]~[]~[RegisterUnitId(160)]~3,4,5,v5,v6,v7,;4~ShiftLeftI64Immediate{shift:2}~6.0.Use,7.0.Def,~1~7~[]~[]~[RegisterUnitId(160)]~6,7,v7,v8,v9,;5~MaterializeI64{value:Unsigned(64)}~8.0.Def,~1~5~[]~[]~[]~8,v10,;6~PackedMaterializeZero~10.5.Def,~1~4~[]~[]~[]~;!0,2,3,!0~CopyI64~0.0.Use,1.0.Def,~0~3~[]~[]~[]~3,4,5,6,7,8,v1,v2,v5,v6,v7,v8,v9,v10,;12~WrappingMultiplyI64~2.0.Use,3.0.Use,11.0.Def,~0~7~[]~[]~[RegisterUnitId(160)]~;4~WrappingMultiplyI64Immediate{immediate:4}~11.0.Use,7.0.Def,~0~4~[]~[]~[RegisterUnitId(160)]~6,7,v7,v8,v9,;5~MaterializeI64{value:Unsigned(64)}~8.0.Def,~0~5~[]~[]~[]~8,v10,;6~PackedMaterializeZero~10.5.Def,~0~4~[]~[]~[]~;",
             "rewrite 32 23 0,0,0,0,0,0,0/,0,1,1 0,1,2,3 input~0@0|MulImm(_,4)~3@4,4;ShlImm(_,2)~1@7,4|Const(64)~1@5|VecZero~1@4|Mul(_,_)~3@7,5,6|input~0@0|input~0@0",
             vec![],
             [0; 4],
         ),
         (
-            "0![RegisterUnitId(28),RegisterUnitId(29),RegisterUnitId(30),RegisterUnitId(31)]!!58~ShiftRightU64Immediate{shift:1}~17.0.Use,50.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~72,73,v18,v73,v74,;59~ZeroExtendU32~50.0.Use,51.0.Def,~1~2~[]~[]~[]~v74,;60~BitwiseAndI64Mask{width:3}~51.0.Use,52.0.Def,~1~5~[]~[]~[RegisterUnitId(96)]~74,75,v74,v75,v76,;61~ShiftRightU64Immediate{shift:5}~17.0.Use,53.0.Def,~1~7~[]~[]~[RegisterUnitId(96)]~78,79,v18,v79,v80,;62~ZeroExtendU32~53.0.Use,54.0.Def,~1~2~[]~[]~[]~v80,;63~ExactAddI64Immediate{immediate:Unsigned(10),obligation:ObligationId(12),accepted_fact:AcceptedObligationFactIdentity([177,42,124,236,100,78,48,208,15,88,3,106,228,93,68,208,65,125,45,38,197,196,172,155,42,218,49,138,141,158,42,144])}~54.0.Use,55.0.Def,~1~4~[]~[]~[]~80,77,81,v78,v81,v82,o12,;64~PackedMaterializeZero~56.5.Def,~1~4~[]~[]~[]~82,;!17,!101~ShiftRightU64Immediate{shift:1}~17.0.Use,76.0.Def,~0~6~[]~[]~[RegisterUnitId(96)]~72,73,74,75,78,79,80,77,81,82,v18,v73,v74,v75,v76,v79,v80,v78,v81,v82,o12,;60~BitwiseAndI64Mask{width:3}~76.0.Use,52.0.Def,~0~5~[]~[]~[RegisterUnitId(96)]~74,75,v74,v75,v76,;102~ShiftRightU64Immediate{shift:5}~17.0.Use,77.0.Def,~0~7~[]~[]~[RegisterUnitId(96)]~;103~ZeroExtendU32~77.0.Use,78.0.Def,~0~2~[]~[]~[]~;63~ExactAddI64Immediate{immediate:Unsigned(10),obligation:ObligationId(12),accepted_fact:AcceptedObligationFactIdentity([177,42,124,236,100,78,48,208,15,88,3,106,228,93,68,208,65,125,45,38,197,196,172,155,42,218,49,138,141,158,42,144])}~78.0.Use,55.0.Def,~0~4~[]~[]~[]~80,77,81,v78,v81,v82,o12,;64~PackedMaterializeZero~56.5.Def,~0~4~[]~[]~[]~82,;",
+            "0![RegisterUnitId(28),RegisterUnitId(29),RegisterUnitId(30),RegisterUnitId(31)]!!58~ShiftRightU64Immediate{shift:1}~17.0.Use,50.0.Def,~1~6~[]~[]~[RegisterUnitId(160)]~72,73,v18,v73,v74,;59~ZeroExtendU32~50.0.Use,51.0.Def,~1~2~[]~[]~[]~v74,;60~BitwiseAndI64Mask{width:3}~51.0.Use,52.0.Def,~1~5~[]~[]~[RegisterUnitId(160)]~74,75,v74,v75,v76,;61~ShiftRightU64Immediate{shift:5}~17.0.Use,53.0.Def,~1~7~[]~[]~[RegisterUnitId(160)]~78,79,v18,v79,v80,;62~ZeroExtendU32~53.0.Use,54.0.Def,~1~2~[]~[]~[]~v80,;63~ExactAddI64Immediate{immediate:Unsigned(10),obligation:ObligationId(12),accepted_fact:AcceptedObligationFactIdentity([177,42,124,236,100,78,48,208,15,88,3,106,228,93,68,208,65,125,45,38,197,196,172,155,42,218,49,138,141,158,42,144])}~54.0.Use,55.0.Def,~1~4~[]~[]~[]~80,77,81,v78,v81,v82,o12,;64~PackedMaterializeZero~56.5.Def,~1~4~[]~[]~[]~82,;!17,!101~ShiftRightU64Immediate{shift:1}~17.0.Use,76.0.Def,~0~6~[]~[]~[RegisterUnitId(160)]~72,73,74,75,78,79,80,77,81,82,v18,v73,v74,v75,v76,v79,v80,v78,v81,v82,o12,;60~BitwiseAndI64Mask{width:3}~76.0.Use,52.0.Def,~0~5~[]~[]~[RegisterUnitId(160)]~74,75,v74,v75,v76,;102~ShiftRightU64Immediate{shift:5}~17.0.Use,77.0.Def,~0~7~[]~[]~[RegisterUnitId(160)]~;103~ZeroExtendU32~77.0.Use,78.0.Def,~0~2~[]~[]~[]~;63~ExactAddI64Immediate{immediate:Unsigned(10),obligation:ObligationId(12),accepted_fact:AcceptedObligationFactIdentity([177,42,124,236,100,78,48,208,15,88,3,106,228,93,68,208,65,125,45,38,197,196,172,155,42,218,49,138,141,158,42,144])}~78.0.Use,55.0.Def,~0~4~[]~[]~[]~80,77,81,v78,v81,v82,o12,;64~PackedMaterializeZero~56.5.Def,~0~4~[]~[]~[]~82,;",
             "rewrite 30 28 1,1,0,-,0,0,-,0,0/,1 0,1,2 AndMask(_,3)~1@5,3;AndMask(_,3)~1@5,4|Add(_,_)~1@4,5,6;AddImm(_,10)~1@4,5|VecZero~1@4|Zext(_,32)~1@2,4|ShrUImm(_,1)~1@6,7|Zext(_,32)~1@2,8|Const(10)~1@5|input~0@0|ShrUImm(_,5)~1@7,7",
             vec![0],
             [1, 1, 0, 0],
@@ -300,7 +300,7 @@ fn scalar_flags_cannot_change_a_neighboring_zero_or_its_class() {
         let premises = Premises {
             exact_origins: origins,
             vector_class: Some(5),
-            flags: Some("RegisterUnitId(96)"),
+            flags: Some("RegisterUnitId(160)"),
             ..Default::default()
         };
         let check = |text: &str, plan: &str| verify(text, 7, plan, &premises, false);
@@ -328,9 +328,9 @@ fn scalar_flags_cannot_change_a_neighboring_zero_or_its_class() {
             assert!(check(witness, &changed).is_err());
         }
         for changed in [
-            witness.replace("~[RegisterUnitId(96)]~", "~[]~"),
+            witness.replace("~[RegisterUnitId(160)]~", "~[]~"),
             witness.replace(".5.Def", ".0.Def"),
-            witness.replace("~0~4~[]~[]~[]~", "~0~4~[]~[]~[RegisterUnitId(96)]~"),
+            witness.replace("~0~4~[]~[]~[]~", "~0~4~[]~[]~[RegisterUnitId(160)]~"),
             witness.replace("PackedMaterializeZero", "MaterializeI64{value:Unsigned(0)}"),
         ] {
             assert!(check(&changed, graph).is_err());

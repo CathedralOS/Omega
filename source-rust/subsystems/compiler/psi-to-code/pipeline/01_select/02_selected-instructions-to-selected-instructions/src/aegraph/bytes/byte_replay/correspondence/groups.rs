@@ -210,7 +210,7 @@ impl Terms {
                 .collect::<Check<Vec<_>>>()?;
             let (word, price) = self.operation(target, instruction.kind, &args)?;
             let clobbers = if target.x86 && instruction.kind.starts_with("ExactSubtractI64{") {
-                "[RegisterUnitId(96)]"
+                "[RegisterUnitId(160)]"
             } else {
                 "[]"
             };
@@ -291,7 +291,7 @@ pub(super) fn prove(
         return Ok(None);
     };
     let target = match premises.flags {
-        Some("RegisterUnitId(96)") => Target { x86: true },
+        Some("RegisterUnitId(160)") => Target { x86: true },
         Some("RegisterUnitId(97)") => Target { x86: false },
         _ => return Ok(None),
     };

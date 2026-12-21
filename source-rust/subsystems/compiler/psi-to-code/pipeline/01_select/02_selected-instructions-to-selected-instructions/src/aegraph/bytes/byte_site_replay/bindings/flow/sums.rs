@@ -246,7 +246,7 @@ mod tests {
             ("65535", "4000000000"),
             ("65535", "18446744073709551615"),
             ("~ult,2,1~2,1,", "~ult,1,2~1,2,"),
-            ("RegisterUnitId(97),", "RegisterUnitId(96),"),
+            ("RegisterUnitId(97),", "RegisterUnitId(160),"),
             ("CopyI64~0,", "CopyI64~5,"),
         ] {
             assert_eq!(double(&original.replace(from, to)), 0, "{from}");

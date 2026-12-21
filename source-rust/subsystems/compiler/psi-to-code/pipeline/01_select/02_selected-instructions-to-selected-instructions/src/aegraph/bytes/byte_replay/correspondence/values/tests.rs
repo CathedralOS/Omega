@@ -11,8 +11,8 @@ fn zero_shift_preserves_the_exact_subject_only_under_a_sufficient_bound() {
         "ExactAddI64Immediate{{immediate:Unsigned(48),obligation:ObligationId(1),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
     );
     let before = format!(
-        "0![]!!23~ShiftRightU64Immediate{{shift:12}}~11.0.Use,47.0.Def,~1~7~[]~[]~[RegisterUnitId(96)]~9,;\
-         24~BitwiseAndI64Mask{{width:4}}~47.0.Use,48.0.Def,~2~5~[]~[]~[RegisterUnitId(96)]~9,;\
+        "0![]!!23~ShiftRightU64Immediate{{shift:12}}~11.0.Use,47.0.Def,~1~7~[]~[]~[RegisterUnitId(160)]~9,;\
+         24~BitwiseAndI64Mask{{width:4}}~47.0.Use,48.0.Def,~2~5~[]~[]~[RegisterUnitId(160)]~9,;\
          25~{addition}~48.0.Use,64.0.Def,~1~4~[]~[]~[]~9,;!11,!"
     );
     let after = format!(
@@ -24,7 +24,7 @@ fn zero_shift_preserves_the_exact_subject_only_under_a_sufficient_bound() {
         let premises = Premises {
             exact_origins: vec![0],
             entries: vec![(11, low, high)],
-            flags: Some("RegisterUnitId(96)"),
+            flags: Some("RegisterUnitId(160)"),
             ..Default::default()
         };
         verify(

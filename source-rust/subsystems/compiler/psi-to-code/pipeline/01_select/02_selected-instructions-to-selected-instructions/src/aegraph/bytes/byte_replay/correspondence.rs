@@ -59,7 +59,7 @@ struct Row<'row> {
 // Larger constants need a separate encoding proof.
 fn small_literal_bytes(flags: Option<&str>, bits: u64) -> Option<u32> {
     match flags {
-        Some("RegisterUnitId(96)") if u32::try_from(bits).is_ok() => Some(5),
+        Some("RegisterUnitId(160)") if u32::try_from(bits).is_ok() => Some(5),
         Some("RegisterUnitId(97)") if u16::try_from(bits).is_ok() => Some(4),
         _ => None,
     }
@@ -74,8 +74,8 @@ fn scalar_literal_cost(flags: Option<&str>, bits: u64) -> Option<(u32, &'static 
     match flags {
         // REX.W C7 /0 imm32 sign extends. All remaining words need
         // REX.W B8+rd imm64. Neither form changes the flags.
-        Some("RegisterUnitId(96)") if bits >= 0xffff_ffff_8000_0000 => Some((7, "1")),
-        Some("RegisterUnitId(96)") => Some((10, "2")),
+        Some("RegisterUnitId(160)") if bits >= 0xffff_ffff_8000_0000 => Some((7, "1")),
+        Some("RegisterUnitId(160)") => Some((10, "2")),
         _ => None,
     }
 }
@@ -103,7 +103,7 @@ fn check_leaf_actions(region: &Graph, premises: &Premises) -> Check<()> {
         if name.starts_with("Select{") {
             let (price, weight) = match flags {
                 Some("RegisterUnitId(97)") => (4, "1"),
-                Some("RegisterUnitId(96)") => (7, "2"),
+                Some("RegisterUnitId(160)") => (7, "2"),
                 _ => return Err(Unsupported),
             };
             if choice.bytes != Some(price) || latency != weight || choice.children.len() != 2 {
@@ -248,7 +248,7 @@ fn rows<'row>(
             let flags = flags.ok_or(Unsupported)?;
             let (flag, price) = match flags {
                 "RegisterUnitId(97)" => (97, 4),
-                "RegisterUnitId(96)" => (96, 7),
+                "RegisterUnitId(160)" => (160, 7),
                 _ => return Err(Unsupported),
             };
             if *implicit != format!("[{flags}]")
@@ -489,7 +489,7 @@ pub(crate) struct Premises {
     pub(crate) literals: Vec<(u32, u64, usize)>, // (input_reg, literal_bits, unique_producer_before_copies).
     pub(crate) carriers: Vec<(u32, i128, i128)>, // (input_reg, low, high) proved from selected operations alone.
     pub(crate) entries: Vec<(u32, i128, i128)>, // (input_reg, low, high) from entry-parameter ranges; opt-in only.
-    pub(crate) flags: Option<&'static str>, // Target flags unit (`RegisterUnitId(96)` x86, `97` ARM64).
+    pub(crate) flags: Option<&'static str>, // Target flags unit (`RegisterUnitId(160)` x86, `97` ARM64).
     pub(crate) vector_class: Option<u16>, // Verified 128-bit vector register class, if packed rows exist.
 }
 

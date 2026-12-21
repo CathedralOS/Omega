@@ -34,7 +34,7 @@ pub(super) fn check(
         _ => return Ok(()),
     };
     let price = match flags {
-        Some("RegisterUnitId(96)") => x86_bytes,
+        Some("RegisterUnitId(160)") => x86_bytes,
         Some("RegisterUnitId(97)") => 4,
         _ => return Ok(()),
     };
@@ -119,7 +119,7 @@ pub(super) fn effects(kind: &str, flags: Option<&str>, clobbers: &str) -> Check<
         | "BitwiseAndI64"
         | "BitwiseOrI64"
         | "BitwiseXorI64" => match flags {
-            Some("RegisterUnitId(96)") => "[RegisterUnitId(96)]",
+            Some("RegisterUnitId(160)") => "[RegisterUnitId(160)]",
             Some("RegisterUnitId(97)") => "[]",
             _ => return Ok(()),
         },

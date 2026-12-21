@@ -46,6 +46,8 @@ pub(crate) mod call_inlining;
 pub(crate) use call_inlining::tests::{CallerAndCallee, caller_and_callee};
 mod copy_and_extension_rewrites;
 mod literal_fold_rewrites;
+mod machine_contexts;
+use machine_contexts::MachineContexts;
 #[path = "loop_optimization/loop_optimization.rs"]
 pub(crate) mod loop_optimization;
 #[path = "structural_rewrites/structural_rewrites.rs"]
