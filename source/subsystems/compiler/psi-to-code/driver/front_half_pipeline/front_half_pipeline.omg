@@ -3,14 +3,14 @@
 //     -> `representations/abstract-operations` (`AbstractOperationProgram`)
 //   Stage 01 (`01_select/01`: `select_native_pipeline`)
 //     -> `representations/selected-instructions` (`SelectedInstructionProgram`)
-//   Stage 02 (`01_select/02`: `selected_instructions_to_selected_instructions`)
+//   Stage 02 (`01_select/02`: `rewrite_selected_pipeline`)
 //     -> transformed `SelectedInstructionProgram`
 
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {admit_native_pipeline}/admit_pipeline.omg as stage00_admit;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
-use {selected_instructions_to_selected_instructions}/selected_rewrites.omg as stage02_rewrite;
+use {rewrite_selected_pipeline}/rewrite_pipeline.omg as stage02_rewrite;
 use {select_native_pipeline}/select_pipeline.omg as stage01_select;
 
 public const FRONT_HALF_STAGE_NONE: u8 = 0u8;
@@ -122,7 +122,7 @@ public machine select_batch(
             // Report the size produced by selection. The rewritten program
             // publishes its own live count for allocation.
             let selected_count: u64 = selected_out.instruction_count;
-            let rewrite_status: u32 = |stage02_rewrite|::stage02_rewrite_selected_instructions(selected_out, selections);
+            let rewrite_status: u32 = |stage02_rewrite|::rewrite_selected_instructions(selected_out, selections);
             match rewrite_status != |selected_ir|::REWRITE_OK {
                 true -> {
                     selected_out.admitted = false;

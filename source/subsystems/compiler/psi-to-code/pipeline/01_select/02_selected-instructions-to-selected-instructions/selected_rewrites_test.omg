@@ -1,28 +1,77 @@
-use selected_rewrites/analysis/window_hazards.omg as wh;
-use selected_rewrites/analysis/place_storage.omg as ps;
-use selected_rewrites/analysis/condition_state.omg as cs;
-use progress_measure.omg as pm;
-use {call_inlining}/rewrite/copied_calls_audit.omg as ci_cca;
-use {call_inlining}/policy/inlining_policy.omg as ci_ip;
-use {selected_structural_and_progress}/pre_allocation_driver.omg as sp_pad;
-use selected_rewrites.omg as sr;
 use aegraph/aegraph_ranges.omg as ranges;
-use {operation_evidence}/value_ranges.omg as evidence;
-use {compiler_foundation}/optimization-selections/catalog.omg;
-use {compiler_foundation}/optimization-selections/selections.omg;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
-use {selected_aegraph_dp_extract}/bytes/byte_placement.omg as dpe_bp;
-use {selected_aegraph_dp_extract}/solver/dp_solver.omg as dpe_dp;
-use {selected_aegraph_dp_extract}/oracles/cost_model.omg as dpe_cm;
-use {selected_aegraph_dp_extract}/oracles/dag_oracle_and_calibrator.omg as dpe_doc;
-use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
-use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as ab_bmr;
-use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as ab_pir;
+use progress_measure.omg as pm;
+use selected_rewrites/analysis/condition_state.omg as cs;
+use selected_rewrites/analysis/place_storage.omg as ps;
+use selected_rewrites/analysis/window_hazards.omg as wh;
+use {address_mode_fold}/address_mode_fold.omg as address_mode;
 use {address_mode_fold}/common_base.omg as amf_cb;
 use {address_mode_fold}/x86_memory_alu_fold.omg as amf_x86;
+use {block_promotion}/block_promotion.omg as promotion;
+use {block_state}/block_state.omg as blocks;
+use {call_inlining}/call_inlining.omg as inlining;
+use {call_inlining}/policy/baseline_simd_and_provenance.omg as provenance;
+use {call_inlining}/policy/inlining_policy.omg as ci_ip;
+use {call_inlining}/rewrite/copied_calls_audit.omg as ci_cca;
+use {cleanup_passes}/cleanup_passes.omg;
+use {cleanup}/cleanup.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {dead_compare_admission}/dead_compare_admission.omg as dead_compare;
+use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as encoded;
+use {external_coalescing}/external_coalescing.omg as coalescing;
+use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
+use {if_convert}/arm_lowering_and_branch_extract.omg as if_convert;
+use {licm_and_slot_analysis}/licm.omg as dominators;
+use {licm}/licm.omg;
+use {load_forwarding_and_dead_compare}/dead_compare_admission.omg as compares;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {operation_evidence}/value_ranges.omg as evidence;
+use {packed_inst_promotion}/aarch64_bitops_pack.omg as bit_pack;
+use {pair_memory_and_cleanup}/cleanup.omg as pair_cleanup;
+use {pressure_order}/reduction/discovery.omg;
+use {pressure_order}/reduction/interactions.omg;
+use {pressure_order}/reduction/reduction_model.omg as reductions;
+use {pressure_order}/scheduling/feedback.omg;
+use {pressure_order}/scheduling/latency.omg;
+use {rewrite_selected_pipeline}/rewrite_pipeline.omg as pipeline;
+use {scalar_float_promotion}/block_params_and_dead_pruning.omg as floats;
+use {scalar_immediates}/bitwise_and_shift_folds.omg as immediates;
+use {selected_address_cse}/large_offset_split.omg as address_cse;
+use {selected_address_fold_and_state}/address_fold.omg;
+use {selected_aegraph_bridge}/analysis/algebra_values.omg as algebra;
+use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
+use {selected_aegraph_bridge}/bridge.omg;
+use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as ab_bmr;
+use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as ab_pir;
+use {selected_aegraph_dp_extract}/bytes/byte_placement.omg as dpe_bp;
+use {selected_aegraph_dp_extract}/dp_extract.omg as extraction;
+use {selected_aegraph_dp_extract}/oracles/cost_model.omg as dpe_cm;
+use {selected_aegraph_dp_extract}/oracles/dag_oracle_and_calibrator.omg as dpe_doc;
+use {selected_aegraph_dp_extract}/passes/bounded.omg;
+use {selected_aegraph_dp_extract}/solver/dp_solver.omg as dpe_dp;
+use {selected_aegraph_egraph}/egraph.omg;
+use {selected_aegraph_rewrites}/capabilities.omg;
+use {selected_aegraph_trial}/model/context.omg as trial_context;
+use {selected_aegraph_trial}/model/trial_model.omg as trial;
+use {selected_aegraph_trial}/passes/chain.omg as chains;
+use {selected_aegraph_trial}/passes/screen.omg;
+use {selected_ccmp}/ccmp_model.omg as ccmp;
+use {selected_constant_condition_rewrites}/constant_boolean.omg as booleans;
+use {selected_copy_and_extension_rewrites}/copied_call_operand.omg as copies;
+use {selected_flag_reuse}/flag_state.omg as flags;
+use {selected_literal_fold_rewrites}/rewrite/actions_and_rewrite.omg as literals;
+use {selected_pair_memory}/pair_model.omg as pairs;
+use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
+use {selected_strength_reduce}/analysis/shifted_word_and_flags.omg as word_folds;
 use {selected_strength_reduce}/rewrites/conditional_select.omg as sr_cs;
 use {selected_strength_reduce}/rewrites/divisibility.omg as sr_div;
-use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
+use {selected_structural_and_progress}/pre_allocation_driver.omg as sp_pad;
+use {selected_structural_and_progress}/structural_and_progress_entrypoints.omg as structural;
+use {slot_analysis}/slot_analysis.omg as slots;
+use {strength_reduce_and_cleanup}/strength_reduce.omg as strength;
+use {vec256_promotion}/splat_and_block_params.omg as vec256;
+use {vector_promotion}/vector_promotion.omg as vectors;
+use {vector_promotion}/vector_promotion_entrypoints.omg as vector_folds;
 use {vector_promotion}/vzeroupper_and_movemask.omg as vp_vz;
 
 public trait SelectedRewritesTests {
@@ -263,83 +312,221 @@ public machine test_condition_state_and_progress_measure()
     require_ok(m.ok && m.total == 4u64 && m.next_stamp == 2u64);
 }
 
-public machine test_stage02_rewrite_envelope()
+machine check_acse_empty_inst(
+) -> bool8 {
+    let inst: |address_cse|::InstRec = |address_cse|::inst_empty();
+    inst.kind == |address_cse|::INST_OTHER
+}
+
+machine check_ab_zero_s128(
+) -> bool8 {
+    let z: |algebra|::Signed128 = |bridge|::ab_s128_zero();
+    z.high == 0u64 && z.low == 0u64
+}
+
+machine check_adp_zero_mask(
+) -> bool8 {
+    let m: |bounded|::Mask128 = |extraction|::dpe_mask128_zero();
+    m.lo == 0u64 && m.hi == 0u64
+}
+
+machine check_aeg_range_none(
+) -> bool8 {
+    !|egraph|::ae_range_none().has
+}
+
+machine check_arw_flags_none(
+) -> bool8 {
+    !|capabilities|::known_flags_none().has
+}
+
+machine check_ach_chains_empty(
+) -> bool8 {
+    |chains|::empty_chains_state().count == 0u64
+}
+
+machine check_asc_screen_empty(
+) -> bool8 {
+    |screen|::empty_screen_state(false).eligible == 0u64
+}
+
+machine check_ci_empty_lookup(
+) -> bool8 {
+    let empty_fn_index: |provenance|::MachineIndex;
+    |inlining|::ci_lookup_machine_function(@empty_fn_index, 42u64) == 0u64
+}
+
+machine check_cln_empty_gpr(
+) -> bool8 {
+    let empty_sym_bytes: [|cleanup|::SymByte; 0] = [];
+    !|cleanup|::match_gpr_bytes(@empty_sym_bytes[..], 0u64).matched
+}
+
+machine check_ifc_empty_origin(
+) -> bool8 {
+    let empty_origin: |if_convert|::InstOriginVregs;
+    !|if_convert|::origin_has_any(empty_origin)
+}
+
+machine check_po_zero_delta(
+) -> bool8 {
+    let zero_delta: |interactions|::SignedDelta128 = |interactions|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 0u64 };
+    |interactions|::signed_delta_eq(zero_delta, zero_delta)
+}
+
+machine check_po_discovery(
+    discovery_extent_budget: u64
+) -> bool8 {
+    let empty_disc_blocks: [|discovery|::DiscoveryBlockSpan; 0] = [];
+    let empty_disc_rows: [|reductions|::SelectedRow; 0] = [];
+    let empty_disc_edges: [|discovery|::EdgeUse; 0] = [];
+    mutable empty_disc_sites: [|discovery|::ReductionSite; 0] = [];
+    mutable uses: [u32; 0];
+    mutable prod_block: [u32; 0];
+    mutable prod_pos: [u32; 0];
+    mutable chains: [|discovery|::DiscoveryChain; 0];
+    let disc: |discovery|::DiscoveryOutcome = |discovery|::scan_function_reductions(
+        @empty_disc_blocks[..],
+        0u64,
+        @empty_disc_rows[..],
+        @empty_disc_edges[..],
+        0u64,
+        0u64,
+        discovery_extent_budget,
+        |discovery|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
+        @mutable empty_disc_sites[..],
+        0u64
+    );
+    disc.status in |discovery|::DiscoveryStatus::Complete && disc.site_count == 0u64
+}
+
+machine check_po_feedback_single_block_rejected(
+) -> bool8 {
+    !|feedback|::feedback_extent(|feedback|::FeedbackExtentInput {
+        block_count: 1u64,
+        register_count: 4u64,
+        call_count: 0u64,
+        has_memory_accesses: false,
+        has_foreign_calls: false,
+        has_boundary_settlements: false,
+        ids_are_positions: true,
+        total_rows_with_terminators: 4u64,
+        xor_count: 0u64
+    }).admitted
+}
+
+machine check_sp_empty_reach(
+) -> bool8 {
+    let empty_u32: [u32; 0] = [];
+    mutable empty_reached: [bool8; 0] = [];
+    mutable empty_expanded: [bool8; 0] = [];
+    mutable empty_pending: [u32; 0] = [];
+    |structural|::sp_calls_stay_within_reach(
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        0u32,
+        @empty_u32[..],
+        @mutable empty_reached[..],
+        @mutable empty_expanded[..],
+        @mutable empty_pending[..]
+    )
+}
+
+machine check_lfdc_sides_equal(
+    shadow_left_reg: u32
+) -> bool8 {
+    let victim: |compares|::CompareSides = |compares|::CompareSides {
+        left_reg: 1u32,
+        left_has_bits: false,
+        left_bits: 0u64,
+        right_kind: |compares|::RIGHT_REGISTER,
+        right_reg: 2u32,
+        right_has_bits: false,
+        right_bits: 0u64
+    };
+    let shadow: |compares|::CompareSides = |compares|::CompareSides {
+        left_reg: shadow_left_reg,
+        left_has_bits: false,
+        left_bits: 0u64,
+        right_kind: |compares|::RIGHT_REGISTER,
+        right_reg: 2u32,
+        right_has_bits: false,
+        right_bits: 0u64
+    };
+    |compares|::sides_equal(victim, shadow).equal
+}
+
+public machine test_address_and_condition_queries()
     crashes? Trap {
     let flag_defs: [u64; 1] = [1u64];
     let flag_clobbers: [u64; 1] = [2u64];
     let dom_bits: [u64; 2] = [1u64, 3u64];
     let sorted_u32: [u32; 3] = [10u32, 20u32, 30u32];
 
-    // Positive path across all 37 wired Stage 02 sub-packages.
-    let ok_res: |sr|::Stage02RewriteEnvelopeResult = |sr|::validate_stage02_rewrite_envelope(
-        1u8,
-        1u32,
-        16u32,
-        8u32,
-        8u64,
-        0u8,
-        @flag_defs[..],
-        @flag_clobbers[..],
-        @dom_bits[..],
-        @sorted_u32[..],
-        20u32,
-        64u64,
-        1u8,
-        64u64
-    );
-    require_ok(ok_res.status == |sr|::STAGE02_OK);
-    require_ok(ok_res.inverted_cond == 1u8);
-    require_ok(ok_res.nzcv_true == 4u8);
-    require_ok(ok_res.published_flag_units == 2u64);
-    require_ok(ok_res.partition_index == 1u64);
-    require_ok(ok_res.splat_mask == 255u64);
-    require_ok(ok_res.pow2_ok && ok_res.ranges_overlap && ok_res.dominates_self);
-
-    // Negative twin: unsupported inline codec byte size (3) must be refused.
-    let bad_codec: |sr|::Stage02RewriteEnvelopeResult = |sr|::validate_stage02_rewrite_envelope(
-        1u8,
-        1u32,
-        16u32,
-        8u32,
-        3u64,
-        0u8,
-        @flag_defs[..],
-        @flag_clobbers[..],
-        @dom_bits[..],
-        @sorted_u32[..],
-        20u32,
-        64u64,
-        1u8,
-        64u64
-    );
-    require_ok(bad_codec.status == |sr|::STAGE02_ERR_INLINE_CODEC);
+    require_ok(|address_fold|::admitted_offset(16u32, 8u32, 1u8));
+    require_ok(|address_mode|::offset_admitted(1u8, 16u32, 8u32, true));
+    require_ok(|cleanup_passes|::ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
+    require_ok(|promotion|::is_specializable_inline_codec(8u64));
+    require_ok(!|promotion|::is_specializable_inline_codec(3u64));
+    require_ok(|vectors|::external_offset_supported(1u32, 64u64));
+    require_ok(|ccmp|::cond_invert(0u8) == 1u8);
+    require_ok(|flags|::cond_invert(0u8) == 1u8);
+    require_ok(|flag_ccmp|::aarch64_nzcv_true(0u8) == 4u8);
+    require_ok(|dead_compare|::count_published_flag_units(@flag_defs[..], @flag_clobbers[..]) == 2u64);
+    require_ok(|dominators|::dominates_flat(@dom_bits[..], 0u64, 0u64));
+    require_ok(|literals|::partition_point_u32(@sorted_u32[..], 20u32) == 1u64);
+    require_ok(|immediates|::is_power_of_two_u64(64u64));
+    require_ok(|vec256|::splat_lane_mask(1u8) == 255u64);
 }
 
-public machine test_stage02_rewrite_closure_phases()
+machine test_rewrite_predicates()
     crashes? Trap {
-    // Positive path: all 5 phases pass (31 subpackage checks).
-    let ok_closure: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 1u32, 1024u64, 3u64);
-    require_ok(ok_closure.status == |sr|::STAGE02_OK && ok_closure.checked_subpackages == 31u64);
-
-    // Phase 1 negative twin: MODE_ALTERNATIVE (2) with 0 sites fails address/aegraph phase.
-    let fail_p1: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(2u8, 0u64, 4u8, 1u32, 1024u64, 3u64);
-    require_ok(fail_p1.status == |sr|::STAGE02_ERR_PHASE_ADDRESS_AEGRAPH && fail_p1.checked_subpackages == 0u64);
-
-    // Phase 2 negative twin: non-boolean consumer kind (0) fails cleanup/rewrites phase.
-    let fail_p2: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 0u8, 1u32, 1024u64, 3u64);
-    require_ok(fail_p2.status == |sr|::STAGE02_ERR_PHASE_CLEANUP_REWRITES && fail_p2.checked_subpackages == 9u64);
-
-    // Phase 3 negative twin: mismatched compare shadow left_reg (2) fails promotions phase.
-    let fail_p3: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 2u32, 1024u64, 3u64);
-    require_ok(fail_p3.status == |sr|::STAGE02_ERR_PHASE_PROMOTIONS && fail_p3.checked_subpackages == 17u64);
-
-    // Phase 4 negative twin: 0 discovery extent budget hits extent limit in pressure-order phase.
-    let fail_p4: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 1u32, 0u64, 3u64);
-    require_ok(fail_p4.status == |sr|::STAGE02_ERR_PHASE_PRESSURE_ORDER && fail_p4.checked_subpackages == 23u64);
-
-    // Phase 5 negative twin: non-decomposable mul constant (13) fails strength/structural phase.
-    let fail_p5: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 1u32, 1024u64, 13u64);
-    require_ok(fail_p5.status == |sr|::STAGE02_ERR_PHASE_STRENGTH_STRUCTURAL && fail_p5.checked_subpackages == 27u64);
+    require_ok(check_acse_empty_inst());
+    require_ok(check_ab_zero_s128());
+    require_ok(check_adp_zero_mask());
+    require_ok(check_aeg_range_none());
+    require_ok(check_arw_flags_none());
+    require_ok(|trial|::trial_spec_valid(0u8, 0u64));
+    require_ok(check_ach_chains_empty());
+    require_ok(check_asc_screen_empty());
+    require_ok(|trial_context|::round_up_alignment(20i64) == 32i64);
+    require_ok(|blocks|::sym_unknown().kind == |blocks|::SYM_UNKNOWN);
+    require_ok(check_ci_empty_lookup());
+    require_ok(check_cln_empty_gpr());
+    require_ok(|booleans|::declared_bool_consumer(4u8));
+    require_ok(!|copies|::declared_call_consumer(0u8));
+    require_ok(|encoded|::const_bottom().state == |encoded|::LATTICE_BOTTOM);
+    require_ok(|coalescing|::packed_mem_offset_supported(false, 0u32, 16u32));
+    require_ok(check_ifc_empty_origin());
+    require_ok(|licm|::min_u64(4u64, 8u64) == 4u64);
+    require_ok(check_lfdc_sides_equal(1u32));
+    require_ok(!|bit_pack|::no_bsl_match().matched);
+    require_ok(|pairs|::select_u16(true, 1u16, 2u16) == 1u16);
+    require_ok(|pair_cleanup|::is_materialize_bool(1u8));
+    require_ok(!|floats|::needs_float_edge_argument_copy(|floats|::FloatEdgeArgCopyQuery {
+        already_seen_on_edge: false,
+        defined_in_block: true,
+        matches_target_param_xmm: true,
+        has_supported_type_and_origin: true
+    }));
+    require_ok(check_po_zero_delta());
+    require_ok(check_po_discovery(1024u64));
+    require_ok(check_po_feedback_single_block_rejected());
+    require_ok(!|latency|::row_is_pure(|latency|::empty_latency_row()));
+    require_ok(|slots|::bit_u64(3u64) == 8u64);
+    require_ok(!|word_folds|::empty_word_fold().matched);
+    require_ok(|strength|::decompose_mul_constant(3u64, 3u8, 3u8).kind != 0u8);
+    require_ok(check_sp_empty_reach());
+    require_ok(!|trial|::trial_spec_valid(2u8, 0u64));
+    require_ok(!|booleans|::declared_bool_consumer(0u8));
+    require_ok(!check_lfdc_sides_equal(2u32));
+    require_ok(!check_po_discovery(0u64));
+    require_ok(|strength|::decompose_mul_constant(13u64, 3u8, 3u8).kind == 0u8);
 }
 
 public data Stage02RewriteTestBufs {
@@ -354,19 +541,18 @@ public machine with_stage02_rewrite_bufs<const Test: Stage02RewriteTestFn>()
     Test(@mutable bufs);
 }
 
-public trait Stage02RewritePipelineBridgeTests {
+public trait SelectedProgramTests {
     machine run(
         bufs: @mutable Stage02RewriteTestBufs
     )
         crashes? Trap;
 }
 
-public machine test_wired_stage02_rewrite_pipeline_positive_and_fail_closed(
+public machine test_rewrite_and_dead_code_elimination(
     bufs: @mutable Stage02RewriteTestBufs
 )
-    satisfies Stage02RewritePipelineBridgeTests::run
+    satisfies SelectedProgramTests::run
     crashes? Trap {
-    // 1. Positive rewrite pass through the parent Stage 02 facade:
     // copy-propagates into call arguments while preserving live 9th argument.
     bufs.selected_program.admitted = true;
     bufs.selected_program.refusal_code = |selected_ir|::SELECT_OK;
@@ -430,12 +616,11 @@ public machine test_wired_stage02_rewrite_pipeline_positive_and_fail_closed(
         ..
     };
     let all_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
-    let rewrite_status: u32 = |sr|::stage02_rewrite_selected_instructions(@mutable bufs.selected_program, all_sel);
+    let rewrite_status: u32 = |pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel);
     require_ok(rewrite_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[1u64].destination_vreg == 3u64);
 
-    // 2. Positive dead-pure-instruction elimination through the parent facade.
     bufs.selected_program.blocks[0u64].instructions_len = 2u64;
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
@@ -453,42 +638,41 @@ public machine test_wired_stage02_rewrite_pipeline_positive_and_fail_closed(
         ..
     };
     bufs.selected_program.terminators[0u64].condition_vreg = 1u64;
-    let dce_status: u32 = |sr|::stage02_eliminate_dead_pure_instructions(@mutable bufs.selected_program);
+    let dce_status: u32 = |pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program);
     require_ok(dce_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
 
-    // 3. Negative twins: unadmitted program and oversized block_count fail closed.
+    // Reject an unadmitted program and an oversized block count.
     bufs.selected_program.block_count = |selected_ir|::MAX_SELECTED_BLOCKS + 1u64;
-    let bad_span: u32 = |sr|::stage02_eliminate_dead_pure_instructions(@mutable bufs.selected_program);
+    let bad_span: u32 = |pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program);
     require_ok(bad_span == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
 
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.admitted = false;
-    require_ok(|sr|::stage02_rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
-    require_ok(|sr|::stage02_eliminate_dead_pure_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
+    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, all_sel) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
+    require_ok(|pipeline|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
 }
 
-public machine test_wired_stage02_aegraph_dp_extract_facade()
+public machine test_aegraph_dp_extract()
     crashes? Trap {
-    // Positive twins across wired DP-extract facade entrypoints.
-    require_ok(|sr|::stage02_dp_x86_mov_imm64_bytes(42u64) == 5u32);
-    require_ok(|sr|::stage02_dp_x86_mov_imm64_bytes(0x0123456789ABCDEFu64) == 10u32);
-    require_ok(|sr|::stage02_dp_arm64_mov_imm64_bytes(0u64) == 4u32);
-    require_ok(|sr|::stage02_dp_arm64_mov_imm64_bytes(0x1111222233334444u64) == 16u32);
+    require_ok(|extraction|::dpe_x86_mov_imm64_bytes(42u64) == 5u32);
+    require_ok(|extraction|::dpe_x86_mov_imm64_bytes(0x0123456789ABCDEFu64) == 10u32);
+    require_ok(|extraction|::dpe_arm64_mov_imm64_bytes(0u64) == 4u32);
+    require_ok(|extraction|::dpe_arm64_mov_imm64_bytes(0x1111222233334444u64) == 16u32);
 
     let copy_scalar_only: |dpe_bp|::CopyBytes = |dpe_bp|::CopyBytes { scalar: 3u32, has_vector: false, vector: 0u32 };
-    let scalar_price: |dpe_bp|::CopyPrice = |sr|::stage02_dp_copy_bytes_for_class(copy_scalar_only, false);
-    let missing_vec_price: |dpe_bp|::CopyPrice = |sr|::stage02_dp_copy_bytes_for_class(copy_scalar_only, true);
+    let scalar_price: |dpe_bp|::CopyPrice = |extraction|::dpe_copy_bytes_for_class(copy_scalar_only, false);
+    let missing_vec_price: |dpe_bp|::CopyPrice = |extraction|::dpe_copy_bytes_for_class(copy_scalar_only, true);
     require_ok(scalar_price.found && scalar_price.bytes == 3u32);
     // Negative twin: absent vector copy price fails closed with found == false.
     require_ok(!missing_vec_price.found);
 
-    let arm_model: |dpe_cm|::TargetCostModel = |sr|::stage02_dp_target_cost_model_for_arch(0u8);
-    let x86_model: |dpe_cm|::TargetCostModel = |sr|::stage02_dp_target_cost_model_for_arch(1u8);
+    let arm_model: |dpe_cm|::TargetCostModel = |extraction|::dpe_target_cost_model_for_arch(0u8);
+    let x86_model: |dpe_cm|::TargetCostModel = |extraction|::dpe_target_cost_model_for_arch(1u8);
     require_ok(arm_model.arch == 0u8 && x86_model.arch == 1u8);
-    require_ok(|sr|::stage02_dp_const_materialize_cost(0u8, 0u64) == 1u32);
+    require_ok(|extraction|::dpe_const_materialize_cost(0u8, 0u64) == 1u32);
 
-    let q_op: |dpe_doc|::QuantizedOpMeasurement = |sr|::stage02_dp_quantize_op_measurement(
+    let q_op: |dpe_doc|::QuantizedOpMeasurement = |extraction|::dpe_quantize_op_measurement(
         |dpe_doc|::RawOpTiming {
             dep_min_ps_per_op: 1000u64,
             dep_avg_ps_per_op: 1000u64,
@@ -515,49 +699,47 @@ public machine test_wired_stage02_aegraph_dp_extract_facade()
         spill: 0u32,
         ok: true
     };
-    require_ok(|sr|::stage02_dp_forest_score_lt(better, worse));
+    require_ok(|extraction|::dpe_forest_score_lt(better, worse));
     // Negative twin: worse score is not less than better score.
-    require_ok(!|sr|::stage02_dp_forest_score_lt(worse, better));
+    require_ok(!|extraction|::dpe_forest_score_lt(worse, better));
 }
 
-public machine test_wired_stage02_aegraph_bridge_facade()
+public machine test_aegraph_bridge()
     crashes? Trap {
-    // Positive twins across wired aegraph/bridge facade entrypoints.
-    require_ok(|sr|::stage02_ab_slot_mask_is_empty(|sr|::stage02_ab_slot_mask_zero()));
-    require_ok(!|sr|::stage02_ab_slot_mask_is_empty(|sr|::stage02_ab_slot_mask_bit(3u64)));
-    require_ok(|sr|::stage02_ab_is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
-    require_ok(!|sr|::stage02_ab_is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
+    require_ok(|bridge|::ab_slot_mask_is_empty(|bridge|::ab_slot_mask_zero()));
+    require_ok(!|bridge|::ab_slot_mask_is_empty(|bridge|::ab_slot_mask_bit(3u64)));
+    require_ok(|bridge|::ab_is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
+    require_ok(!|bridge|::ab_is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
 
-    let kb_const: |ab_kb|::KnownBits = |sr|::stage02_ab_known_bits_constant(0xFFu64);
-    require_ok(|sr|::stage02_ab_known_bits_equal(kb_const, |sr|::stage02_ab_known_bits_constant(0xFFu64)));
-    require_ok(!|sr|::stage02_ab_known_bits_equal(kb_const, |sr|::stage02_ab_known_bits_unknown()));
+    let kb_const: |ab_kb|::KnownBits = |bridge|::ab_known_bits_constant(0xFFu64);
+    require_ok(|bridge|::ab_known_bits_equal(kb_const, |bridge|::ab_known_bits_constant(0xFFu64)));
+    require_ok(!|bridge|::ab_known_bits_equal(kb_const, |bridge|::ab_known_bits_unknown()));
 
-    require_ok(|sr|::stage02_ab_row_safe_for_live_units(0x1u64, 0x2u64));
-    require_ok(!|sr|::stage02_ab_row_safe_for_live_units(0x2u64, 0x2u64));
-    require_ok(|sr|::stage02_ab_target_literal_price(true, 42u64) == 5u32);
+    require_ok(|bridge|::ab_row_safe_for_live_units(0x1u64, 0x2u64));
+    require_ok(!|bridge|::ab_row_safe_for_live_units(0x2u64, 0x2u64));
+    require_ok(|bridge|::ab_target_literal_price(true, 42u64) == 5u32);
     // Negative twin: out-of-range AArch64 literal fails closed with 0 bytes.
-    require_ok(|sr|::stage02_ab_target_literal_price(false, 70000u64) == 0u32);
+    require_ok(|bridge|::ab_target_literal_price(false, 70000u64) == 0u32);
 
-    require_ok(|sr|::stage02_ab_decode_ascii_hex_nibble(65u8) == 10u8);
+    require_ok(|bridge|::ab_decode_ascii_hex_nibble(65u8) == 10u8);
     // Negative twin: non-hex ASCII byte fails closed with 255u8.
-    require_ok(|sr|::stage02_ab_decode_ascii_hex_nibble(122u8) == 255u8);
+    require_ok(|bridge|::ab_decode_ascii_hex_nibble(122u8) == 255u8);
 
-    let u10: |ab_bmr|::Unsigned128 = |sr|::stage02_ab_u128_from_u64(10u64);
-    let u15: |ab_bmr|::Unsigned128 = |sr|::stage02_ab_u128_add_u64(u10, 5u64);
-    require_ok(|sr|::stage02_ab_u128_ge(u15, u10) && !|sr|::stage02_ab_u128_ge(u10, u15));
+    let u10: |ab_bmr|::Unsigned128 = |bridge|::ab_u128_from_u64(10u64);
+    let u15: |ab_bmr|::Unsigned128 = |bridge|::ab_u128_add_u64(u10, 5u64);
+    require_ok(|bridge|::ab_u128_ge(u15, u10) && !|bridge|::ab_u128_ge(u10, u15));
 
-    let arm_pcopy: |ab_pir|::MixedCostResult = |sr|::stage02_ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
-    let x86_pcopy: |ab_pir|::MixedCostResult = |sr|::stage02_ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
+    let arm_pcopy: |ab_pir|::MixedCostResult = |bridge|::ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
+    let x86_pcopy: |ab_pir|::MixedCostResult = |bridge|::ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
     require_ok(arm_pcopy.supported && arm_pcopy.bytes == 4u32 && !x86_pcopy.supported);
 }
 
-public machine test_wired_stage02_structural_progress_and_call_inlining_facades()
+public machine test_structural_progress_and_call_inlining()
     crashes? Trap {
-    // structural-and-progress facade positive + negative twins
-    require_ok(|sr|::stage02_sp_policy_contains(|sp_pad|::PAD_POLICY_ALL, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
-    require_ok(!|sr|::stage02_sp_policy_contains(0u16, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
-    require_ok(|sr|::stage02_sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_COPY_REMOVAL).policy_bit == |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64);
-    require_ok(|sr|::stage02_sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_CONSTANT_BRANCH).surface == |sp_pad|::PAD_SURFACE_TERMINATOR);
+    require_ok(|structural|::sp_policy_contains(|sp_pad|::PAD_POLICY_ALL, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    require_ok(!|structural|::sp_policy_contains(0u16, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
+    require_ok(|structural|::sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_COPY_REMOVAL).policy_bit == |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64);
+    require_ok(|structural|::sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_CONSTANT_BRANCH).surface == |sp_pad|::PAD_SURFACE_TERMINATOR);
     let usage: |sp_pad|::WorkUsage = |sp_pad|::WorkUsage {
         rule_evaluations: 2u64,
         candidates: 1u64,
@@ -579,31 +761,30 @@ public machine test_wired_stage02_structural_progress_and_call_inlining_facades(
         max_commits: 10u64,
         max_iterations: 10u64
     };
-    require_ok(|sr|::stage02_sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_NONE);
-    require_ok(|sr|::stage02_sp_admit_applied_step(5u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_ITERATION_BOUND_EXCEEDED);
+    require_ok(|structural|::sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_NONE);
+    require_ok(|structural|::sp_admit_applied_step(5u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_ITERATION_BOUND_EXCEEDED);
 
-    // call-inlining facade positive + negative twins
-    let bud_ok: |ci_ip|::BudgetDecision = |sr|::stage02_ci_evaluate_inline_budget(100u64, 32u64, 2u64, 0u64, 64u64, 32u64);
+    let bud_ok: |ci_ip|::BudgetDecision = |inlining|::ci_evaluate_inline_budget(100u64, 32u64, 2u64, 0u64, 64u64, 32u64);
     require_ok(bud_ok.admitted && bud_ok.is_small_leaf);
-    require_ok(!|sr|::stage02_ci_evaluate_inline_budget(100u64, 2000u64, 2u64, 0u64, 64u64, 32u64).admitted);
-    require_ok(|sr|::stage02_ci_evaluate_byte_literal_growth_budget(0u64, 8u64, 1u64, 1u64, false));
-    require_ok(!|sr|::stage02_ci_evaluate_byte_literal_growth_budget(0u64, 2000u64, 1u64, 4u64, false));
-    require_ok(|sr|::stage02_ci_audit_private_stack_accounting(5u64, 2u64, 3u64) == |ci_cca|::AUDIT_OK);
-    require_ok(|sr|::stage02_ci_audit_private_stack_accounting(6u64, 2u64, 3u64) == |ci_cca|::AUDIT_ERR_STACK_ACCOUNTING);
+    require_ok(!|inlining|::ci_evaluate_inline_budget(100u64, 2000u64, 2u64, 0u64, 64u64, 32u64).admitted);
+    require_ok(|inlining|::ci_evaluate_byte_literal_growth_budget(0u64, 8u64, 1u64, 1u64, false));
+    require_ok(!|inlining|::ci_evaluate_byte_literal_growth_budget(0u64, 2000u64, 1u64, 4u64, false));
+    require_ok(|inlining|::ci_audit_private_stack_accounting(5u64, 2u64, 3u64) == |ci_cca|::AUDIT_OK);
+    require_ok(|inlining|::ci_audit_private_stack_accounting(6u64, 2u64, 3u64) == |ci_cca|::AUDIT_ERR_STACK_ACCOUNTING);
 }
 
-public machine test_wired_stage02_direct_modules()
+public machine test_range_progress_and_hazards()
     crashes? Trap {
-    let r: |ranges|::AeRange = |sr|::stage02_ae_range_new(1i64, 10i64);
+    let r: |ranges|::AeRange = |ranges|::ae_range_new(1i64, 10i64);
     require_ok(r.valid && r.min == 1i64 && r.max == 10i64);
     let empty_b: [|pm|::BlockMeasureSpan; 0] = [];
     let empty_i: [|pm|::InstMeasureRow; 0] = [];
     let empty_o: [|pm|::InstOperandRow; 0] = [];
     mutable slots: [|pm|::RankSlot; 2];
-    let meas: |pm|::MeasureResult = |sr|::stage02_progress_function_contribution(0u64, 0u64, @empty_b[..], @empty_i[..], @empty_o[..], @mutable slots[..], 1u64);
+    let meas: |pm|::MeasureResult = |pm|::function_contribution(0u64, 0u64, @empty_b[..], @empty_i[..], @empty_o[..], @mutable slots[..], 1u64);
     require_ok(meas.ok && meas.total == 0u64);
-    require_ok(|sr|::stage02_resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
-    require_ok(!|sr|::stage02_resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
+    require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
+    require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
     let acc: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
         origin: 0u64,
         place: 1u64,
@@ -614,27 +795,27 @@ public machine test_wired_stage02_direct_modules()
         const_index: 0u64,
         stride: 0u32
     };
-    require_ok(|sr|::stage02_extent_intersects(12u32, 4u32, false, acc));
-    require_ok(!|sr|::stage02_extent_intersects(16u32, 4u32, false, acc));
+    require_ok(|ps|::extent_intersects(12u32, 4u32, false, acc));
+    require_ok(!|ps|::extent_intersects(16u32, 4u32, false, acc));
     let hz: |wh|::InstructionHazardSummary = |wh|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: true,
         is_call_or_barrier: false,
         is_control_flow_terminator: false,
         memory_effect: |wh|::MEM_EFFECT_WRITE
     };
-    require_ok(|sr|::stage02_unrostered_reach(hz) == |wh|::REACH_PRIVATE);
+    require_ok(|wh|::unrostered_reach(hz) == |wh|::REACH_PRIVATE);
 }
 
-public machine test_stage02_wired_vector_promotion_facade()
+public machine test_vector_promotion()
     crashes? Trap {
-    // 1. vzeroupper_and_movemask via vector_promotion_entrypoints
-    require_ok(|sr|::stage02_vp_needs_vzeroupper_before_inst(|vp_vz|::INST_NORMALIZED_FOREIGN_CALL, |vp_vz|::CALL_TARGET_NONE));
-    require_ok(!|sr|::stage02_vp_needs_vzeroupper_before_inst(|vp_vz|::INST_CALL_SCALAR, |vp_vz|::CALL_TARGET_DIRECT_MACHINE));
-    let hit: |vp_vz|::DirectCallTargetResult = |sr|::stage02_vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_DIRECT_MACHINE, 91u32);
-    let miss: |vp_vz|::DirectCallTargetResult = |sr|::stage02_vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_INDIRECT_CALLABLE, 91u32);
+    // vzeroupper_and_movemask
+    require_ok(|vector_folds|::vp_needs_vzeroupper_before_inst(|vp_vz|::INST_NORMALIZED_FOREIGN_CALL, |vp_vz|::CALL_TARGET_NONE));
+    require_ok(!|vector_folds|::vp_needs_vzeroupper_before_inst(|vp_vz|::INST_CALL_SCALAR, |vp_vz|::CALL_TARGET_DIRECT_MACHINE));
+    let hit: |vp_vz|::DirectCallTargetResult = |vector_folds|::vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_DIRECT_MACHINE, 91u32);
+    let miss: |vp_vz|::DirectCallTargetResult = |vector_folds|::vp_direct_call_target(|vp_vz|::INST_CALL_UNIT, |vp_vz|::CALL_TARGET_INDIRECT_CALLABLE, 91u32);
     require_ok(hit.found && hit.machine_id == 91u32 && !miss.found);
 
-    // 2. address-mode-fold/{common_base, x86_memory_alu_fold} via vector_promotion_entrypoints
+    // address-mode-fold/{common_base, x86_memory_alu_fold}
     let cb_rows: [|amf_cb|::Instruction; 0] = [];
     let cb_facts: [|amf_cb|::RegisterFacts; 0] = [];
     mutable cb_offsets: [|amf_cb|::IndexOffset; 1];
@@ -642,7 +823,7 @@ public machine test_stage02_wired_vector_promotion_facade()
     mutable cb_order: [u64; 1];
     mutable cb_uses: [u64; 1];
     mutable cb_out: [|amf_cb|::Instruction; 1];
-    let cb_res: |amf_cb|::Result = |sr|::stage02_vp_fold_aarch64_common_base(
+    let cb_res: |amf_cb|::Result = |vector_folds|::vp_fold_aarch64_common_base(
         @cb_rows[..],
         @cb_facts[..],
         true,
@@ -664,7 +845,7 @@ public machine test_stage02_wired_vector_promotion_facade()
     let x86_multi: [bool8; 1] = [false];
     let x86_spills: [u32; 0] = [];
     mutable x86_caps: |amf_x86|::X86MemAluCapabilities;
-    let x86_ok: |amf_x86|::X86MemAluFoldSummary = |sr|::stage02_vp_fold_x86_memory_alu_block_guarded(
+    let x86_ok: |amf_x86|::X86MemAluFoldSummary = |vector_folds|::vp_fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem[..],
         @x86_uses[..],
@@ -678,7 +859,7 @@ public machine test_stage02_wired_vector_promotion_facade()
     );
     require_ok(x86_ok.ok && x86_ok.folded_count == 0u32);
     mutable x86_rem_short: [bool8; 0];
-    let x86_bad: |amf_x86|::X86MemAluFoldSummary = |sr|::stage02_vp_fold_x86_memory_alu_block_guarded(
+    let x86_bad: |amf_x86|::X86MemAluFoldSummary = |vector_folds|::vp_fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem_short[..],
         @x86_uses[..],
@@ -692,7 +873,7 @@ public machine test_stage02_wired_vector_promotion_facade()
     );
     require_ok(!x86_bad.ok);
 
-    // 3. strength-reduce/{conditional_select, divisibility} via vector_promotion_entrypoints
+    // strength-reduce/{conditional_select, divisibility}
     let t_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
         value: 1u32,
         kind: |sr_cs|::ARM_PLAIN,
@@ -713,9 +894,9 @@ public machine test_stage02_wired_vector_promotion_facade()
         lhs_constant: 0u64,
         rhs_constant: 0u64
     };
-    let alts: |sr_cs|::SelectAlternatives = |sr|::stage02_vp_select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, t_arm, f_arm);
+    let alts: |sr_cs|::SelectAlternatives = |vector_folds|::vp_select_arithmetic_arm_alternatives(true, true, |sr_rs|::COND_EQ, t_arm, f_arm);
     require_ok(alts.transform_false.transform == |sr_cs|::SELECT_INVERT && alts.transform_false.rhs == 4u32);
-    let alts_no: |sr_cs|::SelectAlternatives = |sr|::stage02_vp_select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, t_arm, f_arm);
+    let alts_no: |sr_cs|::SelectAlternatives = |vector_folds|::vp_select_arithmetic_arm_alternatives(false, true, |sr_rs|::COND_EQ, t_arm, f_arm);
     require_ok(alts_no.transform_false.transform == |sr_cs|::SELECT_PLAIN);
 
     let div_in: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
@@ -732,7 +913,7 @@ public machine test_stage02_wired_vector_promotion_facade()
         condition: |sr_rs|::COND_EQ,
         compare_limit_first: false
     };
-    let plan: |sr_div|::DivisibilityPlan = |sr|::stage02_vp_plan_divisibility(div_in);
+    let plan: |sr_div|::DivisibilityPlan = |vector_folds|::vp_plan_divisibility(div_in);
     require_ok(plan.folded && plan.rotate == 1u8 && plan.condition == |sr_rs|::COND_ULE);
     let regs: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
         dividend: 1u32,
@@ -741,7 +922,7 @@ public machine test_stage02_wired_vector_promotion_facade()
         rotated: 4u32,
         limit: 5u32
     };
-    let rw: |sr_div|::DivisibilityRewrite = |sr|::stage02_vp_lower_divisibility(div_in, regs);
+    let rw: |sr_div|::DivisibilityRewrite = |vector_folds|::vp_lower_divisibility(div_in, regs);
     require_ok(rw.length > 0u8 && rw.condition == |sr_rs|::COND_ULE);
     let div_bad: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
         is_aarch64: true,
@@ -757,24 +938,25 @@ public machine test_stage02_wired_vector_promotion_facade()
         condition: |sr_rs|::COND_EQ,
         compare_limit_first: false
     };
-    require_ok(!|sr|::stage02_vp_plan_divisibility(div_bad).folded);
+    require_ok(!|vector_folds|::vp_plan_divisibility(div_bad).folded);
 }
 
-// Compile the group once. Each case still starts with fresh local storage.
+// Keep separate inputs for each family of rewrite checks.
 public machine test_selected_rewrites_cases()
     satisfies SelectedRewritesTests::run
     crashes? Trap {
     test_selection_uses_exact_operation_bounds();
     test_window_hazards_and_place_storage();
     test_condition_state_and_progress_measure();
-    test_stage02_rewrite_envelope();
-    test_stage02_rewrite_closure_phases();
-    test_wired_stage02_aegraph_dp_extract_facade();
-    test_wired_stage02_aegraph_bridge_facade();
-    test_wired_stage02_structural_progress_and_call_inlining_facades();
-    test_wired_stage02_direct_modules();
-    test_stage02_wired_vector_promotion_facade();
-    require_ok(|sr|::stage02_address_mode_admitted(0u8, 8u32, 8u32));
+    test_address_and_condition_queries();
+    test_rewrite_predicates();
+    test_aegraph_dp_extract();
+    test_aegraph_bridge();
+    test_structural_progress_and_call_inlining();
+    test_range_progress_and_hazards();
+    test_vector_promotion();
+    require_ok(|address_fold|::admitted_offset(8u32, 8u32, 0u8));
+    require_ok(|address_mode|::offset_admitted(0u8, 8u32, 8u32, true));
     let empty_blocks: [|pm|::BlockMeasureSpan; 0] = [];
     let empty_insts: [|pm|::InstMeasureRow; 0] = [];
     let empty_ops: [|pm|::InstOperandRow; 0] = [];
