@@ -777,6 +777,8 @@ machine visit(
     binding: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
     phase: Pass,
+    requests: @[|adapter_requests|::Request],
+    coverage: @mutable |adapter_requests|::Coverage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
@@ -804,6 +806,10 @@ machine visit(
                     |typing|::load_binding(binding, resolved);
                     |typing|::load_page(types, typed);
                     load_page(page, prepared);
+                    match phase in Pass::Bodies && coverage.remaining != 0 {
+                        true -> |adapter_requests|::seed_page(roots, binding, resolved, typed, requests, coverage, prepared),
+                        false -> {}
+                    };
                     prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared);
                     save_page(prepared, page);
                     transition |pside|::is_ok(prepared) {
@@ -879,26 +885,39 @@ public machine prepare_forwarding_call(
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table(prepared);
-            let layouts: ModuleResult = visit(vocabulary, records, record_types, Pass::Records, resolved, typed, prepared, @mutable output[2]);
+            let empty: [|adapter_requests|::Request; 0] = [];
+            mutable coverage: |adapter_requests|::Coverage;
+            let layouts: ModuleResult = visit(
+                vocabulary,
+                records,
+                record_types,
+                Pass::Records,
+                @empty[..],
+                @mutable coverage,
+                resolved,
+                typed,
+                prepared,
+                @mutable output[2]
+            );
             // The provider and helper bindings contain only machine roots.
             // The inline provider already has a qualified root. Its enclosing
             // conformance is not a second declaration in this projection.
             let headers: Pass = Pass::Machines { declarations: true };
             let bodies: Pass = Pass::Machines { declarations: false };
             let first: ModuleResult = match layouts in ModuleResult::Complete {
-                true -> visit(roots, entry, entry_types, headers, resolved, typed, prepared, @mutable output[0]),
+                true -> visit(roots, entry, entry_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[0]),
                 false -> layouts
             };
             let declarations: ModuleResult = match first in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, headers, resolved, typed, prepared, @mutable output[1]),
+                true -> visit(helpers, imported, helper_types, headers, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[1]),
                 false -> first
             };
             let body: ModuleResult = match declarations in ModuleResult::Complete {
-                true -> visit(roots, entry, entry_types, bodies, resolved, typed, prepared, @mutable output[0]),
+                true -> visit(roots, entry, entry_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[0]),
                 false -> declarations
             };
             let result: ModuleResult = match body in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, bodies, resolved, typed, prepared, @mutable output[1]),
+                true -> visit(helpers, imported, helper_types, bodies, @empty[..], @mutable coverage, resolved, typed, prepared, @mutable output[1]),
                 false -> body
             };
             |typing|::load_binding(entry, resolved);
@@ -953,15 +972,35 @@ public machine prepare_with_adapters(
             let saved: |typing|::ActiveBinding = |typing|::current_binding(resolved);
             mutable prior: |typing|::TypedPage;
             |typing|::save_page(typed, @mutable prior);
-            let declarations: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Declarations, 0, 0);
-            match declarations in ModuleResult::Complete && requests.length > 0 {
-                true -> |adapter_requests|::seed(roots, entry, resolved, typed, requests, prepared),
-                false -> {}
+            mutable coverage: |adapter_requests|::Coverage = |adapter_requests|::Coverage { remaining: requests.length };
+            let declarations: ModuleResult = walk(
+                roots,
+                entry,
+                additional,
+                bindings,
+                pages,
+                resolved,
+                typed,
+                prepared,
+                output,
+                Pass::Declarations,
+                requests,
+                @mutable coverage,
+                0,
+                0
+            );
+            let bodies: ModuleResult = match declarations in ModuleResult::Complete {
+                false -> declarations,
+                true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, requests, @mutable coverage, 0, 0)
             };
-            let result: ModuleResult = match {
-                !(declarations in ModuleResult::Complete) -> declarations,
-                !|pside|::is_ok(prepared) -> ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal },
-                _ -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0, 0)
+            // A skipped or absent page cannot be rescued by an ordinary
+            // call that happened to create the same specialization.
+            let result: ModuleResult = match bodies in ModuleResult::Complete && coverage.remaining != 0 {
+                false -> bodies,
+                true -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, 0);
+                    ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal }
+                }
             };
             let complete: ModuleResult = match result in ModuleResult::Complete && prepared.pending_bodies > 0 {
                 false -> result,
@@ -992,7 +1031,24 @@ public machine prepare_with_adapters(
             false -> ModuleResult::Capacity,
             true -> {
                 let prior: u64 = prepared.prepared_bodies;
-                let result: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Requested, 0, 0);
+                let empty: [|adapter_requests|::Request; 0] = [];
+                mutable coverage: |adapter_requests|::Coverage;
+                let result: ModuleResult = walk(
+                    roots,
+                    entry,
+                    additional,
+                    bindings,
+                    pages,
+                    resolved,
+                    typed,
+                    prepared,
+                    output,
+                    Pass::Requested,
+                    @empty[..],
+                    @mutable coverage,
+                    0,
+                    0
+                );
                 transition {
                     !(result in ModuleResult::Complete) || prepared.pending_bodies == 0 -> result,
                     prepared.prepared_bodies == prior -> {
@@ -1016,6 +1072,8 @@ public machine prepare_with_adapters(
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         output: @mutable [PreparedPage],
         phase: Pass,
+        requests: @[|adapter_requests|::Request],
+        coverage: @mutable |adapter_requests|::Coverage,
         index: u64,
         start: u64
     ) -> ModuleResult
@@ -1023,7 +1081,7 @@ public machine prepare_with_adapters(
         terminates by bindings.length - index {
         mutable restored: |batch|::ParsedSource;
         let result: ModuleResult = match index == 0 {
-            true -> visit(roots, entry, @pages[0], phase, resolved, typed, prepared, @mutable output[0]),
+            true -> visit(roots, entry, @pages[0], phase, requests, coverage, resolved, typed, prepared, @mutable output[0]),
             false -> {
                 let prior: u64 = index - 1;
                 let id: u64 = |packed|::source_file(additional, prior).source_id.index;
@@ -1039,7 +1097,20 @@ public machine prepare_with_adapters(
                     ) {
                     true -> ModuleResult::InvalidPage { source_id: id },
                     false ->
-                        visit_packed(@restored.parsed.roots, @bindings[prior], @types, phase, resolved, typed, prepared, @mutable output[1..], prior, start)
+                        visit_packed(
+                            @restored.parsed.roots,
+                            @bindings[prior],
+                            @types,
+                            phase,
+                            requests,
+                            coverage,
+                            resolved,
+                            typed,
+                            prepared,
+                            @mutable output[1..],
+                            prior,
+                            start
+                        )
                 }
             }
         };
@@ -1051,7 +1122,8 @@ public machine prepare_with_adapters(
                 };
                 transition start > 18446744073709551615u64 - count {
                     true -> ModuleResult::Capacity,
-                    false -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, phase, index + 1, start + count)
+                    false ->
+                        walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, phase, requests, coverage, index + 1, start + count)
                 }
             },
             false -> result
@@ -1151,6 +1223,8 @@ machine visit_packed(
     binding: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
     phase: Pass,
+    requests: @[|adapter_requests|::Request],
+    coverage: @mutable |adapter_requests|::Coverage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
@@ -1166,7 +1240,7 @@ machine visit_packed(
         !declares(phase) && (!unpack(@blocks[..], index, start, count, @mutable page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope) ->
             ModuleResult::InvalidPage { source_id: binding.source_id },
         _ -> {
-            let result: ModuleResult = visit(roots, binding, types, phase, resolved, typed, prepared, @mutable page);
+            let result: ModuleResult = visit(roots, binding, types, phase, requests, coverage, resolved, typed, prepared, @mutable page);
             transition {
                 !(result in ModuleResult::Complete) -> result,
                 !write_rows(blocks, @page, start, count, 0) -> ModuleResult::Capacity,

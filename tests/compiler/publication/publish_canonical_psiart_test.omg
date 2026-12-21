@@ -11513,6 +11513,8 @@ public machine test_registered_adapter_only_publishes_the_proven_test_call()
     let test: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "check");
     let adapter: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "wrap");
     let sibling: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "another");
+    let scope: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let filename: u32 = |resolved_table|::intern_name(@mutable resolved.names, "suite.omg");
     let unit: u32 = |typed_table|::TYPE_UNIT;
     let signature: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0, 0, unit);
     require_ok(owner != 0 && member != 0 && other != 0 && test > 0 && (test as u64) <= typed.sym_types.length && adapter > 0 && (adapter as u64) <= typed.sym_types.length);
@@ -11602,6 +11604,29 @@ public machine test_registered_adapter_only_publishes_the_proven_test_call()
         @mutable args[..]
     ) in |scalar_inspection|::Inspection::Program);
     require_ok(|canonical_stage07|::valid_test_adapter(@program, @verdict, 3, sibling, member, 4, adapter));
+    // A selected pair may live on another Product page, but both
+    // declarations must name that same file and module.
+    let body_slot: u64 = (test as u64) -| 1;
+    let runner_slot: u64 = (adapter as u64) -| 1;
+    let page: u64 = (scope as u64) -| 1;
+    match body_slot < program.types.publication.symbol_parent.length && runner_slot < program.types.publication.symbol_parent.length && page < program.types.publication.module_filename.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            program.types.publication.module_filename[page] = filename;
+            program.types.publication.symbol_parent[body_slot] = scope;
+            require_ok(!|canonical_stage07|::valid_test_adapter(@program, @verdict, 1, test, member, 2, adapter));
+            program.types.publication.symbol_parent[runner_slot] = scope;
+            program.types.publication.machine_origin[body_slot].source_id = 1;
+            require_ok(!|canonical_stage07|::valid_test_adapter(@program, @verdict, 1, test, member, 2, adapter));
+            program.types.publication.machine_origin[runner_slot].source_id = 1;
+            require_ok(|canonical_stage07|::valid_test_adapter(@program, @verdict, 1, test, member, 2, adapter));
+            program.types.publication.module_in_build_scope[page] = true;
+            require_ok(!|canonical_stage07|::valid_test_adapter(@program, @verdict, 1, test, member, 2, adapter));
+            |handoff|::freeze(@resolved, @typed, @mutable program.types);
+        }
+    };
     program.callback_symbols[1] = sibling;
     require_ok(!|canonical_stage07|::valid_test_adapter(@program, @verdict, 1, test, member, 2, adapter));
     program.callback_symbols[1] = test;

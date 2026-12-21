@@ -2344,6 +2344,14 @@ data AdapterEntry [copy] {
     adapter: u32;
 }
 
+machine test_body_id(
+    symbol: u32,
+    workspace: @Stage06Workspace
+) -> u32 {
+    let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+    |lpir|::find_machine_by_spec(@workspace.lowered, spec)
+}
+
 machine adapter_entry(
     source: @[u8],
     binding: @|resolve_batch|::ResolvedPage,
@@ -2352,14 +2360,28 @@ machine adapter_entry(
     adapter: u32,
     workspace: @Stage06Workspace
 ) -> AdapterEntry {
-    let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
-    let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
-    match spec != 0 && id != 0 {
-        false -> AdapterEntry { .. },
-        true -> AdapterEntry {
-                test: id,
-                adapter: |tests|::adapter_id(source, binding, workspace, id, symbol, requirement, adapter)
-            }
+    let id: u32 = test_body_id(symbol, workspace);
+    AdapterEntry {
+        test: id,
+        adapter: |tests|::adapter_id(source, binding, workspace, id, symbol, requirement, adapter)
+    }
+}
+
+machine imported_adapter_entry(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve_batch|::ResolvedPage,
+    page: @|type_batch|::TypedPage,
+    facts: @|prepare_batch|::PreparedPage,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    workspace: @Stage06Workspace
+) -> AdapterEntry {
+    let id: u32 = test_body_id(symbol, workspace);
+    AdapterEntry {
+        test: id,
+        adapter: |tests|::imported_adapter_id(source, roots, binding, page, facts, workspace, id, symbol, requirement, adapter)
     }
 }
 
@@ -2372,6 +2394,31 @@ public machine valid_test_adapter(
     workspace: @Stage06Workspace
 ) -> bool8 {
     let entry: AdapterEntry = adapter_entry(source, binding, requirement, symbol, adapter, workspace);
+    valid_adapter_entry(entry, requirement, symbol, adapter, workspace)
+}
+
+public machine valid_imported_test_adapter(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve_batch|::ResolvedPage,
+    page: @|type_batch|::TypedPage,
+    facts: @|prepare_batch|::PreparedPage,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    workspace: @Stage06Workspace
+) -> bool8 {
+    let entry: AdapterEntry = imported_adapter_entry(source, roots, binding, page, facts, requirement, symbol, adapter, workspace);
+    valid_adapter_entry(entry, requirement, symbol, adapter, workspace)
+}
+
+machine valid_adapter_entry(
+    entry: AdapterEntry,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    workspace: @Stage06Workspace
+) -> bool8 {
     entry.adapter != 0 && |stage07_canonical|::valid_test_adapter(
         @workspace.lowered,
         @workspace.verdict,
@@ -2396,6 +2443,44 @@ public machine publish_checked_adapter(
 ) -> ApplicationPublication
     crashes? Trap {
     let entry: AdapterEntry = adapter_entry(source, binding, requirement, symbol, adapter, workspace);
+    publish_adapter_entry(entry, requirement, symbol, adapter, target, workspace, publication, output)
+}
+
+public machine publish_checked_imported_adapter(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve_batch|::ResolvedPage,
+    page: @|type_batch|::TypedPage,
+    facts: @|prepare_batch|::PreparedPage,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publication: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap {
+    transition target == 0 {
+        true -> ApplicationPublication { .. },
+        false -> {
+            let entry: AdapterEntry = imported_adapter_entry(source, roots, binding, page, facts, requirement, symbol, adapter, workspace);
+            publish_adapter_entry(entry, requirement, symbol, adapter, target, workspace, publication, output)
+        }
+    }
+}
+
+machine publish_adapter_entry(
+    entry: AdapterEntry,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publication: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap {
     transition entry.adapter == 0 {
         true -> ApplicationPublication { .. },
         false -> {

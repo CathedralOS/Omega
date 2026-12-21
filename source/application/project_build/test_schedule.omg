@@ -32,15 +32,28 @@ public machine sources<'a>(
     prepared_pages: @'a [|preparation|::PreparedPage]
 ) -> |product_pages|::Input<'a> {
     |product_pages|::Input::Batch {
-        pages: |product_pages|::Pages {
-            additional: additional,
-            bindings: bindings,
-            typed_pages: typed_pages,
-            prepared_pages: prepared_pages,
-            files: @pages.files[..],
-            pool: @pages.pool[..],
-            count: product.file_count
-        }
+        pages: captured_pages(pages, product, additional, bindings, typed_pages, prepared_pages)
+    }
+}
+
+// Adapter preflight always has the captured Product, including when
+// the roster is entirely in the entry file.
+public machine captured_pages<'a>(
+    pages: @'a |build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    additional: @'a [|batch|::ParsedSource],
+    bindings: @'a [|resolver|::ResolvedPage],
+    typed_pages: @'a [|typing|::TypedPage],
+    prepared_pages: @'a [|preparation|::PreparedPage]
+) -> |product_pages|::Pages<'a> {
+    |product_pages|::Pages {
+        additional: additional,
+        bindings: bindings,
+        typed_pages: typed_pages,
+        prepared_pages: prepared_pages,
+        files: @pages.files[..],
+        pool: @pages.pool[..],
+        count: product.file_count
     }
 }
 
@@ -106,28 +119,6 @@ public machine candidates<'a>(
                 @indices[..],
                 plan
             )
-    }
-}
-
-// Resolve every pair against the final Product before reporting the plan.
-public machine verify_adapters(
-    tests: @[|roster|::Test],
-    source: @[u8],
-    binding: @|resolver|::ResolvedPage,
-    product: @|frontend|::Stage06Workspace,
-    index: u64
-) -> bool8
-    requires index <= tests.length
-    terminates by tests.length - index {
-    transition index == tests.length {
-        true -> true,
-        false -> {
-            let row: |roster|::Test = tests[index];
-            transition row.adapter == 0 || |frontend|::valid_test_adapter(source, binding, row.requirement, row.symbol, row.adapter, product) {
-                false -> false,
-                true -> verify_adapters(tests, source, binding, product, index + 1)
-            }
-        }
     }
 }
 

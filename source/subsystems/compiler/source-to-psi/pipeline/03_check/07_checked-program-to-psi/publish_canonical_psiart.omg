@@ -514,6 +514,33 @@ machine test_edge(
         && slot < program.machine_requirement.length && program.machine_requirement[slot] == requirement && closed_unit(program, slot)
 }
 
+// Only an ordinary Product file may own the pair. An imported file has
+// its own anonymous module, while the entry uses the root scope.
+machine same_test_file(
+    resolved: @|resolved_table|::Publication,
+    test: u32,
+    adapter: u32
+) -> bool8 {
+    let body: u64 = (test as u64) -| 1;
+    let runner: u64 = (adapter as u64) -| 1;
+    transition {
+        body >= |resolved_table|::MAX_SYMBOLS || runner >= |resolved_table|::MAX_SYMBOLS -> false,
+        resolved.machine_origin[body].source_id != resolved.machine_origin[runner].source_id -> false,
+        _ -> {
+            let scope: u32 = resolved.symbol_parent[body];
+            let slot: u64 = (scope as u64) -| 1;
+            transition {
+                scope != resolved.symbol_parent[runner] || scope == 0 || scope > resolved.symbol_count || slot >= |resolved_table|::MAX_SYMBOLS -> false,
+                resolved.module_in_build_scope[slot] -> false,
+                scope == |resolved_table|::ROOT_SYMBOL -> true,
+                _ ->
+                    resolved.symbol_kind[slot] == |resolved_table|::KIND_MODULE && resolved.symbol_parent[slot] == 0 && resolved.symbol_name[slot] == 0
+                        && resolved.module_filename[slot] != 0 && !resolved.module_is_toolchain[slot]
+            }
+        }
+    }
+}
+
 // The adapter supplies either no arguments or one mutable fixture. Join
 // the original argument type to its actual parameter in the lowered body.
 machine test_inputs(
@@ -526,7 +553,7 @@ machine test_inputs(
     let slot: u64 = (row.sym_id as u64) -| 1;
     transition {
         row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
-        resolved.symbol_parent[slot] != |resolved_table|::ROOT_SYMBOL || resolved.machine_attached_data[slot] != 0 || typed.boundary_owner[slot] != 0 -> false,
+        resolved.machine_attached_data[slot] != 0 || typed.boundary_owner[slot] != 0 -> false,
         _ -> {
             let signature: u32 = typed.sym_types[slot];
             let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
@@ -569,6 +596,7 @@ public machine valid_test_adapter(
         machine_id == adapter_id || machine_symbol == adapter_symbol -> false,
         check_callable(resolved, program, verdict, machine_id, machine_symbol) != CANONICAL_PUB_OK -> false,
         check_callable(resolved, program, verdict, adapter_id, adapter_symbol) != CANONICAL_PUB_OK -> false,
+        !same_test_file(resolved, machine_symbol, adapter_symbol) -> false,
         !test_edge(resolved, program, test, requirement) || !closed_unit(program, runner) -> false,
         runner >= program.callback_symbols.length || program.callback_symbols[runner] != machine_symbol -> false,
         runner >= program.machine_requirement.length || program.machine_requirement[runner] != 0 -> false,

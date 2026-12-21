@@ -1,6 +1,7 @@
 // The roster stores Product-wide symbols. Recover each symbol's source
 // page from that same checked Product, both in preflight and at execution.
 use product_pages.omg;
+use roster.omg;
 use {compiler_facade}/test_discovery.omg as tests;
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
@@ -82,6 +83,78 @@ machine discover_page<'a>(
     }
 }
 
+// Resolve every pair against the final Product before reporting the plan.
+public machine verify_adapters<'a>(
+    pages: |product_pages|::Pages<'a>,
+    tests: @[|roster|::Test],
+    source: @[u8],
+    binding: @|resolution|::ResolvedPage,
+    product: @|frontend|::Stage06Workspace,
+    index: u64
+) -> bool8
+    requires index <= tests.length
+    terminates by tests.length - index {
+    transition index == tests.length {
+        true -> true,
+        false -> {
+            let row: |roster|::Test = tests[index];
+            transition row.adapter == 0 || valid_adapter(pages, source, binding, product, row) {
+                false -> false,
+                true -> verify_adapters(pages, tests, source, binding, product, index + 1)
+            }
+        }
+    }
+}
+
+machine valid_adapter<'a>(
+    pages: |product_pages|::Pages<'a>,
+    source: @[u8],
+    binding: @|resolution|::ResolvedPage,
+    product: @|frontend|::Stage06Workspace,
+    row: |roster|::Test
+) -> bool8 {
+    let id: u64 = row.symbol as u64;
+    transition {
+        id == 0 || id > product.resolved.machine_name_spans.length -> false,
+        product.resolved.machine_name_spans[id - 1].source_id == binding.source_id ->
+            |frontend|::valid_test_adapter(source, binding, row.requirement, row.symbol, row.adapter, product),
+        _ -> valid_imported_adapter(pages, product.resolved.machine_name_spans[id - 1].source_id, row, product)
+    }
+}
+
+machine valid_imported_adapter<'a>(
+    pages: |product_pages|::Pages<'a>,
+    page: u64,
+    row: |roster|::Test,
+    product: @|frontend|::Stage06Workspace
+) -> bool8 {
+    mutable parsed: |syntax|::ParsedText;
+    mutable types: |typing|::TypedPage;
+    mutable facts: |prep|::PreparedPage;
+    transition {
+        page == 0 || page >= pages.files.length || page > pages.bindings.length -> false,
+        !|product_pages|::read(pages, page, @mutable parsed, @mutable types, @mutable facts) -> false,
+        _ -> {
+            let body: |custody|::TextSpan = pages.files[page].source;
+            transition {
+                body.start > pages.pool.length || body.len > pages.pool.length - body.start -> false,
+                _ ->
+                    |frontend|::valid_imported_test_adapter(
+                        @pages.pool[body.start..body.start + body.len],
+                        @parsed.roots,
+                        @pages.bindings[page - 1],
+                        @types,
+                        @facts,
+                        row.requirement,
+                        row.symbol,
+                        row.adapter,
+                        product
+                    )
+            }
+        }
+    }
+}
+
 public machine publish<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
@@ -102,12 +175,13 @@ public machine publish<'a>(
         _ -> {
             let page: u64 = product.resolved.machine_name_spans[id - 1].source_id;
             transition {
-                adapter != 0 && page != binding.source_id -> refused,
-                adapter != 0 -> |frontend|::publish_checked_adapter(source, binding, requirement, symbol, adapter, target, product, workspace, output),
+                adapter != 0 && page == binding.source_id ->
+                    |frontend|::publish_checked_adapter(source, binding, requirement, symbol, adapter, target, product, workspace, output),
                 page == binding.source_id -> |frontend|::publish_checked_test(source, binding, requirement, symbol, target, product, workspace, output),
                 _ ->
                     match input {
-                        |product_pages|::Input::Batch { pages } -> publish_imported(pages, page, requirement, symbol, target, product, workspace, output),
+                        |product_pages|::Input::Batch { pages } ->
+                            publish_imported(pages, page, requirement, symbol, adapter, target, product, workspace, output),
                         _ -> refused
                     }
             }
@@ -120,6 +194,7 @@ machine publish_imported<'a>(
     page: u64,
     requirement: u32,
     symbol: u32,
+    adapter: u32,
     target: u8,
     product: @|frontend|::Stage06Workspace,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -137,6 +212,21 @@ machine publish_imported<'a>(
             let body: |custody|::TextSpan = pages.files[page].source;
             transition {
                 body.start > pages.pool.length || body.len > pages.pool.length - body.start -> refused,
+                adapter != 0 ->
+                    |frontend|::publish_checked_imported_adapter(
+                        @pages.pool[body.start..body.start + body.len],
+                        @parsed.roots,
+                        @pages.bindings[page - 1],
+                        @types,
+                        @facts,
+                        requirement,
+                        symbol,
+                        adapter,
+                        target,
+                        product,
+                        workspace,
+                        output
+                    ),
                 _ ->
                     |frontend|::publish_checked_imported_test(
                         @pages.pool[body.start..body.start + body.len],
