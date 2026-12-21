@@ -549,9 +549,9 @@ machine imported_page(
             false,
         page.module_scope != scope || facts.module_scope != scope || scope <= |symbols|::ROOT_SYMBOL || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS ->
             false,
-        table.symbol_kind[slot] != |symbols|::KIND_MODULE || table.symbol_name[slot] != 0 || table.symbol_parent[slot] != |symbols|::SYMBOL_NONE -> false,
-        table.module_in_build_scope[slot] || table.module_filename[slot] == 0 -> false,
-        _ -> true
+        _ ->
+            table.symbol_kind[slot] == |symbols|::KIND_MODULE && table.symbol_name[slot] == 0 && table.symbol_parent[slot] == |symbols|::SYMBOL_NONE
+                && !table.module_in_build_scope[slot] && table.module_filename[slot] != 0
     }
 }
 
