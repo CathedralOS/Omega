@@ -93,30 +93,22 @@ public machine resolution_valid(
     target: u64
 ) -> bool8
     reaches none {
-    match is_exit {
-        false ->
-            match fact {
-                2u8 -> target != 0u64,
-                4u8 -> target == 0u64,
-                6u8 -> target == 0u64,
-                8u8 -> target == 0u64,
-                11u8 -> target == 0u64,
-                12u8 -> target == 0u64,
-                13u8 -> target == 0u64,
-                18u8 -> target == 0u64,
-                253u8 -> target == 0u64,
-                _ -> false
+    // Only a selected guest provider has a machine target. A missing
+    // import can describe either kind of slot, but can never run.
+    transition {
+        target != 0u64 ->
+            match is_exit {
+                true -> fact == 3u8,
+                false -> fact == 2u8
             },
-        true ->
-            match fact {
-                3u8 -> target != 0u64,
-                5u8 -> target == 0u64,
-                _ -> false
-            }
+        fact == 253u8 -> true,
+        is_exit -> fact == 5u8,
+        _ -> fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 18u8
     }
 }
 
-// Mirrors `serial.rs::allowed`: only an uninstalled import (38, 253) may be dormant.
+// Mirrors serial.rs::allowed. A checked upgrade reborrows known storage.
+// A native address borrow and an absent import must both be unreachable.
 public machine row_allowed(
     tag: u8,
     fact: u8,
@@ -131,6 +123,8 @@ public machine row_allowed(
         73u8 -> fact == 9u8,
         74u8 -> fact == 9u8,
         75u8 -> fact == 9u8,
+        77u8 -> fact == 17u8 && !live,
+        78u8 -> fact == 16u8,
         111u8 -> fact == 10u8,
         127u8 -> fact == 14u8,
         38u8 ->
