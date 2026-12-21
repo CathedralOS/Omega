@@ -1,3 +1,4 @@
+use suspension.omg;
 use fixed_activation.omg as fa;
 
 public trait FixedActivationTests {
@@ -78,18 +79,46 @@ public machine test_pack_fixed_activation_and_fits_geometry()
 public machine test_may_suspend_fixpoint_and_stub_overheads()
     satisfies FixedActivationTests::run
     crashes? Trap {
-    let edges: [|fa|::CallEdgeRow; 3] = [
-        |fa|::CallEdgeRow { caller: 1u64, callee: 2u64 },
-        |fa|::CallEdgeRow { caller: 2u64, callee: 3u64 },
-        |fa|::CallEdgeRow { caller: 4u64, callee: 5u64 }
+    mutable edges: [|suspension|::CallEdge; 4] = [
+        |suspension|::CallEdge { caller: 1, callee: 2 },
+        |suspension|::CallEdge { caller: 2, callee: 3 },
+        |suspension|::CallEdge { caller: 4, callee: 5 },
+        |suspension|::CallEdge { caller: 1, callee: 2 }
     ];
-    // Empty direct park mask fast-paths to 0.
-    assert_eq_u64(|fa|::compute_may_suspend_mask(0u64, @edges[..]), 0u64);
-
-    // Direct park in machine 3 propagates backward to 2 and 1, leaving 4 and 5 untouched.
-    let park3: u64 = |fa|::machine_bit(3u64);
-    let mask: u64 = |fa|::compute_may_suspend_mask(park3, @edges[..]);
-    assert_eq_u64(mask, |fa|::machine_bit(1u64) | |fa|::machine_bit(2u64) | |fa|::machine_bit(3u64));
+    mutable direct: [bool8; 6];
+    mutable result_flags: [bool8; 6];
+    mutable offsets: [u64; 7];
+    mutable callers: [u64; 4];
+    mutable queue: [u64; 6];
+    assert_true(|suspension|::compute_may_suspend(
+        @direct[..],
+        @edges[..],
+        @mutable result_flags[..],
+        @mutable offsets[..],
+        @mutable callers[..],
+        @mutable queue[..]
+    ));
+    assert_true(!result_flags[1] && !result_flags[3]);
+    direct[3] = true;
+    assert_true(|suspension|::compute_may_suspend(
+        @direct[..],
+        @edges[..],
+        @mutable result_flags[..],
+        @mutable offsets[..],
+        @mutable callers[..],
+        @mutable queue[..]
+    ));
+    assert_true(result_flags[1] && result_flags[2] && result_flags[3] && !result_flags[4]);
+    direct[3] = false;
+    edges[0].caller = 6;
+    assert_true(!|suspension|::compute_may_suspend(
+        @direct[..],
+        @edges[..],
+        @mutable result_flags[..],
+        @mutable offsets[..],
+        @mutable callers[..],
+        @mutable queue[..]
+    ));
 
     // Stub overheads: x86_64 SysV (shadow=0, outgoing=16 -> align16(24)+8 = 40),
     // x86_64 Win64 (shadow=32, outgoing=8 -> align16(48)+8 = 56),
@@ -150,7 +179,9 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         |fa|::empty_switch_site(),
         |fa|::empty_switch_site()
     ];
-    let may_suspend: u64 = |fa|::machine_bit(1u64) | |fa|::machine_bit(2u64);
+    mutable may_suspend: [bool8; 101];
+    may_suspend[1] = true;
+    may_suspend[2] = true;
 
     // Split with suspending root 1: retained_stack = 64 + 32 = 96, exec = align16(120 + 40) = 160.
     let split_res: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
@@ -168,7 +199,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
@@ -197,7 +228,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
@@ -223,13 +254,13 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
     assert_eq_u64(clobbered.status, |fa|::FIX_STATUS_OWNER_REG_CLOBBERED);
 
-    // Multi-caller bitmask dedup + overflow callee (>= 64) fallback dedup.
+    // Preserve first occurrence order across interleaved callers and large callee IDs.
     let multi_demands: [|fa|::SplitCalleeDemandRow; 6] = [
         |fa|::SplitCalleeDemandRow {
             caller: 1u64,
@@ -289,7 +320,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @multi_demands[..],
         @mutable sites[..]
     );
@@ -337,13 +368,13 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_storage.status, |fa|::FIX_STATUS_UNSUPPORTED_STORAGE);
 
-    // Split mode with entry_machine >= 64 fails closed instead of misclassifying as non-suspending.
+    // Split mode with an entry outside the suspension table fails closed instead of misclassifying as non-suspending.
     let oob_entry: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
         |fa|::ARCH_X86_64,
         |fa|::STORAGE_SPLIT,
@@ -353,13 +384,13 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         32u64,
         empty_val,
         empty_val,
-        64u64,
+        101u64,
         32u64,
         240u64,
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
@@ -381,7 +412,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
@@ -402,7 +433,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         12u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
@@ -423,7 +454,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         12u64,
-        may_suspend,
+        @may_suspend[..],
         @demands[..],
         @mutable sites[..]
     );
@@ -445,7 +476,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         16u64,
         64u64,
         16u64,
-        may_suspend,
+        @may_suspend[..],
         @bad_callee_demands[..],
         @mutable sites[..]
     );
@@ -455,22 +486,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
 public machine test_fixed_activation_checked_bounds_and_alignment()
     satisfies FixedActivationTests::run
     crashes? Trap {
-    let ok_edges: [|fa|::CallEdgeRow; 2] = [
-        |fa|::CallEdgeRow { caller: 1u64, callee: 2u64 },
-        |fa|::CallEdgeRow { caller: 2u64, callee: 63u64 }
-    ];
-    let checked_ok: |fa|::MaySuspendMaskResult = |fa|::compute_may_suspend_mask_checked(|fa|::machine_bit(63u64), @ok_edges[..]);
-    assert_eq_u64(checked_ok.status, |fa|::FIX_STATUS_OK);
-    assert_eq_u64(checked_ok.mask, |fa|::machine_bit(1u64) | |fa|::machine_bit(2u64) | |fa|::machine_bit(63u64));
-
-    let oob_caller_edges: [|fa|::CallEdgeRow; 1] = [|fa|::CallEdgeRow { caller: 64u64, callee: 2u64 }];
-    let checked_oob_caller: |fa|::MaySuspendMaskResult = |fa|::compute_may_suspend_mask_checked(|fa|::machine_bit(2u64), @oob_caller_edges[..]);
-    assert_eq_u64(checked_oob_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
-
-    let oob_callee_edges: [|fa|::CallEdgeRow; 1] = [|fa|::CallEdgeRow { caller: 1u64, callee: 64u64 }];
-    let checked_oob_callee: |fa|::MaySuspendMaskResult = |fa|::compute_may_suspend_mask_checked(0u64, @oob_callee_edges[..]);
-    assert_eq_u64(checked_oob_callee.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
-
+    let flags: [bool8; 6] = [false, true, false, false, false, false];
     let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
         present: false,
         is_borrowed_ref: false,
@@ -497,13 +513,13 @@ public machine test_fixed_activation_checked_bounds_and_alignment()
         over_u32_align,
         0u64,
         16u64,
-        0u64,
+        @flags[0..0],
         @no_demands[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_fixed_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
 
-    // Split mode with a caller >= 64 in callee_demands fails closed instead of silently skipping.
+    // Split mode with an unknown caller in callee_demands fails closed instead of silently skipping.
     let oob_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 64u64, callee: 5u64, outgoing_copy_bytes: 0u64, callee_ceiling_bytes: 64u64, callee_stack_alignment: 16u64 }];
     let bad_caller: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
         |fa|::ARCH_X86_64,
@@ -520,7 +536,7 @@ public machine test_fixed_activation_checked_bounds_and_alignment()
         16u64,
         64u64,
         16u64,
-        |fa|::machine_bit(1u64),
+        @flags[..],
         @oob_demands[..],
         @mutable sites[..]
     );
@@ -540,31 +556,117 @@ public machine test_empty_layout_and_checked_alignment()
     assert_true(!bad_align.ok);
 }
 
-machine zero_bools_loop(
-    buf: @mutable [bool8],
-    idx: u64
+machine fill_unbounded_call_chain(
+    edges: @mutable [|suspension|::CallEdge],
+    i: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
-        false -> {},
+    requires edges.length == 79u64 && i <= 75u64
+    terminates by 75u64 - i {
+    transition i < 75u64 {
         true -> {
-            buf[idx] = false;
-            zero_bools_loop(buf, idx + 1u64)
-        }
+            edges[i] = |suspension|::CallEdge { caller: i, callee: i + 1u64 };
+            fill_unbounded_call_chain(edges, i + 1u64)
+        },
+        _ -> {}
     }
 }
 
-public machine test_unbounded_split_activation_machines_into()
+public machine test_suspension_across_cycles_and_disconnected_components()
     satisfies FixedActivationTests::run
     crashes? Trap {
-    // 128 machines (> legacy 64-bit mask cap): entry machine 100 and helper 110 suspend;
-    // callees 80 and 125 do not suspend. Duplicate (100, 80) deduplicates cleanly;
-    // suspending-to-suspending (100, 110) and non-suspending caller (80, 125) are skipped.
+    // 80-node call graph: chain 0->1->...->75 + cycle 75->74,
+    // plus non-suspending component 76->77->78->79. Only node 75 suspends initially.
+    mutable init_susp: [bool8; 80];
+    init_susp[75u64] = true;
+    mutable edges: [|suspension|::CallEdge; 79];
+    fill_unbounded_call_chain(@mutable edges[..], 0u64);
+    edges[75u64] = |suspension|::CallEdge { caller: 75u64, callee: 74u64 };
+    edges[76u64] = |suspension|::CallEdge { caller: 76u64, callee: 77u64 };
+    edges[77u64] = |suspension|::CallEdge { caller: 77u64, callee: 78u64 };
+    edges[78u64] = |suspension|::CallEdge { caller: 78u64, callee: 79u64 };
+
+    mutable out_susp: [bool8; 80];
+    mutable offsets: [u64; 81];
+    mutable rev_callers: [u64; 79];
+    mutable queue: [u64; 80];
+
+    assert_true(|suspension|::compute_may_suspend(
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+    assert_true(out_susp[0u64] && out_susp[64u64] && out_susp[75u64]);
+    assert_true(!out_susp[76u64] && !out_susp[79u64]);
+
+    // Dirty scratch reuse with only node 79 suspending: nodes 0..75 clear to false, 76..79 become true.
+    init_susp[75u64] = false;
+    init_susp[79u64] = true;
+    assert_true(|suspension|::compute_may_suspend(
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+    assert_true(!out_susp[0u64] && !out_susp[75u64] && out_susp[76u64] && out_susp[79u64]);
+
+    // Negative twins for compute_may_suspend: undersized offsets/rev_callers, out-of-range edge node.
+    assert_true(!|suspension|::compute_may_suspend(
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[0u64..80u64],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+    assert_true(!|suspension|::compute_may_suspend(
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable rev_callers[0u64..78u64],
+        @mutable queue[..]
+    ));
+    edges[78u64] = |suspension|::CallEdge { caller: 78u64, callee: 80u64 };
+    assert_true(!|suspension|::compute_may_suspend(
+        @init_susp[..],
+        @edges[..],
+        @mutable out_susp[..],
+        @mutable offsets[..],
+        @mutable rev_callers[..],
+        @mutable queue[..]
+    ));
+}
+
+public machine test_split_switches_from_transitive_suspension()
+    satisfies FixedActivationTests::run
+    crashes? Trap {
+    // Machine 100 reaches 110, the only direct park, across a call edge.
+    mutable direct: [bool8; 128];
+    direct[110] = true;
+    let edges: [|suspension|::CallEdge; 4] = [
+        |suspension|::CallEdge { caller: 100, callee: 80 },
+        |suspension|::CallEdge { caller: 100, callee: 110 },
+        |suspension|::CallEdge { caller: 80, callee: 125 },
+        |suspension|::CallEdge { caller: 110, callee: 125 }
+    ];
     mutable may_suspend128: [bool8; 128];
-    zero_bools_loop(@mutable may_suspend128[..], 0u64);
-    may_suspend128[100u64] = true;
-    may_suspend128[110u64] = true;
+    mutable offsets: [u64; 129];
+    mutable callers: [u64; 4];
+    mutable queue: [u64; 128];
+    assert_true(|suspension|::compute_may_suspend(
+        @direct[..],
+        @edges[..],
+        @mutable may_suspend128[..],
+        @mutable offsets[..],
+        @mutable callers[..],
+        @mutable queue[..]
+    ));
+    assert_true(may_suspend128[100] && may_suspend128[110] && !may_suspend128[80] && !may_suspend128[125]);
 
     let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
         present: false,
@@ -611,7 +713,7 @@ public machine test_unbounded_split_activation_machines_into()
     ];
     mutable sites: [|fa|::SplitSwitchSiteRow; 8];
 
-    let plan_ok: |fa|::SplitPlanResult = |fa|::measure_activation_storage_into(
+    let plan_ok: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
         |fa|::ARCH_X86_64,
         |fa|::STORAGE_SPLIT,
         false,
@@ -640,7 +742,7 @@ public machine test_unbounded_split_activation_machines_into()
 
     // Negative twin 1: OOB caller (>= may_suspend.length) fails closed with FIX_STATUS_CAPACITY_EXCEEDED.
     let oob_caller_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 128u64, callee: 80u64, outgoing_copy_bytes: 0u64, callee_ceiling_bytes: 64u64, callee_stack_alignment: 16u64 }];
-    let plan_oob_caller: |fa|::SplitPlanResult = |fa|::measure_activation_storage_into(
+    let plan_oob_caller: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
         |fa|::ARCH_X86_64,
         |fa|::STORAGE_SPLIT,
         false,
@@ -661,8 +763,8 @@ public machine test_unbounded_split_activation_machines_into()
     );
     assert_eq_u64(plan_oob_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
 
-    // Negative twin 2: legacy 64-machine bitmask facade refuses entry_machine 100 >= 64.
-    let plan_leg: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+    let unknown_callee: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 100, callee: 128, callee_stack_alignment: 16,.. }];
+    let plan_oob_callee: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
         |fa|::ARCH_X86_64,
         |fa|::STORAGE_SPLIT,
         false,
@@ -677,9 +779,9 @@ public machine test_unbounded_split_activation_machines_into()
         16u64,
         64u64,
         16u64,
-        0u64,
-        @demands[..],
+        @may_suspend128[..],
+        @unknown_callee[..],
         @mutable sites[..]
     );
-    assert_eq_u64(plan_leg.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+    assert_eq_u64(plan_oob_callee.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
 }

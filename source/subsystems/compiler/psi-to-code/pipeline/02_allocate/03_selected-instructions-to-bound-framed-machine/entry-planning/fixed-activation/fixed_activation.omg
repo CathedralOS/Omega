@@ -1,6 +1,6 @@
 // Stage 03 caller-owned fixed and split activation layout planning.
 // 1:1 port of source-rust/.../entry-planning/src/fixed_activation/fixed_activation.rs
-// with exact overflow-checked alignment math and empty-park fast-path fixpoint.
+// Suspension flags come from the reverse call graph in suspension.omg.
 
 public const WORD_BYTES: u64 = 8u64;
 public const MAX_I32_U64: u64 = 2147483647u64;
@@ -47,11 +47,6 @@ public data FixedActivationLayout [copy] {
 public data PackLayoutResult [copy] {
     status: u64;
     layout: FixedActivationLayout;
-}
-
-public data CallEdgeRow [copy] {
-    caller: u64;
-    callee: u64;
 }
 
 public data SplitSwitchSiteRow [copy] {
@@ -326,133 +321,11 @@ public machine split_switch_stub_overhead(
     }
 }
 
-// Bitmask helpers for machines 0..63 in may-suspend fixpoint analysis.
-public machine machine_bit(
-    machine_id: u64
-) -> u64 {
-    match machine_id < 64u64 {
-        true -> 1u64 << machine_id,
-        false -> 0u64
-    }
-}
-
-machine propagate_may_suspend_edges_step(
-    edges: @[CallEdgeRow],
-    cursor: u64,
-    end: u64,
-    mask: u64
-) -> u64
-    requires end <= edges.length
-    requires cursor <= end
-    terminates by end - cursor {
-    match cursor < end {
-        false -> mask,
-        true -> {
-            let edge: CallEdgeRow = edges[cursor];
-            let callee_bit: u64 = machine_bit(edge.callee);
-            let next_mask: u64 = match (mask & callee_bit) != 0u64 {
-                true -> mask | machine_bit(edge.caller),
-                false -> mask
-            };
-            propagate_may_suspend_edges_step(edges, cursor + 1u64, end, next_mask)
-        }
-    }
-}
-
-machine may_suspend_fixpoint_step(
-    edges: @[CallEdgeRow],
-    mask: u64,
-    rounds_left: u64
-) -> u64
-    terminates by rounds_left {
-    match rounds_left == 0u64 {
-        true -> mask,
-        false -> {
-            let updated: u64 = propagate_may_suspend_edges_step(edges, 0u64, edges.length, mask);
-            match updated == mask {
-                true -> mask,
-                false -> may_suspend_fixpoint_step(edges, updated, rounds_left - 1u64)
-            }
-        }
-    }
-}
-
-public data MaySuspendMaskResult [copy] {
-    status: u64;
-    mask: u64;
-}
-
-machine edges_fit_bitmask_step(
-    edges: @[CallEdgeRow],
-    cursor: u64,
-    end: u64
-) -> bool8
-    requires end <= edges.length
-    requires cursor <= end
-    terminates by end - cursor {
-    match cursor < end {
-        false -> true,
-        true -> {
-            let edge: CallEdgeRow = edges[cursor];
-            match edge.caller < 64u64 && edge.callee < 64u64 {
-                false -> false,
-                true -> edges_fit_bitmask_step(edges, cursor + 1u64, end)
-            }
-        }
-    }
-}
-
-// Computes transitive may-suspend machine bitmask and fails closed when any
-// call edge references a machine ID outside the 64-bit mask capacity.
-public machine compute_may_suspend_mask_checked(
-    direct_park_mask: u64,
-    edges: @[CallEdgeRow]
-) -> MaySuspendMaskResult {
-    match edges_fit_bitmask_step(edges, 0u64, edges.length) {
-        false -> MaySuspendMaskResult { status: FIX_STATUS_CAPACITY_EXCEEDED, mask: 0u64 },
-        true -> {
-            let mask: u64 = match direct_park_mask == 0u64 {
-                true -> 0u64,
-                false -> may_suspend_fixpoint_step(edges, direct_park_mask, 64u64)
-            };
-            MaySuspendMaskResult { status: FIX_STATUS_OK, mask: mask }
-        }
-    }
-}
-
-// Computes transitive may-suspend machine bitmask with empty-park fast path.
-public machine compute_may_suspend_mask(
-    direct_park_mask: u64,
-    edges: @[CallEdgeRow]
-) -> u64 {
-    match direct_park_mask == 0u64 {
-        true -> 0u64,
-        false -> may_suspend_fixpoint_step(edges, direct_park_mask, 64u64)
-    }
-}
-
 data CollectSwitchesResult [copy] {
     status: u64;
     switch_count: u64;
     max_exec_bytes: u64;
     exec_align: u64;
-}
-
-machine unpack_may_suspend_mask(
-    mask: u64,
-    out: @mutable [bool8],
-    idx: u64
-)
-    requires out.length == 64u64
-    requires idx <= 64u64
-    terminates by 64u64 - idx {
-    match idx < 64u64 {
-        false -> {},
-        true -> {
-            out[idx] = (mask & (1u64 << idx)) != 0u64;
-            unpack_may_suspend_mask(mask, out, idx + 1u64)
-        }
-    }
 }
 
 machine site_already_recorded_step(
@@ -502,8 +375,7 @@ machine collect_split_switches_step(
             },
         true -> {
             let row: SplitCalleeDemandRow = demands[cursor];
-            // A caller outside the may_suspend slice cannot be classified safely.
-            match row.caller < may_suspend.length {
+            match row.caller < may_suspend.length && row.callee < may_suspend.length {
                 false -> CollectSwitchesResult {
                         status: FIX_STATUS_CAPACITY_EXCEEDED,
                         switch_count: written,
@@ -512,10 +384,7 @@ machine collect_split_switches_step(
                     },
                 true -> {
                     let caller_suspends: bool8 = may_suspend[row.caller];
-                    let callee_suspends: bool8 = match row.callee < may_suspend.length {
-                        true -> may_suspend[row.callee],
-                        false -> false
-                    };
+                    let callee_suspends: bool8 = may_suspend[row.callee];
                     match !caller_suspends || callee_suspends {
                         true ->
                             collect_split_switches_step(arch, shadow_bytes, may_suspend, demands, cursor + 1u64, end, max_exec, exec_align, written, out_sites),
@@ -671,9 +540,8 @@ machine finalize_split_plan(
     }
 }
 
-// Measures Fixed or Split activation storage for arbitrary machine counts via
-// `may_suspend: @[bool8]`, lifting the legacy 64-machine bitmask cap.
-public machine measure_activation_storage_into(
+// The suspension table covers every machine referenced by a split demand.
+public machine measure_activation_storage(
     arch: u64,
     storage: u64,
     owner_register_clobbered: bool8,
@@ -819,47 +687,4 @@ public machine measure_activation_storage_into(
             }
         }
     }
-}
-
-// Legacy 64-machine bitmask facade delegating to `measure_activation_storage_into`.
-public machine measure_activation_storage(
-    arch: u64,
-    storage: u64,
-    owner_register_clobbered: bool8,
-    shadow_bytes: u64,
-    call_stack_alignment: u64,
-    control_bytes: u64,
-    argument: ValueHomeSpec,
-    result: ValueHomeSpec,
-    entry_machine: u64,
-    entry_overhead: u64,
-    full_body_ceiling: u64,
-    full_body_alignment: u64,
-    retained_body_ceiling: u64,
-    retained_body_alignment: u64,
-    may_suspend_mask: u64,
-    callee_demands: @[SplitCalleeDemandRow],
-    out_sites: @mutable [SplitSwitchSiteRow]
-) -> SplitPlanResult {
-    mutable may_suspend: [bool8; 64];
-    unpack_may_suspend_mask(may_suspend_mask, @mutable may_suspend[..], 0u64);
-    measure_activation_storage_into(
-        arch,
-        storage,
-        owner_register_clobbered,
-        shadow_bytes,
-        call_stack_alignment,
-        control_bytes,
-        argument,
-        result,
-        entry_machine,
-        entry_overhead,
-        full_body_ceiling,
-        full_body_alignment,
-        retained_body_ceiling,
-        retained_body_alignment,
-        @may_suspend[..],
-        callee_demands,
-        out_sites
-    )
 }
