@@ -559,13 +559,14 @@ public machine summarize_conformance_suite(
     system_call_effects_verdict: ConformanceVerdict
 ) -> ConformanceSuiteSummary
     reaches none {
+    let architecture: u8 = target_architecture(target_profile);
     ConformanceSuiteSummary {
-        architecture: target_architecture(target_profile),
+        architecture: architecture,
         target_profile: target_profile,
         float_policy_verdict: float_policy_verdict,
         narrow_load_verdict: narrow_load_verdict,
         system_call_verdict: system_call_verdict,
         system_call_effects_verdict: system_call_effects_verdict,
-        all_passed: float_policy_verdict.passed && narrow_load_verdict.passed && system_call_verdict.passed && system_call_effects_verdict.passed
+        all_passed: architecture != 0u8 && float_policy_verdict.passed && narrow_load_verdict.passed && system_call_verdict.passed && system_call_effects_verdict.passed
     }
 }

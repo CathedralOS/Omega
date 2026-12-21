@@ -91,7 +91,11 @@ public machine family_for_width(
     reaches none {
     match width == 1u16 {
         true -> |harness|::ALTERNATIVE_FAMILY_LOAD8,
-        false -> |harness|::ALTERNATIVE_FAMILY_LOAD16
+        false ->
+            match width == 2u16 {
+                true -> |harness|::ALTERNATIVE_FAMILY_LOAD16,
+                false -> 0u8
+            }
     }
 }
 
@@ -102,7 +106,11 @@ public machine load_kind_for_width(
     reaches none {
     match width == 1u16 {
         true -> SelectedLoadKind { kind: SELECTED_KIND_LOAD8, byte_offset: byte_offset },
-        false -> SelectedLoadKind { kind: SELECTED_KIND_LOAD16, byte_offset: byte_offset }
+        false ->
+            match width == 2u16 {
+                true -> SelectedLoadKind { kind: SELECTED_KIND_LOAD16, byte_offset: byte_offset },
+                false -> SelectedLoadKind { kind: 0u8, byte_offset: byte_offset }
+            }
     }
 }
 
@@ -146,11 +154,15 @@ public machine encode_narrow_load(
     reaches none {
     let width: u16 = match kind.kind == SELECTED_KIND_LOAD8 {
         true -> 1u16,
-        false -> 2u16
+        false ->
+            match kind.kind == SELECTED_KIND_LOAD16 {
+                true -> 2u16,
+                false -> 0u16
+            }
     };
     let expected_family: u8 = family_for_width(width);
-    let header_ok: bool8 = (kind.kind == SELECTED_KIND_LOAD8 || kind.kind == SELECTED_KIND_LOAD16) && alternative.family == expected_family && alternative.variant == 0u16
-        && operands.count == 2u64 && displacement >= 0i64 && (displacement as u64) == (kind.byte_offset as u64);
+    let header_ok: bool8 = width != 0u16 && expected_family != 0u8 && alternative.family == expected_family && alternative.variant == 0u16 && operands.count == 2u64
+        && displacement >= 0i64 && (displacement as u64) == (kind.byte_offset as u64);
     match header_ok {
         false -> footprint_invalid(),
         true -> {

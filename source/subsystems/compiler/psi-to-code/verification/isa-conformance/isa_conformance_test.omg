@@ -626,11 +626,121 @@ public machine test_system_call_effects_unbounded_slices()
     );
     require_true(!missing_v.passed && missing_v.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ROW_MISSING && missing_v.failing_case_index == 1u64);
 
-    // Fail-closed twin 4: legacy fixed-capacity wrapper still rejects over-capacity counts (> 16).
+    // Fail-closed twin 4: legacy fixed-capacity wrapper still rejects over-capacity counts (> 16),
+    // including when key_variants is empty.
     mutable over_cat: |syscall|::MachineEffectCatalog;
     over_cat.declaration_count = 17u64;
     mutable ok_other: |syscall|::MachineEffectCatalog;
     require_true(!|syscall|::validate_machine_effect_catalog(@over_cat));
     let over_v: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance(@over_cat, @key_variants[0u64..1u64], 4u16, @ok_other);
     require_true(!over_v.passed && over_v.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ROW_MISSING);
+    let over_empty_keys: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance(@over_cat, @key_variants[0u64..0u64], 4u16, @ok_other);
+    require_true(!over_empty_keys.passed && over_empty_keys.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ROW_MISSING);
+
+    // Fail-closed twin 5: nonzero pre-call stack alignment, non-none trap, memory/stack metadata,
+    // clobber mismatch, unknown constraint family, and unknown other-catalog family fail closed.
+    declarations[23u64].pre_call_stack_alignment = 16u16;
+    require_true(!|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
+    let bad_align: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
+        @declarations[..],
+        @key_variants[..],
+        4u16,
+        @other_families[..]
+    );
+    require_true(!bad_align.passed && bad_align.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ENCODED_MISMATCH && bad_align.failing_case_index == 4u64);
+    declarations[23u64].pre_call_stack_alignment = 0u16;
+
+    declarations[23u64].encoded.trap = |harness|::TRAP_BEHAVIOR_MAY_ARCHITECTURAL_FAULT_V1;
+    require_true(!|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
+    let bad_trap: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
+        @declarations[..],
+        @key_variants[..],
+        4u16,
+        @other_families[..]
+    );
+    require_true(!bad_trap.passed && bad_trap.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ENCODED_MISMATCH);
+    declarations[23u64].encoded.trap = |harness|::TRAP_BEHAVIOR_NONE_V1;
+
+    declarations[23u64].encoded.memory.byte_count = 8u16;
+    require_true(!|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
+    declarations[23u64].encoded.memory.byte_count = 0u16;
+
+    declarations[23u64].encoded.stack.return_address_byte_count = 8u16;
+    require_true(!|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
+    declarations[23u64].encoded.stack.return_address_byte_count = 0u16;
+
+    declarations[23u64].encoded.implicit_unit_clobbers = |harness|::register_view_list_empty();
+    let bad_clobbers: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
+        @declarations[..],
+        @key_variants[..],
+        4u16,
+        @other_families[..]
+    );
+    require_true(!bad_clobbers.passed && bad_clobbers.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ENCODED_MISMATCH);
+    declarations[23u64].encoded.implicit_unit_clobbers = x64_clobbers;
+
+    // Unkeyed slot with unknown constraint_family rejected by both catalog validator and conformance runner.
+    declarations[0u64].constraint_family = 99u8;
+    require_true(!|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
+    let bad_unkeyed: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
+        @declarations[..],
+        @key_variants[..],
+        4u16,
+        @other_families[..]
+    );
+    require_true(!bad_unkeyed.passed && bad_unkeyed.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ENCODED_MISMATCH);
+    declarations[0u64].constraint_family = |harness|::CONSTRAINT_FAMILY_GENERAL;
+
+    // Unknown family in other_families rejected.
+    other_families[23u64] = 99u8;
+    let bad_other_unknown: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
+        @declarations[..],
+        @key_variants[..],
+        4u16,
+        @other_families[..]
+    );
+    require_true(!bad_other_unknown.passed && bad_other_unknown.failure_code == |syscall|::SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL);
+    other_families[23u64] = |harness|::CONSTRAINT_FAMILY_GENERAL;
+}
+
+public machine test_isa_conformance_hardening_rejections()
+    satisfies IsaConformanceTests::run
+    crashes? Trap {
+    // Unknown target profile in summarize_conformance_suite cannot report all_passed.
+    let pass_v: |harness|::ConformanceVerdict = |harness|::verdict_pass(1u64, 1u64);
+    let unknown_summary: |harness|::ConformanceSuiteSummary = |harness|::summarize_conformance_suite(99u8, pass_v, pass_v, pass_v, pass_v);
+    require_true(unknown_summary.architecture == 0u8 && !unknown_summary.all_passed);
+
+    // Unsupported narrow load widths (0 and 4) return sentinel 0 and are rejected by encode_narrow_load.
+    require_true(|narrow|::family_for_width(0u16) == 0u8);
+    require_true(|narrow|::family_for_width(4u16) == 0u8);
+    require_true(|narrow|::family_for_width(2u16) == |harness|::ALTERNATIVE_FAMILY_LOAD16);
+    let bad_kind_zero: |narrow|::SelectedLoadKind = |narrow|::load_kind_for_width(0u16, 0u32);
+    let bad_kind_four: |narrow|::SelectedLoadKind = |narrow|::load_kind_for_width(4u16, 0u32);
+    require_true(bad_kind_zero.kind == 0u8 && bad_kind_four.kind == 0u8);
+    let bad_width_fp: |narrow|::NarrowLoadFootprint = |narrow|::encode_narrow_load(
+        |harness|::ARCH_X86_64,
+        bad_kind_four,
+        |harness|::MachineAlternativeKey { family: |narrow|::family_for_width(4u16), variant: 0u16 },
+        |harness|::register_view_list_two(1u16, 0u16),
+        0i64
+    );
+    require_true(!bad_width_fp.ok);
+
+    // Non-Linux or unknown primary target fails closed in run_system_call_conformance even on empty rows.
+    let empty_rows: [|syscall|::SystemCallConstraintRow; 0] = [];
+    let non_linux_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_conformance(
+        |harness|::TARGET_PROFILE_WINDOWS_X86_64,
+        |harness|::TARGET_PROFILE_LINUX_X86_64,
+        @empty_rows[..],
+        4u16
+    );
+    require_true(!non_linux_verdict.passed && non_linux_verdict.failure_code == |syscall|::SYSCALL_ERR_ENCODE_FAILED);
+    let unknown_target_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_conformance(
+        99u8,
+        |harness|::TARGET_PROFILE_WINDOWS_X86_64,
+        @empty_rows[..],
+        4u16
+    );
+    require_true(!unknown_target_verdict.passed && unknown_target_verdict.failure_code == |syscall|::SYSCALL_ERR_ENCODE_FAILED);
 }
