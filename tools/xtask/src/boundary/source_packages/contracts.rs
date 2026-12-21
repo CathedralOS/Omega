@@ -21,6 +21,16 @@ const DEMANDS: &str = "source-to-psi/compile_time_invocations/demands_and_fronti
 const HANDOFF: &str = "source-to-psi/driver/registered_tests_and_package_handoff";
 const SELECTION: &str = "build/inputs/package/selection-and-generated";
 const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
+const PROVIDER_DEMAND: &str = "psi-to-code/representations/admitted-native-inputs/provider-demand";
+const PUBLISHED_PROVIDERS: &str = "source-to-psi/representations/published-target-providers";
+
+// Match the Rust handoff. Only admission receives the completed publication.
+// The rest of the native graph can reach it through admission alone.
+pub(super) fn provider_handoff(owner: &str, provider: &str) -> bool {
+    owner.strip_prefix(COMPILER) == Some(PROVIDER_DEMAND)
+        && provider.strip_prefix(COMPILER) == Some(PUBLISHED_PROVIDERS)
+}
+
 const HOST_PROVIDERS: &str = "psi-to-code/representations/admitted-native-inputs/host-providers";
 const NATIVE: &str = "psi-to-code/driver/canonical_native_pipeline";
 const WASM: &str = "psi-to-code/targets/wasm";
@@ -134,6 +144,11 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     let Some(input) = provider.strip_prefix(COMPILER) else {
         return false;
     };
+
+    if provider_handoff(owner, provider) {
+        return reads_from("/provider_demand.omg", "publication.omg")
+            || reads_from("/provider_demand_test.omg", "publication.omg");
+    }
 
     // Both compiler halves count output rows through the same overflow-checked
     // foundation type. No pass needs a dependency on the other half.
@@ -1181,6 +1196,50 @@ mod tests {
             assert!(
                 findings.iter().any(|finding| finding.contains(rejected)),
                 "{rejected}: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_admission_can_receive_but_cannot_issue_source_publications() {
+        let owner = format!("{COMPILER}{PROVIDER_DEMAND}");
+        let source = format!("{COMPILER}{PUBLISHED_PROVIDERS}");
+        let driver = format!("{COMPILER}psi-to-code/driver/inputs/inputs_and_suppliers");
+        let api = Some("publication.omg");
+        assert!(permits(
+            &owner,
+            &source,
+            &format!("{owner}/build.omg"),
+            None
+        ));
+        for file in ["provider_demand.omg", "provider_demand_test.omg"] {
+            let path = format!("{owner}/{file}");
+            assert!(permits(&owner, &source, &path, api));
+            assert!(!permits(&owner, &source, &path, Some("issue.omg")));
+        }
+        assert!(!permits(
+            &owner,
+            &source,
+            &format!("{owner}/other.omg"),
+            api
+        ));
+        assert!(!permits(
+            &driver,
+            &source,
+            &format!("{driver}/build.omg"),
+            None
+        ));
+        for (start, current, target, forbidden) in [
+            (&owner, &owner, &source, false),
+            (&driver, &owner, &source, false),
+            (&driver, &driver, &source, true),
+            (&driver, &owner, &format!("{source}/issuer"), true),
+            (&driver, &source, &format!("{COMPILER}source-to-psi"), true),
+            (&format!("{COMPILER}psi"), &owner, &source, true),
+        ] {
+            assert_eq!(
+                super::super::forbidden_path(start, current, target),
+                forbidden
             );
         }
     }

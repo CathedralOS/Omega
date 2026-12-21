@@ -1,3 +1,5 @@
+use {backend_provider_demand}/provider_demand.omg as pd;
+
 /*
 psi-to-code/driver/inputs_and_suppliers/inputs_and_suppliers.omg:
 1:1 Omega port of native driver input validation, independent supplier DAG
@@ -10,10 +12,6 @@ policies from:
 
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
-
-public const MAX_ASSUMPTIONS: u64 = 16u64;
-public const MAX_SUPPLIERS: u64 = 16u64;
-public const MAX_VISIT_STACK: u64 = 64u64;
 
 public const ASSUMPTION_KIND_BOOTSTRAP: u64 = 0u64;
 public const ASSUMPTION_KIND_INTERRUPT_DELIVERY: u64 = 1u64;
@@ -55,24 +53,6 @@ public data AssumptionKey [copy] {
     installation_operation_id: u64;
 }
 
-public data SupplierNodeSpec [copy] {
-    package_id: u64;
-    published_owner_id: u64;
-    dependency_count: u64;
-    dependency_ids: [u64; 4];
-}
-
-public data SupplierVisitFrame [copy] {
-    is_finish: bool8;
-    package_id: u64;
-}
-
-public data SupplierVerificationResult [copy] {
-    status: u64;
-    verified_count: u64;
-    verified_packages: [u64; 16];
-}
-
 public data AnchorMachineCandidate [copy] {
     machine_id: u64;
     is_explicit_data_anchor: bool8;
@@ -80,33 +60,6 @@ public data AnchorMachineCandidate [copy] {
 }
 
 public machine validate_installation_assumptions(
-    artifact_psi_id: u64,
-    target_profile_id: u64,
-    root_entry_id: u64,
-    callback_entries: @[u64],
-    installed_operations: @[u64],
-    assumptions: @[InstallationAssumptionRow]
-) -> u64
-    reaches none {
-    mutable bootstrap_keys: [AssumptionKey; 16];
-    mutable delivery_keys: [AssumptionKey; 16];
-    validate_installation_assumptions_with_scratch(
-        artifact_psi_id,
-        target_profile_id,
-        root_entry_id,
-        callback_entries,
-        installed_operations,
-        assumptions,
-        @mutable bootstrap_keys[..],
-        @mutable delivery_keys[..]
-    )
-}
-
-// Validates installation assumptions using caller-provided scratch slices
-// for deduplicating bootstrap and interrupt-delivery assumption keys without
-// a fixed 16-entry stack cap. Fails closed with ASSUMPTION_ERR_CAPACITY when
-// either scratch slice is too small.
-public machine validate_installation_assumptions_with_scratch(
     artifact_psi_id: u64,
     target_profile_id: u64,
     root_entry_id: u64,
@@ -275,326 +228,14 @@ public machine validate_installation_assumptions_with_scratch(
     }
 }
 
-public machine verify_supplier_dag_closure(
-    roots: @[u64],
-    catalog: @[SupplierNodeSpec],
-    output: @mutable SupplierVerificationResult
-)
-    reaches none {
-    mutable stack: [SupplierVisitFrame; 64];
-    mutable stack_count: u64 = 0u64;
-    mutable open_set: [u64; 16];
-    mutable open_count: u64 = 0u64;
-
-    output.status = SUPPLIER_VERIFY_OK;
-    output.verified_count = 0u64;
-    match roots.length > MAX_VISIT_STACK {
-        true -> {
-            output.status = SUPPLIER_VERIFY_ERR_CAPACITY;
-        },
-        false -> {
-            push_root_frames(roots, 0u64, @mutable stack[..], @mutable stack_count);
-            step_dfs(catalog, @mutable stack[..], @mutable stack_count, @mutable open_set[..], @mutable open_count, output, 128u64);
-        }
-    }
-
-    machine contains_id(
-        values: @[u64],
-        target_id: u64,
-        value_index: u64
-    ) -> bool8
-        reaches none
-        requires value_index <= values.length
-        terminates by values.length - value_index {
-        match value_index < values.length {
-            false -> false,
-            true ->
-                match values[value_index] == target_id {
-                    true -> true,
-                    false -> contains_id(values, target_id, value_index + 1u64)
-                }
-        }
-    }
-
-    machine find_node_index(
-        nodes: @[SupplierNodeSpec],
-        target_id: u64,
-        node_index: u64,
-        found_ref: @mutable bool8,
-        index_ref: @mutable u64
-    )
-        reaches none
-        requires node_index <= nodes.length
-        terminates by nodes.length - node_index {
-        match node_index < nodes.length {
-            false -> {
-                $found_ref = false;
-                $index_ref = 0u64;
-            },
-            true ->
-                match nodes[node_index].package_id == target_id {
-                    true -> {
-                        $found_ref = true;
-                        $index_ref = node_index;
-                    },
-                    false -> find_node_index(nodes, target_id, node_index + 1u64, found_ref, index_ref)
-                }
-        }
-    }
-
-    machine push_frame(
-        frame: SupplierVisitFrame,
-        stack_buf: @mutable [SupplierVisitFrame],
-        count_ref: @mutable u64
-    )
-        reaches none {
-        let current: u64 = $count_ref;
-        match current < stack_buf.length {
-            true -> {
-                stack_buf[current] = frame;
-                $count_ref = current + 1u64;
-            },
-            false -> {}
-        }
-    }
-
-    machine push_root_frames(
-        root_ids: @[u64],
-        root_index: u64,
-        stack_buf: @mutable [SupplierVisitFrame],
-        count_ref: @mutable u64
-    )
-        reaches none
-        requires root_index <= root_ids.length
-        terminates by root_ids.length - root_index {
-        match root_index < root_ids.length {
-            false -> {},
-            true -> {
-                push_frame(SupplierVisitFrame { is_finish: false, package_id: root_ids[root_index] }, stack_buf, count_ref);
-                push_root_frames(root_ids, root_index + 1u64, stack_buf, count_ref)
-            }
-        }
-    }
-
-    machine push_dependency_frames(
-        dep_ids: @[u64],
-        dep_count: u64,
-        dep_index: u64,
-        stack_buf: @mutable [SupplierVisitFrame],
-        count_ref: @mutable u64
-    )
-        reaches none
-        requires dep_count <= dep_ids.length
-        requires dep_index <= dep_count
-        terminates by dep_count - dep_index {
-        match dep_index < dep_count {
-            false -> {},
-            true -> {
-                push_frame(SupplierVisitFrame { is_finish: false, package_id: dep_ids[dep_index] }, stack_buf, count_ref);
-                push_dependency_frames(dep_ids, dep_count, dep_index + 1u64, stack_buf, count_ref)
-            }
-        }
-    }
-
-    machine remove_from_open(
-        open_buf: @mutable [u64],
-        open_count_ref: @mutable u64,
-        target_id: u64
-    )
-        reaches none {
-        let bounded: u64 = match $open_count_ref <= open_buf.length {
-            true -> $open_count_ref,
-            false -> open_buf.length
-        };
-        remove_at(open_buf, bounded, target_id, 0u64, open_count_ref);
-
-        machine shift_down(
-            buf: @mutable [u64],
-            limit: u64,
-            cursor: u64
-        )
-            reaches none
-            requires limit <= buf.length
-            requires cursor <= limit
-            terminates by limit - cursor {
-            match limit > 0u64 && cursor < limit - 1u64 {
-                false -> {},
-                true -> {
-                    buf[cursor] = buf[cursor + 1u64];
-                    shift_down(buf, limit, cursor + 1u64)
-                }
-            }
-        }
-
-        machine remove_at(
-            buf: @mutable [u64],
-            limit: u64,
-            id: u64,
-            cursor: u64,
-            count_ref: @mutable u64
-        )
-            reaches none
-            requires limit <= buf.length
-            requires cursor <= limit
-            terminates by limit - cursor {
-            match cursor < limit {
-                false -> {},
-                true ->
-                    match buf[cursor] == id {
-                        true -> {
-                            shift_down(buf, limit, cursor);
-                            $count_ref = limit - 1u64;
-                        },
-                        false -> remove_at(buf, limit, id, cursor + 1u64, count_ref)
-                    }
-            }
-        }
-    }
-
-    machine step_dfs(
-        nodes: @[SupplierNodeSpec],
-        stack_buf: @mutable [SupplierVisitFrame],
-        stack_count_ref: @mutable u64,
-        open_buf: @mutable [u64],
-        open_count_ref: @mutable u64,
-        result: @mutable SupplierVerificationResult,
-        remaining_steps: u64
-    )
-        reaches none
-        terminates by remaining_steps {
-        match $stack_count_ref == 0u64 {
-            true -> {},
-            false ->
-                match remaining_steps == 0u64 {
-                    true -> {
-                        result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
-                    },
-                    false ->
-                        match $stack_count_ref > stack_buf.length || result.verified_count > MAX_SUPPLIERS || $open_count_ref > open_buf.length {
-                            true -> {
-                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
-                            },
-                            false -> {
-                                let top_index: u64 = $stack_count_ref - 1u64;
-                                $stack_count_ref = top_index;
-                                let frame: SupplierVisitFrame = stack_buf[top_index];
-                                let verified_count: u64 = result.verified_count;
-                                match frame.is_finish {
-                                    true -> {
-                                        let already_verified: bool8 = contains_id(result.verified_packages[0u64..verified_count], frame.package_id, 0u64);
-                                        match !already_verified && verified_count >= MAX_SUPPLIERS {
-                                            true -> {
-                                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
-                                            },
-                                            false -> {
-                                                match !already_verified {
-                                                    true -> {
-                                                        result.verified_packages[verified_count] = frame.package_id;
-                                                        result.verified_count = verified_count + 1u64;
-                                                    },
-                                                    false -> {}
-                                                };
-                                                remove_from_open(open_buf, open_count_ref, frame.package_id);
-                                                step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64)
-                                            }
-                                        }
-                                    },
-                                    false ->
-                                        match contains_id(result.verified_packages[0u64..verified_count], frame.package_id, 0u64) {
-                                            true -> step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64),
-                                            false -> {
-                                                let open_count: u64 = $open_count_ref;
-                                                match contains_id(open_buf[0u64..open_count], frame.package_id, 0u64) {
-                                                    true -> {
-                                                        result.status = SUPPLIER_VERIFY_ERR_CYCLE;
-                                                    },
-                                                    false -> {
-                                                        mutable found: bool8 = false;
-                                                        mutable node_index: u64 = 0u64;
-                                                        find_node_index(nodes, frame.package_id, 0u64, @mutable found, @mutable node_index);
-                                                        match !found {
-                                                            true -> {
-                                                                result.status = SUPPLIER_VERIFY_ERR_MISSING_NODE;
-                                                            },
-                                                            false ->
-                                                                match node_index < nodes.length {
-                                                                    false -> {
-                                                                        result.status = SUPPLIER_VERIFY_ERR_MISSING_NODE;
-                                                                    },
-                                                                    true -> {
-                                                                        let node: SupplierNodeSpec = nodes[node_index];
-                                                                        match node.published_owner_id != frame.package_id {
-                                                                            true -> {
-                                                                                result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
-                                                                            },
-                                                                            false -> {
-                                                                                let dep_ids: @[u64] = @node.dependency_ids[..];
-                                                                                let dep_count: u64 = node.dependency_count;
-                                                                                match open_count < open_buf.length && dep_count <= dep_ids.length
-                                                                                        && $stack_count_ref < stack_buf.length {
-                                                                                    false -> {
-                                                                                        result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
-                                                                                    },
-                                                                                    true ->
-                                                                                        match dep_count <= (stack_buf.length - 1u64) - $stack_count_ref {
-                                                                                            false -> {
-                                                                                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
-                                                                                            },
-                                                                                            true -> {
-                                                                                                open_buf[open_count] = frame.package_id;
-                                                                                                $open_count_ref = open_count + 1u64;
-                                                                                                push_frame(
-                                                                                                    SupplierVisitFrame {
-                                                                                                        is_finish: true,
-                                                                                                        package_id: frame.package_id
-                                                                                                    },
-                                                                                                    stack_buf,
-                                                                                                    stack_count_ref
-                                                                                                );
-                                                                                                push_dependency_frames(
-                                                                                                    dep_ids,
-                                                                                                    dep_count,
-                                                                                                    0u64,
-                                                                                                    stack_buf,
-                                                                                                    stack_count_ref
-                                                                                                );
-                                                                                                step_dfs(
-                                                                                                    nodes,
-                                                                                                    stack_buf,
-                                                                                                    stack_count_ref,
-                                                                                                    open_buf,
-                                                                                                    open_count_ref,
-                                                                                                    result,
-                                                                                                    remaining_steps - 1u64
-                                                                                                )
-                                                                                            }
-                                                                                        }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                }
-        }
-    }
-}
-
-public data SupplierCsrNode [copy] {
-    package_id: u64;
-    published_owner_id: u64;
+public data SupplierNode [copy] {
+    package_id: u32;
+    published_owner_id: u32;
     dep_start: u64;
     dep_count: u64;
 }
 
-public data SupplierCsrVerificationOutcome [copy] {
+public data SupplierVerification [copy] {
     status: u64;
     verified_count: u64;
 }
@@ -603,19 +244,18 @@ public data SupplierCsrVerificationOutcome [copy] {
 // (`catalog` + `dep_targets`) using iterative 3-color DFS with caller-provided
 // scratch slices (`colors_scratch`, `frame_node_scratch`, `frame_cursor_scratch`,
 // each of length >= catalog.length) and `verified_out`.
-// Removes the 16-supplier, 4-dependency, 64-stack, and 128-step legacy caps,
-// uses O(log V) binary search when `catalog` is sorted by `package_id`, and
+// Uses O(log V) binary search when `catalog` is sorted by `package_id`, and
 // fails closed on cycles, owner mismatches, missing nodes, malformed CSR spans,
 // or undersized scratch.
-public machine verify_supplier_dag_closure_csr(
-    roots: @[u64],
-    catalog: @[SupplierCsrNode],
-    dep_targets: @[u64],
+public machine verify_supplier_dag_closure(
+    roots: @[u32],
+    catalog: @[SupplierNode],
+    dep_targets: @[u32],
     colors_scratch: @mutable [u8],
     frame_node_scratch: @mutable [u64],
     frame_cursor_scratch: @mutable [u64],
-    verified_out: @mutable [u64]
-) -> SupplierCsrVerificationOutcome
+    verified_out: @mutable [u32]
+) -> SupplierVerification
     reaches none
     ensures result.verified_count <= verified_out.length {
     let color_white: u8 = 0u8;
@@ -624,13 +264,13 @@ public machine verify_supplier_dag_closure_csr(
     let node_count: u64 = catalog.length;
 
     match node_count > colors_scratch.length || node_count > frame_node_scratch.length || node_count > frame_cursor_scratch.length {
-        true -> SupplierCsrVerificationOutcome { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
+        true -> SupplierVerification { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
         false -> {
             mutable csr_valid: bool8 = true;
             mutable total_edges: u64 = 0u64;
             validate_csr_spans(catalog, dep_targets.length, 0u64, @mutable csr_valid, @mutable total_edges);
             match !csr_valid {
-                true -> SupplierCsrVerificationOutcome { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
+                true -> SupplierVerification { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
                 false -> {
                     clear_colors(colors_scratch, node_count, 0u64, color_white);
                     let sorted_catalog: bool8 = match node_count <= 1u64 {
@@ -660,18 +300,18 @@ public machine verify_supplier_dag_closure_csr(
                         color_gray,
                         color_black
                     );
-                    let out_count: u64 = match verified_count <= verified_out.length {
+                    let out_count: u64 = match status == SUPPLIER_VERIFY_OK && verified_count <= verified_out.length {
                         true -> verified_count,
-                        false -> verified_out.length
+                        false -> 0u64
                     };
-                    SupplierCsrVerificationOutcome { status: status, verified_count: out_count }
+                    SupplierVerification { status: status, verified_count: out_count }
                 }
             }
         }
     }
 
     machine validate_csr_spans(
-        nodes: @[SupplierCsrNode],
+        nodes: @[SupplierNode],
         target_len: u64,
         idx: u64,
         valid_ref: @mutable bool8,
@@ -683,7 +323,7 @@ public machine verify_supplier_dag_closure_csr(
         match idx < nodes.length {
             false -> {},
             true -> {
-                let n: SupplierCsrNode = nodes[idx];
+                let n: SupplierNode = nodes[idx];
                 match n.dep_start > target_len || n.dep_count > target_len - n.dep_start {
                     true -> {
                         $valid_ref = false;
@@ -724,7 +364,7 @@ public machine verify_supplier_dag_closure_csr(
     }
 
     machine catalog_strictly_sorted(
-        nodes: @[SupplierCsrNode],
+        nodes: @[SupplierNode],
         idx: u64
     ) -> bool8
         reaches none
@@ -741,8 +381,8 @@ public machine verify_supplier_dag_closure_csr(
     }
 
     machine binary_search_catalog(
-        nodes: @[SupplierCsrNode],
-        target_id: u64,
+        nodes: @[SupplierNode],
+        target_id: u32,
         low: u64,
         span: u64
     ) -> u64
@@ -758,7 +398,7 @@ public machine verify_supplier_dag_closure_csr(
                     false -> nodes.length,
                     true -> {
                         let mid: u64 = low + half;
-                        let mid_id: u64 = nodes[mid].package_id;
+                        let mid_id: u32 = nodes[mid].package_id;
                         match mid_id == target_id {
                             true -> mid,
                             false ->
@@ -781,46 +421,53 @@ public machine verify_supplier_dag_closure_csr(
         }
     }
 
-    machine linear_search_catalog(
-        nodes: @[SupplierCsrNode],
-        target_id: u64,
-        idx: u64
+    // A dependency must identify one publication. An unordered catalog
+    // cannot establish uniqueness by inspecting only the first match.
+    machine unique_node(
+        nodes: @[SupplierNode],
+        target_id: u32,
+        idx: u64,
+        candidate: u64
     ) -> u64
         reaches none
-        requires idx <= nodes.length
+        requires idx <= nodes.length && candidate <= nodes.length
         ensures result <= nodes.length
         terminates by nodes.length - idx {
-        match idx < nodes.length {
-            false -> nodes.length,
+        transition idx < nodes.length {
+            false -> candidate,
             true ->
                 match nodes[idx].package_id == target_id {
-                    true -> idx,
-                    false -> linear_search_catalog(nodes, target_id, idx + 1u64)
+                    false -> unique_node(nodes, target_id, idx + 1u64, candidate),
+                    true ->
+                        match candidate < nodes.length {
+                            true -> nodes.length,
+                            false -> unique_node(nodes, target_id, idx + 1u64, idx)
+                        }
                 }
         }
     }
 
     machine lookup_catalog_node(
-        nodes: @[SupplierCsrNode],
+        nodes: @[SupplierNode],
         sorted: bool8,
-        target_id: u64
+        target_id: u32
     ) -> u64
         reaches none
         ensures result <= nodes.length {
         match sorted {
             true -> binary_search_catalog(nodes, target_id, 0u64, nodes.length),
-            false -> linear_search_catalog(nodes, target_id, 0u64)
+            false -> unique_node(nodes, target_id, 0u64, nodes.length)
         }
     }
 
     machine run_dfs(
-        nodes: @[SupplierCsrNode],
+        nodes: @[SupplierNode],
         sorted: bool8,
-        targets: @[u64],
+        targets: @[u32],
         colors: @mutable [u8],
         frame_nodes: @mutable [u64],
         frame_cursors: @mutable [u64],
-        verified_buf: @mutable [u64],
+        verified_buf: @mutable [u32],
         verified_count_ref: @mutable u64,
         sp: u64,
         remaining_steps: u64,
@@ -847,7 +494,7 @@ public machine verify_supplier_dag_closure_csr(
                         match cur_node >= nodes.length {
                             true -> SUPPLIER_VERIFY_ERR_MISSING_NODE,
                             false -> {
-                                let node: SupplierCsrNode = nodes[cur_node];
+                                let node: SupplierNode = nodes[cur_node];
                                 match cur_dep >= node.dep_count {
                                     true -> {
                                         colors[cur_node] = black;
@@ -880,7 +527,7 @@ public machine verify_supplier_dag_closure_csr(
                                         match node.dep_start > targets.length || cur_dep >= targets.length - node.dep_start {
                                             true -> SUPPLIER_VERIFY_ERR_CAPACITY,
                                             false -> {
-                                                let dep_pkg_id: u64 = targets[node.dep_start + cur_dep];
+                                                let dep_pkg_id: u32 = targets[node.dep_start + cur_dep];
                                                 let dep_idx: u64 = lookup_catalog_node(nodes, sorted, dep_pkg_id);
                                                 match dep_idx >= nodes.length {
                                                     true -> SUPPLIER_VERIFY_ERR_MISSING_NODE,
@@ -950,15 +597,15 @@ public machine verify_supplier_dag_closure_csr(
     }
 
     machine walk_roots(
-        root_ids: @[u64],
+        root_ids: @[u32],
         root_idx: u64,
-        nodes: @[SupplierCsrNode],
+        nodes: @[SupplierNode],
         sorted: bool8,
-        targets: @[u64],
+        targets: @[u32],
         colors: @mutable [u8],
         frame_nodes: @mutable [u64],
         frame_cursors: @mutable [u64],
-        verified_buf: @mutable [u64],
+        verified_buf: @mutable [u32],
         verified_count_ref: @mutable u64,
         step_budget: u64,
         white: u8,
@@ -971,7 +618,7 @@ public machine verify_supplier_dag_closure_csr(
         match root_idx < root_ids.length {
             false -> SUPPLIER_VERIFY_OK,
             true -> {
-                let root_pkg_id: u64 = root_ids[root_idx];
+                let root_pkg_id: u32 = root_ids[root_idx];
                 let node_idx: u64 = lookup_catalog_node(nodes, sorted, root_pkg_id);
                 match node_idx >= nodes.length {
                     true -> SUPPLIER_VERIFY_ERR_MISSING_NODE,
@@ -1172,440 +819,86 @@ public machine select_data_only_anchor_machine(
 }
 
 // ============================================================================
-// Side-table provider demand and provider review (`#19436` `published_application.rs`).
+// Program provider demand and review of the closed choices.
 // ============================================================================
 
-public const SIDE_TABLE_DEMAND_OK: u64 = 0u64;
-public const SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER: u64 = 1u64;
-public const SIDE_TABLE_DEMAND_ERR_CAPACITY: u64 = 2u64;
-public const SIDE_TABLE_DEMAND_ERR_REACH_FAILED: u64 = 3u64;
-
-public const SIDE_TABLE_REVIEW_OK: u64 = 0u64;
-public const SIDE_TABLE_REVIEW_ERR_DEMAND: u64 = 1u64;
-public const SIDE_TABLE_REVIEW_ERR_BINDING: u64 = 2u64;
-public const SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION: u64 = 3u64;
-
-public data SideTableProviderChoiceRow [copy] {
-    is_independent_composition: bool8;
-    has_provider_package: bool8;
-    provider_package_id: u64;
-}
-
-public data SideTableEntryRootSummary [copy] {
+public data SourceEntryRootSummary [copy] {
     has_root: bool8;
     entry_machine_id: u64;
 }
 
-public data SideTableDemandResult [copy] {
-    ok: bool8;
-    status: u64;
-    entry_root: SideTableEntryRootSummary;
-    has_bound_applications: bool8;
-    independent_package_count: u64;
-    independent_packages: [u64; 16];
+// Select the callable root when closing a program without a Build deployment.
+// Prefer the target contract. A callable module entry supplies the default.
+public machine select_source_entry_root(
+    has_target_entry_contract: bool8,
+    target_entry_machine_id: u64,
+    has_module_entry_machine: bool8,
+    module_entry_machine_id: u64
+) -> SourceEntryRootSummary
+    reaches none {
+    match has_target_entry_contract {
+        true -> SourceEntryRootSummary { has_root: true, entry_machine_id: target_entry_machine_id },
+        false ->
+            match has_module_entry_machine {
+                true -> SourceEntryRootSummary { has_root: true, entry_machine_id: module_entry_machine_id },
+                false -> SourceEntryRootSummary { has_root: false, entry_machine_id: 0u64 }
+            }
+    }
 }
 
-public data SideTableProviderReviewSpec [copy] {
-    reach_succeeded: bool8;
-    has_target_entry_contract: bool8;
-    target_entry_machine_id: u64;
-    has_module_entry_machine: bool8;
-    module_entry_machine_id: u64;
-    has_bound_applications: bool8;
+public data SourceProviderReviewSpec [copy] {
+    publisher_id: u32;
+    artifact: |pd|::ArtifactPublicationHeader;
+    profile: u32;
+    has_package_permissions: bool8;
+    semantic_bindings_start: u64;
+    semantic_bindings_len: u64;
     binding_succeeded: bool8;
     provider_export_count: u64;
     has_package_candidate: bool8;
     portable_description_succeeded: bool8;
 }
 
-public data SideTableProviderReviewResult [copy] {
-    ok: bool8;
-    status: u64;
-    detail_code: u64;
-    entry_root: SideTableEntryRootSummary;
-    portable_description_mode: u64;
-    emits_portable_description: bool8;
-    independent_package_count: u64;
-    independent_packages: [u64; 16];
+public data SourceProviderReview [copy] {
+    case ReachFailed;
+    case PublicationRejected(status: u32);
+    case IssuanceRejected(status: u32);
+    case BindingFailed;
+    case DescriptionFailed;
+    case Reviewed(issued: |pd|::IssuedProviderDemand, package_count: u64, emits_description: bool8);
 }
 
-// 1:1 port of entry-root selection in `published_application.rs::side_table_demand`:
-// prefers the target `program_entry_contract` entry machine, else falls back
-// to the module's callable machine entry, else yields no root.
-public machine select_side_table_entry_root(
-    has_target_entry_contract: bool8,
-    target_entry_machine_id: u64,
-    has_module_entry_machine: bool8,
-    module_entry_machine_id: u64
-) -> SideTableEntryRootSummary
-    reaches none {
-    match has_target_entry_contract {
-        true -> SideTableEntryRootSummary { has_root: true, entry_machine_id: target_entry_machine_id },
-        false ->
-            match has_module_entry_machine {
-                true -> SideTableEntryRootSummary { has_root: true, entry_machine_id: module_entry_machine_id },
-                false -> SideTableEntryRootSummary { has_root: false, entry_machine_id: 0u64 }
-            }
-    }
-}
-
-public data SideTableDemandSummary [copy] {
-    ok: bool8;
-    status: u64;
-    entry_root: SideTableEntryRootSummary;
-    has_bound_applications: bool8;
-    independent_package_count: u64;
-}
-
-public data SideTableProviderReviewSummary [copy] {
-    ok: bool8;
-    status: u64;
-    detail_code: u64;
-    entry_root: SideTableEntryRootSummary;
-    portable_description_mode: u64;
-    emits_portable_description: bool8;
-    independent_package_count: u64;
-}
-
-// Unbounded slice port of `published_application.rs::side_table_demand`:
-// collects independent-composition supplier package IDs into caller-provided
-// `independent_packages_out`, sorts in O(N log N) via heapsort, and deduplicates
-// in-place. Fails closed with SIDE_TABLE_DEMAND_ERR_CAPACITY when undersized.
-public machine evaluate_side_table_provider_demand_with_scratch(
-    reach_succeeded: bool8,
-    has_target_entry_contract: bool8,
-    target_entry_machine_id: u64,
-    has_module_entry_machine: bool8,
-    module_entry_machine_id: u64,
-    has_bound_applications: bool8,
-    closed_providers: @[SideTableProviderChoiceRow],
-    independent_packages_out: @mutable [u64]
-) -> SideTableDemandSummary
-    reaches none
-    ensures result.independent_package_count <= independent_packages_out.length {
-    let entry_root: SideTableEntryRootSummary = select_side_table_entry_root(
-        has_target_entry_contract,
-        target_entry_machine_id,
-        has_module_entry_machine,
-        module_entry_machine_id
-    );
-    match reach_succeeded {
-        false ->
-            SideTableDemandSummary {
-                ok: false,
-                status: SIDE_TABLE_DEMAND_ERR_REACH_FAILED,
-                entry_root: entry_root,
-                has_bound_applications: has_bound_applications,
-                independent_package_count: 0u64
-            },
-        true -> {
-            mutable collected_count: u64 = 0u64;
-            let collect_status: u64 = collect_independent_packages_slice(closed_providers, 0u64, independent_packages_out, @mutable collected_count);
-            match collect_status != SIDE_TABLE_DEMAND_OK {
-                true ->
-                    SideTableDemandSummary {
-                        ok: false,
-                        status: collect_status,
-                        entry_root: entry_root,
-                        has_bound_applications: has_bound_applications,
-                        independent_package_count: 0u64
-                    },
-                false -> {
-                    let count: u64 = match collected_count <= independent_packages_out.length {
-                        true -> collected_count,
-                        false -> independent_packages_out.length
-                    };
-                    let unique_count: u64 = match count <= 1u64 {
-                        true -> count,
-                        false -> {
-                            sort_packages_heapsort(independent_packages_out, count);
-                            dedup_sorted_packages_slice(independent_packages_out, 1u64, 1u64, count)
-                        }
-                    };
-                    SideTableDemandSummary {
-                        ok: true,
-                        status: SIDE_TABLE_DEMAND_OK,
-                        entry_root: entry_root,
-                        has_bound_applications: has_bound_applications,
-                        independent_package_count: unique_count
+public machine review_source_providers(
+    spec: SourceProviderReviewSpec,
+    source: |pd|::SourceProviderInput,
+    providers: @[|pd|::SelectedProviderChoice],
+    packages: @mutable [u32]
+) -> SourceProviderReview {
+    match |pd|::receive_source_demand(source, spec.artifact.manifest_identity, spec.profile, providers, packages) {
+        |pd|::ReceivedSourceDemand::ReachFailed -> SourceProviderReview::ReachFailed,
+        |pd|::ReceivedSourceDemand::Rejected { status } -> SourceProviderReview::PublicationRejected { status: status },
+        |pd|::ReceivedSourceDemand::Received { demand, package_count } -> {
+            let result_row: |pd|::IssuedDemandOutcome = |pd|::from_publication(
+                spec.publisher_id,
+                spec.artifact,
+                true,
+                spec.profile,
+                demand,
+                spec.has_package_permissions,
+                spec.semantic_bindings_start,
+                spec.semantic_bindings_len
+            );
+            let describe: bool8 = decide_portable_description_mode(spec.provider_export_count, spec.has_package_candidate) == DESCRIPTION_MODE_REQUIRED;
+            transition {
+                result_row.status != |pd|::DEMAND_OK -> SourceProviderReview::IssuanceRejected { status: result_row.status },
+                !spec.binding_succeeded -> SourceProviderReview::BindingFailed,
+                describe && !spec.portable_description_succeeded -> SourceProviderReview::DescriptionFailed,
+                _ -> SourceProviderReview::Reviewed {
+                        issued: result_row.demand,
+                        package_count: package_count,
+                        emits_description: describe
                     }
-                }
             }
         }
     }
-
-    machine collect_independent_packages_slice(
-        provider_rows: @[SideTableProviderChoiceRow],
-        provider_index: u64,
-        out_packages: @mutable [u64],
-        count_ref: @mutable u64
-    ) -> u64
-        reaches none
-        requires provider_index <= provider_rows.length
-        terminates by provider_rows.length - provider_index {
-        match provider_index < provider_rows.length {
-            false -> SIDE_TABLE_DEMAND_OK,
-            true -> {
-                let row: SideTableProviderChoiceRow = provider_rows[provider_index];
-                match row.is_independent_composition {
-                    false -> collect_independent_packages_slice(provider_rows, provider_index + 1u64, out_packages, count_ref),
-                    true ->
-                        match row.has_provider_package {
-                            false -> SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER,
-                            true -> {
-                                let write_slot: u64 = $count_ref;
-                                match write_slot < out_packages.length && write_slot < 1073741824u64 {
-                                    false -> SIDE_TABLE_DEMAND_ERR_CAPACITY,
-                                    true -> {
-                                        out_packages[write_slot] = row.provider_package_id;
-                                        $count_ref = write_slot + 1u64;
-                                        collect_independent_packages_slice(provider_rows, provider_index + 1u64, out_packages, count_ref)
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    machine sift_down_pkg(
-        values: @mutable [u64],
-        root_index: u64,
-        heap_size: u64
-    )
-        reaches none
-        requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index {
-        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
-            false -> {},
-            true -> {
-                let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_size - tail_count;
-                let largest_child: u64 = match tail_count > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match values[left_child] < values[right_child] {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
-                    false -> {},
-                    true -> {
-                        let saved: u64 = values[root_index];
-                        values[root_index] = values[largest_child];
-                        values[largest_child] = saved;
-                        sift_down_pkg(values, largest_child, heap_size)
-                    }
-                }
-            }
-        }
-    }
-
-    machine build_pkg_heap(
-        values: @mutable [u64],
-        remaining_roots: u64,
-        count: u64
-    )
-        reaches none
-        requires count <= values.length && remaining_roots <= count
-        terminates by remaining_roots {
-        match remaining_roots == 0u64 {
-            true -> {},
-            false -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down_pkg(values, root_index, count);
-                build_pkg_heap(values, root_index, count)
-            }
-        }
-    }
-
-    machine drain_pkg_heap(
-        values: @mutable [u64],
-        heap_size: u64
-    )
-        reaches none
-        requires heap_size <= values.length
-        terminates by heap_size {
-        match heap_size <= 1u64 {
-            true -> {},
-            false -> {
-                let last_index: u64 = heap_size - 1u64;
-                let top: u64 = values[0u64];
-                values[0u64] = values[last_index];
-                values[last_index] = top;
-                sift_down_pkg(values, 0u64, last_index);
-                drain_pkg_heap(values, last_index)
-            }
-        }
-    }
-
-    machine sort_packages_heapsort(
-        values: @mutable [u64],
-        count: u64
-    )
-        reaches none
-        requires count <= values.length {
-        match count <= 1u64 {
-            true -> {},
-            false -> {
-                build_pkg_heap(values, count / 2u64, count);
-                drain_pkg_heap(values, count)
-            }
-        }
-    }
-
-    machine dedup_sorted_packages_slice(
-        values: @mutable [u64],
-        read_index: u64,
-        write_index: u64,
-        total_count: u64
-    ) -> u64
-        reaches none
-        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= values.length
-        ensures result <= values.length
-        terminates by total_count - read_index {
-        match read_index < total_count {
-            false -> write_index,
-            true -> {
-                let previous_written: u64 = values[write_index - 1u64];
-                let candidate_id: u64 = values[read_index];
-                match previous_written == candidate_id {
-                    true -> dedup_sorted_packages_slice(values, read_index + 1u64, write_index, total_count),
-                    false -> {
-                        values[write_index] = candidate_id;
-                        dedup_sorted_packages_slice(values, read_index + 1u64, write_index + 1u64, total_count)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// 1:1 port of `published_application.rs::side_table_demand`:
-// selects the entry root, filters independent-composition providers, fails
-// closed when an independent supplier lacks a package owner, and returns the
-// sorted, deduplicated supplier package roster.
-public machine evaluate_side_table_provider_demand(
-    reach_succeeded: bool8,
-    has_target_entry_contract: bool8,
-    target_entry_machine_id: u64,
-    has_module_entry_machine: bool8,
-    module_entry_machine_id: u64,
-    has_bound_applications: bool8,
-    closed_providers: @[SideTableProviderChoiceRow],
-    output: @mutable SideTableDemandResult
-)
-    reaches none {
-    let summary: SideTableDemandSummary = evaluate_side_table_provider_demand_with_scratch(
-        reach_succeeded,
-        has_target_entry_contract,
-        target_entry_machine_id,
-        has_module_entry_machine,
-        module_entry_machine_id,
-        has_bound_applications,
-        closed_providers,
-        @mutable output.independent_packages[..]
-    );
-    output.ok = summary.ok;
-    output.status = summary.status;
-    output.entry_root = summary.entry_root;
-    output.has_bound_applications = summary.has_bound_applications;
-    output.independent_package_count = summary.independent_package_count;
-}
-
-// Unbounded slice port of `published_application.rs::review_side_table_providers`.
-public machine review_side_table_providers_plan_with_scratch(
-    spec: SideTableProviderReviewSpec,
-    closed_providers: @[SideTableProviderChoiceRow],
-    independent_packages_out: @mutable [u64]
-) -> SideTableProviderReviewSummary
-    reaches none
-    ensures result.independent_package_count <= independent_packages_out.length {
-    let demand: SideTableDemandSummary = evaluate_side_table_provider_demand_with_scratch(
-        spec.reach_succeeded,
-        spec.has_target_entry_contract,
-        spec.target_entry_machine_id,
-        spec.has_module_entry_machine,
-        spec.module_entry_machine_id,
-        spec.has_bound_applications,
-        closed_providers,
-        independent_packages_out
-    );
-    match !demand.ok {
-        true ->
-            SideTableProviderReviewSummary {
-                ok: false,
-                status: SIDE_TABLE_REVIEW_ERR_DEMAND,
-                detail_code: demand.status,
-                entry_root: demand.entry_root,
-                portable_description_mode: DESCRIPTION_MODE_NONE,
-                emits_portable_description: false,
-                independent_package_count: 0u64
-            },
-        false ->
-            match !spec.binding_succeeded {
-                true ->
-                    SideTableProviderReviewSummary {
-                        ok: false,
-                        status: SIDE_TABLE_REVIEW_ERR_BINDING,
-                        detail_code: 1u64,
-                        entry_root: demand.entry_root,
-                        portable_description_mode: DESCRIPTION_MODE_NONE,
-                        emits_portable_description: false,
-                        independent_package_count: 0u64
-                    },
-                false -> {
-                    let description_mode: u64 = decide_portable_description_mode(spec.provider_export_count, spec.has_package_candidate);
-                    let needs_description: bool8 = description_mode == DESCRIPTION_MODE_REQUIRED;
-                    match needs_description && !spec.portable_description_succeeded {
-                        true ->
-                            SideTableProviderReviewSummary {
-                                ok: false,
-                                status: SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION,
-                                detail_code: description_mode,
-                                entry_root: demand.entry_root,
-                                portable_description_mode: description_mode,
-                                emits_portable_description: false,
-                                independent_package_count: 0u64
-                            },
-                        false ->
-                            SideTableProviderReviewSummary {
-                                ok: true,
-                                status: SIDE_TABLE_REVIEW_OK,
-                                detail_code: 0u64,
-                                entry_root: demand.entry_root,
-                                portable_description_mode: description_mode,
-                                emits_portable_description: needs_description,
-                                independent_package_count: demand.independent_package_count
-                            }
-                    }
-                }
-            }
-    }
-}
-
-// 1:1 port of `published_application.rs::review_side_table_providers`.
-public machine review_side_table_providers_plan(
-    spec: SideTableProviderReviewSpec,
-    closed_providers: @[SideTableProviderChoiceRow],
-    output: @mutable SideTableProviderReviewResult
-)
-    reaches none {
-    let summary: SideTableProviderReviewSummary = review_side_table_providers_plan_with_scratch(
-        spec,
-        closed_providers,
-        @mutable output.independent_packages[..]
-    );
-    output.ok = summary.ok;
-    output.status = summary.status;
-    output.detail_code = summary.detail_code;
-    output.entry_root = summary.entry_root;
-    output.portable_description_mode = summary.portable_description_mode;
-    output.emits_portable_description = summary.emits_portable_description;
-    output.independent_package_count = summary.independent_package_count;
 }

@@ -5,6 +5,8 @@ public const PUB_OK: u32 = 0u32;
 public const PUB_ERR_FOREIGN_PROVIDER_DEMAND: u32 = 1u32;
 public const PUB_ERR_INDEPENDENT_NEEDS_PACKAGE: u32 = 2u32;
 public const PUB_ERR_CAPACITY: u32 = 3u32;
+public const PUB_ERR_INVALID_DEMAND: u32 = 4u32;
+public const PUB_ERR_INVALID_COMPOSITION: u32 = 5u32;
 
 public const DEMAND_UNSCOPED: u8 = 0u8;
 public const DEMAND_TARGET: u8 = 1u8;
@@ -43,7 +45,10 @@ public data SourceProviderDemand [copy] {
     labels_len: u64;
     bindings_start: u64;
     bindings_len: u64;
+    bodies_start: u64;
+    bodies_len: u64;
     has_review: bool8;
+    review_digest: u64;
 }
 
 /// One publication's selected deployment. Receiving it requires the same program and target.
@@ -76,16 +81,8 @@ public machine empty_demand(
         labels_len: 0u64,
         bindings_start: 0u64,
         bindings_len: 0u64,
-        has_review: false
+        ..
     }
-}
-
-public machine issue_target_provider_demand(
-    manifest: ArtifactIdentity,
-    target_id: u32,
-    demand: SourceProviderDemand
-) -> PublishedTargetProviders {
-    PublishedTargetProviders { manifest: manifest, target_id: target_id, demand: demand }
 }
 
 public machine receive_target_provider_demand(
@@ -346,9 +343,10 @@ machine collect_independent_iter(
             },
         false -> {
             let choice: SelectedProviderChoice = providers[start + off];
-            transition (choice.composition_mode != COMPOSITION_INDEPENDENT) {
-                true -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, written),
-                false -> {
+            transition {
+                choice.composition_mode == COMPOSITION_MERGED -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, written),
+                choice.composition_mode != COMPOSITION_INDEPENDENT -> IndependentPackagesOutcome { status: PUB_ERR_INVALID_COMPOSITION, count: 0 },
+                _ -> {
                     transition (!choice.has_provider_package) {
                         true -> IndependentPackagesOutcome { status: PUB_ERR_INDEPENDENT_NEEDS_PACKAGE, count: written },
                         false -> {
@@ -365,25 +363,25 @@ machine collect_independent_iter(
     }
 }
 
-/// Supply the independently selected packages for this target.
+/// Project the closed choices of either a program or a received deployment.
+/// Only the distinct independent package owners need space in the output.
 public machine independent_packages(
-    published: PublishedTargetProviders,
+    demand: SourceProviderDemand,
     providers: @[SelectedProviderChoice],
     out_packages: @mutable [u32]
-) -> IndependentPackagesOutcome {
-    transition (published.demand.kind != DEMAND_TARGET) {
-        true -> IndependentPackagesOutcome { status: PUB_OK, count: 0u64 },
-        false -> {
-            let p_start: u64 = published.demand.providers_start;
-            let p_len: u64 = published.demand.providers_len;
-            transition (p_start > providers.length) {
-                true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: 0u64 },
-                false -> {
-                    transition (p_len > providers.length - p_start) {
-                        true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: 0u64 },
-                        false -> collect_independent_iter(providers, p_start, p_len, 0u64, out_packages, 0u64)
-                    }
-                }
+) -> IndependentPackagesOutcome
+    ensures result.count <= out_packages.length {
+    let start: u64 = demand.providers_start;
+    let len: u64 = demand.providers_len;
+    transition {
+        demand.kind == DEMAND_UNSCOPED -> IndependentPackagesOutcome { status: PUB_OK, count: 0 },
+        demand.kind != DEMAND_TARGET -> IndependentPackagesOutcome { status: PUB_ERR_INVALID_DEMAND, count: 0 },
+        start > providers.length || len > providers.length - start -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: 0 },
+        _ -> {
+            let result_row: IndependentPackagesOutcome = collect_independent_iter(providers, start, len, 0u64, out_packages, 0u64);
+            match result_row.status == PUB_OK {
+                true -> result_row,
+                false -> IndependentPackagesOutcome { status: result_row.status, count: 0 }
             }
         }
     }

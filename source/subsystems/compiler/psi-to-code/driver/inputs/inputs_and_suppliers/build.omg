@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use inputs_and_suppliers_test.omg as inputs_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_driver_inputs_and_suppliers" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/admitted-native-inputs/provider-demand" }));
     _ = builder.tests.group::<|inputs_tests|::NativeDriverInputsAndSuppliersTests::run, |inputs_tests|::run_inputs_and_suppliers_test>();
 }

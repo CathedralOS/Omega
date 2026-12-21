@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "backend_provider_demand" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/published-target-providers" }));
     _ = builder.tests.group::<|pdt|::ProviderDemandTests::run, |pdt|::with_provider_demand_bufs>();
 }

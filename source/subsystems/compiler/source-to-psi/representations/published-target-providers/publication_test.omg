@@ -1,3 +1,4 @@
+use issue.omg as issuer;
 use publication.omg as pubp;
 
 public data PublicationTestBufs {
@@ -72,9 +73,10 @@ public machine test_source_choices_follow_exact_publication_and_target(
         labels_len: 0u64,
         bindings_start: 0u64,
         bindings_len: 0u64,
-        has_review: false
+        has_review: false,
+        ..
     };
-    let published: |pubp|::PublishedTargetProviders = |pubp|::issue_target_provider_demand(source_manifest, 1u32, demand);
+    let published: |pubp|::PublishedTargetProviders = |issuer|::issue_target_provider_demand(source_manifest, 1u32, demand);
 
     // Reopened artifact with exact manifest and target succeeds.
     let ok: |pubp|::ReceiveDemandOutcome = |pubp|::receive_target_provider_demand(published, source_manifest, 1u32);
@@ -87,14 +89,21 @@ public machine test_source_choices_follow_exact_publication_and_target(
     require_true(bad_target.status == |pubp|::PUB_ERR_FOREIGN_PROVIDER_DEMAND);
 
     // Independent packages sorted and deduplicated: [10, 30].
-    let ind: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(published, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
+    let ind: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(ok.demand, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
     require_true(ind.status == |pubp|::PUB_OK && ind.count == 2u64);
     require_true(bufs.out_pkgs[0u64] == 10u32 && bufs.out_pkgs[1u64] == 30u32);
 
     // Independent provider without package fails.
     bufs.providers[2u64].has_provider_package = false;
-    let ind_err: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(published, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
-    require_true(ind_err.status == |pubp|::PUB_ERR_INDEPENDENT_NEEDS_PACKAGE)
+    let ind_err: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(ok.demand, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
+    require_true(ind_err.status == |pubp|::PUB_ERR_INDEPENDENT_NEEDS_PACKAGE && ind_err.count == 0);
+    bufs.providers[2].composition_mode = 255;
+    let malformed: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(ok.demand, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
+    require_true(malformed.status == |pubp|::PUB_ERR_INVALID_COMPOSITION && malformed.count == 0);
+    mutable invalid: |pubp|::SourceProviderDemand = ok.demand;
+    invalid.kind = 255;
+    let unknown: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(invalid, @bufs.providers[0u64..4u64], @mutable bufs.out_pkgs[..]);
+    require_true(unknown.status == |pubp|::PUB_ERR_INVALID_DEMAND && unknown.count == 0)
 }
 
 public machine test_independent_packages_heapsort_and_compaction_72(
@@ -103,7 +112,6 @@ public machine test_independent_packages_heapsort_and_compaction_72(
     satisfies PublishedTargetProvidersTests::run
     crashes? Trap {
     bufs.out_pkgs[0u64] = 0u32;
-    let manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 7u64, w1: 8u64, w2: 9u64, w3: 10u64 };
 
     // 72 unsorted providers: first 36 unique, next 20 duplicates, next 12 unseen unique (total 48 unique),
     // final 4 duplicates (arriving after the 48-slot buffer is full of 48 unique IDs!).
@@ -121,27 +129,27 @@ public machine test_independent_packages_heapsort_and_compaction_72(
         labels_len: 0u64,
         bindings_start: 0u64,
         bindings_len: 0u64,
-        has_review: false
+        has_review: false,
+        ..
     };
-    let pub72: |pubp|::PublishedTargetProviders = |pubp|::issue_target_provider_demand(manifest, 1u32, demand72);
 
     // 1. Wide 72-slot buffer: collects all 72, heapsorts + dedups to 48.
     mutable out_wide: [u32; 72];
-    let r_wide: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(pub72, @providers72[..], @mutable out_wide[..]);
+    let r_wide: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(demand72, @providers72[..], @mutable out_wide[..]);
     require_true(r_wide.status == |pubp|::PUB_OK && r_wide.count == 48u64);
     verify_48(@out_wide[..], 0u64);
 
     // 2. Exact-fit 48-slot buffer (< 72 raw inputs): exercises mid-stream compaction freeing slots
     //    AND trailing duplicate admission via binary search when buffer holds all 48 unique IDs.
     mutable out_tight: [u32; 48];
-    let r_tight: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(pub72, @providers72[..], @mutable out_tight[..]);
+    let r_tight: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(demand72, @providers72[..], @mutable out_tight[..]);
     require_true(r_tight.status == |pubp|::PUB_OK && r_tight.count == 48u64);
     verify_48(@out_tight[..], 0u64);
 
     // 3. Undersized 47-slot buffer (< 48 unique IDs): fails closed with PUB_ERR_CAPACITY.
     mutable out_small: [u32; 47];
-    let r_small: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(pub72, @providers72[..], @mutable out_small[..]);
-    require_true(r_small.status == |pubp|::PUB_ERR_CAPACITY);
+    let r_small: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(demand72, @providers72[..], @mutable out_small[..]);
+    require_true(r_small.status == |pubp|::PUB_ERR_CAPACITY && r_small.count == 0);
 
     // 4. 48 strictly sorted providers (O(n) fast path).
     mutable providers48: [|pubp|::SelectedProviderChoice; 48];
@@ -157,10 +165,10 @@ public machine test_independent_packages_heapsort_and_compaction_72(
         labels_len: 0u64,
         bindings_start: 0u64,
         bindings_len: 0u64,
-        has_review: false
+        has_review: false,
+        ..
     };
-    let pub48: |pubp|::PublishedTargetProviders = |pubp|::issue_target_provider_demand(manifest, 1u32, demand48);
-    let r_fast: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(pub48, @providers48[..], @mutable out_tight[..]);
+    let r_fast: |pubp|::IndependentPackagesOutcome = |pubp|::independent_packages(demand48, @providers48[..], @mutable out_tight[..]);
     require_true(r_fast.status == |pubp|::PUB_OK && r_fast.count == 48u64);
     verify_48(@out_tight[..], 0u64);
 
