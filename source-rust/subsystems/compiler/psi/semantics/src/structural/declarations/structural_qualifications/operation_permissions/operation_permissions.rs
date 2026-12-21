@@ -2220,26 +2220,39 @@ impl<'a> Permissions<'_, 'a> {
                 }
             }
             terminal_psi::BoundaryMachineResult::Structural(result) => {
-                let result_governed_unauthorized = result
+                let mut governed = result
                     .qualifications
                     .iter()
                     .copied()
                     .chain(result.projected_qualifications.iter().map(|row| row.domain))
                     .filter(|id| has_operation_rules(self.module, *id))
-                    .any(|id| {
-                        !crate::borrowed_result_leaves(
+                    .peekable();
+                if governed.peek().is_some() {
+                    if !allow_boundary_authority
+                        || !crate::borrowed_result_leaves(
                             types,
                             result.structural_type,
                             result.multiplicity,
                             0,
                         )
                         .is_ok_and(|leaves| leaves.is_empty())
-                            || !allow_boundary_authority
-                            || !self.boundary_authorizes_issuance(header, id)
-                    });
-                if result_governed_unauthorized
-                    || self.governed_scalars.contains(result.structural_type)
-                {
+                    {
+                        return Ok(false);
+                    }
+                    // A checked provider may forward a qualification established
+                    // by its issuer. With no storage inputs and no returned loan,
+                    // its body can prove the transfer without caller storage.
+                    if governed.any(|id| !self.boundary_authorizes_issuance(header, id))
+                        && (!structural_arguments.is_empty()
+                            || crate::descriptor_results::boundary_calls::selected_checked_provider_bodies(
+                                self.module, header,
+                            )
+                            .is_none())
+                    {
+                        return Ok(false);
+                    }
+                }
+                if self.governed_scalars.contains(result.structural_type) {
                     return Ok(false);
                 }
             }
