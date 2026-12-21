@@ -498,8 +498,8 @@ pub(super) fn compile_product_for_extent_target(
         semantic_arrival_requirement: &'a str,
         physical_entry:
             Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry>,
-        physical_parameters: Vec<String>,
-        physical_result: Option<String>,
+        physical_parameters: Vec<(String, typed_trees::side_table::TypeId)>,
+        physical_result: Option<(String, typed_trees::side_table::TypeId)>,
         physical_source_digest: [u8; 32],
         policy_symbol_id: Option<u32>,
         calling_origin: Option<terminal_check_tables::program::CallingOrigin>,
@@ -573,6 +573,7 @@ pub(super) fn compile_product_for_extent_target(
             &typed.ast,
             &typed.dense_index,
             &typed.resolved,
+            &typed.typed,
             boundary_schema,
             slot.entry,
         )
@@ -588,7 +589,6 @@ pub(super) fn compile_product_for_extent_target(
         let physical_entry = parents.arrival;
         let physical_parameters = parents.parameters;
         let physical_result = parents.result;
-
         prepared_entry_contracts.push(PreparedSideTableEntryContract {
             target_name: profile.name,
             entry_symbol_id: binding.implementation_symbol.raw(),
@@ -1631,22 +1631,9 @@ pub(super) fn compile_product_for_extent_target(
             .retain(|helper| !exports.iter().any(|export| export.machine == *helper));
     }
 
-    let total_physical_params: usize = prepared_entry_contracts
-        .iter()
-        .map(|entry| entry.physical_parameters.len())
-        .sum();
-    let mut physical_param_pool: Vec<&str> = Vec::with_capacity(total_physical_params);
-    let mut physical_param_ranges: Vec<(usize, usize)> =
-        Vec::with_capacity(prepared_entry_contracts.len());
-    for entry in &prepared_entry_contracts {
-        let start = physical_param_pool.len();
-        physical_param_pool.extend(entry.physical_parameters.iter().map(String::as_str));
-        physical_param_ranges.push((start, physical_param_pool.len()));
-    }
     let entry_contract_inputs: Vec<_> = prepared_entry_contracts
         .iter()
-        .zip(physical_param_ranges.iter())
-        .map(|(entry, &(start, end))| {
+        .map(|entry| {
             let policy_machine = entry
                 .policy_symbol_id
                 .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
@@ -1663,8 +1650,8 @@ pub(super) fn compile_product_for_extent_target(
                     .physical_entry
                     .as_ref()
                     .map(|physical| physical.requirement.as_str()),
-                physical_parameters: &physical_param_pool[start..end],
-                physical_result: entry.physical_result.as_deref(),
+                physical_parameters: &entry.physical_parameters,
+                physical_result: entry.physical_result.as_ref(),
                 physical_source_digest: entry.physical_source_digest,
                 policy_machine,
                 calling_origin: entry.calling_origin.clone(),

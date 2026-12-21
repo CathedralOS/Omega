@@ -1973,28 +1973,20 @@ pub(super) fn refinement_parent<'syntax>(
         return Ok(None);
     }
     let path = syntax.items.identifier_path_members(fact.domain);
-    let Some((parent_name, _)) = definition.name.as_str(syntax).rsplit_once("::") else {
-        return Err(unsupported(machine));
-    };
     let carrier = context
         .type_reference_type(definition.target_type)
         .ok_or_else(|| unsupported(machine))?;
     let member = path.last().ok_or_else(|| unsupported(machine))?;
-    let parent = if let Some(symbol) = context.proof_symbol(member.source_span()) {
-        let handle = context
-            .item_for_symbol(symbol.raw())
-            .ok_or_else(|| unsupported(machine))?;
-        let Item::Domain(parent) = syntax.items.item(handle) else {
-            return Err(unsupported(machine));
-        };
-        parent
-    } else {
-        context
-            .domain_for_type(parent_name, Some(carrier))
-            .ok_or_else(|| unsupported(machine))?
+    let symbol = context
+        .proof_symbol(member.source_span())
+        .ok_or_else(|| unsupported(machine))?;
+    let handle = context
+        .item_for_symbol(symbol.raw())
+        .ok_or_else(|| unsupported(machine))?;
+    let Item::Domain(parent) = syntax.items.item(handle) else {
+        return Err(unsupported(machine));
     };
-    if parent.name.as_str(syntax) != parent_name
-        || parent.name.source_span().source_id != definition.name.source_span().source_id
+    if parent.name.source_span().source_id != definition.name.source_span().source_id
         || context.type_reference_type(parent.target_type) != Some(carrier)
     {
         return Err(unsupported(machine));
