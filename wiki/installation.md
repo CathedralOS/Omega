@@ -219,7 +219,7 @@ describes the language, including features still ahead of the compiler.
 
 ## Build a prerelease archive (maintainers)
 
-Use a clean, dedicated worker at the same commit on each of the five hosts
+Use a clean, dedicated worker at the same commit on each host
 in the archive table. Install the [pinned build tools](development/testing.md)
 and use the native Rust host toolchain. The packager needs Git and tar
 (Windows ships bsdtar with ZIP support). Keep the default target directory.
@@ -245,6 +245,6 @@ and verifies that changing the installed package catalog causes refusal.
 
 Collect only the archive and matching `.sha256` from each successful run.
 A failed run leaves diagnostic logs and may leave an unverified archive.
-Require all five pairs and confirm that all manifests name the same commit
+Require one pair per host and confirm that all manifests name the same commit
 and version before publishing. The command does not create a tag or upload
 assets. GitHub admission does not run these native checks.
