@@ -15,13 +15,6 @@ const BUILD_OMG: &str =
 const MAIN_OMG: &str =
     include_str!("../../fixtures/simd/positive/selected_loop_opt_widening/main.omg");
 
-fn assert_bit_exact_stdout(label: &str, psi_stdout: &str, native_stdout: &str) {
-    assert_eq!(
-        native_stdout, psi_stdout,
-        "bit-exact Native == Psi mismatch for {label}"
-    );
-}
-
 #[test]
 fn selected_loop_optimization_portable_128b_parity_across_targets() {
     let scratch = project::stage(
@@ -67,6 +60,7 @@ fn selected_loop_optimization_portable_128b_parity_across_targets() {
             "out-windows-x86_64-avx2",
         ),
         ("linux-arm64", "linux_arm64", None, "out-linux-arm64"),
+        ("macos-arm64", "macos_arm64", None, "out-macos-arm64"),
     ];
 
     for (label, target, profile, out_dir) in matrix {
@@ -91,61 +85,22 @@ fn selected_loop_optimization_portable_128b_parity_across_targets() {
         );
     }
 
-    // 3. Execute host native binaries and verify bit-exact parity with Psi.
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    {
-        for (label, out_dir) in [
-            ("windows-x86_64-baseline", "out-windows-x86_64-baseline"),
-            ("windows-x86_64-avx2", "out-windows-x86_64-avx2"),
-        ] {
-            let bin = scratch.path().join(out_dir).join("omega-program.exe");
-            let run = std::process::Command::new(&bin)
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{label} exited non-zero: {run:?}"
-            );
-            let native_stdout = String::from_utf8_lossy(&run.stdout);
-            assert_bit_exact_stdout(label, &psi_stdout, &native_stdout);
+    // Run every variant built for this host against the same Psi reference.
+    let host = format!("{}_{}", std::env::consts::OS, std::env::consts::ARCH);
+    for (label, target, _, out_dir) in matrix {
+        if *target != host {
+            continue;
         }
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        for (label, out_dir) in [
-            ("linux-x86_64-baseline", "out-linux-x86_64-baseline"),
-            ("linux-x86_64-avx2", "out-linux-x86_64-avx2"),
-        ] {
-            let bin = scratch.path().join(out_dir).join("omega-program");
-            let run = std::process::Command::new(&bin)
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{label} exited non-zero: {run:?}"
-            );
-            let native_stdout = String::from_utf8_lossy(&run.stdout);
-            assert_bit_exact_stdout(label, &psi_stdout, &native_stdout);
-        }
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        let bin = scratch.path().join("out-linux-arm64").join("omega-program");
+        let bin = scratch
+            .path()
+            .join(out_dir)
+            .join(format!("omega-program{}", std::env::consts::EXE_SUFFIX));
         let run = std::process::Command::new(&bin)
             .stdin(std::process::Stdio::null())
             .output()
-            .expect("failed to run linux-arm64");
-        assert_eq!(run.status.code(), Some(0));
-        assert_bit_exact_stdout(
-            "linux-arm64",
-            &psi_stdout,
-            &String::from_utf8_lossy(&run.stdout),
-        );
+            .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));
+        assert_eq!(run.status.code(), Some(0), "{label} failed: {run:?}");
+        assert_eq!(run.stderr, psi.stderr, "{label} stderr differs from Psi");
+        assert_eq!(run.stdout, psi.stdout, "{label} stdout differs from Psi");
     }
 }
