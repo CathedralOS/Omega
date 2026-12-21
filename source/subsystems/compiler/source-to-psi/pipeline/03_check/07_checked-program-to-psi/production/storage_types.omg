@@ -85,6 +85,20 @@ public machine is_uninhabited(
         && owner > 0u64 && owner <= program.empty_records.length && program.empty_records[owner - 1u64])
 }
 
+// Constructor operands and projected fields use the same SSA representation.
+// Only the declaration may lose a policy wrapper. A different explicit
+// policy on the supplied value is never a carrier match.
+public machine matches_field_value(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    receiver: u32,
+    symbol: u32,
+    actual: u32
+) -> bool {
+    let declared: u32 = |typed_table|::applied_field_type(typed, receiver, symbol);
+    let carrier: u32 = |typed_table|::runtime_carrier(typed, declared);
+    carrier != |typed_table|::TYPE_NONE && (actual == declared || actual == carrier)
+}
+
 public machine unwrap_policy_integer(
     typed: @|typed_table|::TypedSyntaxSideTable,
     type_id: u32

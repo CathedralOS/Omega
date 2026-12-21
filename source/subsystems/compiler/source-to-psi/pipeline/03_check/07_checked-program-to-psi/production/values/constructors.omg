@@ -107,11 +107,10 @@ machine append_fields(
             // Storage authenticated the declaration against this receiver.
             // Compare the operand with its concrete field type, including
             // any array extent supplied by the enclosing application.
-            let ty: u32 = |types|::applied_field_type(typed, program.insts[slot].type_id, program.fields[source].symbol);
             let symbol: u64 = program.fields[source].symbol as u64;
             transition {
                 key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
-                ty == |types|::TYPE_NONE || program.insts[id - 1].type_id != ty -> false,
+                !|storage|::matches_field_value(typed, program.insts[slot].type_id, program.fields[source].symbol, program.insts[id - 1].type_id) -> false,
                 !matches_domain(typed, symbol, program.insts[id - 1]) -> false,
                 !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,
                 _ -> append_fields(typed, program, slot, values, places, fields, input, first + 1, i + 1)
