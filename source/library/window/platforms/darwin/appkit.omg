@@ -1,0 +1,283 @@
+use {system}/window/platforms/darwin/gui.omg as cocoa;
+use {system}/image/platforms/darwin/image.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/native_execution_authority.omg as native_execution;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg;
+
+// Owned macOS window handles. `close` consumes `Window`; borrows
+// do not transfer ownership.
+public data Window {
+    window: u64;
+    view: u64;
+    app: u64;
+    space: u64;
+    poll_date: u64;
+    wait_date: u64;
+    mode: u64;
+    next_event_selector: u64;
+    event_mask: u64;
+    current_event: u64;
+    release_selector: u64;
+    dispatch_selector: u64;
+    visible_selector: u64;
+    key_window_selector: u64;
+    pool: u64;
+}
+
+// `title` borrows a NUL-terminated UTF-8 buffer of any non-zero length.
+// `NSString` copies the text before this returns, so `Window` keeps no borrow.
+// The content rectangle uses AppKit client units. Frame decorations belong to AppKit.
+public machine open<const Count: u64>(
+    title: @[u8; Count],
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    visible: bool8
+) -> Window
+    requires Count > 0
+    requires title[Count - 1] == 0
+    reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    _ = |cocoa|::AppKit::load();
+    let origin_x: f64 = |float_operations|::F64::from_i32(x);
+    let origin_y: f64 = |float_operations|::F64::from_i32(y);
+    let client_width: f64 = |float_operations|::F64::from_i32(width);
+    let client_height: f64 = |float_operations|::F64::from_i32(height);
+    mutable class_handle: u64 = |cocoa|::macos_objc_class("NSApplication");
+    mutable selector: u64 = |cocoa|::macos_objc_selector("sharedApplication");
+    let app: u64 = |cocoa|::ObjectiveC::send(class_handle, selector);
+    selector = |cocoa|::macos_objc_selector("setActivationPolicy:");
+    _ = |cocoa|::ObjectiveC::send_scalar(app, selector, 0);
+
+    class_handle = |cocoa|::macos_objc_class("NSWindow");
+    selector = |cocoa|::macos_objc_selector("alloc");
+    mutable allocated: u64 = |cocoa|::ObjectiveC::send(class_handle, selector);
+    selector = |cocoa|::macos_objc_selector("initWithContentRect:styleMask:backing:defer:");
+    let window: u64 = |cocoa|::ObjectiveC::send_rect(allocated, selector, origin_x, origin_y, client_width, client_height, 15, 2, 0);
+    // Closing hides the window; the explicit owner releases it exactly once.
+    selector = |cocoa|::macos_objc_selector("setReleasedWhenClosed:");
+    _ = |cocoa|::ObjectiveC::send_scalar(window, selector, 0);
+
+    class_handle = |cocoa|::macos_objc_class("NSImageView");
+    selector = |cocoa|::macos_objc_selector("alloc");
+    allocated = |cocoa|::ObjectiveC::send(class_handle, selector);
+    selector = |cocoa|::macos_objc_selector("initWithFrame:");
+    let view: u64 = |cocoa|::ObjectiveC::send_rect(allocated, selector, origin_x, origin_y, client_width, client_height, 0, 0, 0);
+    selector = |cocoa|::macos_objc_selector("setImageScaling:");
+    _ = |cocoa|::ObjectiveC::send_scalar(view, selector, 1);
+    selector = |cocoa|::macos_objc_selector("setContentView:");
+    _ = |cocoa|::ObjectiveC::send_scalar(window, selector, view);
+
+    let release_selector: u64 = |cocoa|::macos_objc_selector("release");
+    class_handle = |cocoa|::macos_objc_class("NSString");
+    selector = |cocoa|::macos_objc_selector("alloc");
+    allocated = |cocoa|::ObjectiveC::send(class_handle, selector);
+    selector = |cocoa|::macos_objc_selector("initWithUTF8String:");
+    allocated = |cocoa|::ObjectiveC::send_byte_string::<Count>(allocated, selector, title);
+    selector = |cocoa|::macos_objc_selector("setTitle:");
+    _ = |cocoa|::ObjectiveC::send_scalar(window, selector, allocated);
+    _ = |cocoa|::ObjectiveC::send(allocated, release_selector);
+
+    selector = |cocoa|::macos_objc_selector("center");
+    _ = |cocoa|::ObjectiveC::send(window, selector);
+    match visible {
+        true -> show(app, window),
+        false -> {}
+    };
+
+    let finish_selector: u64 = |cocoa|::macos_objc_selector("finishLaunching");
+    _ = |cocoa|::ObjectiveC::send(app, finish_selector);
+    let stop_selector: u64 = |cocoa|::macos_objc_selector("stop:");
+    let schedule_selector: u64 = |cocoa|::macos_objc_selector("performSelector:withObject:afterDelay:");
+    |cocoa|::ObjectiveC::send_delayed(app, schedule_selector, stop_selector, 0, 0.001);
+    let run_selector: u64 = |cocoa|::macos_objc_selector("run");
+    _ = |cocoa|::ObjectiveC::send(app, run_selector);
+    let space: u64 = |cocoa|::CoreGraphics::color_space_rgb();
+
+    // Resolve the run loop dates, mode and selectors once per window.
+    class_handle = |cocoa|::macos_objc_class("NSDate");
+    selector = |cocoa|::macos_objc_selector("distantPast");
+    let poll_date: u64 = |cocoa|::ObjectiveC::send(class_handle, selector);
+    let wait_date: u64 = |cocoa|::ObjectiveC::send(class_handle, |cocoa|::macos_objc_selector("distantFuture"));
+    class_handle = |cocoa|::macos_objc_class("NSString");
+    selector = |cocoa|::macos_objc_selector("alloc");
+    allocated = |cocoa|::ObjectiveC::send(class_handle, selector);
+    selector = |cocoa|::macos_objc_selector("initWithUTF8String:");
+    let mode_name: [u8; 22] = "kCFRunLoopDefaultMode\0";
+    let mode: u64 = |cocoa|::ObjectiveC::send_string(allocated, selector, @mode_name);
+    let next_event_selector: u64 = |cocoa|::macos_objc_selector("nextEventMatchingMask:untilDate:inMode:dequeue:");
+    let event_mask: u64 = 0xFFFF_FFFF;
+    let dispatch_selector: u64 = |cocoa|::macos_objc_selector("sendEvent:");
+    let visible_selector: u64 = |cocoa|::macos_objc_selector("isVisible");
+    let key_window_selector: u64 = |cocoa|::macos_objc_selector("keyWindow");
+    // Keep autoreleased event data alive until the next poll.
+    let pool: u64 = |cocoa|::ObjectiveC::pool_push();
+    Window {
+        window: window,
+        view: view,
+        app: app,
+        space: space,
+        poll_date: poll_date,
+        wait_date: wait_date,
+        mode: mode,
+        next_event_selector: next_event_selector,
+        event_mask: event_mask,
+        current_event: 0,
+        release_selector: release_selector,
+        dispatch_selector: dispatch_selector,
+        visible_selector: visible_selector,
+        key_window_selector: key_window_selector,
+        pool: pool
+    }
+}
+
+public machine close(
+    window: Window
+)
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    let close_selector: u64 = |cocoa|::macos_objc_selector("close");
+    _ = |cocoa|::ObjectiveC::send(window.window, close_selector);
+    _ = |cocoa|::ObjectiveC::send(window.window, window.release_selector);
+    _ = |cocoa|::ObjectiveC::send(window.view, window.release_selector);
+    _ = |cocoa|::ObjectiveC::send(window.mode, window.release_selector);
+    |cocoa|::CoreGraphics::color_space_release(window.space);
+    _ = |cocoa|::ObjectiveC::pool_pop(window.pool);
+}
+
+public machine show(
+    app: u64,
+    window: u64
+) {
+    |cocoa|::make_key_and_order_front(window);
+    |cocoa|::activate_ignoring_other_apps(app, 1);
+}
+
+public machine poll(
+    window_state: @mutable Window
+) -> u32
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    // Dispatch the previous NSEvent before draining its autorelease pool.
+    _ = |cocoa|::ObjectiveC::pool_pop(window_state.pool);
+    window_state.pool = |cocoa|::ObjectiveC::pool_push();
+    window_state.current_event = |cocoa|::ObjectiveC::send_scalar4(
+        window_state.app,
+        window_state.next_event_selector,
+        window_state.event_mask,
+        window_state.poll_date,
+        window_state.mode,
+        1
+    );
+    transition window_state.current_event != 0 {
+        true -> 1,
+        false -> 0
+    }
+}
+
+public machine wait(
+    window: @Window
+) -> bool8 {
+    |cocoa|::ObjectiveC::send_scalar4(window.app, window.next_event_selector, window.event_mask, window.wait_date, window.mode, 0) != 0
+}
+
+public machine dispatch(
+    window_state: @Window
+) -> u64
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    |cocoa|::ObjectiveC::send_scalar(window_state.app, window_state.dispatch_selector, window_state.current_event)
+}
+
+public machine is_visible(
+    window_state: @Window
+) -> u32
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    |numeric|::narrow_u64_to_u32_wrapping(|cocoa|::ObjectiveC::send(window_state.window, window_state.visible_selector))
+}
+
+public machine present(
+    window_state: @Window,
+    source_width: u32,
+    source_height: u32,
+    pixels: @[i32]
+) -> u32
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    let count: u64 = (source_width as u64) * (source_height as u64);
+    transition source_width > 0 && source_width <= 8192 && source_height > 0 && source_height <= 8192 && pixels.length == count && pixels.length > 0 {
+        true -> snapshot(window_state, source_width, source_height, pixels),
+        false -> 0
+    }
+
+    machine snapshot(
+        window_state: @Window,
+        source_width: u32,
+        source_height: u32,
+        pixels: @[i32]
+    ) -> u32
+        requires source_width > 0 && source_width <= 8192
+        requires source_height > 0 && source_height <= 8192
+        requires pixels.length == (source_width as u64) * (source_height as u64) {
+        let snapshot_handle: u64 = |image|::macos_image_snapshot(source_width, source_height, pixels, window_state.space);
+        transition snapshot_handle != 0 {
+            true -> image(window_state, source_width, source_height, snapshot_handle),
+            false -> 0
+        }
+    }
+
+    machine image(
+        window_state: @Window,
+        source_width: u32,
+        source_height: u32,
+        snapshot_handle: u64
+    ) -> u32
+        requires snapshot_handle != 0 {
+        let width: f64 = |float_operations|::F64::from_u32(source_width);
+        let height: f64 = |float_operations|::F64::from_u32(source_height);
+        let class_handle: u64 = |cocoa|::macos_objc_class("NSImage");
+        mutable selector: u64 = |cocoa|::macos_objc_selector("alloc");
+        let allocated: u64 = |cocoa|::ObjectiveC::send(class_handle, selector);
+        selector = |cocoa|::macos_objc_selector("initWithCGImage:size:");
+        let image_handle: u64 = |cocoa|::ObjectiveC::send_image_size(allocated, selector, snapshot_handle, width, height);
+        transition image_handle != 0 {
+            true -> display(window_state, source_height, snapshot_handle, image_handle),
+            _ -> failed_image(snapshot_handle)
+        }
+    }
+
+    machine failed_image(
+        snapshot_handle: u64
+    ) -> u32
+        requires snapshot_handle != 0 {
+        |image|::MacosImageObjects::release_image(snapshot_handle);
+        0
+    }
+
+    machine display(
+        window_state: @Window,
+        source_height: u32,
+        snapshot_handle: u64,
+        image_handle: u64
+    ) -> u32
+        requires snapshot_handle != 0 && image_handle != 0 {
+        let selector: u64 = |cocoa|::macos_objc_selector("setImage:");
+        _ = |cocoa|::ObjectiveC::send_scalar(window_state.view, selector, image_handle);
+        // NSImage owns its image backing and setImage: retains the NSImage.
+        // Drop our native image and NSImage references; no pixel loan survives.
+        |image|::MacosImageObjects::release_image(snapshot_handle);
+        _ = |cocoa|::ObjectiveC::send(image_handle, window_state.release_selector);
+        // Every source scanline was copied into the independent snapshot.
+        source_height
+    }
+}
+
+// Global key polling is meaningful only while this application's window is key.
+public machine key_window(
+    window_state: @Window
+) -> u64
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    |cocoa|::ObjectiveC::send(window_state.app, window_state.key_window_selector)
+}

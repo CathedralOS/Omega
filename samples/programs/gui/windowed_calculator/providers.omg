@@ -4,7 +4,9 @@
 use main.omg as app;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/window/platforms/darwin/gui.omg as macos_gui;
+use {window}/platforms/darwin/appkit.omg;
+use {system}/window/platforms/darwin/gui.omg as cocoa;
+use {window}/platforms/darwin/virtual_keys.omg;
 use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 
 public WindowsCalcGuiProvider satisfies |app|::Gui {
@@ -16,37 +18,22 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
         y: i32,
         width: i32,
         height: i32
-    ) -> |macos_gui|::Window
+    ) -> |appkit|::Window
         requires title[10] == 0
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], style, x, y, width, height);
-        |macos_gui|::Window {
-            window: handle,
-            view: 0,
-            app: 0,
-            space: 0,
-            date: 0,
-            mode: 0,
-            psel: 0,
-            mask: 0,
-            evt: 0,
-            relsel: 0,
-            dsel: 0,
-            vsel: 0,
-            ksel: 0,
-            pool: 0
-        }
+        |appkit|::Window { window: handle, .. }
     }
 
     machine window_destroy(
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         _ = |windows_gui_host|::WindowsGuiHost::window_destroy(window.window);
     }
 
     machine get_dc(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u64
         reaches SurfacePresentation + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation {
@@ -54,7 +41,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
     }
 
     machine blit(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         device: u64,
         dest_width: u32,
         dest_height: u32,
@@ -114,7 +101,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
     // the decomposed peek/translate/dispatch contract of the Gui row. The peeked
     // message is copied out so close detection still reads the raw fields.
     machine msg_peek(
-        window_state: @mutable |macos_gui|::Window,
+        window_state: @mutable |appkit|::Window,
         message: [u64; 6]
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
@@ -136,7 +123,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
     }
 
     machine msg_translate(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u32
         reaches none {
@@ -144,7 +131,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
     }
 
     machine msg_dispatch(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
@@ -152,7 +139,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
     }
 
     machine is_window(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
@@ -164,7 +151,7 @@ public WindowsCalcGuiProvider satisfies |app|::Gui {
     }
 
     machine foreground_window(
-        window_state: @|macos_gui|::Window
+        window_state: @|appkit|::Window
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         |windows_gui_host|::WindowsGuiHost::foreground_window()
@@ -180,29 +167,33 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         y: i32,
         width: i32,
         height: i32
-    ) -> |macos_gui|::Window
+    ) -> |appkit|::Window
         requires title[10] == 0
         reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        |macos_gui|::macos_window_create::<11>(class_name, @title, style, x, y, width, height)
+        // The sample specifies an outer size with a 16 by 39 pixel frame.
+        transition width > 16 && height > 39 {
+            true -> |appkit|::open::<11>(@title, x, y, width - 16, height - 39, true),
+            false -> |appkit|::Window { .. }
+        }
     }
 
     machine window_destroy(
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        |macos_gui|::macos_window_destroy(window);
+        |appkit|::close(window);
     }
 
     machine get_dc(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u64
         reaches SurfacePresentation + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation {
-        |macos_gui|::macos_window_get_dc(window_state, window)
+        window_state.window
     }
 
     machine blit(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         device: u64,
         dest_width: u32,
         dest_height: u32,
@@ -212,46 +203,50 @@ public MacosCalcGuiProvider satisfies |app|::Gui {
         info: [i32; 11]
     ) -> u32
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        |macos_gui|::macos_window_blit(window_state, device, dest_width, dest_height, source_width, source_height, pixels, info)
+        |appkit|::present(window_state, source_width, source_height, @pixels[..])
     }
 
     machine msg_peek(
-        window_state: @mutable |macos_gui|::Window,
+        window_state: @mutable |appkit|::Window,
         message: [u64; 6]
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        |macos_gui|::macos_window_msg_peek(window_state, message)
+        |appkit|::poll(window_state)
     }
 
     machine msg_translate(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u32
         reaches none {
-        |macos_gui|::macos_window_msg_translate(window_state, message)
+        // AppKit delivers text with the key event.
+        transition window_state.current_event != 0 {
+            true -> 1,
+            false -> 0
+        }
     }
 
     machine msg_dispatch(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        |macos_gui|::macos_window_msg_dispatch(window_state, message)
+        |appkit|::dispatch(window_state)
     }
 
     machine is_window(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        |macos_gui|::macos_window_is_window(window_state, window)
+        |appkit|::is_visible(window_state)
     }
 
     machine foreground_window(
-        window_state: @|macos_gui|::Window
+        window_state: @|appkit|::Window
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        |macos_gui|::macos_window_foreground_window(window_state)
+        |appkit|::key_window(window_state)
     }
 }
 
@@ -269,7 +264,7 @@ public MacosCalcInputProvider satisfies |app|::Input {
         virtual_key: u32
     ) -> u64
         reaches GlobalInputObservation {
-        |macos_gui|::macos_key_state(virtual_key)
+        |virtual_keys|::key_state(virtual_key)
     }
 }
 
@@ -281,6 +276,6 @@ public MacosCalcClockProvider satisfies |app|::Clock {
         milliseconds: u32
     )
         reaches ClockObservation + ExecutionDelay {
-        |macos_gui|::macos_sleep(milliseconds);
+        |cocoa|::macos_sleep(milliseconds);
     }
 }

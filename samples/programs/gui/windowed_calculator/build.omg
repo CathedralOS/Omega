@@ -9,17 +9,17 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "windowed_calculator" };
     builder.identifier = "com.omega.windowed-calculator";
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
     let allowed: [BoundaryServiceReference; 18] = [
         Build::service::<|native_exec|::NativeImageLoad>(builder),
-        Build::service::<|trust|::ForeignCodeExecution>(builder),
+        Build::service::<|unsafe|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|presentation|::SurfacePresentation>(builder),
         Build::service::<|presentation|::WindowEventObservation>(builder),
@@ -39,6 +39,8 @@ machine build(
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
+    let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
+    _ = |dependency|::add(builder, window, @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);

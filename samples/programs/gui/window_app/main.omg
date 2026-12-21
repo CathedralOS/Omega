@@ -1,8 +1,7 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
-use {system}/window/platforms/darwin/gui.omg as macos_gui;
-use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
+use {window}/platforms/darwin/appkit.omg;
 // A persistent software-rendered macOS window. The 64x64 animated framebuffer
 // is stretched into a 256x256 client area until the user closes it or presses
 // Escape while this window has focus. Window state is explicitly owned by the
@@ -10,7 +9,7 @@ use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 // No exit annotation: this sample waits for user input. window_demo is the
 // bounded 60-frame exercise of the same shared rendering and event-pump API.
 
-// These requirements expose the shared macos_gui operations' service rows.
+// These requirements expose the AppKit window operations' required services.
 // Direct-invocation declarations are separate; they do not supply a reach ceiling.
 public boundary trait Clock {
     machine sleep(
@@ -33,23 +32,23 @@ public boundary trait Gui {
         y: i32,
         width: i32,
         height: i32
-    ) -> |macos_gui|::Window
+    ) -> |appkit|::Window
         requires title[10] == 0
         reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine window_destroy(
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine get_dc(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u64
         reaches SurfacePresentation + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation;
 
     machine blit(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         device: u64,
         dest_width: u32,
         dest_height: u32,
@@ -61,31 +60,31 @@ public boundary trait Gui {
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine msg_peek(
-        window_state: @mutable |macos_gui|::Window,
+        window_state: @mutable |appkit|::Window,
         message: [u64; 6]
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine msg_translate(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u32
         reaches none;
 
     machine msg_dispatch(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine is_window(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine foreground_window(
-        window_state: @|macos_gui|::Window
+        window_state: @|appkit|::Window
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 }
@@ -150,7 +149,7 @@ machine run_main(
     main.info[2] = 0 - 64;
     main.info[3] = 2097153;
     // WS_VISIBLE|WS_OVERLAPPEDWINDOW; outer padded so client is roughly 256x256.
-    mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 282001408, 200, 200, 272, 295);
+    mutable window: |appkit|::Window = Gui::window_create(main.cls, main.title, 282001408, 200, 200, 272, 295);
     main.hwnd = window.window;
     transition main.hwnd > 0 {
         true -> blocks? dc(main, window),
@@ -159,7 +158,7 @@ machine run_main(
 
     machine dc(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -173,7 +172,7 @@ machine run_main(
 
     machine frame_loop(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -186,7 +185,7 @@ machine run_main(
 
     machine wrap_frame(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -203,7 +202,7 @@ machine run_main(
     // queue-visible WM_SYSCOMMAND (274) with an SC_CLOSE wParam.
     machine pump_init(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -215,11 +214,11 @@ machine run_main(
 
     machine pump_loop(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
-        mutable updated_window: |macos_gui|::Window = window;
+        mutable updated_window: |appkit|::Window = window;
         main.have = Gui::msg_peek(@mutable updated_window, main.message);
         transition main.have > 0 {
             true -> blocks? pump_check_close(main, updated_window),
@@ -229,7 +228,7 @@ machine run_main(
 
     machine pump_check_close(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -242,7 +241,7 @@ machine run_main(
 
     machine pump_check_xdown(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -254,7 +253,7 @@ machine run_main(
 
     machine pump_check_xhit(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -268,7 +267,7 @@ machine run_main(
 
     machine pump_check_syscommand(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -280,7 +279,7 @@ machine run_main(
 
     machine pump_check_sysclose(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -292,7 +291,7 @@ machine run_main(
 
     machine pump_handle(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -307,7 +306,7 @@ machine run_main(
 
     machine pump_next(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires main.pumped < 16
         blocks?
@@ -321,7 +320,7 @@ machine run_main(
     // --- quit paths: closed/destroyed window detection or ESC ---
     machine liveness(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -336,7 +335,7 @@ machine run_main(
     // (even the Ctrl+Shift+Esc chord) would close this window.
     machine focus_check(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires true
         blocks?
@@ -350,7 +349,7 @@ machine run_main(
 
     machine esc_check(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -363,7 +362,7 @@ machine run_main(
 
     machine quit_self(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         transition {
             _ -> closed(main, window)
@@ -373,7 +372,7 @@ machine run_main(
     // --- render: the animated wash, then present ---
     machine fill_init(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -385,7 +384,7 @@ machine run_main(
 
     machine fill_loop(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -397,7 +396,7 @@ machine run_main(
 
     machine fill_cell(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -416,7 +415,7 @@ machine run_main(
 
     machine fill_put(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires main.i < 4096
         blocks?
@@ -430,7 +429,7 @@ machine run_main(
 
     machine present(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -443,7 +442,7 @@ machine run_main(
 
     machine present_failed(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         // A failed blit right after the user closed the window is the normal
         // shutdown race, not an error.
@@ -456,7 +455,7 @@ machine run_main(
 
     machine pace(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -470,7 +469,7 @@ machine run_main(
 
     machine advance(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires main.frame < 16384
         blocks?
@@ -483,7 +482,7 @@ machine run_main(
 
     machine closed(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         Gui::window_destroy(window);
         |console|::Console::write_line("window closed -- goodbye (exit 0)");
@@ -492,7 +491,7 @@ machine run_main(
 
     machine bad(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         Gui::window_destroy(window);
         |console|::Console::write_line("FAIL: window/DC creation failed or a blit failed while alive (exit 1)");

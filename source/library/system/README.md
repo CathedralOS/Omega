@@ -1,6 +1,8 @@
 # System services
 
 Import the service you need, for example `use {system}/filesystem/filesystem.omg;`.
+Keep native calls, ABI types and OS resource adapters here. The [window package](../window/README.md) owns window lifetimes, event handling and presentation. Application layout and startup preferences belong to the caller.
+
 The [package plan](build.omg) connects each service to the selected target.
 Use the platform directory directly when you need a native API.
 

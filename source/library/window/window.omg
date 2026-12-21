@@ -3,7 +3,7 @@ use {system}/window/desktop.omg;
 use {system}/window/platforms/windows/gui_host.omg as win32;
 use {system}/input/platforms/darwin/input.omg as mac_input;
 use input.omg;
-use {system}/window/platforms/darwin/gui.omg as cocoa;
+use platforms/darwin/appkit.omg;
 use platforms/linux/imports.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
@@ -63,7 +63,7 @@ public data Window {
     text_index: u64;
     text_length: u64;
     text_repeated: bool8;
-    mac: |cocoa|::Window;
+    mac: |appkit|::Window;
     protocols: u64;
     delete_window: u64;
     descriptor: i32;

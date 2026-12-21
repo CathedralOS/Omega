@@ -130,7 +130,7 @@ public machine decode(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
 ) -> bool8 {
-    let record: u64 = window.mac.evt;
+    let record: u64 = window.mac.current_event;
     let kind: u64 = value(record, window.selectors.kind);
     event.input.timestamp_ms = milliseconds(|native|::AppKitInput::timestamp(record, window.selectors.timestamp));
     event.input.modifiers = flags(value(record, window.selectors.flags));
