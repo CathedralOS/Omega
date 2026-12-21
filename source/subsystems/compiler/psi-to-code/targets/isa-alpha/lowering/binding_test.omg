@@ -334,6 +334,48 @@ machine test_alpha_link_bounds()
     require_true((absent in |link|::Outcome::InvalidSpan) == true);
 }
 
+// A package may export symbols in source order. A late refusal must
+// leave even the earlier, valid calls untouched.
+machine test_alpha_link_symbol_order()
+    crashes? Trap {
+    let low: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 2, address: 41, .. };
+    let middle: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 101, address: 62, parameter_count: 3, .. };
+    let high: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 4003, address: 89, indirect_result: true, .. };
+    let ordered: [|enc|::AlphaPackageSymbol; 3] = [low, middle, high];
+    let permuted: [|enc|::AlphaPackageSymbol; 3] = [high, low, middle];
+    let repeated: [|enc|::AlphaPackageSymbol; 4] = [high, low, middle, high];
+    mutable calls: [|enc|::AlphaCallPatch; 3] = [
+        |enc|::AlphaCallPatch {
+            patch_offset: 100,
+            target_machine_id: 4003,
+            indirect_result: true,
+            ..
+        },
+        |enc|::AlphaCallPatch {
+            patch_offset: 108,
+            target_machine_id: 101,
+            parameter_count: 3,
+            ..
+        },
+        |enc|::AlphaCallPatch { patch_offset: 116, target_machine_id: 2, .. }
+    ];
+    mutable bytes: [u8; 24];
+    bytes[0] = 170;
+    bytes[8] = 171;
+    require_true(!|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @repeated[..]));
+    calls[2].target_machine_id = 100;
+    require_true(!|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @ordered[..]));
+    require_true(bytes[0] == 170 && bytes[8] == 171);
+    calls[2].target_machine_id = 2;
+    require_true(|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @ordered[..]));
+    require_true(bytes[0] == 89 && bytes[8] == 62 && bytes[16] == 41);
+    bytes[0] = 0;
+    bytes[8] = 0;
+    bytes[16] = 0;
+    require_true(|enc|::patch_package_calls(@mutable bytes[..], 100, @calls[..], @permuted[..]));
+    require_true(bytes[0] == 89 && bytes[8] == 62 && bytes[16] == 41);
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_alpha_binding_cases()
     satisfies AlphaBindingTests::run
@@ -342,4 +384,5 @@ public machine test_alpha_binding_cases()
     test_alpha_operand_description_and_staging_elision();
     test_wired_all_isa_alpha_entrypoints();
     test_alpha_link_bounds();
+    test_alpha_link_symbol_order();
 }
