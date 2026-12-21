@@ -1,0 +1,42 @@
+use source_to_psi_envelope.omg as frontend;
+
+public trait ApplicationContractTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_application_entry_must_prove_every_precondition()
+    satisfies ApplicationContractTests::run
+    crashes? Trap {
+    check("machine main() requires true {}", true);
+    check("machine main() requires !false {}", true);
+    check("machine main() requires 1u32 == 1u32 {}", true);
+    check("machine main() requires true ensures true {}", true);
+    check("machine main() requires false {}", false);
+    check("machine main() requires 1u32 == 2u32 {}", false);
+    check("machine main() requires true requires false {}", false);
+    check("machine main() requires false requires true {}", false);
+}
+
+machine check(
+    source: @[u8],
+    expected: bool8
+)
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    mutable application: |frontend|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 1, @work, @mutable application, @mutable bytes[..]);
+    transition result.ok == expected && (!expected || (result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length)) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
