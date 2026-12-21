@@ -36,7 +36,7 @@ public machine type_resolved_file(
         false -> {},
         true -> {
             let empty: [u32; 1] = [0u32];
-            _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed);
+            _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed, false);
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
@@ -61,7 +61,7 @@ public machine type_file_headers(
         false -> {},
         true -> {
             let empty: [u32; 1] = [0u32];
-            _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed);
+            _ = seed_alias_constants(roots, resolved, @empty[..0], item_count, typed, false);
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
@@ -150,11 +150,12 @@ machine seed_alias_constants(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
     remaining: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    changed: bool8
 ) -> bool8
     terminates by remaining {
     transition remaining > 0 && remaining <= roots.items.length {
-        false -> false,
+        false -> changed,
         true -> {
             let slot: u64 = remaining - 1;
             let root_entry: |parser|::Root = roots.items[slot];
@@ -195,8 +196,7 @@ machine seed_alias_constants(
                 },
                 _ -> false
             };
-            let rest: bool8 = seed_alias_constants(roots, resolved, root_syms, slot, typed);
-            updated || rest
+            seed_alias_constants(roots, resolved, root_syms, slot, typed, changed || updated)
         }
     }
 }
@@ -217,9 +217,9 @@ machine seed_constants_fixpoint(
         false -> {},
         true -> {
             load_binding(entry_binding, resolved);
-            let entry_changed: bool8 = seed_alias_constants(roots, resolved, @entry_binding.root_syms[..], roots.count, typed);
-            let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, 0);
-            transition entry_changed || rest_changed {
+            let entry_changed: bool8 = seed_alias_constants(roots, resolved, @entry_binding.root_syms[..], roots.count, typed, false);
+            let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, 0, entry_changed);
+            transition rest_changed {
                 true -> seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, remaining - 1),
                 false -> {}
             }
@@ -231,24 +231,24 @@ machine seed_constants_fixpoint(
         bindings: @[|resolve_batch|::ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        index: u64
+        index: u64,
+        accumulated: bool8
     ) -> bool8
         requires index <= bindings.length
         terminates by bindings.length - index {
         transition index < bindings.length {
-            false -> false,
+            false -> accumulated,
             true -> {
                 mutable restored: |batch|::ParsedSource;
                 let loaded: bool8 = |packed|::read(additional, index, @mutable restored.parsed);
-                let changed: bool8 = match loaded {
+                let step_changed: bool8 = match loaded {
                     true -> {
                         load_binding(@bindings[index], resolved);
-                        seed_alias_constants(@restored.parsed.roots, resolved, @bindings[index].root_syms[..], restored.parsed.roots.count, typed)
+                        seed_alias_constants(@restored.parsed.roots, resolved, @bindings[index].root_syms[..], restored.parsed.roots.count, typed, accumulated)
                     },
-                    false -> false
+                    false -> accumulated
                 };
-                let rest: bool8 = walk_seed(additional, bindings, resolved, typed, index + 1);
-                changed || rest
+                walk_seed(additional, bindings, resolved, typed, index + 1, step_changed)
             }
         }
     }
@@ -1288,7 +1288,7 @@ machine visit(
                     page.generation = binding.generation;
                     let empty: TypedPage = TypedPage { .. };
                     load_page(@empty, typed);
-                    _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed);
+                    _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed, false);
                     type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed);
                 },
                 Pass::Members -> {
