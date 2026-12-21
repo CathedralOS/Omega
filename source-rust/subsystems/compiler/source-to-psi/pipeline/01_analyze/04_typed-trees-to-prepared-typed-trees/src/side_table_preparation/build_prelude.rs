@@ -54,7 +54,7 @@ pub fn prepare_appended_build_entry(
             0,
         )?);
     }
-    let mut non_const_exprs = vec![0u64; dense_index.table_counts().expression_count.div_ceil(64)];
+    let mut folds = FoldIndex::new(dense_index.table_counts().expression_count);
     close_specializations(
         PreparationInputs {
             syntax,
@@ -65,7 +65,7 @@ pub fn prepare_appended_build_entry(
         &mut index,
         &mut prepared,
         &mut worklist,
-        &mut non_const_exprs,
+        &mut folds,
     );
     prepared.is_ok().then_some(prepared)
 }
