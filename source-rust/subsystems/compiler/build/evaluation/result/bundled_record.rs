@@ -798,7 +798,16 @@ fn read_computed_config<Context>(
             })
         })?;
         let generated_sources = Vec::<PackageGeneratedSource>::read(input)?;
+        let entry_schema = package_compilation::build_declarations::CheckedEntrySchema::check(
+            project_declaration.as_ref(),
+            &root_binding_requests,
+            &product_selection_requests,
+            &native_binding_requests,
+            &native_export_requests,
+        )
+        .map_err(|reason| input.error(reason))?;
         Ok(ComputedBuildConfig {
+            entry_schema,
             enabled_unsafe_atoms,
             accepted_builds: Vec::new(),
             dependency_preparations,

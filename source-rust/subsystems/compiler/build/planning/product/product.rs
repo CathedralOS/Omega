@@ -25,7 +25,7 @@ use compiler::{NativeApplicationSettings, Program, SourceNativeTarget, StageSour
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use package_compilation::build_declarations::{BuildDeclaration, EntryPolicy};
+use package_compilation::build_declarations::BuildDeclaration;
 use package_compilation::optimization_requests::{
     OptimizationRollback, OptimizationRollbackReceipt, OptimizationSelections,
 };
@@ -218,24 +218,22 @@ impl PlannedProduct {
         })?;
         let configuration = &self.evaluated().configuration;
         let entries = match &self.source().default_product_entry {
-            Some(_)
-                if !configuration.root_binding_requests.is_empty()
-                    || configuration
-                        .project_declaration
-                        .as_ref()
-                        .is_some_and(|decl| decl.entry_policy() != EntryPolicy::Program) =>
-            {
-                return Err(vec![
-                    Diagnostic::error("default entry conflicts with the declared Product bindings")
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]);
+            Some(main) => {
+                configuration
+                    .entry_schema
+                    .check_default_entry()
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                        )]
+                    })?;
+                Cow::Owned(
+                    deployments
+                        .iter()
+                        .map(|&profile| target_entry(profile, main, "main"))
+                        .collect::<Vec<_>>(),
+                )
             }
-            Some(main) => Cow::Owned(
-                deployments
-                    .iter()
-                    .map(|&profile| target_entry(profile, main, "main"))
-                    .collect::<Vec<_>>(),
-            ),
             None => Cow::Borrowed(configuration.root_binding_requests.as_slice()),
         };
         let mut bound_profiles = Vec::with_capacity(deployments.len());
@@ -481,9 +479,8 @@ impl<'a> ProductStage<'a> {
         self.product
             .evaluated()
             .configuration
-            .project_declaration
-            .as_ref()
-            .is_some_and(|decl| decl.entry_policy() == EntryPolicy::ArtifactOnly)
+            .entry_schema
+            .artifact_only()
     }
 
     pub fn produce_build_provider(

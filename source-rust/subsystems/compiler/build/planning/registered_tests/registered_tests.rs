@@ -36,7 +36,7 @@ use source_compiler::registered_tests::{
     TestEngineSelection, TestExpectations, TestInvocationInputs,
 };
 use source_declarations::declaration_selection::{
-    BuildOperation, TestGroupConfiguration,
+    TestGroupConfiguration,
     product_operands::{ProductOperandType, ProductStaticOperand, ProductStaticOperandGraph},
 };
 use std::time::{Duration, Instant};
@@ -546,13 +546,7 @@ fn discover_registered_test_roots(
     selection: &TestSelection,
 ) -> Result<Option<(Vec<plan::PlannedTestRoot>, Vec<String>)>, Vec<Diagnostic>> {
     let configuration = &stage.product.evaluated().configuration;
-    // Only executed registrations carry the settings lent to this Build.
-    let mut registrations = configuration
-        .product_selection_requests
-        .iter()
-        .filter(|event| event.request.operation == BuildOperation::TestGroupRegistration)
-        .peekable();
-    if registrations.peek().is_none() {
+    if !configuration.entry_schema.has_registered_tests {
         return Ok(None);
     }
     struct ParsedTestGroup<'a> {
@@ -568,17 +562,14 @@ fn discover_registered_test_roots(
     let mut parsed_groups = Vec::new();
     let mut group_names = Vec::new();
     let mut group_configs = Vec::new();
-    for event in registrations {
+    for (event, config) in configuration
+        .product_selection_requests
+        .iter()
+        .filter_map(|event| event.test_group.as_ref().map(|config| (event, config)))
+    {
         let Some(operand) = event.request.operands.first() else {
             return Err(vec![
                 Diagnostic::error("registered test group is missing its trait requirement operand")
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
-                    .with_source_span(event.request.source_span),
-            ]);
-        };
-        let Some(config) = event.test_group.as_ref() else {
-            return Err(vec![
-                Diagnostic::error("registered test group is missing its evaluated settings")
                     .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
                     .with_source_span(event.request.source_span),
             ]);

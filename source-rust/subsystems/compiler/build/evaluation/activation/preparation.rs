@@ -139,10 +139,13 @@ impl PreparedBuildExecution {
         completed
             .validate_successor_libraries(libraries)
             .map_err(|reason| self.refuse(&reason))?;
-        if !completed.root_bindings.is_empty()
-            || completed.product_selections.iter().any(|event| event.request.operation != source_compiler::representations::declaration_selection::BuildOperation::ProviderSelection || event.test_group.is_some())
-            || !completed.native_bindings.is_empty()
-            || !completed.exclusions.is_empty()
+        package_compilation::build_declarations::CheckedEntrySchema::check_successor(
+            &completed.root_bindings,
+            &completed.product_selections,
+            &completed.native_bindings,
+        )
+        .map_err(|reason| self.refuse(reason))?;
+        if !completed.exclusions.is_empty()
             || completed.settings != Default::default()
             || completed.optimization_report != Default::default()
         {
@@ -155,19 +158,14 @@ impl PreparedBuildExecution {
 
     fn freeze(self, completed: ReturnedBuild) -> Result<ComputedBuildConfig, Vec<Diagnostic>> {
         let declaration = completed.declaration().cloned();
-        use package_compilation::build_declarations::EntryPolicy;
-        let policy = declaration.as_ref().map(|decl| decl.entry_policy());
-        if policy == Some(EntryPolicy::NoEntry) && !completed.root_bindings.is_empty() {
-            return Err(self.refuse("a package Product cannot bind an executable root"));
-        }
-        let artifact_only = policy == Some(EntryPolicy::ArtifactOnly);
-        // Artifact-only mode builds no product, so an entry, provider or
-        // native binding would have nothing to apply to. The spec
-        // (scoped_execution.md, "Staged products and failure") requires a
-        // refusal rather than silently dropping the selection.
-        if artifact_only && let Some(reason) = executable_selection_in_artifact_only(&completed) {
-            return Err(self.refuse(reason));
-        }
+        let entry_schema = package_compilation::build_declarations::CheckedEntrySchema::check(
+            declaration.as_ref(),
+            &completed.root_bindings,
+            &completed.product_selections,
+            &completed.native_bindings,
+            &completed.native_exports,
+        )
+        .map_err(|reason| self.refuse(reason))?;
         let mut observations =
             package_compilation::CapturedBuildObservations::new(&self.filesystem_scope);
         if let Some(filesystem) = completed.filesystem {
@@ -182,7 +180,9 @@ impl PreparedBuildExecution {
         )?;
         let observation_summary =
             observations.settle(self.filesystem_reachable, &self.entry_name)?;
-        if artifact_only && observation_summary.required_output_settlements().is_empty() {
+        if entry_schema.artifact_only()
+            && observation_summary.required_output_settlements().is_empty()
+        {
             return Err(self.refuse("artifact-only Build requires at least one completed output"));
         }
         let generated_sources = observation_summary.generated_sources().to_vec();
@@ -234,9 +234,10 @@ impl PreparedBuildExecution {
             .and_then(|decl| module.identities.text(decl.callable))
             .map(str::to_owned)
             .unwrap_or_else(|| self.entry_name.clone());
-        validate_native_exports(declaration.as_ref(), &completed.native_exports)
+        validate_native_export_locators(&completed.native_exports)
             .map_err(|reason| self.refuse(&reason))?;
         Ok(ComputedBuildConfig {
+            entry_schema,
             dependency_preparations: preparations,
             accepted_builds: vec![self.produced.retain_code()],
             config,
@@ -293,51 +294,6 @@ fn begin_invocation_account(
     sponsor
         .begin_invocation(measurement, INVOCATION_WORK)
         .map_err(|error| refuse(error.to_string()))
-}
-
-/// The first executable root or provider selection an artifact-only Build
-/// made, described for its refusal. Provider selections and `Build::bind_native`
-/// choose implementations for the executable product, which
-/// artifact-only mode never builds.
-fn executable_selection_in_artifact_only(
-    completed: &crate::build_execution::ReturnedBuild,
-) -> Option<&'static str> {
-    use source_compiler::representations::declaration_selection::BuildOperation;
-    if !completed.root_bindings.is_empty() {
-        return Some("artifact-only Build cannot bind executable entries");
-    }
-    let mut has_native_binding_selection = !completed.native_bindings.is_empty();
-    for selection in &completed.product_selections {
-        match selection.request.operation {
-            BuildOperation::ProviderSelection => {
-                return Some("artifact-only Build cannot select providers");
-            }
-            BuildOperation::NativeBinding => {
-                has_native_binding_selection = true;
-            }
-            BuildOperation::ProviderReadiness
-            | BuildOperation::RepresentationSelection
-            | BuildOperation::ServiceExclusion
-            | BuildOperation::ServiceAudit
-            | BuildOperation::OptimizationSelection
-            | BuildOperation::OptimizationReportRequest
-            | BuildOperation::BoundaryAcceptance
-            | BuildOperation::WireCompatibilityRequest
-            | BuildOperation::LogWriteLine
-            | BuildOperation::NativeExport
-            | BuildOperation::TestGroupRegistration
-            | BuildOperation::ParameterDescription
-            | BuildOperation::FieldDescription
-            | BuildOperation::CaseDescription
-            | BuildOperation::ServiceDescription
-            | BuildOperation::EnableUnsafe
-            | BuildOperation::ProviderExport => {}
-        }
-    }
-    if has_native_binding_selection {
-        return Some("artifact-only Build cannot bind native implementations");
-    }
-    None
 }
 
 fn failed(name: &str, reason: &str) -> Vec<Diagnostic> {
@@ -439,8 +395,7 @@ fn collect_accepted_build_bodies(
         .into()
 }
 
-fn validate_native_exports(
-    declaration: Option<&package_compilation::build_declarations::BuildDeclaration>,
+fn validate_native_export_locators(
     exports: &[source_compiler::representations::declaration_selection::ExecutedNativeExport],
 ) -> Result<(), String> {
     use semantic_vocabulary::ForeignExportCandidate;
@@ -448,14 +403,6 @@ fn validate_native_exports(
 
     if exports.is_empty() {
         return Ok(());
-    }
-    if !declaration.is_some_and(|decl| {
-        decl.entry_policy() == package_compilation::build_declarations::EntryPolicy::Library
-    }) {
-        return Err(
-            "Build::export_native is only permitted on a `BuildProduct::SharedLibrary` product"
-                .into(),
-        );
     }
 
     // Up to 8 exports, a linear scan over a stack array avoids heap allocations;
@@ -575,7 +522,8 @@ fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, us
 
 #[cfg(test)]
 mod tests {
-    use super::validate_native_exports;
+    use super::validate_native_export_locators;
+    use package_compilation::build_declarations::CheckedEntrySchema;
     use package_compilation::build_declarations::{
         BuildDeclaration, PackageDeclaration, ProjectName, SharedLibraryDeclaration,
     };
@@ -620,9 +568,10 @@ mod tests {
                 section: Vec::new(),
             },
         )];
-        assert!(validate_native_exports(Some(&package), &exports).is_err());
+        assert!(CheckedEntrySchema::check(Some(&package), &[], &[], &[], &exports).is_err());
 
         let shared = shared_library_declaration();
+        assert!(CheckedEntrySchema::check(Some(&shared), &[], &[], &[], &exports).is_ok());
         let mismatched = vec![export_entry(
             ProductTarget::LinuxArm64,
             ForeignExportCandidate::MachOSymbol {
@@ -630,12 +579,11 @@ mod tests {
                 section: Vec::new(),
             },
         )];
-        assert!(validate_native_exports(Some(&shared), &mismatched).is_err());
+        assert!(validate_native_export_locators(&mismatched).is_err());
     }
 
     #[test]
     fn validate_native_exports_enforces_uniqueness_for_small_and_large_sets() {
-        let shared = shared_library_declaration();
         let distinct_targets = vec![
             export_entry(
                 ProductTarget::MacosArm64,
@@ -652,7 +600,7 @@ mod tests {
                 },
             ),
         ];
-        assert!(validate_native_exports(Some(&shared), &distinct_targets).is_ok());
+        assert!(validate_native_export_locators(&distinct_targets).is_ok());
 
         let duplicate_ordinal = vec![
             export_entry(
@@ -672,7 +620,7 @@ mod tests {
                 },
             ),
         ];
-        assert!(validate_native_exports(Some(&shared), &duplicate_ordinal).is_err());
+        assert!(validate_native_export_locators(&duplicate_ordinal).is_err());
 
         let mut many_exports: Vec<_> = (0u16..10)
             .map(|ordinal| {
@@ -686,7 +634,7 @@ mod tests {
                 )
             })
             .collect();
-        assert!(validate_native_exports(Some(&shared), &many_exports).is_ok());
+        assert!(validate_native_export_locators(&many_exports).is_ok());
 
         many_exports.push(export_entry(
             ProductTarget::WindowsArm64,
@@ -695,7 +643,7 @@ mod tests {
                 section: Vec::new(),
             },
         ));
-        assert!(validate_native_exports(Some(&shared), &many_exports).is_err());
+        assert!(validate_native_export_locators(&many_exports).is_err());
 
         let mut reversed_exports: Vec<_> = (0u16..10)
             .rev()
@@ -710,7 +658,7 @@ mod tests {
                 )
             })
             .collect();
-        assert!(validate_native_exports(Some(&shared), &reversed_exports).is_ok());
+        assert!(validate_native_export_locators(&reversed_exports).is_ok());
 
         reversed_exports.push(export_entry(
             ProductTarget::WindowsArm64,
@@ -720,7 +668,7 @@ mod tests {
                 section: Vec::new(),
             },
         ));
-        assert!(validate_native_exports(Some(&shared), &reversed_exports).is_err());
+        assert!(validate_native_export_locators(&reversed_exports).is_err());
     }
 
     #[test]

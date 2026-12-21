@@ -13,6 +13,7 @@
 mod build_declaration;
 mod build_request;
 mod dependencies;
+mod entries;
 #[path = "prelude/prelude.rs"]
 mod prelude;
 #[cfg(test)]
@@ -25,5 +26,6 @@ pub use build_declaration::{
 };
 pub use build_request::{BuildDependencySource, BuildEntryPath, BuildRequest};
 pub use dependencies::DependencyPurpose;
+pub use entries::CheckedEntrySchema;
 pub use prelude::{BuildPrelude, build_prelude};
 pub(crate) use prelude::{SharedBuildPrelude, shared_build_prelude};
