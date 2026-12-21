@@ -336,6 +336,12 @@ public machine test_term_substitution_and_whnf_reductions()
 public machine test_assumption_closure_and_binding_position()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable term_marks: [u64; 1];
+    mutable decl_marks: [u64; 1];
+    mutable pending_terms: [u32; 16];
+    mutable pending_decls: [u32; 8];
+    mutable remap_work: [|tw|::RemapFrame; 16];
+    mutable remap_values: [u32; 16];
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -439,14 +445,43 @@ public machine test_assumption_closure_and_binding_position()
 
     // Assumption closure of pair(c0, c1) finds exactly 1 assumption (decl 0).
     let roots_a: [u32; 1] = [pair_01.handle];
-    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @roots_a[..]) == 1u64);
+    require_true(|tw|::assumption_closure_count_slice(
+        @arena[..],
+        len,
+        @decls[..],
+        @roots_a[..],
+        @mutable term_marks[..],
+        @mutable decl_marks[..],
+        @mutable pending_terms[..],
+        @mutable pending_decls[..],
+        4096
+    ) == 1u64);
 
     // Assumption closure of [c1, c2] finds 2 assumptions (decl 0 and decl 2).
     let roots_b: [u32; 2] = [c1.handle, c2.handle];
-    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @roots_b[..]) == 2u64);
+    require_true(|tw|::assumption_closure_count_slice(
+        @arena[..],
+        len,
+        @decls[..],
+        @roots_b[..],
+        @mutable term_marks[..],
+        @mutable decl_marks[..],
+        @mutable pending_terms[..],
+        @mutable pending_decls[..],
+        4096
+    ) == 2u64);
 
     // Relocate constants shifts c0 -> Constant(5).
-    let reloc: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable arena[..], len, c0.handle, 5u32);
+    let reloc: |tw|::TermOpResult = |tw|::remap_term(
+        @mutable arena[..],
+        len,
+        c0.handle,
+        0,
+        |tw|::Remapping::Relocate { offset: 5u32 },
+        @mutable remap_work[..],
+        @mutable remap_values[..],
+        4096
+    );
     let rh: u64 = reloc.handle as u64;
     require_true(reloc.status == |tw|::KERNEL_OK && rh < 64u64);
     len = reloc.next_len;
@@ -2512,6 +2547,12 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
 public machine test_remap_strict_inductive_and_closure_fail_closed()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable term_marks: [u64; 1];
+    mutable decl_marks: [u64; 1];
+    mutable pending_terms: [u32; 16];
+    mutable pending_decls: [u32; 8];
+    mutable remap_work: [|tw|::RemapFrame; 16];
+    mutable remap_values: [u32; 16];
     mutable arena: [|tw|::TermNode; 32];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -2571,14 +2612,32 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     );
     len = r_c_oob.next_len;
 
-    // 1. `term_shift(amount=0)` and `term_relocate_constants(offset=0)` reject OOB roots.
+    // 1. `term_shift(amount=0)` and zero-offset relocation reject OOB roots.
     let sh0_oob: |tw|::TermOpResult = |tw|::term_shift(@mutable arena[..], len, 29u32, 0u32, 0u32);
     require_true(sh0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
-    let rel0_oob: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable arena[..], len, 29u32, 0u32);
+    let rel0_oob: |tw|::TermOpResult = |tw|::remap_term(
+        @mutable arena[..],
+        len,
+        29u32,
+        0,
+        |tw|::Remapping::Relocate { offset: 0u32 },
+        @mutable remap_work[..],
+        @mutable remap_values[..],
+        4096
+    );
     require_true(rel0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 
     // 2. `term_relocate_constants` preserves `c0`/`c1` universe level handles on `TERM_CONSTANT`.
-    let rel_lv: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable arena[..], len, r_c0_lv.handle, 3u32);
+    let rel_lv: |tw|::TermOpResult = |tw|::remap_term(
+        @mutable arena[..],
+        len,
+        r_c0_lv.handle,
+        0,
+        |tw|::Remapping::Relocate { offset: 3u32 },
+        @mutable remap_work[..],
+        @mutable remap_values[..],
+        4096
+    );
     require_true(rel_lv.status == |tw|::KERNEL_OK);
     len = rel_lv.next_len;
     let rel_idx: u64 = rel_lv.handle as u64;
@@ -2590,10 +2649,50 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let root_dummy: [u32; 1] = [r_dummy.handle];
     let root_bad_tag: [u32; 1] = [r_bad_tag.handle];
     let root_bad_decl: [u32; 1] = [r_c_oob.handle];
-    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_oob[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
-    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_dummy[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
-    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_bad_tag[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
-    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_bad_decl[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count_slice(
+        @arena[..],
+        len,
+        @decls[..],
+        @root_oob[..],
+        @mutable term_marks[..],
+        @mutable decl_marks[..],
+        @mutable pending_terms[..],
+        @mutable pending_decls[..],
+        4096
+    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count_slice(
+        @arena[..],
+        len,
+        @decls[..],
+        @root_dummy[..],
+        @mutable term_marks[..],
+        @mutable decl_marks[..],
+        @mutable pending_terms[..],
+        @mutable pending_decls[..],
+        4096
+    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count_slice(
+        @arena[..],
+        len,
+        @decls[..],
+        @root_bad_tag[..],
+        @mutable term_marks[..],
+        @mutable decl_marks[..],
+        @mutable pending_terms[..],
+        @mutable pending_decls[..],
+        4096
+    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count_slice(
+        @arena[..],
+        len,
+        @decls[..],
+        @root_bad_decl[..],
+        @mutable term_marks[..],
+        @mutable decl_marks[..],
+        @mutable pending_terms[..],
+        @mutable pending_decls[..],
+        4096
+    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
 
     // 4. `rewrite_abstracted_term` preserves `c0`/`c1` on `BINDING_GLOBAL` and rejects unknown tags and unknown binding kinds.
     let global_bind: [|ba|::AbsBinding; 1] = [|ba|::AbsBinding { kind: |ba|::BINDING_GLOBAL, value: 5u32, level_arity: 0u32 }];
@@ -3205,10 +3304,10 @@ public machine test_remap_memo_distinguishes_scopes()
     mutable memo: |rm|::RemapMemo;
     |rm|::rm_init(@mutable memo);
     |rm|::rm_begin(@mutable memo);
-    require_true(|rm|::rm_put(@mutable memo, term_ok, 1u32, mapped_ok, 64u64) == |rm|::RM_OK);
-    let hit: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, 1u32);
+    require_true(|rm|::rm_put(@mutable memo, term_ok, |rm|::Scope { depth: 1u32, lift: 0 }, mapped_ok, 64u64) == |rm|::RM_OK);
+    let hit: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, |rm|::Scope { depth: 1u32, lift: 0 });
     require_true(hit.found && hit.result.index == mapped_ok.index && hit.result.generation == mapped_ok.generation);
-    let miss: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, 2u32);
+    let miss: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, |rm|::Scope { depth: 2u32, lift: 0 });
     require_true(!miss.found);
 }
 
