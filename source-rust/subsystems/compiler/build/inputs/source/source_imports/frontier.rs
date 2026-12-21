@@ -389,7 +389,7 @@ impl SourceStorage {
                 continue;
             }
             let (root, _, origin) = self.source_metadata(path, None);
-            if origin == source_admission::SourceOrigin::Toolchain
+            if origin.is_toolchain()
                 || self
                     .core_capture
                     .as_ref()
@@ -1460,6 +1460,7 @@ mod tests {
         for (name, body) in [
             ("entry.omg", "public data Entry {}"),
             ("sibling.omg", "data PrivateSibling {}"),
+            ("other/unimported.omg", "machine"),
             ("other/record.omg", "public data Other {}"),
             ("build.omg", "machine build() {}"),
         ] {
