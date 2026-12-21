@@ -1,0 +1,19 @@
+use {bootstrap_route}/tests.omg as route_tests;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg as stdout_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_exit|::ProcessExit
+    crashes? Trap
+    crashes? Abort {
+    blocks? |route_tests|::run_host_tests();
+    |stdout_console|::Console::write("bootstrap_route: host tests passed\n");
+    |process_exit|::ProcessExit::exit_process(0i32);
+}

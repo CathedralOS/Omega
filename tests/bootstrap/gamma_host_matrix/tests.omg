@@ -1,0 +1,215 @@
+use matrix.omg as host_matrix;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure Omega unit suite for `tests/bootstrap/gamma_host_matrix/`.
+
+public trait GammaHostMatrixTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool8
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_span_pair(
+    spans: |byte_buffer|::ByteBuffer,
+    span_start: u64,
+    span_end: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let bytes: [u8; 16] = [
+        (span_start & 255u64) as u8,
+        ((span_start >> 8u64) & 255u64) as u8,
+        ((span_start >> 16u64) & 255u64) as u8,
+        ((span_start >> 24u64) & 255u64) as u8,
+        ((span_start >> 32u64) & 255u64) as u8,
+        ((span_start >> 40u64) & 255u64) as u8,
+        ((span_start >> 48u64) & 255u64) as u8,
+        ((span_start >> 56u64) & 255u64) as u8,
+        (span_end & 255u64) as u8,
+        ((span_end >> 8u64) & 255u64) as u8,
+        ((span_end >> 16u64) & 255u64) as u8,
+        ((span_end >> 24u64) & 255u64) as u8,
+        ((span_end >> 32u64) & 255u64) as u8,
+        ((span_end >> 40u64) & 255u64) as u8,
+        ((span_end >> 48u64) & 255u64) as u8,
+        ((span_end >> 56u64) & 255u64) as u8
+    ];
+    match |byte_buffer|::buffer_push_slice(move spans, @bytes[..]) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        }
+    }
+}
+
+machine open_test_buffer(
+    initial_capacity: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_open(initial_capacity) {
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_matrix_argument_parsing()
+    satisfies GammaHostMatrixTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // Valid positional + flags
+    let packed_valid: @[u8] = "--epsilon--wire--seconds45alpha_dirlinux_dirout_dir";
+    let spans_valid_one: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(128u64), 0u64, 9u64);
+    let spans_valid_two: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_one, 9u64, 15u64);
+    let spans_valid_three: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_two, 15u64, 24u64);
+    let spans_valid_four: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_three, 24u64, 26u64);
+    let spans_valid_five: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_four, 26u64, 35u64);
+    let spans_valid_six: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_five, 35u64, 44u64);
+    let spans_valid: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_six, 44u64, 51u64);
+    let spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_valid.run);
+    let valid_options: |host_matrix|::MatrixOptions = match spans_valid.length <= spans_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move spans_valid);
+            crash Trap;
+        },
+        true -> |host_matrix|::parse_matrix_arguments(packed_valid, @spans_slice[0..spans_valid.length], 0u64)
+    };
+    |byte_buffer|::buffer_close(move spans_valid);
+    let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@valid_options.alpha_directory.run);
+    let linux_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@valid_options.linux_directory.run);
+    let output_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@valid_options.output_directory.run);
+    require_true(valid_options.ok && !valid_options.show_help && valid_options.include_epsilon && valid_options.include_wire && valid_options.seconds == 45u64
+        && valid_options.alpha_directory.length <= alpha_slice.length && valid_options.linux_directory.length <= linux_slice.length && valid_options.output_directory.length <= output_slice.length
+        && |byte_buffer|::bytes_equal(@alpha_slice[0..valid_options.alpha_directory.length], "alpha_dir") && |byte_buffer|::bytes_equal(
+        @linux_slice[0..valid_options.linux_directory.length],
+        "linux_dir"
+    ) && |byte_buffer|::bytes_equal(@output_slice[0..valid_options.output_directory.length], "out_dir"));
+    |host_matrix|::close_matrix_options(move valid_options);
+
+    // Equals-form --seconds=30 and unlimited default (0) when omitted
+    let spans_equals_one: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(128u64), 0u64, 12u64);
+    let spans_equals_two: |byte_buffer|::ByteBuffer = push_span_pair(move spans_equals_one, 12u64, 21u64);
+    let spans_equals_three: |byte_buffer|::ByteBuffer = push_span_pair(move spans_equals_two, 21u64, 30u64);
+    let spans_equals: |byte_buffer|::ByteBuffer = push_span_pair(move spans_equals_three, 30u64, 37u64);
+    let equals_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_equals.run);
+    let equals_options: |host_matrix|::MatrixOptions = match spans_equals.length <= equals_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move spans_equals);
+            crash Trap;
+        },
+        true -> |host_matrix|::parse_matrix_arguments("--seconds=30alpha_dirlinux_dirout_dir", @equals_slice[0..spans_equals.length], 0u64)
+    };
+    |byte_buffer|::buffer_close(move spans_equals);
+    require_true(equals_options.ok && equals_options.seconds == 30u64);
+    |host_matrix|::close_matrix_options(move equals_options);
+
+    // Help flag
+    let spans_help: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(32u64), 0u64, 6u64);
+    let help_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_help.run);
+    let help_options: |host_matrix|::MatrixOptions = match spans_help.length <= help_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move spans_help);
+            crash Trap;
+        },
+        true -> |host_matrix|::parse_matrix_arguments("--help", @help_slice[0..spans_help.length], 0u64)
+    };
+    |byte_buffer|::buffer_close(move spans_help);
+    require_true(help_options.ok && help_options.show_help && help_options.exit_code == 0u32);
+    |host_matrix|::close_matrix_options(move help_options);
+
+    // Missing positional argument fails closed
+    let spans_missing_one: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(32u64), 0u64, 5u64);
+    let spans_missing: |byte_buffer|::ByteBuffer = push_span_pair(move spans_missing_one, 5u64, 10u64);
+    let missing_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_missing.run);
+    let missing_options: |host_matrix|::MatrixOptions = match spans_missing.length <= missing_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move spans_missing);
+            crash Trap;
+        },
+        true -> |host_matrix|::parse_matrix_arguments("alphalinux", @missing_slice[0..spans_missing.length], 0u64)
+    };
+    |byte_buffer|::buffer_close(move spans_missing);
+    require_true(!missing_options.ok && missing_options.exit_code == 2u32);
+    |host_matrix|::close_matrix_options(move missing_options);
+
+    // Zero --seconds fails closed
+    let spans_bad_sec_one: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(64u64), 0u64, 9u64);
+    let spans_bad_sec_two: |byte_buffer|::ByteBuffer = push_span_pair(move spans_bad_sec_one, 9u64, 10u64);
+    let spans_bad_sec_three: |byte_buffer|::ByteBuffer = push_span_pair(move spans_bad_sec_two, 10u64, 11u64);
+    let spans_bad_sec_four: |byte_buffer|::ByteBuffer = push_span_pair(move spans_bad_sec_three, 11u64, 12u64);
+    let spans_bad_sec: |byte_buffer|::ByteBuffer = push_span_pair(move spans_bad_sec_four, 12u64, 13u64);
+    let bad_sec_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_bad_sec.run);
+    let bad_seconds_options: |host_matrix|::MatrixOptions = match spans_bad_sec.length <= bad_sec_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move spans_bad_sec);
+            crash Trap;
+        },
+        true -> |host_matrix|::parse_matrix_arguments("--seconds0abc", @bad_sec_slice[0..spans_bad_sec.length], 0u64)
+    };
+    |byte_buffer|::buffer_close(move spans_bad_sec);
+    require_true(!bad_seconds_options.ok && bad_seconds_options.exit_code == 2u32);
+    |host_matrix|::close_matrix_options(move bad_seconds_options);
+}
+
+public machine test_byte_range_and_wire_prefix()
+    satisfies GammaHostMatrixTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |host_matrix|::build_byte_range_payload(open_test_buffer(256u64)) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as range_buffer } -> {
+            let range_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@range_buffer.run);
+            require_true(range_buffer.length == 256u64 && range_buffer.length <= range_slice.length && range_slice[0] == 0u8 && range_slice[127] == 127u8
+                && range_slice[255] == 255u8);
+            |byte_buffer|::buffer_close(move range_buffer);
+        }
+    };
+    require_true(|host_matrix|::verify_wire_decoder_output("\x00\x00\x00\x00\x00T"));
+    require_true(!|host_matrix|::verify_wire_decoder_output("\x00\x00\x00\x00\x00"));
+    require_true(!|host_matrix|::verify_wire_decoder_output("\x00\x01\x00\x00\x00T"));
+}
+
+public machine test_usage_mentions_flags()
+    satisfies GammaHostMatrixTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let help: @[u8] = |host_matrix|::usage_text();
+    require_true(!(|byte_buffer|::bytes_find_from(help, "--epsilon", 0u64) in |byte_buffer|::FindOutcome::Missing));
+    require_true(!(|byte_buffer|::bytes_find_from(help, "--wire", 0u64) in |byte_buffer|::FindOutcome::Missing));
+    require_true(!(|byte_buffer|::bytes_find_from(help, "--seconds", 0u64) in |byte_buffer|::FindOutcome::Missing));
+}

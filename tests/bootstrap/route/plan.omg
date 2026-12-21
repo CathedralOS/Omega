@@ -1,0 +1,3828 @@
+use {compiled_bootstrap}/requests.omg as compiled_requests;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {compiler_cases}/sources.omg as source_files;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Route planner, observation classification, publisher/image source selectors,
+// and CLI option parsing matching `tests/bootstrap/route.py`.
+
+public const MODE_NONE: u8 = 0u8;
+public const MODE_INTERPRET: u8 = 1u8;
+public const MODE_ALPHA: u8 = 2u8;
+public const MODE_NATIVE: u8 = 3u8;
+public const MODE_ALL: u8 = 4u8;
+
+public const EPS_INTERP_DIRECT: u8 = 1u8;
+public const EPS_INTERP_DELTA: u8 = 2u8;
+
+public const DELTA_INTERP_DIRECT: u8 = 1u8;
+public const DELTA_INTERP_GAMMA: u8 = 2u8;
+
+public const PROFILE_CONFORMANCE: u8 = 1u8;
+public const PROFILE_CONSTRUCTION: u8 = 2u8;
+
+public const OBS_INVALID: u8 = 0u8;
+public const OBS_EXIT: u8 = 1u8;
+public const OBS_TRAP: u8 = 2u8;
+public const OBS_REJECT: u8 = 3u8;
+public const OBS_EEOUT: u8 = 4u8;
+
+public const DEPLOYMENT_INPUT_LIMIT: u64 = 201326592u64;
+
+public const STEP_COLD_BUILD: u8 = 1u8;
+public const STEP_REUSE_COLD: u8 = 2u8;
+public const STEP_ASSEMBLE_EPSILON_CLOSURE: u8 = 3u8;
+public const STEP_SELECT_GAMMA_BACKEND: u8 = 4u8;
+public const STEP_SELECT_PUBLISHER_BUFFER: u8 = 5u8;
+public const STEP_SELECT_IMAGE_LIMIT: u8 = 6u8;
+public const STEP_COMPILE_IMAGE: u8 = 7u8;
+public const STEP_PREPARE_IMAGE: u8 = 8u8;
+public const STEP_ASSEMBLE_DELTA_COMPILER: u8 = 9u8;
+public const STEP_ASSEMBLE_DELTA_SUPPORT: u8 = 10u8;
+public const STEP_ASSEMBLE_DIRECT_DELTA: u8 = 11u8;
+public const STEP_PACK_COMPACT_DELTA: u8 = 12u8;
+public const STEP_SELECT_EVALUATOR_DELTA: u8 = 13u8;
+public const STEP_TRANSLATE_DELTA: u8 = 14u8;
+public const STEP_SELECT_EPSILON_COMPILER: u8 = 15u8;
+public const STEP_CHECK_REJECTION: u8 = 16u8;
+public const STEP_COMPILE_EPSILON_MODULE: u8 = 17u8;
+public const STEP_LINK_PROGRAM: u8 = 18u8;
+public const STEP_DEPLOYMENT_INPUT_LIMIT: u8 = 19u8;
+public const STEP_RUN_GUEST: u8 = 20u8;
+public const STEP_CHECK_OMEGA_PROGRAM: u8 = 21u8;
+public const STEP_REBUILD_GAMMA: u8 = 22u8;
+
+data ArgSliceOutcome [copy] {
+    ok: bool8;
+    value: @[u8];
+}
+
+data EqualsOptionSplitOutcome [copy] {
+    has_equals: bool8;
+    flag: @[u8];
+    value: @[u8];
+}
+
+data StringAppendOutcome [linear] {
+    buffer: |byte_buffer|::ByteBuffer;
+    start: u64;
+    end: u64;
+}
+
+data PlannerState [linear] {
+    plan: RoutePlanList;
+    has_gamma_interp: bool8;
+    has_alpha_backend: bool8;
+    has_native_backend: bool8;
+    has_delta_compiler: bool8;
+    delta_compiler_ref: |byte_buffer|::ByteBuffer;
+    has_support: bool8;
+    has_direct_delta: bool8;
+    direct_delta_ref: |byte_buffer|::ByteBuffer;
+}
+
+data PlannerStepOutcome [linear] {
+    state: PlannerState;
+    reference: |byte_buffer|::ByteBuffer;
+}
+
+data PlannerDeltaPackOutcome [linear] {
+    state: PlannerState;
+    compiler_ref: |byte_buffer|::ByteBuffer;
+    support_ref: @[u8];
+}
+
+public data RouteOptions [linear] {
+    ok: bool8;
+    show_help: bool8;
+    exit_code: u32;
+    gamma_mode: u8;
+    delta_mode: u8;
+    epsilon_mode: u8;
+    epsilon_interpreter: u8;
+    delta_interpreter: u8;
+    has_live_pairs_flag: bool8;
+    live_pairs: bool8;
+    reuse_stages: bool8;
+    full_input: bool8;
+    has_profile_flag: bool8;
+    profile: u8;
+    seconds: u64;
+    plan_only: bool8;
+    has_expect_omega_exit: bool8;
+    expect_omega_exit: u32;
+    has_source: bool8;
+    has_case: bool8;
+    has_stdin: bool8;
+    has_expect_observation: bool8;
+    has_gamma_build: bool8;
+    has_output: bool8;
+    output_dir: |byte_buffer|::ByteBuffer;
+    source_path: |byte_buffer|::ByteBuffer;
+    case_name: |byte_buffer|::ByteBuffer;
+    stdin_path: |byte_buffer|::ByteBuffer;
+    expect_observation_path: |byte_buffer|::ByteBuffer;
+    gamma_build_dir: |byte_buffer|::ByteBuffer;
+    reuse_from_arena: |byte_buffer|::ByteBuffer;
+    reuse_from_spans: |byte_buffer|::ByteBuffer;
+    error_message: |byte_buffer|::ByteBuffer;
+}
+
+public machine close_route_options(
+    options: RouteOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        ok as _,
+        show_help as _,
+        exit_code as _,
+        gamma_mode as _,
+        delta_mode as _,
+        epsilon_mode as _,
+        epsilon_interpreter as _,
+        delta_interpreter as _,
+        has_live_pairs_flag as _,
+        live_pairs as _,
+        reuse_stages as _,
+        full_input as _,
+        has_profile_flag as _,
+        profile as _,
+        seconds as _,
+        plan_only as _,
+        has_expect_omega_exit as _,
+        expect_omega_exit as _,
+        has_source as _,
+        has_case as _,
+        has_stdin as _,
+        has_expect_observation as _,
+        has_gamma_build as _,
+        has_output as _,
+        output_dir,
+        source_path,
+        case_name,
+        stdin_path,
+        expect_observation_path,
+        gamma_build_dir,
+        reuse_from_arena,
+        reuse_from_spans,
+        error_message
+    } = move options;
+    |byte_buffer|::buffer_close(move output_dir);
+    |byte_buffer|::buffer_close(move source_path);
+    |byte_buffer|::buffer_close(move case_name);
+    |byte_buffer|::buffer_close(move stdin_path);
+    |byte_buffer|::buffer_close(move expect_observation_path);
+    |byte_buffer|::buffer_close(move gamma_build_dir);
+    |byte_buffer|::buffer_close(move reuse_from_arena);
+    |byte_buffer|::buffer_close(move reuse_from_spans);
+    |byte_buffer|::buffer_close(move error_message);
+}
+
+public data RoutePlanList [linear] {
+    ok: bool8;
+    strings: |byte_buffer|::ByteBuffer;
+    steps: |byte_buffer|::ByteBuffer;
+}
+
+public machine close_route_plan_list(
+    plan: RoutePlanList
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let { ok as _, strings, steps } = move plan;
+    |byte_buffer|::buffer_close(move strings);
+    |byte_buffer|::buffer_close(move steps);
+}
+
+public data PlannedStepMeta [copy] {
+    ok: bool8;
+    kind: u8;
+    description_start: u64;
+    description_end: u64;
+    artifact_start: u64;
+    artifact_end: u64;
+    target_mode: u8;
+    compiler_start: u64;
+    compiler_end: u64;
+    input_start: u64;
+    input_end: u64;
+    terminal: bool8;
+}
+
+machine open_buffer_or_abort(
+    initial_capacity: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let clamped: u64 = match initial_capacity == 0u64 {
+        true -> 64u64,
+        false -> initial_capacity
+    };
+    transition |byte_buffer|::buffer_open(clamped) {
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Abort;
+        }
+    }
+}
+
+machine copy_slice_buffer(
+    text: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_push_slice(open_buffer_or_abort(text.length +| 16u64), text) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Abort;
+        }
+    }
+}
+
+machine push_u64_le(
+    buffer: |byte_buffer|::ByteBuffer,
+    value: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let bytes: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    |byte_buffer|::buffer_push_slice(move buffer, @bytes[..])
+}
+
+machine read_u64_le_at(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+    reaches none {
+    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+public machine mode_name(
+    mode: u8
+) -> @[u8]
+    reaches none {
+    transition mode == MODE_INTERPRET {
+        true -> "interpret",
+        false -> {
+            transition mode == MODE_ALPHA {
+                true -> "alpha",
+                false -> {
+                    transition mode == MODE_NATIVE {
+                        true -> "native",
+                        false -> {
+                            transition mode == MODE_ALL {
+                                true -> "all",
+                                false -> ""
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_mode_value(
+    value: @[u8]
+) -> u8
+    reaches none {
+    transition |byte_buffer|::bytes_equal(value, "interpret") {
+        true -> MODE_INTERPRET,
+        false ->
+            match |byte_buffer|::bytes_equal(value, "alpha") {
+                true -> MODE_ALPHA,
+                false ->
+                    match |byte_buffer|::bytes_equal(value, "native") {
+                        true -> MODE_NATIVE,
+                        false ->
+                            match |byte_buffer|::bytes_equal(value, "all") {
+                                true -> MODE_ALL,
+                                false -> MODE_NONE
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_known_case_name(
+    name: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffer|::bytes_equal(name, "stdin") || |byte_buffer|::bytes_equal(name, "exit") || |byte_buffer|::bytes_equal(name, "trap") || |byte_buffer|::bytes_equal(
+        name,
+        "omega-constructor"
+    ) || |byte_buffer|::bytes_equal(name, "omega-byte-classes") || |byte_buffer|::bytes_equal(name, "omega-lexer") || |byte_buffer|::bytes_equal(
+        name,
+        "omega-punctuation"
+    ) || |byte_buffer|::bytes_equal(name, "omega-wrong-base") || |byte_buffer|::bytes_equal(name, "omega-wrong-offset")
+}
+
+public machine is_compiler_program_case(
+    name: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffer|::bytes_equal(name, "omega-constructor") || |byte_buffer|::bytes_equal(name, "omega-byte-classes") || |byte_buffer|::bytes_equal(
+        name,
+        "omega-lexer"
+    ) || |byte_buffer|::bytes_equal(name, "omega-punctuation")
+}
+
+public machine is_compiler_refusal_case(
+    name: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffer|::bytes_equal(name, "omega-wrong-base") || |byte_buffer|::bytes_equal(name, "omega-wrong-offset")
+}
+
+public machine observation_kind(
+    bytes: @[u8]
+) -> u8
+    reaches none {
+    transition bytes.length >= 5u64 && bytes[0] == 0u8 {
+        true -> OBS_EXIT,
+        false -> {
+            transition bytes.length >= 2u64 && bytes[0] == 1u8 && bytes[1] >= 1u8 && bytes[1] <= 9u8 {
+                true -> OBS_TRAP,
+                false -> {
+                    transition bytes.length == 6u64 && bytes[0] == 2u8 && bytes[1] >= 1u8 && bytes[1] <= 26u8 {
+                        true -> OBS_REJECT,
+                        false -> {
+                            let eeout_header: [u8; 8] = [0xffu8, 69u8, 69u8, 79u8, 85u8, 84u8, 1u8, 0u8];
+                            transition bytes.length == 40u64 && |byte_buffer|::bytes_starts_with(bytes, @eeout_header[..]) {
+                                true -> OBS_EEOUT,
+                                false -> OBS_INVALID
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine observation_kind_name(
+    kind: u8
+) -> @[u8]
+    reaches none {
+    transition kind == OBS_EXIT {
+        true -> "exit",
+        false -> {
+            transition kind == OBS_TRAP {
+                true -> "trap",
+                false -> {
+                    transition kind == OBS_REJECT {
+                        true -> "reject",
+                        false -> {
+                            transition kind == OBS_EEOUT {
+                                true -> "eeout",
+                                false -> "invalid"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine evaluates_epsilon_source(
+    epsilon_mode: u8,
+    epsilon_interpreter: u8
+) -> bool8
+    reaches none {
+    epsilon_mode == MODE_INTERPRET && epsilon_interpreter == EPS_INTERP_DIRECT
+}
+
+public machine route_uses_full_image_compiler(
+    options: @RouteOptions,
+    gamma_mode: u8,
+    delta_mode: u8,
+    epsilon_mode: u8
+) -> bool8
+    reaches none {
+    let _unused_delta: u8 = delta_mode;
+    (options_is_omega_ctor(options) || options.full_input || options.has_expect_omega_exit) && options.profile == PROFILE_CONSTRUCTION && gamma_mode == MODE_NATIVE
+        && epsilon_mode == MODE_NATIVE
+}
+
+public machine route_usage_text(
+) -> @[u8]
+    reaches none {
+    "usage: route [-h] --gamma {interpret,alpha,native,all} --delta {interpret,alpha,native,all} --epsilon {interpret,alpha,native,all} [--source SOURCE | --case CASE] [--stdin STDIN] [--expect-observation FILE] [--expect-omega-exit STATUS] [--epsilon-interpreter {direct,delta}] [--delta-interpreter {direct,gamma}] [--live-pairs | --cumulative-pairs] [--gamma-build GAMMA_BUILD] [--reuse-stages] [--reuse-from DIR] [--full-input] [--profile {conformance,construction}] [--seconds SECONDS] [--plan] [output]\n"
+}
+
+public machine transform_publisher_source(
+    repo_root: @[u8],
+    gamma_source: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let has_layout: bool8 = |byte_buffer|::bytes_count(gamma_source, "(def e_output_base () Int 536870912)") == 1u64 && |byte_buffer|::bytes_count(
+        gamma_source,
+        "(def e_pair_heap_base () Int 805306368)"
+    ) == 1u64;
+    transition has_layout {
+        false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        true ->
+            blocks? replace_with_image_size_member(repo_root, gamma_source, "(def e_output_capacity () Int 134217728)", "publisher-buffer.gamma", move output)
+    }
+}
+
+public machine transform_image_compiler_source(
+    repo_root: @[u8],
+    gamma_source: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    blocks? replace_with_image_size_member(repo_root, gamma_source, "(def i_limit () Int 134217513)", "publication-limit.gamma", move output)
+}
+
+public machine transform_deployment_source(
+    gamma_source: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let original: @[u8] = "(def i_input_capacity () Int 137363456)";
+    transition |byte_buffer|::bytes_count(gamma_source, original) == 1u64 && DEPLOYMENT_INPUT_LIMIT + 1u64 <= 268435456u64 {
+        false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        true -> {
+            let replacement: |byte_buffer|::ByteBuffer = open_buffer_or_abort(64u64);
+            match |byte_buffer|::buffer_push_slice(move replacement, "(def i_input_capacity () Int ") {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_pre } ->
+                    match |byte_buffer|::buffer_push_u64_decimal(move after_pre, DEPLOYMENT_INPUT_LIMIT) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_num } ->
+                            match |byte_buffer|::buffer_push_byte(move after_num, 41u8) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_rep } -> {
+                                    let rep_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_rep.run);
+                                    transition ready_rep.length <= rep_slice.length {
+                                        false -> {
+                                            |byte_buffer|::buffer_close(move ready_rep);
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                        },
+                                        true -> {
+                                            let replaced: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_replace_all(
+                                                gamma_source,
+                                                original,
+                                                @rep_slice[0..ready_rep.length],
+                                                move output
+                                            );
+                                            |byte_buffer|::buffer_close(move ready_rep);
+                                            replaced
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine replace_with_image_size_member(
+    repo_root: @[u8],
+    gamma_source: @[u8],
+    original: @[u8],
+    member_name: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::bytes_count(gamma_source, original) == 1u64 {
+        false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        true ->
+            match |source_files|::join_path("bootstrap/gamma/compiler/linux_x86_64/image-size", member_name, open_buffer_or_abort(96u64)) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as rel_buffer } -> {
+                    let rel_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rel_buffer.run);
+                    transition rel_buffer.length <= rel_slice.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move rel_buffer);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        true -> {
+                            let member_outcome: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::read_repo_relative_file(
+                                repo_root,
+                                @rel_slice[0..rel_buffer.length],
+                                open_buffer_or_abort(256u64)
+                            );
+                            |byte_buffer|::buffer_close(move rel_buffer);
+                            transition move member_outcome {
+                                |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                |source_files|::ReadFileOutcome::Ok { buffer as member_buffer } -> {
+                                    let member_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@member_buffer.run);
+                                    transition member_buffer.length <= member_slice.length {
+                                        false -> {
+                                            |byte_buffer|::buffer_close(move member_buffer);
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                        },
+                                        true -> {
+                                            let trimmed: @[u8] = trim_ascii_whitespace(@member_slice[0..member_buffer.length]);
+                                            let replaced: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_replace_all(
+                                                gamma_source,
+                                                original,
+                                                trimmed,
+                                                move output
+                                            );
+                                            |byte_buffer|::buffer_close(move member_buffer);
+                                            replaced
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine is_space(
+        byte_value: u8
+    ) -> bool8
+        reaches none {
+        byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
+    }
+
+    machine find_trim_start(
+        bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        ensures result <= bytes.length
+        reaches none {
+        transition offset == bytes.length {
+            true -> offset,
+            false ->
+                match is_space(bytes[offset]) {
+                    true -> find_trim_start(bytes, offset + 1u64),
+                    false -> offset
+                }
+        }
+    }
+
+    machine find_trim_end(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end && end <= bytes.length
+        terminates by end - start
+        ensures result >= start && result <= bytes.length
+        reaches none {
+        transition end == start {
+            true -> end,
+            false ->
+                match is_space(bytes[end - 1u64]) {
+                    true -> find_trim_end(bytes, start, end - 1u64),
+                    false -> end
+                }
+        }
+    }
+
+    machine trim_ascii_whitespace(
+        bytes: @[u8]
+    ) -> @[u8]
+        reaches none {
+        let start: u64 = find_trim_start(bytes, 0u64);
+        let end: u64 = find_trim_end(bytes, start, bytes.length);
+        @bytes[start..end]
+    }
+}
+
+public machine parse_route_arguments(
+    packed_arguments: @[u8],
+    argument_spans: @[u8],
+    default_seconds: u64
+) -> RouteOptions
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let count: u64 = argument_spans.length / 16u64;
+    let initial: RouteOptions = RouteOptions {
+        ok: true,
+        show_help: false,
+        exit_code: 0u32,
+        gamma_mode: MODE_NONE,
+        delta_mode: MODE_NONE,
+        epsilon_mode: MODE_NONE,
+        epsilon_interpreter: EPS_INTERP_DIRECT,
+        delta_interpreter: DELTA_INTERP_DIRECT,
+        has_live_pairs_flag: false,
+        live_pairs: false,
+        reuse_stages: false,
+        full_input: false,
+        has_profile_flag: false,
+        profile: PROFILE_CONFORMANCE,
+        seconds: default_seconds,
+        plan_only: false,
+        has_expect_omega_exit: false,
+        expect_omega_exit: 0u32,
+        has_source: false,
+        has_case: false,
+        has_stdin: false,
+        has_expect_observation: false,
+        has_gamma_build: false,
+        has_output: false,
+        output_dir: open_buffer_or_abort(64u64),
+        source_path: open_buffer_or_abort(64u64),
+        case_name: open_buffer_or_abort(64u64),
+        stdin_path: open_buffer_or_abort(64u64),
+        expect_observation_path: open_buffer_or_abort(64u64),
+        gamma_build_dir: open_buffer_or_abort(64u64),
+        reuse_from_arena: open_buffer_or_abort(128u64),
+        reuse_from_spans: open_buffer_or_abort(64u64),
+        error_message: open_buffer_or_abort(64u64)
+    };
+    transition argument_spans.length != count * 16u64 {
+        true -> fail_route_options(move initial, 2u32, "invalid CLI argument span table"),
+        false -> finalize_parsed(parse_loop(packed_arguments, argument_spans, count, 0u64, move initial))
+    }
+
+    machine fail_route_options(
+        options: RouteOptions,
+        exit_code: u32,
+        message: @[u8]
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            ok as _,
+            show_help as _,
+            exit_code as _,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        |byte_buffer|::buffer_close(move error_message);
+        RouteOptions {
+            ok: false,
+            show_help: false,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: copy_slice_buffer(message)
+        }
+    }
+
+    machine read_arg_slice(
+        packed: @[u8],
+        spans: @[u8],
+        index: u64
+    ) -> ArgSliceOutcome
+        reaches none {
+        let max_count: u64 = spans.length / 16u64;
+        transition spans.length >= 16u64 && index < max_count {
+            false -> ArgSliceOutcome { ok: false, value: "" },
+            true -> {
+                let start_offset: u64 = index *| 16u64;
+                let end_offset: u64 = start_offset +| 8u64;
+                transition spans.length >= 16u64 && start_offset <= spans.length - 16u64 && end_offset <= spans.length - 8u64 {
+                    false -> ArgSliceOutcome { ok: false, value: "" },
+                    true -> {
+                        let start: u64 = read_u64_le_at(spans, start_offset);
+                        let end: u64 = read_u64_le_at(spans, end_offset);
+                        match start <= end && end <= packed.length {
+                            true -> ArgSliceOutcome { ok: true, value: @packed[start..end] },
+                            false -> ArgSliceOutcome { ok: false, value: "" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_value_option(
+        flag: @[u8]
+    ) -> bool8
+        reaches none {
+        |byte_buffer|::bytes_equal(flag, "--gamma") || |byte_buffer|::bytes_equal(flag, "--delta") || |byte_buffer|::bytes_equal(flag, "--epsilon")
+            || |byte_buffer|::bytes_equal(flag, "--source") || |byte_buffer|::bytes_equal(flag, "--case") || |byte_buffer|::bytes_equal(flag, "--stdin")
+            || |byte_buffer|::bytes_equal(flag, "--expect-observation") || |byte_buffer|::bytes_equal(flag, "--expect-omega-exit") || |byte_buffer|::bytes_equal(
+            flag,
+            "--gamma-build"
+        ) || |byte_buffer|::bytes_equal(flag, "--reuse-from") || |byte_buffer|::bytes_equal(flag, "--epsilon-interpreter") || |byte_buffer|::bytes_equal(
+            flag,
+            "--delta-interpreter"
+        ) || |byte_buffer|::bytes_equal(flag, "--profile") || |byte_buffer|::bytes_equal(flag, "--seconds")
+    }
+
+    machine split_equals_option(
+        argument: @[u8]
+    ) -> EqualsOptionSplitOutcome
+        reaches none {
+        transition argument.length >= 2u64 && |byte_buffer|::bytes_starts_with(argument, "--") {
+            false -> EqualsOptionSplitOutcome { has_equals: false, flag: "", value: "" },
+            true -> {
+                let eq_pos: u64 = find_equals_byte(argument, 2u64);
+                transition eq_pos < argument.length && eq_pos <= argument.length {
+                    false -> EqualsOptionSplitOutcome { has_equals: false, flag: "", value: "" },
+                    true -> EqualsOptionSplitOutcome {
+                            has_equals: true,
+                            flag: @argument[0..eq_pos],
+                            value: @argument[eq_pos + 1u64..argument.length]
+                        }
+                }
+            }
+        }
+
+        machine find_equals_byte(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            terminates by bytes.length - cursor
+            ensures result >= cursor && result <= bytes.length
+            reaches none {
+            transition cursor == bytes.length {
+                true -> cursor,
+                false ->
+                    match bytes[cursor] == 61u8 {
+                        true -> cursor,
+                        false -> find_equals_byte(bytes, cursor + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine parse_loop(
+        packed: @[u8],
+        spans: @[u8],
+        count: u64,
+        index: u64,
+        options: RouteOptions
+    ) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition !options.ok || options.show_help || index == count {
+            true -> move options,
+            false -> {
+                let arg_outcome: ArgSliceOutcome = read_arg_slice(packed, spans, index);
+                let arg: @[u8] = arg_outcome.value;
+                transition arg_outcome.ok {
+                    false -> fail_route_options(move options, 2u32, "invalid argument span"),
+                    true ->
+                        match |byte_buffer|::bytes_equal(arg, "-h") || |byte_buffer|::bytes_equal(arg, "--help") {
+                            true -> mark_help(move options),
+                            false ->
+                                match |byte_buffer|::bytes_equal(arg, "--live-pairs") {
+                                    true -> parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, true)),
+                                    false ->
+                                        match |byte_buffer|::bytes_equal(arg, "--cumulative-pairs") {
+                                            true -> parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, false)),
+                                            false ->
+                                                match |byte_buffer|::bytes_equal(arg, "--reuse-stages") {
+                                                    true -> parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 1u8)),
+                                                    false ->
+                                                        match |byte_buffer|::bytes_equal(arg, "--full-input") {
+                                                            true -> parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 2u8)),
+                                                            false ->
+                                                                match |byte_buffer|::bytes_equal(arg, "--plan") {
+                                                                    true -> parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 3u8)),
+                                                                    false ->
+                                                                        match is_value_option(arg) {
+                                                                            true ->
+                                                                                match index + 1u64 >= count {
+                                                                                    true -> fail_route_options(move options, 2u32, "expected option value"),
+                                                                                    false -> {
+                                                                                        let value_outcome: ArgSliceOutcome = read_arg_slice(
+                                                                                            packed,
+                                                                                            spans,
+                                                                                            index + 1u64
+                                                                                        );
+                                                                                        match value_outcome.ok {
+                                                                                            false ->
+                                                                                                fail_route_options(
+                                                                                                    move options,
+                                                                                                    2u32,
+                                                                                                    "invalid option value span"
+                                                                                                ),
+                                                                                            true ->
+                                                                                                parse_loop(
+                                                                                                    packed,
+                                                                                                    spans,
+                                                                                                    count,
+                                                                                                    index + 2u64,
+                                                                                                    apply_value_option(move options, arg, value_outcome.value)
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                },
+                                                                            false -> {
+                                                                                let eq_split: EqualsOptionSplitOutcome = split_equals_option(arg);
+                                                                                transition eq_split.has_equals && is_value_option(eq_split.flag) {
+                                                                                    true ->
+                                                                                        parse_loop(
+                                                                                            packed,
+                                                                                            spans,
+                                                                                            count,
+                                                                                            index + 1u64,
+                                                                                            apply_value_option(move options, eq_split.flag, eq_split.value)
+                                                                                        ),
+                                                                                    false ->
+                                                                                        match |byte_buffer|::bytes_starts_with(arg, "-") {
+                                                                                            true ->
+                                                                                                fail_route_options(
+                                                                                                    move options,
+                                                                                                    2u32,
+                                                                                                    "unrecognized CLI option"
+                                                                                                ),
+                                                                                            false ->
+                                                                                                parse_loop(
+                                                                                                    packed,
+                                                                                                    spans,
+                                                                                                    count,
+                                                                                                    index + 1u64,
+                                                                                                    set_output_positional(move options, arg)
+                                                                                                )
+                                                                                        }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine mark_help(
+        options: RouteOptions
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok as _,
+            show_help as _,
+            exit_code as _,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: true,
+            show_help: true,
+            exit_code: 0u32,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine set_live_pairs(
+        options: RouteOptions,
+        enabled: bool8
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition options.has_live_pairs_flag && options.live_pairs != enabled {
+            true -> fail_route_options(move options, 2u32, "argument --cumulative-pairs: not allowed with argument --live-pairs"),
+            false -> {
+                let {
+                    ok,
+                    show_help,
+                    exit_code,
+                    gamma_mode,
+                    delta_mode,
+                    epsilon_mode,
+                    epsilon_interpreter,
+                    delta_interpreter,
+                    has_live_pairs_flag as _,
+                    live_pairs as _,
+                    reuse_stages,
+                    full_input,
+                    has_profile_flag,
+                    profile,
+                    seconds,
+                    plan_only,
+                    has_expect_omega_exit,
+                    expect_omega_exit,
+                    has_source,
+                    has_case,
+                    has_stdin,
+                    has_expect_observation,
+                    has_gamma_build,
+                    has_output,
+                    output_dir,
+                    source_path,
+                    case_name,
+                    stdin_path,
+                    expect_observation_path,
+                    gamma_build_dir,
+                    reuse_from_arena,
+                    reuse_from_spans,
+                    error_message
+                } = move options;
+                RouteOptions {
+                    ok: ok,
+                    show_help: show_help,
+                    exit_code: exit_code,
+                    gamma_mode: gamma_mode,
+                    delta_mode: delta_mode,
+                    epsilon_mode: epsilon_mode,
+                    epsilon_interpreter: epsilon_interpreter,
+                    delta_interpreter: delta_interpreter,
+                    has_live_pairs_flag: true,
+                    live_pairs: enabled,
+                    reuse_stages: reuse_stages,
+                    full_input: full_input,
+                    has_profile_flag: has_profile_flag,
+                    profile: profile,
+                    seconds: seconds,
+                    plan_only: plan_only,
+                    has_expect_omega_exit: has_expect_omega_exit,
+                    expect_omega_exit: expect_omega_exit,
+                    has_source: has_source,
+                    has_case: has_case,
+                    has_stdin: has_stdin,
+                    has_expect_observation: has_expect_observation,
+                    has_gamma_build: has_gamma_build,
+                    has_output: has_output,
+                    output_dir: move output_dir,
+                    source_path: move source_path,
+                    case_name: move case_name,
+                    stdin_path: move stdin_path,
+                    expect_observation_path: move expect_observation_path,
+                    gamma_build_dir: move gamma_build_dir,
+                    reuse_from_arena: move reuse_from_arena,
+                    reuse_from_spans: move reuse_from_spans,
+                    error_message: move error_message
+                }
+            }
+        }
+    }
+
+    machine set_flag(
+        options: RouteOptions,
+        which: u8
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages || which == 1u8,
+            full_input: full_input || which == 2u8,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only || which == 3u8,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine set_output_positional(
+        options: RouteOptions,
+        option_value: @[u8]
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition options.has_output {
+            true -> fail_route_options(move options, 2u32, "unrecognized extra positional argument"),
+            false -> {
+                let {
+                    ok,
+                    show_help,
+                    exit_code,
+                    gamma_mode,
+                    delta_mode,
+                    epsilon_mode,
+                    epsilon_interpreter,
+                    delta_interpreter,
+                    has_live_pairs_flag,
+                    live_pairs,
+                    reuse_stages,
+                    full_input,
+                    has_profile_flag,
+                    profile,
+                    seconds,
+                    plan_only,
+                    has_expect_omega_exit,
+                    expect_omega_exit,
+                    has_source,
+                    has_case,
+                    has_stdin,
+                    has_expect_observation,
+                    has_gamma_build,
+                    has_output as _,
+                    output_dir,
+                    source_path,
+                    case_name,
+                    stdin_path,
+                    expect_observation_path,
+                    gamma_build_dir,
+                    reuse_from_arena,
+                    reuse_from_spans,
+                    error_message
+                } = move options;
+                |byte_buffer|::buffer_close(move output_dir);
+                RouteOptions {
+                    ok: ok,
+                    show_help: show_help,
+                    exit_code: exit_code,
+                    gamma_mode: gamma_mode,
+                    delta_mode: delta_mode,
+                    epsilon_mode: epsilon_mode,
+                    epsilon_interpreter: epsilon_interpreter,
+                    delta_interpreter: delta_interpreter,
+                    has_live_pairs_flag: has_live_pairs_flag,
+                    live_pairs: live_pairs,
+                    reuse_stages: reuse_stages,
+                    full_input: full_input,
+                    has_profile_flag: has_profile_flag,
+                    profile: profile,
+                    seconds: seconds,
+                    plan_only: plan_only,
+                    has_expect_omega_exit: has_expect_omega_exit,
+                    expect_omega_exit: expect_omega_exit,
+                    has_source: has_source,
+                    has_case: has_case,
+                    has_stdin: has_stdin,
+                    has_expect_observation: has_expect_observation,
+                    has_gamma_build: has_gamma_build,
+                    has_output: true,
+                    output_dir: copy_slice_buffer(option_value),
+                    source_path: move source_path,
+                    case_name: move case_name,
+                    stdin_path: move stdin_path,
+                    expect_observation_path: move expect_observation_path,
+                    gamma_build_dir: move gamma_build_dir,
+                    reuse_from_arena: move reuse_from_arena,
+                    reuse_from_spans: move reuse_from_spans,
+                    error_message: move error_message
+                }
+            }
+        }
+    }
+
+    machine apply_value_option(
+        options: RouteOptions,
+        flag: @[u8],
+        option_value: @[u8]
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        let rebuilt: RouteOptions = RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        };
+        transition |byte_buffer|::bytes_equal(flag, "--gamma") {
+            true -> {
+                let parsed: u8 = parse_mode_value(option_value);
+                match parsed == MODE_NONE {
+                    true -> fail_route_options(move rebuilt, 2u32, "invalid --gamma mode"),
+                    false -> update_rung(move rebuilt, 0u8, parsed)
+                }
+            },
+            false ->
+                match |byte_buffer|::bytes_equal(flag, "--delta") {
+                    true -> {
+                        let parsed: u8 = parse_mode_value(option_value);
+                        match parsed == MODE_NONE {
+                            true -> fail_route_options(move rebuilt, 2u32, "invalid --delta mode"),
+                            false -> update_rung(move rebuilt, 1u8, parsed)
+                        }
+                    },
+                    false ->
+                        match |byte_buffer|::bytes_equal(flag, "--epsilon") {
+                            true -> {
+                                let parsed: u8 = parse_mode_value(option_value);
+                                match parsed == MODE_NONE {
+                                    true -> fail_route_options(move rebuilt, 2u32, "invalid --epsilon mode"),
+                                    false -> update_rung(move rebuilt, 2u8, parsed)
+                                }
+                            },
+                            false -> apply_non_rung_value(move rebuilt, flag, option_value)
+                        }
+                }
+        }
+    }
+
+    machine update_rung(
+        options: RouteOptions,
+        rung_index: u8,
+        mode: u8
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: match rung_index == 0u8 {
+                true -> mode,
+                false -> gamma_mode
+            },
+            delta_mode: match rung_index == 1u8 {
+                true -> mode,
+                false -> delta_mode
+            },
+            epsilon_mode: match rung_index == 2u8 {
+                true -> mode,
+                false -> epsilon_mode
+            },
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine apply_non_rung_value(
+        options: RouteOptions,
+        flag: @[u8],
+        option_value: @[u8]
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::bytes_equal(flag, "--source") {
+            true ->
+                match options.has_case {
+                    true -> fail_route_options(move options, 2u32, "--source is mutually exclusive with --case"),
+                    false -> set_string_field(move options, 0u8, option_value)
+                },
+            false ->
+                match |byte_buffer|::bytes_equal(flag, "--case") {
+                    true ->
+                        match options.has_source {
+                            true -> fail_route_options(move options, 2u32, "--case is mutually exclusive with --source"),
+                            false ->
+                                match is_known_case_name(option_value) {
+                                    false -> fail_route_options(move options, 2u32, "unknown --case selection"),
+                                    true -> set_string_field(move options, 1u8, option_value)
+                                }
+                        },
+                    false ->
+                        match |byte_buffer|::bytes_equal(flag, "--stdin") {
+                            true -> set_string_field(move options, 2u8, option_value),
+                            false ->
+                                match |byte_buffer|::bytes_equal(flag, "--expect-observation") {
+                                    true -> set_string_field(move options, 3u8, option_value),
+                                    false ->
+                                        match |byte_buffer|::bytes_equal(flag, "--gamma-build") {
+                                            true -> set_string_field(move options, 4u8, option_value),
+                                            false ->
+                                                match |byte_buffer|::bytes_equal(flag, "--reuse-from") {
+                                                    true -> append_reuse_dir(move options, option_value),
+                                                    false -> apply_remaining_options(move options, flag, option_value)
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine apply_remaining_options(
+        options: RouteOptions,
+        flag: @[u8],
+        option_value: @[u8]
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::bytes_equal(flag, "--epsilon-interpreter") {
+            true ->
+                match |byte_buffer|::bytes_equal(option_value, "direct") {
+                    true -> set_epsilon_interp(move options, EPS_INTERP_DIRECT),
+                    false ->
+                        match |byte_buffer|::bytes_equal(option_value, "delta") {
+                            true -> set_epsilon_interp(move options, EPS_INTERP_DELTA),
+                            false -> fail_route_options(move options, 2u32, "invalid --epsilon-interpreter value")
+                        }
+                },
+            false ->
+                match |byte_buffer|::bytes_equal(flag, "--delta-interpreter") {
+                    true ->
+                        match |byte_buffer|::bytes_equal(option_value, "direct") {
+                            true -> set_delta_interp(move options, DELTA_INTERP_DIRECT),
+                            false ->
+                                match |byte_buffer|::bytes_equal(option_value, "gamma") {
+                                    true -> set_delta_interp(move options, DELTA_INTERP_GAMMA),
+                                    false -> fail_route_options(move options, 2u32, "invalid --delta-interpreter value")
+                                }
+                        },
+                    false ->
+                        match |byte_buffer|::bytes_equal(flag, "--profile") {
+                            true ->
+                                match |byte_buffer|::bytes_equal(option_value, "conformance") {
+                                    true -> set_profile(move options, PROFILE_CONFORMANCE),
+                                    false ->
+                                        match |byte_buffer|::bytes_equal(option_value, "construction") {
+                                            true -> set_profile(move options, PROFILE_CONSTRUCTION),
+                                            false -> fail_route_options(move options, 2u32, "invalid --profile value")
+                                        }
+                                },
+                            false ->
+                                match |byte_buffer|::bytes_equal(flag, "--seconds") {
+                                    true ->
+                                        match |byte_buffer|::parse_u64(option_value) {
+                                            |byte_buffer|::ParseU64Outcome::Invalid -> fail_route_options(move options, 2u32, "--seconds must be positive"),
+                                            |byte_buffer|::ParseU64Outcome::Ok { value as parsed_seconds } ->
+                                                match parsed_seconds == 0u64 {
+                                                    true -> fail_route_options(move options, 2u32, "--seconds must be positive"),
+                                                    false -> set_seconds(move options, parsed_seconds)
+                                                }
+                                        },
+                                    false ->
+                                        match |byte_buffer|::bytes_equal(flag, "--expect-omega-exit") {
+                                            true ->
+                                                match |byte_buffer|::parse_u64(option_value) {
+                                                    |byte_buffer|::ParseU64Outcome::Invalid ->
+                                                        fail_route_options(
+                                                            move options,
+                                                            2u32,
+                                                            "--expect-omega-exit requires --source and a host exit status from 0 to 255"
+                                                        ),
+                                                    |byte_buffer|::ParseU64Outcome::Ok { value as status } ->
+                                                        match status <= 255u64 {
+                                                            false ->
+                                                                fail_route_options(
+                                                                    move options,
+                                                                    2u32,
+                                                                    "--expect-omega-exit requires --source and a host exit status from 0 to 255"
+                                                                ),
+                                                            true -> set_omega_exit(move options, status as u32)
+                                                        }
+                                                },
+                                            false -> fail_route_options(move options, 2u32, "unrecognized CLI option")
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine set_string_field(
+        options: RouteOptions,
+        which: u8,
+        option_value: @[u8]
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        let next_source: |byte_buffer|::ByteBuffer = match which == 0u8 {
+            true -> {
+                |byte_buffer|::buffer_close(move source_path);
+                copy_slice_buffer(option_value)
+            },
+            false -> move source_path
+        };
+        let next_case: |byte_buffer|::ByteBuffer = match which == 1u8 {
+            true -> {
+                |byte_buffer|::buffer_close(move case_name);
+                copy_slice_buffer(option_value)
+            },
+            false -> move case_name
+        };
+        let next_stdin: |byte_buffer|::ByteBuffer = match which == 2u8 {
+            true -> {
+                |byte_buffer|::buffer_close(move stdin_path);
+                copy_slice_buffer(option_value)
+            },
+            false -> move stdin_path
+        };
+        let next_expect_obs: |byte_buffer|::ByteBuffer = match which == 3u8 {
+            true -> {
+                |byte_buffer|::buffer_close(move expect_observation_path);
+                copy_slice_buffer(option_value)
+            },
+            false -> move expect_observation_path
+        };
+        let next_gamma_build: |byte_buffer|::ByteBuffer = match which == 4u8 {
+            true -> {
+                |byte_buffer|::buffer_close(move gamma_build_dir);
+                copy_slice_buffer(option_value)
+            },
+            false -> move gamma_build_dir
+        };
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source || which == 0u8,
+            has_case: has_case || which == 1u8,
+            has_stdin: has_stdin || which == 2u8,
+            has_expect_observation: has_expect_observation || which == 3u8,
+            has_gamma_build: has_gamma_build || which == 4u8,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move next_source,
+            case_name: move next_case,
+            stdin_path: move next_stdin,
+            expect_observation_path: move next_expect_obs,
+            gamma_build_dir: move next_gamma_build,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine append_reuse_dir(
+        options: RouteOptions,
+        option_value: @[u8]
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        let start: u64 = reuse_from_arena.length;
+        let next_arena: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(move reuse_from_arena, option_value) {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                crash Abort;
+            }
+        };
+        let end: u64 = next_arena.length;
+        let next_spans: |byte_buffer|::ByteBuffer = match push_u64_le(move reuse_from_spans, start) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                crash Abort;
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_start } ->
+                match push_u64_le(move after_start, end) {
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        crash Abort;
+                    }
+                }
+        };
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move next_arena,
+            reuse_from_spans: move next_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine set_epsilon_interp(
+        options: RouteOptions,
+        option_value: u8
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter as _,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: option_value,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine set_delta_interp(
+        options: RouteOptions,
+        option_value: u8
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter as _,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: option_value,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine set_profile(
+        options: RouteOptions,
+        option_value: u8
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag as _,
+            profile as _,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: true,
+            profile: option_value,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine set_seconds(
+        options: RouteOptions,
+        parsed_seconds: u64
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds as _,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: parsed_seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine set_omega_exit(
+        options: RouteOptions,
+        status: u32
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile,
+            seconds,
+            plan_only,
+            has_expect_omega_exit as _,
+            expect_omega_exit as _,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: true,
+            expect_omega_exit: status,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+
+    machine finalize_parsed(
+        options: RouteOptions
+    ) -> RouteOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition !options.ok || options.show_help {
+            true -> move options,
+            false ->
+                match options.gamma_mode == MODE_NONE || options.delta_mode == MODE_NONE || options.epsilon_mode == MODE_NONE {
+                    true -> fail_route_options(move options, 2u32, "the following arguments are required: --gamma, --delta, --epsilon"),
+                    false -> {
+                        let case_is_omega_ctor: bool8 = options_is_omega_ctor(@options);
+                        let resolved_live_pairs: bool8 = match options.has_live_pairs_flag {
+                            true -> options.live_pairs,
+                            false -> case_is_omega_ctor
+                        };
+                        let resolved_profile: u8 = match options.has_profile_flag {
+                            true -> options.profile,
+                            false ->
+                                match options.has_expect_omega_exit || case_is_omega_ctor || options.full_input {
+                                    true -> PROFILE_CONSTRUCTION,
+                                    false -> PROFILE_CONFORMANCE
+                                }
+                        };
+                        let is_matrix: bool8 = options.gamma_mode == MODE_ALL || options.delta_mode == MODE_ALL || options.epsilon_mode == MODE_ALL;
+                        transition options.has_expect_omega_exit && !options.has_source {
+                            true -> fail_route_options(move options, 2u32, "--expect-omega-exit requires --source and a host exit status from 0 to 255"),
+                            false ->
+                                match !options.has_output && !options.plan_only {
+                                    true -> fail_route_options(move options, 2u32, "an output directory is required for execution"),
+                                    false ->
+                                        match options.has_stdin && !options.has_source {
+                                            true -> fail_route_options(move options, 2u32, "--stdin requires --source"),
+                                            false ->
+                                                match options.epsilon_interpreter == EPS_INTERP_DELTA && options.epsilon_mode != MODE_INTERPRET
+                                                        && options.epsilon_mode != MODE_ALL {
+                                                    true ->
+                                                        fail_route_options(
+                                                            move options,
+                                                            2u32,
+                                                            "--epsilon-interpreter delta requires --epsilon interpret or all"
+                                                        ),
+                                                    false ->
+                                                        match options.delta_interpreter == DELTA_INTERP_GAMMA && options.delta_mode != MODE_INTERPRET
+                                                                && options.delta_mode != MODE_ALL && options.epsilon_interpreter != EPS_INTERP_DELTA {
+                                                            true ->
+                                                                fail_route_options(
+                                                                    move options,
+                                                                    2u32,
+                                                                    "--delta-interpreter gamma requires a Delta interpreter for the producer or guest"
+                                                                ),
+                                                            false ->
+                                                                match options.has_gamma_build && options.gamma_mode != MODE_ALPHA && options.gamma_mode != MODE_NATIVE {
+                                                                    true ->
+                                                                        fail_route_options(
+                                                                            move options,
+                                                                            2u32,
+                                                                            "--gamma-build requires --gamma alpha or --gamma native"
+                                                                        ),
+                                                                    false ->
+                                                                        match options.reuse_stages && !is_matrix {
+                                                                            true ->
+                                                                                fail_route_options(
+                                                                                    move options,
+                                                                                    2u32,
+                                                                                    "--reuse-stages requires at least one selector set to all"
+                                                                                ),
+                                                                            false ->
+                                                                                match options.has_expect_observation && !options.has_source {
+                                                                                    true ->
+                                                                                        fail_route_options(
+                                                                                            move options,
+                                                                                            2u32,
+                                                                                            "--expect-observation requires --source"
+                                                                                        ),
+                                                                                    false ->
+                                                                                        match options.full_input && (resolved_profile != PROFILE_CONSTRUCTION
+                                                                                                || options.gamma_mode != MODE_NATIVE || options.epsilon_mode != MODE_NATIVE) {
+                                                                                            true ->
+                                                                                                fail_route_options(
+                                                                                                    move options,
+                                                                                                    2u32,
+                                                                                                    "--full-input requires --gamma native --epsilon native --profile construction"
+                                                                                                ),
+                                                                                            false ->
+                                                                                                apply_resolved_defaults(
+                                                                                                    move options,
+                                                                                                    resolved_live_pairs,
+                                                                                                    resolved_profile
+                                                                                                )
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine apply_resolved_defaults(
+        options: RouteOptions,
+        resolved_live_pairs: bool8,
+        resolved_profile: u8
+    ) -> RouteOptions
+        reaches none {
+        let {
+            ok,
+            show_help,
+            exit_code,
+            gamma_mode,
+            delta_mode,
+            epsilon_mode,
+            epsilon_interpreter,
+            delta_interpreter,
+            has_live_pairs_flag,
+            live_pairs as _,
+            reuse_stages,
+            full_input,
+            has_profile_flag,
+            profile as _,
+            seconds,
+            plan_only,
+            has_expect_omega_exit,
+            expect_omega_exit,
+            has_source,
+            has_case,
+            has_stdin,
+            has_expect_observation,
+            has_gamma_build,
+            has_output,
+            output_dir,
+            source_path,
+            case_name,
+            stdin_path,
+            expect_observation_path,
+            gamma_build_dir,
+            reuse_from_arena,
+            reuse_from_spans,
+            error_message
+        } = move options;
+        RouteOptions {
+            ok: ok,
+            show_help: show_help,
+            exit_code: exit_code,
+            gamma_mode: gamma_mode,
+            delta_mode: delta_mode,
+            epsilon_mode: epsilon_mode,
+            epsilon_interpreter: epsilon_interpreter,
+            delta_interpreter: delta_interpreter,
+            has_live_pairs_flag: has_live_pairs_flag,
+            live_pairs: resolved_live_pairs,
+            reuse_stages: reuse_stages,
+            full_input: full_input,
+            has_profile_flag: has_profile_flag,
+            profile: resolved_profile,
+            seconds: seconds,
+            plan_only: plan_only,
+            has_expect_omega_exit: has_expect_omega_exit,
+            expect_omega_exit: expect_omega_exit,
+            has_source: has_source,
+            has_case: has_case,
+            has_stdin: has_stdin,
+            has_expect_observation: has_expect_observation,
+            has_gamma_build: has_gamma_build,
+            has_output: has_output,
+            output_dir: move output_dir,
+            source_path: move source_path,
+            case_name: move case_name,
+            stdin_path: move stdin_path,
+            expect_observation_path: move expect_observation_path,
+            gamma_build_dir: move gamma_build_dir,
+            reuse_from_arena: move reuse_from_arena,
+            reuse_from_spans: move reuse_from_spans,
+            error_message: move error_message
+        }
+    }
+}
+
+public machine plan_step_count(
+    plan: @RoutePlanList
+) -> u64
+    reaches none {
+    plan.steps.length / 80u64
+}
+
+public machine plan_step_at(
+    plan: @RoutePlanList,
+    index: u64
+) -> PlannedStepMeta
+    reaches none
+    crashes? Trap {
+    let steps_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@plan.steps.run);
+    let max_steps: u64 = plan.steps.length / 80u64;
+    transition plan.steps.length <= steps_slice.length && plan.steps.length >= 80u64 && index < max_steps {
+        false ->
+            PlannedStepMeta {
+                ok: false,
+                kind: 0u8,
+                description_start: 0u64,
+                description_end: 0u64,
+                artifact_start: 0u64,
+                artifact_end: 0u64,
+                target_mode: 0u8,
+                compiler_start: 0u64,
+                compiler_end: 0u64,
+                input_start: 0u64,
+                input_end: 0u64,
+                terminal: false
+            },
+        true -> {
+            let offset: u64 = index *| 80u64;
+            transition offset <= plan.steps.length - 80u64 {
+                false ->
+                    PlannedStepMeta {
+                        ok: false,
+                        kind: 0u8,
+                        description_start: 0u64,
+                        description_end: 0u64,
+                        artifact_start: 0u64,
+                        artifact_end: 0u64,
+                        target_mode: 0u8,
+                        compiler_start: 0u64,
+                        compiler_end: 0u64,
+                        input_start: 0u64,
+                        input_end: 0u64,
+                        terminal: false
+                    },
+                true -> {
+                    let sliced: @[u8] = @steps_slice[0..plan.steps.length];
+                    let tail: @[u8] = @sliced[offset..sliced.length];
+                    transition tail.length >= 80u64 {
+                        false ->
+                            PlannedStepMeta {
+                                ok: false,
+                                kind: 0u8,
+                                description_start: 0u64,
+                                description_end: 0u64,
+                                artifact_start: 0u64,
+                                artifact_end: 0u64,
+                                target_mode: 0u8,
+                                compiler_start: 0u64,
+                                compiler_end: 0u64,
+                                input_start: 0u64,
+                                input_end: 0u64,
+                                terminal: false
+                            },
+                        true ->
+                            PlannedStepMeta {
+                                ok: true,
+                                kind: tail[0],
+                                target_mode: tail[1],
+                                terminal: tail[2] != 0u8,
+                                description_start: read_u64_le_at(tail, 8u64),
+                                description_end: read_u64_le_at(tail, 16u64),
+                                artifact_start: read_u64_le_at(tail, 24u64),
+                                artifact_end: read_u64_le_at(tail, 32u64),
+                                compiler_start: read_u64_le_at(tail, 40u64),
+                                compiler_end: read_u64_le_at(tail, 48u64),
+                                input_start: read_u64_le_at(tail, 56u64),
+                                input_end: read_u64_le_at(tail, 64u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine options_is_omega_ctor(
+    options: @RouteOptions
+) -> bool8
+    reaches none {
+    let case_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@options.case_name.run);
+    options.has_case && options.case_name.length <= case_slice.length && |byte_buffer|::bytes_equal(
+        @case_slice[0..options.case_name.length],
+        "omega-constructor"
+    )
+}
+
+public machine build_route_plan(
+    options: @RouteOptions,
+    gamma_mode: u8,
+    delta_mode: u8,
+    epsilon_mode: u8,
+    work_dir: @[u8],
+    has_shared_cold_dir: bool8,
+    shared_cold_dir: @[u8],
+    expect_rejection: bool8,
+    has_omega_exit: bool8,
+    omega_exit: u32
+) -> RoutePlanList
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let initial_state: PlannerState = PlannerState {
+        plan: RoutePlanList {
+            ok: true,
+            strings: open_buffer_or_abort(1024u64),
+            steps: open_buffer_or_abort(1024u64)
+        },
+        has_gamma_interp: false,
+        has_alpha_backend: false,
+        has_native_backend: false,
+        has_delta_compiler: false,
+        delta_compiler_ref: open_buffer_or_abort(64u64),
+        has_support: false,
+        has_direct_delta: false,
+        direct_delta_ref: open_buffer_or_abort(64u64)
+    };
+    let after_gamma: PlannerState = plan_gamma_stage(move initial_state, options, gamma_mode, work_dir, has_shared_cold_dir, shared_cold_dir);
+    let after_closure: PlannerState = append_state_step(
+        move after_gamma,
+        STEP_ASSEMBLE_EPSILON_CLOSURE,
+        0u8,
+        false,
+        "assemble Epsilon evaluator sources",
+        "epsilon.delta",
+        "",
+        ""
+    );
+    let evaluate_source: bool8 = evaluates_epsilon_source(epsilon_mode, options.epsilon_interpreter);
+    transition evaluate_source {
+        true -> {
+            let after_file: PlannerState = append_state_step(
+                move after_closure,
+                STEP_SELECT_EVALUATOR_DELTA,
+                0u8,
+                false,
+                "select the Epsilon interpreter -> evaluator.delta",
+                "evaluator.delta",
+                "",
+                ""
+            );
+            let evaluator_step: PlannerStepOutcome = plan_on_delta(
+                move after_file,
+                options,
+                gamma_mode,
+                "evaluator",
+                "evaluator.delta",
+                delta_mode,
+                false,
+                false
+            );
+            let PlannerStepOutcome { state as after_evaluator, reference as evaluator_runner } = move evaluator_step;
+            let runner_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@evaluator_runner.run);
+            let after_run: PlannerState = match evaluator_runner.length <= runner_slice.length {
+                true ->
+                    append_state_step(
+                        move after_evaluator,
+                        STEP_RUN_GUEST,
+                        delta_mode,
+                        !has_omega_exit,
+                        "interpret subject.epsilon with stdin.bin",
+                        "guest.eeout",
+                        @runner_slice[0..evaluator_runner.length],
+                        "epsilon-request"
+                    ),
+                false -> move after_evaluator
+            };
+            |byte_buffer|::buffer_close(move evaluator_runner);
+            finish_planner_state(append_omega_exit_check(move after_run, has_omega_exit, omega_exit))
+        },
+        false -> {
+            let after_comp_src: PlannerState = append_state_step(
+                move after_closure,
+                STEP_SELECT_EPSILON_COMPILER,
+                0u8,
+                false,
+                "select the Epsilon compiler -> epsilon-compiler.delta",
+                "epsilon-compiler.delta",
+                "",
+                ""
+            );
+            let compiler_step: PlannerStepOutcome = plan_on_delta(
+                move after_comp_src,
+                options,
+                gamma_mode,
+                "epsilon-compiler",
+                "epsilon-compiler.delta",
+                delta_mode,
+                false,
+                false
+            );
+            let PlannerStepOutcome { state as after_comp, reference as compiler_runner } = move compiler_step;
+            let compiler_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compiler_runner.run);
+            transition expect_rejection {
+                true -> {
+                    let after_reject: PlannerState = match compiler_runner.length <= compiler_slice.length {
+                        true ->
+                            append_state_step(
+                                move after_comp,
+                                STEP_CHECK_REJECTION,
+                                delta_mode,
+                                true,
+                                "check subject.epsilon for the expected rejection",
+                                "compiler.response",
+                                @compiler_slice[0..compiler_runner.length],
+                                "subject.epsilon"
+                            ),
+                        false -> move after_comp
+                    };
+                    |byte_buffer|::buffer_close(move compiler_runner);
+                    finish_planner_state(move after_reject)
+                },
+                false -> {
+                    let after_mod: PlannerState = match compiler_runner.length <= compiler_slice.length {
+                        true ->
+                            append_state_step(
+                                move after_comp,
+                                STEP_COMPILE_EPSILON_MODULE,
+                                delta_mode,
+                                false,
+                                "compile subject.epsilon to Delta",
+                                "module.out",
+                                @compiler_slice[0..compiler_runner.length],
+                                "subject.epsilon"
+                            ),
+                        false -> move after_comp
+                    };
+                    |byte_buffer|::buffer_close(move compiler_runner);
+                    let after_link: PlannerState = append_state_step(
+                        move after_mod,
+                        STEP_LINK_PROGRAM,
+                        0u8,
+                        false,
+                        "read compiler result and attach the runtime -> subject.delta",
+                        "subject.delta",
+                        "",
+                        "module.out"
+                    );
+                    let subject_step: PlannerStepOutcome = plan_on_delta(
+                        move after_link,
+                        options,
+                        gamma_mode,
+                        "subject",
+                        "subject.delta",
+                        epsilon_mode,
+                        true,
+                        has_omega_exit
+                    );
+                    let PlannerStepOutcome { state as after_subject, reference as subject_runner } = move subject_step;
+                    let subject_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_runner.run);
+                    let after_run: PlannerState = match subject_runner.length <= subject_slice.length {
+                        true ->
+                            append_state_step(
+                                move after_subject,
+                                STEP_RUN_GUEST,
+                                epsilon_mode,
+                                !has_omega_exit,
+                                "run the compiled Epsilon program with stdin.bin",
+                                "guest.eeout",
+                                @subject_slice[0..subject_runner.length],
+                                "stdin.bin"
+                            ),
+                        false -> move after_subject
+                    };
+                    |byte_buffer|::buffer_close(move subject_runner);
+                    finish_planner_state(append_omega_exit_check(move after_run, has_omega_exit, omega_exit))
+                }
+            }
+        }
+    }
+
+    machine finish_planner_state(
+        state: PlannerState
+    ) -> RoutePlanList
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            plan,
+            has_gamma_interp as _,
+            has_alpha_backend as _,
+            has_native_backend as _,
+            has_delta_compiler as _,
+            delta_compiler_ref,
+            has_support as _,
+            has_direct_delta as _,
+            direct_delta_ref
+        } = move state;
+        |byte_buffer|::buffer_close(move delta_compiler_ref);
+        |byte_buffer|::buffer_close(move direct_delta_ref);
+        move plan
+    }
+
+    machine append_state_step(
+        state: PlannerState,
+        kind: u8,
+        target_mode: u8,
+        terminal: bool8,
+        description: @[u8],
+        artifact_name: @[u8],
+        compiler_ref: @[u8],
+        input_ref: @[u8]
+    ) -> PlannerState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            plan,
+            has_gamma_interp,
+            has_alpha_backend,
+            has_native_backend,
+            has_delta_compiler,
+            delta_compiler_ref,
+            has_support,
+            has_direct_delta,
+            direct_delta_ref
+        } = move state;
+        PlannerState {
+            plan: add_step(move plan, kind, target_mode, terminal, description, artifact_name, compiler_ref, input_ref),
+            has_gamma_interp: has_gamma_interp,
+            has_alpha_backend: has_alpha_backend,
+            has_native_backend: has_native_backend,
+            has_delta_compiler: has_delta_compiler,
+            delta_compiler_ref: move delta_compiler_ref,
+            has_support: has_support,
+            has_direct_delta: has_direct_delta,
+            direct_delta_ref: move direct_delta_ref
+        }
+    }
+
+    machine append_omega_exit_check(
+        after_run: PlannerState,
+        has_omega_exit: bool8,
+        omega_exit: u32
+    ) -> PlannerState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition has_omega_exit {
+            false -> move after_run,
+            true -> {
+                let desc: |byte_buffer|::ByteBuffer = format_omega_exit_desc(omega_exit);
+                let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@desc.run);
+                let updated: PlannerState = match desc.length <= desc_slice.length {
+                    true ->
+                        append_state_step(
+                            move after_run,
+                            STEP_CHECK_OMEGA_PROGRAM,
+                            MODE_ALPHA,
+                            true,
+                            @desc_slice[0..desc.length],
+                            "omega-program.tape",
+                            "",
+                            "guest.eeout"
+                        ),
+                    false -> move after_run
+                };
+                |byte_buffer|::buffer_close(move desc);
+                move updated
+            }
+        }
+    }
+
+    machine append_string(
+        strings: |byte_buffer|::ByteBuffer,
+        text: @[u8]
+    ) -> StringAppendOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start: u64 = strings.length;
+        match |byte_buffer|::buffer_push_slice(move strings, text) {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> {
+                let end: u64 = buffer.length;
+                StringAppendOutcome { buffer: move buffer, start: start, end: end }
+            },
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                crash Abort;
+            }
+        }
+    }
+
+    machine add_step(
+        plan: RoutePlanList,
+        kind: u8,
+        target_mode: u8,
+        terminal: bool8,
+        description: @[u8],
+        artifact: @[u8],
+        compiler_name: @[u8],
+        input_name: @[u8]
+    ) -> RoutePlanList
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let { ok, strings, steps } = move plan;
+        let desc_outcome: StringAppendOutcome = append_string(move strings, description);
+        let StringAppendOutcome {
+            buffer as strings_after_desc,
+            start as desc_start,
+            end as desc_end
+        } = move desc_outcome;
+        let art_outcome: StringAppendOutcome = append_string(move strings_after_desc, artifact);
+        let StringAppendOutcome {
+            buffer as strings_after_art,
+            start as artifact_start,
+            end as artifact_end
+        } = move art_outcome;
+        let comp_outcome: StringAppendOutcome = append_string(move strings_after_art, compiler_name);
+        let StringAppendOutcome {
+            buffer as strings_after_comp,
+            start as compiler_start,
+            end as compiler_end
+        } = move comp_outcome;
+        let input_outcome: StringAppendOutcome = append_string(move strings_after_comp, input_name);
+        let StringAppendOutcome {
+            buffer as strings_after_input,
+            start as input_start,
+            end as input_end
+        } = move input_outcome;
+        let term_byte: u8 = match terminal {
+            true -> 1u8,
+            false -> 0u8
+        };
+        let header: [u8; 8] = [kind, target_mode, term_byte, 0u8, 0u8, 0u8, 0u8, 0u8];
+        let steps_header: |byte_buffer|::ByteBuffer = push_slice_or_abort(move steps, @header[..]);
+        let steps_desc_start: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_header, desc_start);
+        let steps_desc_end: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_desc_start, desc_end);
+        let steps_art_start: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_desc_end, artifact_start);
+        let steps_art_end: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_art_start, artifact_end);
+        let steps_comp_start: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_art_end, compiler_start);
+        let steps_comp_end: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_comp_start, compiler_end);
+        let steps_in_start: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_comp_end, input_start);
+        let steps_in_end: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_in_start, input_end);
+        // 80 bytes per step record (8 + 8*8 = 72 -> pad 8 more for 80!)
+        let finished_steps: |byte_buffer|::ByteBuffer = push_u64_or_abort(move steps_in_end, 0u64);
+        RoutePlanList {
+            ok: ok,
+            strings: move strings_after_input,
+            steps: move finished_steps
+        }
+    }
+
+    machine push_slice_or_abort(
+        buffer: |byte_buffer|::ByteBuffer,
+        bytes: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_push_slice(move buffer, bytes) {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> move next_buffer,
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                crash Abort;
+            }
+        }
+    }
+
+    machine push_u64_or_abort(
+        buffer: |byte_buffer|::ByteBuffer,
+        value: u64
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match push_u64_le(move buffer, value) {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> move next_buffer,
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                crash Abort;
+            }
+        }
+    }
+
+    machine format_two(
+        prefix: @[u8],
+        suffix: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let init: |byte_buffer|::ByteBuffer = open_buffer_or_abort(prefix.length +| suffix.length +| 8u64);
+        match |byte_buffer|::buffer_push_two(move init, prefix, suffix) {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                crash Abort;
+            }
+        }
+    }
+
+    machine format_four(
+        part_one: @[u8],
+        part_two: @[u8],
+        part_three: @[u8],
+        part_four: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let init_buffer: |byte_buffer|::ByteBuffer = open_buffer_or_abort(part_one.length +| part_two.length +| part_three.length +| part_four.length +| 8u64);
+        let with_one: |byte_buffer|::ByteBuffer = push_slice_or_abort(move init_buffer, part_one);
+        let with_two: |byte_buffer|::ByteBuffer = push_slice_or_abort(move with_one, part_two);
+        let with_three: |byte_buffer|::ByteBuffer = push_slice_or_abort(move with_two, part_three);
+        push_slice_or_abort(move with_three, part_four)
+    }
+
+    machine format_three(
+        part_one: @[u8],
+        part_two: @[u8],
+        part_three: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        format_four(part_one, part_two, part_three, "")
+    }
+
+    machine format_omega_exit_desc(
+        status: u32
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let prefix_buffer: |byte_buffer|::ByteBuffer = copy_slice_buffer("run the constructed Omega program on the Alpha seed and require exit ");
+        match |byte_buffer|::buffer_push_u64_decimal(move prefix_buffer, status as u64) {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                crash Abort;
+            }
+        }
+    }
+
+    machine ensure_gamma_interpreter_step(
+        state: PlannerState
+    ) -> PlannerState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state.has_gamma_interp {
+            true -> move state,
+            false -> {
+                let {
+                    plan,
+                    has_gamma_interp as _,
+                    has_alpha_backend,
+                    has_native_backend,
+                    has_delta_compiler,
+                    delta_compiler_ref,
+                    has_support,
+                    has_direct_delta,
+                    direct_delta_ref
+                } = move state;
+                let updated_plan: RoutePlanList = add_step(
+                    move plan,
+                    STEP_REBUILD_GAMMA,
+                    MODE_ALPHA,
+                    false,
+                    "rebuild Beta and the Gamma interpreter on Alpha",
+                    "reference",
+                    "",
+                    ""
+                );
+                PlannerState {
+                    plan: move updated_plan,
+                    has_gamma_interp: true,
+                    has_alpha_backend: has_alpha_backend,
+                    has_native_backend: has_native_backend,
+                    has_delta_compiler: has_delta_compiler,
+                    delta_compiler_ref: move delta_compiler_ref,
+                    has_support: has_support,
+                    has_direct_delta: has_direct_delta,
+                    direct_delta_ref: move direct_delta_ref
+                }
+            }
+        }
+    }
+
+    machine plan_gamma_stage(
+        state: PlannerState,
+        options: @RouteOptions,
+        gamma_mode: u8,
+        work_dir: @[u8],
+        has_shared_cold_dir: bool8,
+        shared_cold_dir: @[u8]
+    ) -> PlannerState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition gamma_mode == MODE_INTERPRET {
+            true -> ensure_gamma_interpreter_step(move state),
+            false -> {
+                let host_str: @[u8] = mode_name(gamma_mode);
+                let build_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@options.gamma_build_dir.run);
+                let use_existing: bool8 = options.has_gamma_build || has_shared_cold_dir;
+                let _unused_work_dir: @[u8] = work_dir;
+                let {
+                    plan,
+                    has_gamma_interp,
+                    has_alpha_backend,
+                    has_native_backend,
+                    has_delta_compiler,
+                    delta_compiler_ref,
+                    has_support,
+                    has_direct_delta,
+                    direct_delta_ref
+                } = move state;
+                let next_plan: RoutePlanList = match use_existing {
+                    true ->
+                        match options.has_gamma_build && options.gamma_build_dir.length <= build_slice.length {
+                            true -> add_reuse_step(move plan, host_str, gamma_mode, @build_slice[0..options.gamma_build_dir.length]),
+                            false -> add_reuse_step(move plan, host_str, gamma_mode, shared_cold_dir)
+                        },
+                    false -> {
+                        let description_buffer: |byte_buffer|::ByteBuffer = format_four("cold-build the ", host_str, " Gamma compiler from Alpha and Beta", "");
+                        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@description_buffer.run);
+                        let done: RoutePlanList = match description_buffer.length <= desc_slice.length {
+                            true ->
+                                add_step(
+                                    move plan,
+                                    STEP_COLD_BUILD,
+                                    gamma_mode,
+                                    false,
+                                    @desc_slice[0..description_buffer.length],
+                                    "cold/gamma-compiler",
+                                    "",
+                                    ""
+                                ),
+                            false -> move plan
+                        };
+                        |byte_buffer|::buffer_close(move description_buffer);
+                        move done
+                    }
+                };
+                PlannerState {
+                    plan: move next_plan,
+                    has_gamma_interp: has_gamma_interp,
+                    has_alpha_backend: has_alpha_backend,
+                    has_native_backend: has_native_backend,
+                    has_delta_compiler: has_delta_compiler,
+                    delta_compiler_ref: move delta_compiler_ref,
+                    has_support: has_support,
+                    has_direct_delta: has_direct_delta,
+                    direct_delta_ref: move direct_delta_ref
+                }
+            }
+        }
+    }
+
+    machine add_reuse_step(
+        plan: RoutePlanList,
+        host_str: @[u8],
+        gamma_mode: u8,
+        build_dir_slice: @[u8]
+    ) -> RoutePlanList
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let description_buffer: |byte_buffer|::ByteBuffer = format_four("reuse ", host_str, " cold build at ", build_dir_slice);
+        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@description_buffer.run);
+        let done: RoutePlanList = match description_buffer.length <= desc_slice.length {
+            true -> add_step(move plan, STEP_REUSE_COLD, gamma_mode, false, @desc_slice[0..description_buffer.length], "", "", build_dir_slice),
+            false -> move plan
+        };
+        |byte_buffer|::buffer_close(move description_buffer);
+        move done
+    }
+
+    machine plan_on_gamma(
+        state: PlannerState,
+        gamma_mode: u8,
+        name: @[u8],
+        source_file: @[u8]
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition gamma_mode == MODE_INTERPRET {
+            true -> {
+                let next_state: PlannerState = ensure_gamma_interpreter_step(move state);
+                PlannerStepOutcome {
+                    state: move next_state,
+                    reference: format_two("reference|", source_file)
+                }
+            },
+            false -> {
+                let {
+                    plan,
+                    has_gamma_interp,
+                    has_alpha_backend,
+                    has_native_backend,
+                    has_delta_compiler,
+                    delta_compiler_ref,
+                    has_support,
+                    has_direct_delta,
+                    direct_delta_ref
+                } = move state;
+                let next_plan: RoutePlanList = plan_image_into(move plan, name, gamma_mode, "gamma-host", source_file);
+                PlannerStepOutcome {
+                    state: PlannerState {
+                        plan: move next_plan,
+                        has_gamma_interp: has_gamma_interp,
+                        has_alpha_backend: has_alpha_backend,
+                        has_native_backend: has_native_backend,
+                        has_delta_compiler: has_delta_compiler,
+                        delta_compiler_ref: move delta_compiler_ref,
+                        has_support: has_support,
+                        has_direct_delta: has_direct_delta,
+                        direct_delta_ref: move direct_delta_ref
+                    },
+                    reference: copy_slice_buffer(name)
+                }
+            }
+        }
+    }
+
+    machine plan_image_into(
+        plan: RoutePlanList,
+        name: @[u8],
+        target_mode: u8,
+        compiler_ref: @[u8],
+        source_file: @[u8]
+    ) -> RoutePlanList
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let target_str: @[u8] = mode_name(target_mode);
+        let ext: @[u8] = match target_mode == MODE_ALPHA {
+            true -> ".tape",
+            false -> ".elf"
+        };
+        let artifact_buffer: |byte_buffer|::ByteBuffer = format_two(name, ext);
+        let compile_description: |byte_buffer|::ByteBuffer = format_four("compile ", source_file, " for ", target_str);
+        let after_compile: RoutePlanList = plan_image_compile_step(move plan, target_mode, @compile_description, @artifact_buffer, compiler_ref, source_file);
+        |byte_buffer|::buffer_close(move compile_description);
+        let prepare_description: |byte_buffer|::ByteBuffer = format_image_prep_desc(@artifact_buffer, target_str);
+        let after_prep: RoutePlanList = plan_image_prepare_step(move after_compile, target_mode, @prepare_description, @artifact_buffer);
+        |byte_buffer|::buffer_close(move prepare_description);
+        |byte_buffer|::buffer_close(move artifact_buffer);
+        move after_prep
+    }
+
+    machine plan_image_compile_step(
+        plan: RoutePlanList,
+        target_mode: u8,
+        compile_description: @|byte_buffer|::ByteBuffer,
+        artifact_buffer: @|byte_buffer|::ByteBuffer,
+        compiler_ref: @[u8],
+        source_file: @[u8]
+    ) -> RoutePlanList
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let artifact_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_buffer.run);
+        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compile_description.run);
+        transition artifact_buffer.length <= artifact_slice.length && compile_description.length <= desc_slice.length {
+            true ->
+                add_step(
+                    move plan,
+                    STEP_COMPILE_IMAGE,
+                    target_mode,
+                    false,
+                    @desc_slice[0..compile_description.length],
+                    @artifact_slice[0..artifact_buffer.length],
+                    compiler_ref,
+                    source_file
+                ),
+            false -> move plan
+        }
+    }
+
+    machine format_image_prep_desc(
+        artifact_buffer: @|byte_buffer|::ByteBuffer,
+        target_str: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let artifact_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_buffer.run);
+        transition artifact_buffer.length <= artifact_slice.length {
+            true -> format_four("prepare ", @artifact_slice[0..artifact_buffer.length], " for ", target_str),
+            false -> copy_slice_buffer("prepare image")
+        }
+    }
+
+    machine plan_image_prepare_step(
+        plan: RoutePlanList,
+        target_mode: u8,
+        prepare_description: @|byte_buffer|::ByteBuffer,
+        artifact_buffer: @|byte_buffer|::ByteBuffer
+    ) -> RoutePlanList
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let artifact_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_buffer.run);
+        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prepare_description.run);
+        transition artifact_buffer.length <= artifact_slice.length && prepare_description.length <= desc_slice.length {
+            true ->
+                add_step(
+                    move plan,
+                    STEP_PREPARE_IMAGE,
+                    target_mode,
+                    false,
+                    @desc_slice[0..prepare_description.length],
+                    @artifact_slice[0..artifact_buffer.length],
+                    "",
+                    ""
+                ),
+            false -> move plan
+        }
+    }
+
+    machine format_backend_gamma_file(
+        source_name: @|byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let name_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_name.run);
+        transition source_name.length <= name_slice.length {
+            true -> format_two(@name_slice[0..source_name.length], ".gamma"),
+            false -> copy_slice_buffer("gamma-backend.gamma")
+        }
+    }
+
+    machine mark_backend_cached(
+        state: PlannerState,
+        target_mode: u8
+    ) -> PlannerState
+        reaches none {
+        let {
+            plan,
+            has_gamma_interp,
+            has_alpha_backend,
+            has_native_backend,
+            has_delta_compiler,
+            delta_compiler_ref,
+            has_support,
+            has_direct_delta,
+            direct_delta_ref
+        } = move state;
+        PlannerState {
+            plan: move plan,
+            has_gamma_interp: has_gamma_interp,
+            has_alpha_backend: has_alpha_backend || target_mode == MODE_ALPHA,
+            has_native_backend: has_native_backend || target_mode == MODE_NATIVE,
+            has_delta_compiler: has_delta_compiler,
+            delta_compiler_ref: move delta_compiler_ref,
+            has_support: has_support,
+            has_direct_delta: has_direct_delta,
+            direct_delta_ref: move direct_delta_ref
+        }
+    }
+
+    machine plan_backend_steps(
+        state: PlannerState,
+        gamma_mode: u8,
+        target_mode: u8,
+        source_name: @|byte_buffer|::ByteBuffer,
+        source_file: @|byte_buffer|::ByteBuffer,
+        source_desc: @|byte_buffer|::ByteBuffer
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let name_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_name.run);
+        let source_file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_file.run);
+        let source_desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_desc.run);
+        let after_src: PlannerState = match source_file.length <= source_file_slice.length && source_desc.length <= source_desc_slice.length {
+            true ->
+                append_state_step(
+                    move state,
+                    STEP_SELECT_GAMMA_BACKEND,
+                    target_mode,
+                    false,
+                    @source_desc_slice[0..source_desc.length],
+                    @source_file_slice[0..source_file.length],
+                    "",
+                    ""
+                ),
+            false -> move state
+        };
+        let compile_step: PlannerStepOutcome = match source_name.length <= name_slice.length && source_file.length <= source_file_slice.length {
+            true -> plan_on_gamma(move after_src, gamma_mode, @name_slice[0..source_name.length], @source_file_slice[0..source_file.length]),
+            false -> PlannerStepOutcome {
+                    state: move after_src,
+                    reference: copy_slice_buffer("gamma-host")
+                }
+        };
+        let PlannerStepOutcome { state as after_comp, reference as backend_ref } = move compile_step;
+        PlannerStepOutcome {
+            state: mark_backend_cached(move after_comp, target_mode),
+            reference: move backend_ref
+        }
+    }
+
+    machine plan_backend(
+        state: PlannerState,
+        gamma_mode: u8,
+        target_mode: u8
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition target_mode == gamma_mode {
+            true -> PlannerStepOutcome {
+                    state: move state,
+                    reference: copy_slice_buffer("gamma-host")
+                },
+            false -> {
+                let is_cached: bool8 = (target_mode == MODE_ALPHA && state.has_alpha_backend) || (target_mode == MODE_NATIVE && state.has_native_backend);
+                let target_str: @[u8] = mode_name(target_mode);
+                let source_name: |byte_buffer|::ByteBuffer = format_two("gamma-to-", target_str);
+                let source_file: |byte_buffer|::ByteBuffer = format_backend_gamma_file(@source_name);
+                transition is_cached {
+                    true -> {
+                        let name_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_name.run);
+                        let file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_file.run);
+                        let cached_ref: |byte_buffer|::ByteBuffer = match gamma_mode == MODE_INTERPRET && source_file.length <= file_slice.length {
+                            true -> format_two("reference|", @file_slice[0..source_file.length]),
+                            false ->
+                                match source_name.length <= name_slice.length {
+                                    true -> copy_slice_buffer(@name_slice[0..source_name.length]),
+                                    false -> copy_slice_buffer("gamma-host")
+                                }
+                        };
+                        |byte_buffer|::buffer_close(move source_file);
+                        |byte_buffer|::buffer_close(move source_name);
+                        PlannerStepOutcome { state: move state, reference: move cached_ref }
+                    },
+                    false -> {
+                        let source_file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_file.run);
+                        let source_desc: |byte_buffer|::ByteBuffer = match source_file.length <= source_file_slice.length {
+                            true -> format_four("select the ", target_str, " Gamma backend -> ", @source_file_slice[0..source_file.length]),
+                            false -> format_four("select the ", target_str, " Gamma backend", "")
+                        };
+                        let backend_outcome: PlannerStepOutcome = plan_backend_steps(
+                            move state,
+                            gamma_mode,
+                            target_mode,
+                            @source_name,
+                            @source_file,
+                            @source_desc
+                        );
+                        |byte_buffer|::buffer_close(move source_desc);
+                        |byte_buffer|::buffer_close(move source_file);
+                        |byte_buffer|::buffer_close(move source_name);
+                        move backend_outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine plan_native_image_compiler(
+        state: PlannerState
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            plan,
+            has_gamma_interp,
+            has_alpha_backend,
+            has_native_backend,
+            has_delta_compiler,
+            delta_compiler_ref,
+            has_support,
+            has_direct_delta,
+            direct_delta_ref
+        } = move state;
+        let after_pub_src: RoutePlanList = add_step(
+            move plan,
+            STEP_SELECT_PUBLISHER_BUFFER,
+            MODE_NATIVE,
+            false,
+            "select the Linux publisher buffer -> publisher-builder.gamma",
+            "publisher-builder.gamma",
+            "",
+            ""
+        );
+        let after_pub_img: RoutePlanList = plan_image_into(move after_pub_src, "publisher-builder", MODE_NATIVE, "gamma-host", "publisher-builder.gamma");
+        let after_lim_src: RoutePlanList = add_step(
+            move after_pub_img,
+            STEP_SELECT_IMAGE_LIMIT,
+            MODE_NATIVE,
+            false,
+            "select the 256 MiB Linux image limit -> gamma-image-compiler.gamma",
+            "gamma-image-compiler.gamma",
+            "",
+            ""
+        );
+        let after_lim_img: RoutePlanList = plan_image_into(
+            move after_lim_src,
+            "gamma-image-compiler",
+            MODE_NATIVE,
+            "publisher-builder",
+            "gamma-image-compiler.gamma"
+        );
+        PlannerStepOutcome {
+            state: PlannerState {
+                plan: move after_lim_img,
+                has_gamma_interp: has_gamma_interp,
+                has_alpha_backend: has_alpha_backend,
+                has_native_backend: has_native_backend,
+                has_delta_compiler: has_delta_compiler,
+                delta_compiler_ref: move delta_compiler_ref,
+                has_support: has_support,
+                has_direct_delta: has_direct_delta,
+                direct_delta_ref: move direct_delta_ref
+            },
+            reference: copy_slice_buffer("gamma-image-compiler")
+        }
+    }
+
+    machine clone_buffer_or_fallback(
+        source: @|byte_buffer|::ByteBuffer,
+        fallback: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let source_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source.run);
+        match source.length <= source_slice.length && source.length > 0u64 {
+            true -> copy_slice_buffer(@source_slice[0..source.length]),
+            false -> copy_slice_buffer(fallback)
+        }
+    }
+
+    machine set_direct_delta_cache(
+        state: PlannerState,
+        reference: @|byte_buffer|::ByteBuffer
+    ) -> PlannerState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            plan,
+            has_gamma_interp,
+            has_alpha_backend,
+            has_native_backend,
+            has_delta_compiler,
+            delta_compiler_ref,
+            has_support,
+            has_direct_delta as _,
+            direct_delta_ref
+        } = move state;
+        |byte_buffer|::buffer_close(move direct_delta_ref);
+        PlannerState {
+            plan: move plan,
+            has_gamma_interp: has_gamma_interp,
+            has_alpha_backend: has_alpha_backend,
+            has_native_backend: has_native_backend,
+            has_delta_compiler: has_delta_compiler,
+            delta_compiler_ref: move delta_compiler_ref,
+            has_support: has_support,
+            has_direct_delta: true,
+            direct_delta_ref: clone_buffer_or_fallback(reference, "delta-interpreter")
+        }
+    }
+
+    machine set_delta_compiler_cache(
+        state: PlannerState,
+        reference: @|byte_buffer|::ByteBuffer
+    ) -> PlannerState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let {
+            plan,
+            has_gamma_interp,
+            has_alpha_backend,
+            has_native_backend,
+            has_delta_compiler as _,
+            delta_compiler_ref,
+            has_support,
+            has_direct_delta,
+            direct_delta_ref
+        } = move state;
+        |byte_buffer|::buffer_close(move delta_compiler_ref);
+        PlannerState {
+            plan: move plan,
+            has_gamma_interp: has_gamma_interp,
+            has_alpha_backend: has_alpha_backend,
+            has_native_backend: has_native_backend,
+            has_delta_compiler: true,
+            delta_compiler_ref: clone_buffer_or_fallback(reference, "delta-compiler"),
+            has_support: has_support,
+            has_direct_delta: has_direct_delta,
+            direct_delta_ref: move direct_delta_ref
+        }
+    }
+
+    machine set_support_cached(
+        state: PlannerState
+    ) -> PlannerState
+        reaches none {
+        let {
+            plan,
+            has_gamma_interp,
+            has_alpha_backend,
+            has_native_backend,
+            has_delta_compiler,
+            delta_compiler_ref,
+            has_support as _,
+            has_direct_delta,
+            direct_delta_ref
+        } = move state;
+        PlannerState {
+            plan: move plan,
+            has_gamma_interp: has_gamma_interp,
+            has_alpha_backend: has_alpha_backend,
+            has_native_backend: has_native_backend,
+            has_delta_compiler: has_delta_compiler,
+            delta_compiler_ref: move delta_compiler_ref,
+            has_support: true,
+            has_direct_delta: has_direct_delta,
+            direct_delta_ref: move direct_delta_ref
+        }
+    }
+
+    machine ensure_direct_delta_interpreter(
+        state: PlannerState,
+        gamma_mode: u8
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state.has_direct_delta {
+            true -> {
+                let reference_copy: |byte_buffer|::ByteBuffer = clone_buffer_or_fallback(@state.direct_delta_ref, "delta-interpreter");
+                PlannerStepOutcome { state: move state, reference: move reference_copy }
+            },
+            false -> {
+                let after_asm: PlannerState = append_state_step(
+                    move state,
+                    STEP_ASSEMBLE_DIRECT_DELTA,
+                    0u8,
+                    false,
+                    "assemble the direct Delta interpreter",
+                    "interpreter.gamma",
+                    "",
+                    ""
+                );
+                let build_step: PlannerStepOutcome = plan_on_gamma(move after_asm, gamma_mode, "delta-interpreter", "interpreter.gamma");
+                let PlannerStepOutcome { state as built_state, reference as built_ref } = move build_step;
+                let cached_state: PlannerState = set_direct_delta_cache(move built_state, @built_ref);
+                PlannerStepOutcome { state: move cached_state, reference: move built_ref }
+            }
+        }
+    }
+
+    machine ensure_delta_compiler(
+        state: PlannerState,
+        gamma_mode: u8
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state.has_delta_compiler {
+            true -> {
+                let reference_copy: |byte_buffer|::ByteBuffer = clone_buffer_or_fallback(@state.delta_compiler_ref, "delta-compiler");
+                PlannerStepOutcome { state: move state, reference: move reference_copy }
+            },
+            false -> {
+                let after_dc: PlannerState = append_state_step(
+                    move state,
+                    STEP_ASSEMBLE_DELTA_COMPILER,
+                    0u8,
+                    false,
+                    "assemble the Gamma-written Delta compiler",
+                    "delta.gamma",
+                    "",
+                    ""
+                );
+                let dc_step: PlannerStepOutcome = plan_on_gamma(move after_dc, gamma_mode, "delta-compiler", "delta.gamma");
+                let PlannerStepOutcome { state as built_state, reference as built_ref } = move dc_step;
+                let cached_state: PlannerState = set_delta_compiler_cache(move built_state, @built_ref);
+                PlannerStepOutcome { state: move cached_state, reference: move built_ref }
+            }
+        }
+    }
+
+    machine ensure_delta_support(
+        state: PlannerState
+    ) -> PlannerState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state.has_support {
+            true -> move state,
+            false -> set_support_cached(append_state_step(move state, STEP_ASSEMBLE_DELTA_SUPPORT, 0u8, false, "assemble Delta support", "support.bin", "", ""))
+        }
+    }
+
+    machine plan_on_delta(
+        state: PlannerState,
+        options: @RouteOptions,
+        gamma_mode: u8,
+        name: @[u8],
+        source_file: @[u8],
+        target_mode: u8,
+        is_subject: bool8,
+        has_omega_exit: bool8
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition target_mode == MODE_INTERPRET && options.delta_interpreter == DELTA_INTERP_DIRECT {
+            true -> {
+                let interp_step: PlannerStepOutcome = ensure_direct_delta_interpreter(move state, gamma_mode);
+                let PlannerStepOutcome { state as next_state, reference as base_ref } = move interp_step;
+                let base_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@base_ref.run);
+                let bound_ref: |byte_buffer|::ByteBuffer = match base_ref.length <= base_slice.length {
+                    true -> format_three(@base_slice[0..base_ref.length], "|", source_file),
+                    false -> copy_slice_buffer(source_file)
+                };
+                |byte_buffer|::buffer_close(move base_ref);
+                PlannerStepOutcome { state: move next_state, reference: move bound_ref }
+            },
+            false -> {
+                let dc_step: PlannerStepOutcome = ensure_delta_compiler(move state, gamma_mode);
+                let PlannerStepOutcome { state as after_dc, reference as default_comp_ref } = move dc_step;
+                let after_sup: PlannerState = ensure_delta_support(move after_dc);
+                let pack_outcome: PlannerDeltaPackOutcome = match is_subject && target_mode != MODE_INTERPRET && options.full_input {
+                    true -> {
+                        let after_pack: PlannerState = append_state_step(
+                            move after_sup,
+                            STEP_PACK_COMPACT_DELTA,
+                            0u8,
+                            false,
+                            "pack construction literals for the deployment subject",
+                            "packed-delta.gamma",
+                            "",
+                            ""
+                        );
+                        |byte_buffer|::buffer_close(move default_comp_ref);
+                        let packed_comp: PlannerStepOutcome = plan_on_gamma(move after_pack, gamma_mode, "packed-delta-compiler", "packed-delta.gamma");
+                        let PlannerStepOutcome { state as after_packed_comp, reference as packed_comp_ref } = move packed_comp;
+                        PlannerDeltaPackOutcome {
+                            state: move after_packed_comp,
+                            compiler_ref: move packed_comp_ref,
+                            support_ref: "packed-support.bin"
+                        }
+                    },
+                    false -> PlannerDeltaPackOutcome {
+                            state: move after_sup,
+                            compiler_ref: move default_comp_ref,
+                            support_ref: "support.bin"
+                        }
+                };
+                let PlannerDeltaPackOutcome {
+                    state as after_pack,
+                    compiler_ref as delta_comp_ref,
+                    support_ref
+                } = move pack_outcome;
+                let gamma_out: |byte_buffer|::ByteBuffer = format_two(name, ".gamma");
+                let translate_desc: |byte_buffer|::ByteBuffer = format_four("translate ", source_file, " to Gamma", "");
+                let translate_input: |byte_buffer|::ByteBuffer = format_three(source_file, "|", support_ref);
+                let gamma_out_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_out.run);
+                let translate_desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@translate_desc.run);
+                let comp_ref_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_comp_ref.run);
+                let input_ref_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@translate_input.run);
+                let after_trans: PlannerState = match gamma_out.length <= gamma_out_slice.length && translate_desc.length <= translate_desc_slice.length
+                        && delta_comp_ref.length <= comp_ref_slice.length && translate_input.length <= input_ref_slice.length {
+                    true ->
+                        append_state_step(
+                            move after_pack,
+                            STEP_TRANSLATE_DELTA,
+                            target_mode,
+                            false,
+                            @translate_desc_slice[0..translate_desc.length],
+                            @gamma_out_slice[0..gamma_out.length],
+                            @comp_ref_slice[0..delta_comp_ref.length],
+                            @input_ref_slice[0..translate_input.length]
+                        ),
+                    false -> move after_pack
+                };
+                |byte_buffer|::buffer_close(move delta_comp_ref);
+                |byte_buffer|::buffer_close(move translate_input);
+                |byte_buffer|::buffer_close(move translate_desc);
+                let step_outcome: PlannerStepOutcome = finish_delta_plan_with_gamma_out(
+                    move after_trans,
+                    options,
+                    gamma_mode,
+                    target_mode,
+                    name,
+                    is_subject,
+                    has_omega_exit,
+                    @gamma_out
+                );
+                |byte_buffer|::buffer_close(move gamma_out);
+                move step_outcome
+            }
+        }
+    }
+
+    machine finish_delta_plan_with_gamma_out(
+        after_trans: PlannerState,
+        options: @RouteOptions,
+        gamma_mode: u8,
+        target_mode: u8,
+        name: @[u8],
+        is_subject: bool8,
+        has_omega_exit: bool8,
+        gamma_out: @|byte_buffer|::ByteBuffer
+    ) -> PlannerStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let gamma_out_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_out.run);
+        let gamma_safe_length: u64 = match gamma_out.length <= gamma_out_slice.length {
+            true -> gamma_out.length,
+            false -> 0u64
+        };
+        let gamma_file: @[u8] = @gamma_out_slice[0..gamma_safe_length];
+        transition target_mode == MODE_INTERPRET {
+            true -> {
+                let next_state: PlannerState = ensure_gamma_interpreter_step(move after_trans);
+                PlannerStepOutcome {
+                    state: move next_state,
+                    reference: format_two("reference|", gamma_file)
+                }
+            },
+            false -> {
+                let use_image_compiler: bool8 = is_subject && (options_is_omega_ctor(options) || options.full_input || has_omega_exit) && options.profile == PROFILE_CONSTRUCTION
+                    && gamma_mode == MODE_NATIVE && target_mode == MODE_NATIVE;
+                transition use_image_compiler {
+                    true -> {
+                        let after_limit: PlannerState = match options.full_input {
+                            false -> move after_trans,
+                            true ->
+                                append_state_step(
+                                    move after_trans,
+                                    STEP_DEPLOYMENT_INPUT_LIMIT,
+                                    MODE_NATIVE,
+                                    false,
+                                    "select the 192 MiB construction input guard -> deployment.gamma",
+                                    "deployment.gamma",
+                                    "",
+                                    ""
+                                )
+                        };
+                        let image_comp_step: PlannerStepOutcome = plan_native_image_compiler(move after_limit);
+                        let PlannerStepOutcome { state as after_image_comp, reference as image_comp_ref } = move image_comp_step;
+                        let comp_ref_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@image_comp_ref.run);
+                        let {
+                            plan as image_plan,
+                            has_gamma_interp,
+                            has_alpha_backend,
+                            has_native_backend,
+                            has_delta_compiler,
+                            delta_compiler_ref,
+                            has_support,
+                            has_direct_delta,
+                            direct_delta_ref
+                        } = move after_image_comp;
+                        let next_plan: RoutePlanList = match image_comp_ref.length <= comp_ref_slice.length {
+                            true ->
+                                match options.full_input {
+                                    true -> plan_image_into(move image_plan, name, target_mode, @comp_ref_slice[0..image_comp_ref.length], "deployment.gamma"),
+                                    false -> plan_image_into(move image_plan, name, target_mode, @comp_ref_slice[0..image_comp_ref.length], gamma_file)
+                                },
+                            false -> move image_plan
+                        };
+                        |byte_buffer|::buffer_close(move image_comp_ref);
+                        PlannerStepOutcome {
+                            state: PlannerState {
+                                plan: move next_plan,
+                                has_gamma_interp: has_gamma_interp,
+                                has_alpha_backend: has_alpha_backend,
+                                has_native_backend: has_native_backend,
+                                has_delta_compiler: has_delta_compiler,
+                                delta_compiler_ref: move delta_compiler_ref,
+                                has_support: has_support,
+                                has_direct_delta: has_direct_delta,
+                                direct_delta_ref: move direct_delta_ref
+                            },
+                            reference: copy_slice_buffer(name)
+                        }
+                    },
+                    false -> {
+                        let backend_step: PlannerStepOutcome = plan_backend(move after_trans, gamma_mode, target_mode);
+                        let PlannerStepOutcome { state as after_be, reference as backend_ref } = move backend_step;
+                        let be_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@backend_ref.run);
+                        let {
+                            plan as be_plan,
+                            has_gamma_interp,
+                            has_alpha_backend,
+                            has_native_backend,
+                            has_delta_compiler,
+                            delta_compiler_ref,
+                            has_support,
+                            has_direct_delta,
+                            direct_delta_ref
+                        } = move after_be;
+                        let next_plan: RoutePlanList = match backend_ref.length <= be_slice.length {
+                            true -> plan_image_into(move be_plan, name, target_mode, @be_slice[0..backend_ref.length], gamma_file),
+                            false -> move be_plan
+                        };
+                        |byte_buffer|::buffer_close(move backend_ref);
+                        PlannerStepOutcome {
+                            state: PlannerState {
+                                plan: move next_plan,
+                                has_gamma_interp: has_gamma_interp,
+                                has_alpha_backend: has_alpha_backend,
+                                has_native_backend: has_native_backend,
+                                has_delta_compiler: has_delta_compiler,
+                                delta_compiler_ref: move delta_compiler_ref,
+                                has_support: has_support,
+                                has_direct_delta: has_direct_delta,
+                                direct_delta_ref: move direct_delta_ref
+                            },
+                            reference: copy_slice_buffer(name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

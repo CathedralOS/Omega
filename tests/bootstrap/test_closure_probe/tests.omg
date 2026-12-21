@@ -1,0 +1,1535 @@
+use probe.omg as closure_probe;
+use {compiled_bootstrap}/process.omg as compiled_process;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {compiler_cases}/sources.omg as source_files;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure Omega unit suite matching `tests/bootstrap/test_closure_probe.py`.
+
+public trait ClosureProbeTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort;
+}
+
+data LocationMatchOutcome [copy] {
+    found: bool8;
+    start: u64;
+}
+
+machine require_true(
+    condition: bool8
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine try_find_repo_root_for_cli(
+) -> bool8
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> false,
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
+            match blocks? |source_files|::find_repo_root(move init_buffer) {
+                |source_files|::RootOutcome::Ok { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    true
+                },
+                |source_files|::RootOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    false
+                }
+            }
+    }
+}
+
+machine find_repo_root_or_trap(
+) -> |byte_buffer|::ByteBuffer
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
+            match blocks? |source_files|::find_repo_root(move init_buffer) {
+                |source_files|::RootOutcome::Ok { buffer } -> move buffer,
+                |source_files|::RootOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    crash Trap;
+                }
+            }
+    }
+}
+
+machine open_buffer_or_trap(
+    initial_capacity: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(initial_capacity) {
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine packet_arena_slice(
+    wire: @[u8]
+) -> @[u8]
+    reaches none
+    crashes? Trap {
+    transition wire.length >= 36u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let arena_size: u64 = |byte_buffer|::read_u32_le(wire, 32u64) as u64;
+            transition arena_size <= wire.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> @wire[wire.length - arena_size..wire.length]
+            }
+        }
+    }
+}
+
+machine check_unit_matches_disk(
+    repo_root: @[u8],
+    arena: @[u8],
+    start: u64,
+    end: u64,
+    rel_path: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    transition start <= end && end <= arena.length {
+        false -> false,
+        true -> {
+            let path_init: |byte_buffer|::ByteBuffer = open_buffer_or_trap(repo_root.length +| rel_path.length +| 8u64);
+            transition |source_files|::join_path(repo_root, rel_path, move path_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    false
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as host_path } -> {
+                    let host_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@host_path.run);
+                    transition host_path.length <= host_slice.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move host_path);
+                            false
+                        },
+                        true -> {
+                            let loaded: |source_files|::ReadFileOutcome = blocks? |compiled_process|::read_host_file_exact(
+                                @host_slice[0..host_path.length],
+                                open_buffer_or_trap(64u64)
+                            );
+                            |byte_buffer|::buffer_close(move host_path);
+                            transition move loaded {
+                                |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    false
+                                },
+                                |source_files|::ReadFileOutcome::Ok { buffer as file_bytes } -> {
+                                    let file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@file_bytes.run);
+                                    let equal: bool8 = file_bytes.length <= file_slice.length && |byte_buffer|::bytes_equal(
+                                        @arena[start..end],
+                                        @file_slice[0..file_bytes.length]
+                                    );
+                                    |byte_buffer|::buffer_close(move file_bytes);
+                                    equal
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_location_path(
+    records: @|byte_buffer|::ByteBuffer,
+    paths_buffer: @|byte_buffer|::ByteBuffer,
+    target_path: @[u8],
+    start_index: u64
+) -> LocationMatchOutcome
+    reaches none
+    crashes? Trap {
+    let count: u64 = |closure_probe|::packet_location_count(records);
+    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@paths_buffer.run);
+    transition paths_buffer.length <= paths_slice.length && start_index <= count {
+        false -> {
+            crash Trap;
+        },
+        true -> scan(records, @paths_slice[0..paths_buffer.length], target_path, start_index, count)
+    }
+
+    machine scan(
+        records: @|byte_buffer|::ByteBuffer,
+        paths_slice: @[u8],
+        target_path: @[u8],
+        index: u64,
+        count: u64
+    ) -> LocationMatchOutcome
+        requires index <= count
+        terminates by count - index
+        reaches none
+        crashes? Trap {
+        transition index >= count {
+            true -> LocationMatchOutcome { found: false, start: 0u64 },
+            false -> {
+                let loc: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(records, index);
+                transition loc.ok && loc.path_start <= loc.path_end && loc.path_end <= paths_slice.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true ->
+                        match |byte_buffer|::bytes_equal(@paths_slice[loc.path_start..loc.path_end], target_path) {
+                            true -> LocationMatchOutcome { found: true, start: loc.start },
+                            false -> scan(records, paths_slice, target_path, index + 1u64, count)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine count_location_path(
+    records: @|byte_buffer|::ByteBuffer,
+    paths_buffer: @|byte_buffer|::ByteBuffer,
+    target_path: @[u8]
+) -> u64
+    reaches none
+    crashes? Trap {
+    let count: u64 = |closure_probe|::packet_location_count(records);
+    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@paths_buffer.run);
+    transition paths_buffer.length <= paths_slice.length {
+        false -> {
+            crash Trap;
+        },
+        true -> count_loop(records, @paths_slice[0..paths_buffer.length], target_path, 0u64, count, 0u64)
+    }
+
+    machine count_loop(
+        records: @|byte_buffer|::ByteBuffer,
+        paths_slice: @[u8],
+        target_path: @[u8],
+        index: u64,
+        count: u64,
+        total: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index
+        reaches none
+        crashes? Trap {
+        transition index == count {
+            true -> total,
+            false -> {
+                let loc: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(records, index);
+                transition loc.ok && loc.path_start <= loc.path_end && loc.path_end <= paths_slice.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let next_total: u64 = match |byte_buffer|::bytes_equal(@paths_slice[loc.path_start..loc.path_end], target_path) {
+                            true -> total +| 1u64,
+                            false -> total
+                        };
+                        count_loop(records, paths_slice, target_path, index + 1u64, count, next_total)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_paths_unique_and_non_test(
+    records: @|byte_buffer|::ByteBuffer,
+    paths_buffer: @|byte_buffer|::ByteBuffer
+) -> bool8
+    reaches none
+    crashes? Trap {
+    let count: u64 = |closure_probe|::packet_location_count(records);
+    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@paths_buffer.run);
+    transition paths_buffer.length <= paths_slice.length {
+        false -> {
+            crash Trap;
+        },
+        true -> check_outer(records, @paths_slice[0..paths_buffer.length], 0u64, count)
+    }
+
+    machine check_outer(
+        records: @|byte_buffer|::ByteBuffer,
+        paths_slice: @[u8],
+        index: u64,
+        count: u64
+    ) -> bool8
+        requires index <= count
+        terminates by count - index
+        reaches none
+        crashes? Trap {
+        transition index == count {
+            true -> true,
+            false -> {
+                let loc: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(records, index);
+                transition loc.ok && loc.path_start <= loc.path_end && loc.path_end <= paths_slice.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let path_slice: @[u8] = @paths_slice[loc.path_start..loc.path_end];
+                        let forbidden: bool8 = |byte_buffer|::bytes_ends_with(path_slice, "/build.omg") || |byte_buffer|::bytes_ends_with(
+                            path_slice,
+                            "_test.omg"
+                        );
+                        transition forbidden || has_duplicate(records, paths_slice, path_slice, index + 1u64, count) {
+                            true -> false,
+                            false -> check_outer(records, paths_slice, index + 1u64, count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_duplicate(
+        records: @|byte_buffer|::ByteBuffer,
+        paths_slice: @[u8],
+        needle: @[u8],
+        probe_index: u64,
+        count: u64
+    ) -> bool8
+        requires probe_index <= count
+        terminates by count - probe_index
+        reaches none
+        crashes? Trap {
+        transition probe_index == count {
+            true -> false,
+            false -> {
+                let loc: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(records, probe_index);
+                transition loc.ok && loc.path_start <= loc.path_end && loc.path_end <= paths_slice.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true ->
+                        match |byte_buffer|::bytes_equal(@paths_slice[loc.path_start..loc.path_end], needle) {
+                            true -> true,
+                            false -> has_duplicate(records, paths_slice, needle, probe_index + 1u64, count)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine test_source_text_packet_preserves_files_and_dependency()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    transition repo_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
+                repo_root,
+                "omega_source_text",
+                "source_text.omg",
+                "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64",
+                false,
+                ""
+            );
+            require_true(packet.ok && packet.package_count == 2u64 && packet.unit_count == 3u64);
+            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            transition packet.wire_bytes.length <= wire_slice.length && packet.wire_bytes.length >= 36u64 {
+                false -> {
+                    |closure_probe|::close_packet_build_outcome(move packet);
+                    |byte_buffer|::buffer_close(move repo_buffer);
+                    crash Trap;
+                },
+                true -> {
+                    let wire: @[u8] = @wire_slice[0..packet.wire_bytes.length];
+                    require_true(|byte_buffer|::read_u32_le(wire, 8u64) == 2u32 && |byte_buffer|::read_u32_le(wire, 12u64) == 1u32 && |byte_buffer|::read_u32_le(
+                        wire,
+                        16u64
+                    ) == 3u32);
+                    let arena: @[u8] = packet_arena_slice(wire);
+                    require_true(!(|byte_buffer|::bytes_find_from(arena, "|subject|::span_len(", 0u64) in |byte_buffer|::FindOutcome::Missing));
+
+                    let loc_count: u64 = |closure_probe|::packet_location_count(@packet.location_records);
+                    require_true(loc_count == 3u64);
+                    let loc_one: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 1u64);
+                    let loc_two: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 2u64);
+                    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.location_paths.run);
+                    let paths_valid: bool8 = loc_one.ok && loc_two.ok && packet.location_paths.length <= paths_slice.length && loc_one.path_start <= loc_one.path_end
+                        && loc_one.path_end <= packet.location_paths.length && loc_two.path_start <= loc_two.path_end && loc_two.path_end <= packet.location_paths.length;
+                    transition paths_valid {
+                        false -> {
+                            |closure_probe|::close_packet_build_outcome(move packet);
+                            |byte_buffer|::buffer_close(move repo_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let path_one: @[u8] = @paths_slice[loc_one.path_start..loc_one.path_end];
+                            let path_two: @[u8] = @paths_slice[loc_two.path_start..loc_two.path_end];
+                            require_true(|byte_buffer|::bytes_equal(path_one, "source/foundation/source-text/float_literal.omg"));
+                            require_true(|byte_buffer|::bytes_equal(path_two, "source/foundation/source-text/source_text.omg"));
+                            require_true(blocks? check_unit_matches_disk(repo_root, arena, loc_one.start, loc_one.end, path_one));
+                            require_true(blocks? check_unit_matches_disk(repo_root, arena, loc_two.start, loc_two.end, path_two));
+                            |closure_probe|::close_packet_build_outcome(move packet);
+                            |byte_buffer|::buffer_close(move repo_buffer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_standalone_request_packet_uses_the_sealed_request_and_product_codec()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    transition repo_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
+            let check_grow: |byte_buffer|::BufferGrowOutcome = blocks? |closure_probe|::build_standalone_request_check(repo_root, open_buffer_or_trap(2048u64));
+            match move check_grow {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    |byte_buffer|::buffer_close(move repo_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as check_buffer } -> {
+                    let check_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@check_buffer.run);
+                    transition check_buffer.length <= check_slice.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move check_buffer);
+                            |byte_buffer|::buffer_close(move repo_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
+                                repo_root,
+                                "standalone_request",
+                                "standalone_request.omg",
+                                @check_slice[0..check_buffer.length],
+                                false,
+                                ""
+                            );
+                            |byte_buffer|::buffer_close(move check_buffer);
+                            require_true(packet.ok && packet.package_count == 2u64 && packet.unit_count == 2u64);
+                            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+                            transition packet.wire_bytes.length <= wire_slice.length {
+                                false -> {
+                                    |closure_probe|::close_packet_build_outcome(move packet);
+                                    |byte_buffer|::buffer_close(move repo_buffer);
+                                    crash Trap;
+                                },
+                                true -> {
+                                    let arena: @[u8] = packet_arena_slice(@wire_slice[0..packet.wire_bytes.length]);
+                                    let loc_driver: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 0u64);
+                                    let loc_unit: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 1u64);
+                                    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.location_paths.run);
+                                    let locs_valid: bool8 = loc_driver.ok && loc_unit.ok && packet.location_paths.length <= paths_slice.length
+                                        && loc_unit.path_start <= loc_unit.path_end && loc_unit.path_end <= packet.location_paths.length && loc_driver.start <= loc_driver.end
+                                        && loc_driver.end <= arena.length;
+                                    transition locs_valid {
+                                        false -> {
+                                            |closure_probe|::close_packet_build_outcome(move packet);
+                                            |byte_buffer|::buffer_close(move repo_buffer);
+                                            crash Trap;
+                                        },
+                                        true -> {
+                                            let unit_path: @[u8] = @paths_slice[loc_unit.path_start..loc_unit.path_end];
+                                            require_true(|byte_buffer|::bytes_equal(
+                                                unit_path,
+                                                "source/subsystems/compiler/facade/standalone_request/standalone_request.omg"
+                                            ));
+                                            require_true(blocks? check_unit_matches_disk(repo_root, arena, loc_unit.start, loc_unit.end, unit_path));
+                                            let driver: @[u8] = @arena[loc_driver.start..loc_driver.end];
+                                            require_true(|byte_buffer|::bytes_count(driver, "|subject|::check_ocreq_structure(") == 2u64);
+                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "|subject|::encode_ocout_frame(", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "mutable request: [u8;", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "valid.complete &&", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                                            require_true(!(|byte_buffer|::bytes_find_from(driver, "result.encoded && result.length == 40u64", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                                            require_true(blocks? check_driver_request_matches_disk(repo_root, driver));
+                                            |closure_probe|::close_packet_build_outcome(move packet);
+                                            |byte_buffer|::buffer_close(move repo_buffer);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_driver_request_matches_disk(
+        repo_root: @[u8],
+        driver: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let req_path_grow: |byte_buffer|::BufferGrowOutcome = |source_files|::join_path(
+            repo_root,
+            "tests/bootstrap/interpreted/omega-request/request.bin",
+            open_buffer_or_trap(repo_root.length +| 64u64)
+        );
+        match move req_path_grow {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                false
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_path_buffer } -> {
+                let req_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_path_buffer.run);
+                transition req_path_buffer.length <= req_path_slice.length {
+                    false -> {
+                        |byte_buffer|::buffer_close(move req_path_buffer);
+                        false
+                    },
+                    true -> {
+                        let disk_read: |source_files|::ReadFileOutcome = blocks? |compiled_process|::read_host_file_exact(
+                            @req_path_slice[0..req_path_buffer.length],
+                            open_buffer_or_trap(256u64)
+                        );
+                        |byte_buffer|::buffer_close(move req_path_buffer);
+                        transition move disk_read {
+                            |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |source_files|::ReadFileOutcome::Ok { buffer as disk_bytes } -> {
+                                let disk_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@disk_bytes.run);
+                                transition disk_bytes.length <= disk_slice.length {
+                                    false -> {
+                                        |byte_buffer|::buffer_close(move disk_bytes);
+                                        false
+                                    },
+                                    true -> {
+                                        let matched: bool8 = match_u8_initializer(driver, @disk_slice[0..disk_bytes.length]);
+                                        |byte_buffer|::buffer_close(move disk_bytes);
+                                        matched
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_u8_initializer(
+        driver: @[u8],
+        disk_bytes: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::bytes_find_from(driver, " = [", 0u64) {
+            |byte_buffer|::FindOutcome::Missing -> false,
+            |byte_buffer|::FindOutcome::Found { offset as eq_offset } -> {
+                let start_offset: u64 = eq_offset +| 4u64;
+                match start_offset <= driver.length {
+                    false -> false,
+                    true ->
+                        match |byte_buffer|::bytes_find_from(driver, "]", start_offset) {
+                            |byte_buffer|::FindOutcome::Missing -> false,
+                            |byte_buffer|::FindOutcome::Found { offset as end_offset } ->
+                                match start_offset <= end_offset && end_offset <= driver.length {
+                                    false -> false,
+                                    true -> parse_and_match_bytes(@driver[start_offset..end_offset], 0u64, disk_bytes, 0u64)
+                                }
+                        }
+                }
+            }
+        }
+
+        machine parse_and_match_bytes(
+            init_slice: @[u8],
+            cursor: u64,
+            disk_bytes: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires cursor <= init_slice.length && byte_index <= disk_bytes.length
+            terminates by init_slice.length - cursor
+            reaches none {
+            let skipped: u64 = skip_ws_and_comma(init_slice, cursor);
+            transition skipped == init_slice.length {
+                true -> byte_index == disk_bytes.length,
+                false -> {
+                    let digit_end: u64 = scan_digits(init_slice, skipped);
+                    transition digit_end > skipped && byte_index < disk_bytes.length {
+                        false -> false,
+                        true ->
+                            match |byte_buffer|::parse_u64(@init_slice[skipped..digit_end]) {
+                                |byte_buffer|::ParseU64Outcome::Invalid -> false,
+                                |byte_buffer|::ParseU64Outcome::Ok { value as parsed_value } ->
+                                    match parsed_value == (disk_bytes[byte_index] as u64) {
+                                        false -> false,
+                                        true -> {
+                                            let after_suffix: u64 = skip_u8_suffix(init_slice, digit_end);
+                                            parse_and_match_bytes(init_slice, after_suffix, disk_bytes, byte_index + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine skip_ws_and_comma(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            terminates by bytes.length - cursor
+            ensures result >= cursor && result <= bytes.length
+            reaches none {
+            transition cursor == bytes.length {
+                true -> cursor,
+                false ->
+                    match bytes[cursor] == 32u8 || bytes[cursor] == 44u8 || bytes[cursor] == 10u8 || bytes[cursor] == 13u8 {
+                        true -> skip_ws_and_comma(bytes, cursor + 1u64),
+                        false -> cursor
+                    }
+            }
+        }
+
+        machine scan_digits(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            terminates by bytes.length - cursor
+            ensures result >= cursor && result <= bytes.length
+            reaches none {
+            transition cursor == bytes.length {
+                true -> cursor,
+                false ->
+                    match bytes[cursor] >= 48u8 && bytes[cursor] <= 57u8 {
+                        true -> scan_digits(bytes, cursor + 1u64),
+                        false -> cursor
+                    }
+            }
+        }
+
+        machine skip_u8_suffix(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            ensures result >= cursor && result <= bytes.length
+            reaches none {
+            transition bytes.length >= 2u64 {
+                false -> cursor,
+                true ->
+                    match cursor <= bytes.length - 2u64 {
+                        false -> cursor,
+                        true ->
+                            match bytes[cursor] == 117u8 && bytes[cursor + 1u64] == 56u8 {
+                                true -> cursor + 2u64,
+                                false -> cursor
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine test_backend_packet_includes_implicit_core_and_transitive_sources()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    transition repo_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
+                repo_root,
+                "backend_isa_alpha",
+                "tape.omg",
+                "match |subject|::RET == 20u8",
+                true,
+                "encoding.omg"
+            );
+            require_true(packet.ok);
+            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            transition packet.wire_bytes.length <= wire_slice.length {
+                false -> {
+                    |closure_probe|::close_packet_build_outcome(move packet);
+                    |byte_buffer|::buffer_close(move repo_buffer);
+                    crash Trap;
+                },
+                true -> {
+                    let arena: @[u8] = packet_arena_slice(@wire_slice[0..packet.wire_bytes.length]);
+                    let loc_driver: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 0u64);
+                    transition loc_driver.ok && loc_driver.start <= loc_driver.end && loc_driver.end <= arena.length {
+                        false -> {
+                            |closure_probe|::close_packet_build_outcome(move packet);
+                            |byte_buffer|::buffer_close(move repo_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let driver: @[u8] = @arena[loc_driver.start..loc_driver.end];
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "use {subject}/tape.omg as subject;", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "use {subject}/encoding.omg;", 0u64) in |byte_buffer|::FindOutcome::Missing));
+
+                            let has_blake3: LocationMatchOutcome = has_location_path(
+                                @packet.location_records,
+                                @packet.location_paths,
+                                "source/library/core/cryptography/blake3.omg",
+                                0u64
+                            );
+                            let has_digest: LocationMatchOutcome = has_location_path(
+                                @packet.location_records,
+                                @packet.location_paths,
+                                "source/foundation/wire/hashes/digest_encoder.omg",
+                                0u64
+                            );
+                            require_true(has_blake3.found && has_digest.found);
+                            require_true(all_paths_unique_and_non_test(@packet.location_records, @packet.location_paths));
+
+                            |closure_probe|::close_packet_build_outcome(move packet);
+                            |byte_buffer|::buffer_close(move repo_buffer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_source_to_psi_packet_supplies_the_implicit_core_import()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    transition repo_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
+                repo_root,
+                "compiler_source_to_psi",
+                "source_to_psi_envelope.omg",
+                "match |subject|::STAGE02_ROOT_SYMBOL == 1u32",
+                false,
+                ""
+            );
+            require_true(packet.ok);
+            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            transition packet.wire_bytes.length <= wire_slice.length {
+                false -> {
+                    |closure_probe|::close_packet_build_outcome(move packet);
+                    |byte_buffer|::buffer_close(move repo_buffer);
+                    crash Trap;
+                },
+                true -> {
+                    let arena: @[u8] = packet_arena_slice(@wire_slice[0..packet.wire_bytes.length]);
+                    let loc_driver: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 0u64);
+                    transition loc_driver.ok && loc_driver.start <= loc_driver.end && loc_driver.end <= arena.length {
+                        false -> {
+                            |closure_probe|::close_packet_build_outcome(move packet);
+                            |byte_buffer|::buffer_close(move repo_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let driver: @[u8] = @arena[loc_driver.start..loc_driver.end];
+                            require_true(!(|byte_buffer|::bytes_find_from(driver, "|subject|::STAGE02_ROOT_SYMBOL == 1u32", 0u64) in |byte_buffer|::FindOutcome::Missing));
+                            require_true(count_location_path(
+                                @packet.location_records,
+                                @packet.location_paths,
+                                "source/library/core/collections/byte_observation.omg"
+                            ) == 1u64);
+                            require_true(all_paths_unique_and_non_test(@packet.location_records, @packet.location_paths));
+
+                            |closure_probe|::close_packet_build_outcome(move packet);
+                            |byte_buffer|::buffer_close(move repo_buffer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_only_a_nonempty_tape_reaches_alpha()
+    satisfies ClosureProbeTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    check_refusal(1i32, "\x00\x00\x00\x00\x00\x00");
+    check_refusal(0i32, "\x00\x00\x00\x00\x00");
+    check_refusal(0i32, "\x01");
+    check_refusal(0i32, "\x00\x03\x00\x00\x00");
+    check_refusal(0i32, "\x00\x02\x00\x00\x00\x01");
+
+    check_alpha_case(false, 42i32, "", true);
+    check_alpha_case(false, 1i32, "", false);
+    check_alpha_case(false, 42i32, "noise", false);
+
+    let timed: |closure_probe|::ProbeOutcome = |closure_probe|::classify_alpha_observation(
+        |closure_probe|::analyze_compiler_reply(0i32, "\x00\x00\x00\x00\x00tape"),
+        true,
+        0i32,
+        ""
+    );
+    let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@timed.alpha_status.run);
+    require_true(timed.ok && timed.reached_alpha && timed.alpha_status.length <= alpha_slice.length && |byte_buffer|::bytes_equal(
+        @alpha_slice[0..timed.alpha_status.length],
+        "TIMEOUT"
+    ));
+    |closure_probe|::close_probe_outcome(move timed);
+
+    machine check_refusal(
+        status_code: i32,
+        reply: @[u8]
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let probed: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(status_code, reply);
+        let comp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probed.compiler_status.run);
+        require_true(probed.ok && !probed.reached_alpha && !probed.has_offset && probed.compiler_status.length <= comp_slice.length && !|byte_buffer|::bytes_equal(
+            @comp_slice[0..probed.compiler_status.length],
+            "PASS"
+        ));
+        |closure_probe|::close_probe_outcome(move probed);
+    }
+
+    machine check_alpha_case(
+        timed_out: bool8,
+        alpha_exit: i32,
+        alpha_stdout: @[u8],
+        expect_pass: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let probed: |closure_probe|::ProbeOutcome = |closure_probe|::classify_alpha_observation(
+            |closure_probe|::analyze_compiler_reply(0i32, "\x00\x00\x00\x00\x00tape"),
+            timed_out,
+            alpha_exit,
+            alpha_stdout
+        );
+        let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probed.alpha_status.run);
+        let tape_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probed.tape_bytes.run);
+        require_true(probed.ok && probed.reached_alpha && probed.alpha_status.length <= alpha_slice.length && probed.tape_bytes.length <= tape_slice.length
+            && |byte_buffer|::bytes_equal(@tape_slice[0..probed.tape_bytes.length], "tape") && |byte_buffer|::bytes_equal(
+            @alpha_slice[0..probed.alpha_status.length],
+            "PASS(42)"
+        ) == expect_pass);
+        |closure_probe|::close_probe_outcome(move probed);
+    }
+}
+
+data TestHistogramTables [linear] {
+    name_spans: |byte_buffer|::ByteBuffer;
+    pkg_counts: |byte_buffer|::ByteBuffer;
+    wire_lengths: |byte_buffer|::ByteBuffer;
+    unit_counts: |byte_buffer|::ByteBuffer;
+    comp_arena: |byte_buffer|::ByteBuffer;
+    comp_spans: |byte_buffer|::ByteBuffer;
+    alpha_arena: |byte_buffer|::ByteBuffer;
+    alpha_spans: |byte_buffer|::ByteBuffer;
+    offset_flags: |byte_buffer|::ByteBuffer;
+    offset_vals: |byte_buffer|::ByteBuffer;
+}
+
+public machine test_histogram_counts_zero_and_repeated_offsets_only_on_refusal()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    transition repo_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(
+                repo_root,
+                "omega_source_text",
+                "source_text.omg",
+                "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64",
+                false,
+                ""
+            );
+            require_true(packet.ok);
+            let found_loc: LocationMatchOutcome = has_location_path(
+                @packet.location_records,
+                @packet.location_paths,
+                "source/foundation/source-text/source_text.omg",
+                0u64
+            );
+            require_true(found_loc.found);
+            let source_text_start: u64 = found_loc.start;
+
+            let reply_zero: [u8; 9] = [0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+            let reply_start_a: [u8; 9] = [
+                0u8,
+                2u8,
+                0u8,
+                0u8,
+                0u8,
+                (source_text_start & 255u64) as u8,
+                ((source_text_start >> 8u64) & 255u64) as u8,
+                ((source_text_start >> 16u64) & 255u64) as u8,
+                ((source_text_start >> 24u64) & 255u64) as u8
+            ];
+            let reply_start_b: [u8; 9] = [
+                0u8,
+                3u8,
+                0u8,
+                0u8,
+                0u8,
+                (source_text_start & 255u64) as u8,
+                ((source_text_start >> 8u64) & 255u64) as u8,
+                ((source_text_start >> 16u64) & 255u64) as u8,
+                ((source_text_start >> 24u64) & 255u64) as u8
+            ];
+            let reply_no_offset: [u8; 5] = [0u8, 3u8, 0u8, 0u8, 0u8];
+
+            let probe_zero: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_zero[..]);
+            let probe_a: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_start_a[..]);
+            let probe_b: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_start_b[..]);
+            let probe_no_off: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_no_offset[..]);
+
+            let names_arena: @[u8] = "source-textsource-textsource-textsource-text";
+            let tables_zero: TestHistogramTables = TestHistogramTables {
+                name_spans: open_buffer_or_trap(64u64),
+                pkg_counts: open_buffer_or_trap(32u64),
+                wire_lengths: open_buffer_or_trap(32u64),
+                unit_counts: open_buffer_or_trap(32u64),
+                comp_arena: open_buffer_or_trap(64u64),
+                comp_spans: open_buffer_or_trap(64u64),
+                alpha_arena: open_buffer_or_trap(32u64),
+                alpha_spans: open_buffer_or_trap(64u64),
+                offset_flags: open_buffer_or_trap(16u64),
+                offset_vals: open_buffer_or_trap(32u64)
+            };
+            let tables_one: TestHistogramTables = append_row(
+                move tables_zero,
+                0u64,
+                11u64,
+                packet.package_count,
+                packet.wire_bytes.length,
+                packet.unit_count,
+                @probe_zero
+            );
+            let tables_two: TestHistogramTables = append_row(
+                move tables_one,
+                11u64,
+                22u64,
+                packet.package_count,
+                packet.wire_bytes.length,
+                packet.unit_count,
+                @probe_a
+            );
+            let tables_three: TestHistogramTables = append_row(
+                move tables_two,
+                22u64,
+                33u64,
+                packet.package_count,
+                packet.wire_bytes.length,
+                packet.unit_count,
+                @probe_b
+            );
+            let tables_four: TestHistogramTables = append_row(
+                move tables_three,
+                33u64,
+                44u64,
+                packet.package_count,
+                packet.wire_bytes.length,
+                packet.unit_count,
+                @probe_no_off
+            );
+            let TestHistogramTables {
+                name_spans,
+                pkg_counts,
+                wire_lengths,
+                unit_counts,
+                comp_arena,
+                comp_spans,
+                alpha_arena,
+                alpha_spans,
+                offset_flags,
+                offset_vals
+            } = move tables_four;
+
+            let report: |closure_probe|::ReportOutcome = build_report_from_tables(
+                names_arena,
+                @name_spans,
+                @pkg_counts,
+                @wire_lengths,
+                @packet.location_records,
+                @packet.location_paths,
+                @unit_counts,
+                @comp_arena,
+                @comp_spans,
+                @alpha_arena,
+                @alpha_spans,
+                @offset_flags,
+                @offset_vals
+            );
+            let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report.report_text.run);
+            match report.ok && report.exit_code == 1u32 && report.report_text.length <= report_slice.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let table: @[u8] = @report_slice[0..report.report_text.length];
+                    require_true(|byte_buffer|::bytes_count(table, "source_text.omg:0") == 2u64);
+                    match |byte_buffer|::bytes_find_from(table, "Count\n", 0u64) {
+                        |byte_buffer|::FindOutcome::Missing -> {
+                            crash Trap;
+                        },
+                        |byte_buffer|::FindOutcome::Found { offset as hist_start } ->
+                            match table.length >= 6u64 && hist_start <= table.length - 6u64 {
+                                false -> {
+                                    crash Trap;
+                                },
+                                true -> {
+                                    let hist_body: @[u8] = @table[hist_start + 6u64..table.length];
+                                    let expected_hist_one: |byte_buffer|::ByteBuffer = push_hist_line(open_buffer_or_trap(128u64), 0u64, 1u64);
+                                    let expected_hist: |byte_buffer|::ByteBuffer = push_hist_line(move expected_hist_one, source_text_start, 2u64);
+                                    let exp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_hist.run);
+                                    require_true(expected_hist.length <= exp_slice.length && |byte_buffer|::bytes_equal(
+                                        hist_body,
+                                        @exp_slice[0..expected_hist.length]
+                                    ));
+                                    |byte_buffer|::buffer_close(move expected_hist);
+                                }
+                            }
+                    };
+                }
+            };
+
+            |closure_probe|::close_report_outcome(move report);
+            |closure_probe|::close_probe_outcome(move probe_zero);
+            |closure_probe|::close_probe_outcome(move probe_a);
+            |closure_probe|::close_probe_outcome(move probe_b);
+            |closure_probe|::close_probe_outcome(move probe_no_off);
+            |byte_buffer|::buffer_close(move name_spans);
+            |byte_buffer|::buffer_close(move pkg_counts);
+            |byte_buffer|::buffer_close(move wire_lengths);
+            |byte_buffer|::buffer_close(move unit_counts);
+            |byte_buffer|::buffer_close(move comp_arena);
+            |byte_buffer|::buffer_close(move comp_spans);
+            |byte_buffer|::buffer_close(move alpha_arena);
+            |byte_buffer|::buffer_close(move alpha_spans);
+            |byte_buffer|::buffer_close(move offset_flags);
+            |byte_buffer|::buffer_close(move offset_vals);
+            |closure_probe|::close_packet_build_outcome(move packet);
+            |byte_buffer|::buffer_close(move repo_buffer);
+        }
+    }
+}
+
+machine build_report_from_tables(
+    names_arena: @[u8],
+    name_spans: @|byte_buffer|::ByteBuffer,
+    pkg_counts: @|byte_buffer|::ByteBuffer,
+    wire_lengths: @|byte_buffer|::ByteBuffer,
+    location_records: @|byte_buffer|::ByteBuffer,
+    location_paths: @|byte_buffer|::ByteBuffer,
+    unit_counts: @|byte_buffer|::ByteBuffer,
+    comp_arena: @|byte_buffer|::ByteBuffer,
+    comp_spans: @|byte_buffer|::ByteBuffer,
+    alpha_arena: @|byte_buffer|::ByteBuffer,
+    alpha_spans: @|byte_buffer|::ByteBuffer,
+    offset_flags: @|byte_buffer|::ByteBuffer,
+    offset_vals: @|byte_buffer|::ByteBuffer
+) -> |closure_probe|::ReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let loc_rec_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@location_records.run);
+    let loc_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@location_paths.run);
+    let name_spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@name_spans.run);
+    let pkg_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pkg_counts.run);
+    let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@wire_lengths.run);
+    let unit_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@unit_counts.run);
+    let comp_arena_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@comp_arena.run);
+    let comp_spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@comp_spans.run);
+    let alpha_arena_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@alpha_arena.run);
+    let alpha_spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@alpha_spans.run);
+    let off_flag_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@offset_flags.run);
+    let off_val_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@offset_vals.run);
+    transition location_records.length <= loc_rec_slice.length && location_paths.length <= loc_path_slice.length && name_spans.length <= name_spans_slice.length
+            && pkg_counts.length <= pkg_slice.length && wire_lengths.length <= wire_slice.length && unit_counts.length <= unit_slice.length && comp_arena.length <= comp_arena_slice.length
+            && comp_spans.length <= comp_spans_slice.length && alpha_arena.length <= alpha_arena_slice.length && alpha_spans.length <= alpha_spans_slice.length
+            && offset_flags.length <= off_flag_slice.length && offset_vals.length <= off_val_slice.length {
+        false -> {
+            crash Trap;
+        },
+        true ->
+            |closure_probe|::format_histogram_report(
+                names_arena,
+                @name_spans_slice[0..name_spans.length],
+                @pkg_slice[0..pkg_counts.length],
+                @wire_slice[0..wire_lengths.length],
+                @loc_rec_slice[0..location_records.length],
+                @loc_path_slice[0..location_paths.length],
+                @unit_slice[0..unit_counts.length],
+                @comp_arena_slice[0..comp_arena.length],
+                @comp_spans_slice[0..comp_spans.length],
+                @alpha_arena_slice[0..alpha_arena.length],
+                @alpha_spans_slice[0..alpha_spans.length],
+                @off_flag_slice[0..offset_flags.length],
+                @off_val_slice[0..offset_vals.length]
+            )
+    }
+}
+
+machine append_u64_le(
+    target: |byte_buffer|::ByteBuffer,
+    value: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let encoded: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    match |byte_buffer|::buffer_push_slice(move target, @encoded[..]) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        }
+    }
+}
+
+machine append_byte_slice(
+    target: |byte_buffer|::ByteBuffer,
+    text: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_push_slice(move target, text) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        }
+    }
+}
+
+machine append_single_byte(
+    target: |byte_buffer|::ByteBuffer,
+    value: u8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_push_byte(move target, value) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        }
+    }
+}
+
+machine append_row(
+    tables: TestHistogramTables,
+    name_start: u64,
+    name_end: u64,
+    pkg_count: u64,
+    wire_length: u64,
+    unit_count: u64,
+    probe: @|closure_probe|::ProbeOutcome
+) -> TestHistogramTables
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let TestHistogramTables {
+        name_spans,
+        pkg_counts,
+        wire_lengths,
+        unit_counts,
+        comp_arena,
+        comp_spans,
+        alpha_arena,
+        alpha_spans,
+        offset_flags,
+        offset_vals
+    } = move tables;
+    let next_name_spans: |byte_buffer|::ByteBuffer = append_u64_le(append_u64_le(move name_spans, name_start), name_end);
+    let next_pkg_counts: |byte_buffer|::ByteBuffer = append_u64_le(move pkg_counts, pkg_count);
+    let next_wire_lengths: |byte_buffer|::ByteBuffer = append_u64_le(move wire_lengths, wire_length);
+    let next_unit_counts: |byte_buffer|::ByteBuffer = append_u64_le(move unit_counts, unit_count);
+
+    let comp_start: u64 = comp_arena.length;
+    let comp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probe.compiler_status.run);
+    let next_comp_arena: |byte_buffer|::ByteBuffer = match probe.compiler_status.length <= comp_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move comp_arena);
+            crash Trap;
+        },
+        true -> append_byte_slice(move comp_arena, @comp_slice[0..probe.compiler_status.length])
+    };
+    let next_comp_spans: |byte_buffer|::ByteBuffer = append_u64_le(append_u64_le(move comp_spans, comp_start), next_comp_arena.length);
+
+    let alpha_start: u64 = alpha_arena.length;
+    let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probe.alpha_status.run);
+    let next_alpha_arena: |byte_buffer|::ByteBuffer = match probe.alpha_status.length <= alpha_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move alpha_arena);
+            crash Trap;
+        },
+        true -> append_byte_slice(move alpha_arena, @alpha_slice[0..probe.alpha_status.length])
+    };
+    let next_alpha_spans: |byte_buffer|::ByteBuffer = append_u64_le(append_u64_le(move alpha_spans, alpha_start), next_alpha_arena.length);
+
+    let flag_byte: u8 = match probe.has_offset {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let next_offset_flags: |byte_buffer|::ByteBuffer = append_single_byte(move offset_flags, flag_byte);
+    let next_offset_vals: |byte_buffer|::ByteBuffer = append_u64_le(move offset_vals, probe.offset);
+    TestHistogramTables {
+        name_spans: move next_name_spans,
+        pkg_counts: move next_pkg_counts,
+        wire_lengths: move next_wire_lengths,
+        unit_counts: move next_unit_counts,
+        comp_arena: move next_comp_arena,
+        comp_spans: move next_comp_spans,
+        alpha_arena: move next_alpha_arena,
+        alpha_spans: move next_alpha_spans,
+        offset_flags: move next_offset_flags,
+        offset_vals: move next_offset_vals
+    }
+}
+
+machine push_hist_line(
+    output: |byte_buffer|::ByteBuffer,
+    key: u64,
+    count: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let key_buffer: |byte_buffer|::ByteBuffer = open_buffer_or_trap(32u64);
+    let ready_num: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_u64_decimal(move key_buffer, key) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            |byte_buffer|::buffer_close(move output);
+            crash Trap;
+        },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer
+    };
+    let padded_one: |byte_buffer|::ByteBuffer = match ready_num.length < 14u64 {
+        false -> move output,
+        true ->
+            match |byte_buffer|::buffer_push_repeat(move output, 32u8, 14u64 - ready_num.length) {
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    |byte_buffer|::buffer_close(move ready_num);
+                    crash Trap;
+                }
+            }
+    };
+    let num_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_num.run);
+    transition ready_num.length <= num_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move padded_one);
+            |byte_buffer|::buffer_close(move ready_num);
+            crash Trap;
+        },
+        true -> {
+            let with_num: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(move padded_one, @num_slice[0..ready_num.length]) {
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    |byte_buffer|::buffer_close(move ready_num);
+                    crash Trap;
+                }
+            };
+            |byte_buffer|::buffer_close(move ready_num);
+            let with_gap: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(move with_num, "  ") {
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    crash Trap;
+                }
+            };
+            let count_buffer: |byte_buffer|::ByteBuffer = open_buffer_or_trap(32u64);
+            let ready_count: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_u64_decimal(move count_buffer, count) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    |byte_buffer|::buffer_close(move with_gap);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer
+            };
+            let padded_two: |byte_buffer|::ByteBuffer = match ready_count.length < 5u64 {
+                false -> move with_gap,
+                true ->
+                    match |byte_buffer|::buffer_push_repeat(move with_gap, 32u8, 5u64 - ready_count.length) {
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            |byte_buffer|::buffer_close(move ready_count);
+                            crash Trap;
+                        }
+                    }
+            };
+            let count_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_count.run);
+            transition ready_count.length <= count_slice.length {
+                false -> {
+                    |byte_buffer|::buffer_close(move padded_two);
+                    |byte_buffer|::buffer_close(move ready_count);
+                    crash Trap;
+                },
+                true -> {
+                    let with_count: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(move padded_two, @count_slice[0..ready_count.length]) {
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            |byte_buffer|::buffer_close(move ready_count);
+                            crash Trap;
+                        }
+                    };
+                    |byte_buffer|::buffer_close(move ready_count);
+                    match |byte_buffer|::buffer_push_byte(move with_count, 10u8) {
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_histogram_counts_zero_and_repeated_offsets_in_memory()
+    satisfies ClosureProbeTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let source_text_start: u64 = 150u64;
+    let reply_zero: [u8; 9] = [0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let reply_start_a: [u8; 9] = [
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        (source_text_start & 255u64) as u8,
+        ((source_text_start >> 8u64) & 255u64) as u8,
+        ((source_text_start >> 16u64) & 255u64) as u8,
+        ((source_text_start >> 24u64) & 255u64) as u8
+    ];
+    let reply_start_b: [u8; 9] = [
+        0u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        (source_text_start & 255u64) as u8,
+        ((source_text_start >> 8u64) & 255u64) as u8,
+        ((source_text_start >> 16u64) & 255u64) as u8,
+        ((source_text_start >> 24u64) & 255u64) as u8
+    ];
+    let reply_no_offset: [u8; 5] = [0u8, 3u8, 0u8, 0u8, 0u8];
+
+    let probe_zero: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_zero[..]);
+    let probe_a: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_start_a[..]);
+    let probe_b: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_start_b[..]);
+    let probe_no_off: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(0i32, @reply_no_offset[..]);
+
+    let loc_paths_text: @[u8] = "source/foundation/source-text/source_text.omg";
+    let loc_paths_buffer: |byte_buffer|::ByteBuffer = append_byte_slice(open_buffer_or_trap(64u64), loc_paths_text);
+    let loc_rec_zero: |byte_buffer|::ByteBuffer = append_u64_le(open_buffer_or_trap(64u64), source_text_start);
+    let loc_rec_one: |byte_buffer|::ByteBuffer = append_u64_le(move loc_rec_zero, source_text_start + 50u64);
+    let loc_rec_two: |byte_buffer|::ByteBuffer = append_u64_le(move loc_rec_one, 0u64);
+    let loc_rec_buffer: |byte_buffer|::ByteBuffer = append_u64_le(move loc_rec_two, loc_paths_text.length);
+
+    let names_arena: @[u8] = "source-textsource-textsource-textsource-text";
+    let tables_zero: TestHistogramTables = TestHistogramTables {
+        name_spans: open_buffer_or_trap(64u64),
+        pkg_counts: open_buffer_or_trap(32u64),
+        wire_lengths: open_buffer_or_trap(32u64),
+        unit_counts: open_buffer_or_trap(32u64),
+        comp_arena: open_buffer_or_trap(64u64),
+        comp_spans: open_buffer_or_trap(64u64),
+        alpha_arena: open_buffer_or_trap(32u64),
+        alpha_spans: open_buffer_or_trap(64u64),
+        offset_flags: open_buffer_or_trap(16u64),
+        offset_vals: open_buffer_or_trap(32u64)
+    };
+    let tables_one: TestHistogramTables = append_row(move tables_zero, 0u64, 11u64, 2u64, 1024u64, 3u64, @probe_zero);
+    let tables_two: TestHistogramTables = append_row(move tables_one, 11u64, 22u64, 2u64, 1024u64, 3u64, @probe_a);
+    let tables_three: TestHistogramTables = append_row(move tables_two, 22u64, 33u64, 2u64, 1024u64, 3u64, @probe_b);
+    let tables_four: TestHistogramTables = append_row(move tables_three, 33u64, 44u64, 2u64, 1024u64, 3u64, @probe_no_off);
+    let TestHistogramTables {
+        name_spans,
+        pkg_counts,
+        wire_lengths,
+        unit_counts,
+        comp_arena,
+        comp_spans,
+        alpha_arena,
+        alpha_spans,
+        offset_flags,
+        offset_vals
+    } = move tables_four;
+
+    let report: |closure_probe|::ReportOutcome = build_report_from_tables(
+        names_arena,
+        @name_spans,
+        @pkg_counts,
+        @wire_lengths,
+        @loc_rec_buffer,
+        @loc_paths_buffer,
+        @unit_counts,
+        @comp_arena,
+        @comp_spans,
+        @alpha_arena,
+        @alpha_spans,
+        @offset_flags,
+        @offset_vals
+    );
+    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report.report_text.run);
+    match report.ok && report.exit_code == 1u32 && report.report_text.length <= report_slice.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let table: @[u8] = @report_slice[0..report.report_text.length];
+            require_true(|byte_buffer|::bytes_count(table, "source_text.omg:0") == 2u64);
+            match |byte_buffer|::bytes_find_from(table, "Count\n", 0u64) {
+                |byte_buffer|::FindOutcome::Missing -> {
+                    crash Trap;
+                },
+                |byte_buffer|::FindOutcome::Found { offset as hist_start } ->
+                    match table.length >= 6u64 && hist_start <= table.length - 6u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let hist_body: @[u8] = @table[hist_start + 6u64..table.length];
+                            let expected_hist_one: |byte_buffer|::ByteBuffer = push_hist_line(open_buffer_or_trap(128u64), 0u64, 1u64);
+                            let expected_hist: |byte_buffer|::ByteBuffer = push_hist_line(move expected_hist_one, source_text_start, 2u64);
+                            let exp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_hist.run);
+                            require_true(expected_hist.length <= exp_slice.length && |byte_buffer|::bytes_equal(hist_body, @exp_slice[0..expected_hist.length]));
+                            |byte_buffer|::buffer_close(move expected_hist);
+                        }
+                    }
+            };
+        }
+    };
+
+    |closure_probe|::close_report_outcome(move report);
+    |closure_probe|::close_probe_outcome(move probe_zero);
+    |closure_probe|::close_probe_outcome(move probe_a);
+    |closure_probe|::close_probe_outcome(move probe_b);
+    |closure_probe|::close_probe_outcome(move probe_no_off);
+    |byte_buffer|::buffer_close(move loc_rec_buffer);
+    |byte_buffer|::buffer_close(move loc_paths_buffer);
+    |byte_buffer|::buffer_close(move name_spans);
+    |byte_buffer|::buffer_close(move pkg_counts);
+    |byte_buffer|::buffer_close(move wire_lengths);
+    |byte_buffer|::buffer_close(move unit_counts);
+    |byte_buffer|::buffer_close(move comp_arena);
+    |byte_buffer|::buffer_close(move comp_spans);
+    |byte_buffer|::buffer_close(move alpha_arena);
+    |byte_buffer|::buffer_close(move alpha_spans);
+    |byte_buffer|::buffer_close(move offset_flags);
+    |byte_buffer|::buffer_close(move offset_vals);
+}
+
+public machine run_all_host_tests()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    blocks? test_source_text_packet_preserves_files_and_dependency();
+    blocks? test_standalone_request_packet_uses_the_sealed_request_and_product_codec();
+    blocks? test_backend_packet_includes_implicit_core_and_transitive_sources();
+    blocks? test_source_to_psi_packet_supplies_the_implicit_core_import();
+    test_only_a_nonempty_tape_reaches_alpha();
+    blocks? test_histogram_counts_zero_and_repeated_offsets_only_on_refusal();
+}

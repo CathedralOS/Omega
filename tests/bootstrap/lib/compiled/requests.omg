@@ -814,36 +814,36 @@ public machine realize_native_executable(
             }
         }
     }
+}
 
-    machine check_native_header(
-        target_kind: u8,
-        bytes: @[u8]
-    ) -> bool8
-        reaches none {
-        transition target_kind == TARGET_WINDOWS_X64 {
-            true ->
-                bytes.length >= 96u64 && bytes[0] == 77u8 && bytes[1] == 90u8 && bytes[64] == 80u8 && bytes[65] == 69u8 && bytes[66] == 0u8 && bytes[67] == 0u8
-                    && bytes[68] == 100u8 && bytes[69] == 134u8 && bytes[88] == 11u8 && bytes[89] == 2u8,
-            false ->
-                match target_kind == TARGET_MACOS_ARM64 {
-                    true ->
-                        bytes.length >= 256u64 && bytes[0] == 207u8 && bytes[1] == 250u8 && bytes[2] == 237u8 && bytes[3] == 254u8 && bytes[4] == 12u8
-                            && bytes[5] == 0u8 && bytes[6] == 0u8 && bytes[7] == 1u8,
-                    false ->
-                        match target_kind == TARGET_MACOS_X64 {
-                            true ->
-                                bytes.length >= 256u64 && bytes[0] == 207u8 && bytes[1] == 250u8 && bytes[2] == 237u8 && bytes[3] == 254u8 && bytes[4] == 7u8
-                                    && bytes[5] == 0u8 && bytes[6] == 0u8 && bytes[7] == 1u8,
-                            false ->
-                                match target_kind == TARGET_LINUX_X64 {
-                                    true ->
-                                        bytes.length >= 64u64 && bytes[0] == 127u8 && bytes[1] == 69u8 && bytes[2] == 76u8 && bytes[3] == 70u8
-                                            && bytes[4] == 2u8 && bytes[5] == 1u8 && bytes[6] == 1u8,
-                                    false -> false
-                                }
-                        }
-                }
-        }
+public machine check_native_header(
+    target_kind: u8,
+    bytes: @[u8]
+) -> bool8
+    reaches none {
+    transition target_kind == TARGET_WINDOWS_X64 {
+        true ->
+            bytes.length >= 96u64 && bytes[0] == 77u8 && bytes[1] == 90u8 && bytes[64] == 80u8 && bytes[65] == 69u8 && bytes[66] == 0u8 && bytes[67] == 0u8
+                && bytes[68] == 100u8 && bytes[69] == 134u8 && bytes[88] == 11u8 && bytes[89] == 2u8,
+        false ->
+            match target_kind == TARGET_MACOS_ARM64 {
+                true ->
+                    bytes.length >= 256u64 && bytes[0] == 207u8 && bytes[1] == 250u8 && bytes[2] == 237u8 && bytes[3] == 254u8 && bytes[4] == 12u8
+                        && bytes[5] == 0u8 && bytes[6] == 0u8 && bytes[7] == 1u8,
+                false ->
+                    match target_kind == TARGET_MACOS_X64 {
+                        true ->
+                            bytes.length >= 256u64 && bytes[0] == 207u8 && bytes[1] == 250u8 && bytes[2] == 237u8 && bytes[3] == 254u8 && bytes[4] == 7u8
+                                && bytes[5] == 0u8 && bytes[6] == 0u8 && bytes[7] == 1u8,
+                        false ->
+                            match target_kind == TARGET_LINUX_X64 {
+                                true ->
+                                    bytes.length >= 64u64 && bytes[0] == 127u8 && bytes[1] == 69u8 && bytes[2] == 76u8 && bytes[3] == 70u8 && bytes[4] == 2u8
+                                        && bytes[5] == 1u8 && bytes[6] == 1u8,
+                                false -> false
+                            }
+                    }
+            }
     }
 }
 
