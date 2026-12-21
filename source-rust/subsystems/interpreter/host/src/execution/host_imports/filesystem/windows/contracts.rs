@@ -829,3 +829,113 @@ fn validate_entry(
         &signature,
     )
 }
+
+#[test]
+fn windows_close_handle_distinguishes_native_and_guest_handles() {
+    use semantic_vocabulary::{
+        BoundaryMachineId, BoundaryRequirementKind,
+        IntegerSign::{Signed, Unsigned},
+        IntegerType, ScalarType,
+    };
+    use target::TargetProfile::{WindowsArm64, WindowsX64};
+    use terminal_psi::{
+        BoundaryCompletion, BoundaryDeclarationRole, BoundaryParameterKind,
+        NominalDeclarationIdentity, TerminalModule,
+    };
+
+    let mut module = TerminalModule::declarations();
+    let mut identities = module.identities.into_builder();
+    let identity = identities.intern("Event::close");
+    module.identities = identities.build();
+    let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+    let record =
+        terminal_codec::build_identity_optimization_execution_record(closed.module()).unwrap();
+    let artifact =
+        terminal_codec::CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap();
+    let program = TerminalProgram::retain(artifact.retain_code()).unwrap();
+    let integer = |sign, bits| ScalarType::Integer(IntegerType::new(sign, bits).unwrap());
+
+    for profile in [WindowsX64, WindowsArm64] {
+        let mut declaration = BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(1).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Machine,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order: vec![BoundaryParameterKind::Scalar],
+            scalar_parameters: vec![integer(Unsigned, 64)],
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Scalar(integer(Signed, 32).into()),
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        };
+        let locator = target::normalize_foreign_locator(
+            target::ForeignLocatorCandidate::PeByName {
+                library: b"kernel32.dll".to_vec(),
+                export: b"CloseHandle".to_vec(),
+            },
+            profile,
+        )
+        .unwrap();
+        let mut binding = NormalizedForeignCallBinding {
+            mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                stack: target_vocabulary::NativeBindingStack::Hosted,
+                locator,
+                receipt: [1; 32],
+                requirement_identity: "Event::close".into(),
+            },
+            boundary_entry_plan: calling_conventions::evaluate_ordinary_boundary_entry_plan(
+                CallingPolicy::native_for_target(profile.native_target()),
+                &CallSignature {
+                    parameters: vec![ValueShape::integer(8, 8)],
+                    result: Some(ValueShape::integer(4, 4)),
+                },
+            )
+            .unwrap()
+            .plan()
+            .clone(),
+        };
+
+        for confined in [false, true] {
+            let select_close = |declaration: &BoundaryMachineDeclaration| {
+                select(&program, declaration, &binding, &[], confined)
+            };
+            declaration.scalar_parameters[0] = integer(Unsigned, 64);
+            assert!(select_close(&declaration).unwrap().is_none());
+            declaration.scalar_parameters[0] = integer(Signed, 64);
+            assert!(matches!(
+                select_close(&declaration).unwrap().unwrap().effect,
+                Effect::Close
+            ));
+            declaration.scalar_parameters[0] = integer(Unsigned, 32);
+            assert!(select_close(&declaration).is_err());
+        }
+        declaration.scalar_parameters[0] = integer(Unsigned, 64);
+        declaration.result = BoundaryMachineResult::Scalar(integer(Unsigned, 32).into());
+        assert!(select(&program, &declaration, &binding, &[], false).is_err());
+        declaration.result = BoundaryMachineResult::Scalar(integer(Signed, 32).into());
+        binding.boundary_entry_plan.call.parameters.clear();
+        assert!(select(&program, &declaration, &binding, &[], false).is_err());
+    }
+}
