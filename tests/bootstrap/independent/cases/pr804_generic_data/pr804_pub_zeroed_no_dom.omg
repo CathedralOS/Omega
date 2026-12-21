@@ -1,0 +1,3 @@
+public data Run<P, T> [linear] { count: u64; }
+public data ZeroedAllocation<P, T> { case Ready(storage: Run<P, T>); case Failed; }
+machine main() -> u8 { 42 }

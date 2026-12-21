@@ -513,6 +513,120 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     }
 }
 
+machine OmegaScalarCompiler::public_template_type(
+    @mutable self, source: @[u8], first: i32, count: i32, index: i32
+) -> OmegaTypeVisibility {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition row.kind {
+        OmegaTypeReferenceKind::Named -> named(row)
+        OmegaTypeReferenceKind::NamedWithLifetimes -> named_decl(row)
+        OmegaTypeReferenceKind::Applied -> applied(row)
+        OmegaTypeReferenceKind::AppliedValue -> self.public_template_type(source, first, count, row.payload0)
+        OmegaTypeReferenceKind::Unit -> OmegaTypeVisibility::Public
+        OmegaTypeReferenceKind::Reference -> self.public_template_type(source, first, count, row.payload0)
+        OmegaTypeReferenceKind::FixedArray -> self.public_template_type(source, first, count, row.payload0)
+        OmegaTypeReferenceKind::Slice -> self.public_template_type(source, first, count, row.payload0)
+        OmegaTypeReferenceKind::Constrained -> constrained(row)
+        _ -> OmegaTypeVisibility::Private
+    }
+    machine named(row: OmegaTypeReferenceSyntax) {
+        let slot: i32 = self.find_static_binder(source, first, count, row.payload0, row.payload1);
+        transition slot >= 0 {
+            true -> binder(slot)
+            _ -> named_decl(row)
+        }
+    }
+    machine binder(slot: i32) {
+        transition self.parser.static_parameters[slot].kind {
+            OmegaStaticParameterKind::Type -> OmegaTypeVisibility::Public
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine named_decl(row: OmegaTypeReferenceSyntax) {
+        transition self.primitive_type(source, index) > 0 {
+            true -> OmegaTypeVisibility::Public
+            _ -> decl_visibility(self.resolve_declaration(source, row.payload0, row.payload1, OmegaDeclarationKind::Data))
+        }
+    }
+    machine decl_visibility(data_index: i32) {
+        transition data_index >= 0 {
+            true -> is_public(self.declaration_public(OmegaDeclarationKind::Data, data_index))
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine is_public(flag: i32) {
+        transition flag {
+            1 -> OmegaTypeVisibility::Public
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine applied(row: OmegaTypeReferenceSyntax) {
+        transition self.public_template_type(source, first, count, row.payload0) {
+            OmegaTypeVisibility::Public -> self.public_template_type(source, first, count, row.payload1)
+            OmegaTypeVisibility::UnresolvedDomain -> OmegaTypeVisibility::UnresolvedDomain
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine constrained(row: OmegaTypeReferenceSyntax) {
+        transition self.public_template_type(source, first, count, row.payload0) {
+            OmegaTypeVisibility::Public -> domains(row.payload1)
+            OmegaTypeVisibility::UnresolvedDomain -> OmegaTypeVisibility::UnresolvedDomain
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine domains(domain_index: i32) {
+        transition domain_index >= 0 {
+            true -> domain_term(self.parser.type_domains[domain_index])
+            _ -> OmegaTypeVisibility::Public
+        }
+    }
+    machine domain_term(term: OmegaTypeDomainSyntax) {
+        transition term.application >= 0 {
+            true -> applied_domain(term)
+            _ -> plain_domain(term)
+        }
+    }
+    machine applied_domain(term: OmegaTypeDomainSyntax) {
+        transition self.public_template_type(source, first, count, term.application) {
+            OmegaTypeVisibility::Public -> domains(term.previous)
+            OmegaTypeVisibility::UnresolvedDomain -> OmegaTypeVisibility::UnresolvedDomain
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine plain_domain(term: OmegaTypeDomainSyntax) {
+        transition term.carrier_end > 0 {
+            true -> carrier_domain(term)
+            _ -> standalone_domain(term)
+        }
+    }
+    machine carrier_domain(term: OmegaTypeDomainSyntax) {
+        let owner: i32 = self.resolve_declaration(source, term.name.start, term.carrier_end, OmegaDeclarationKind::Data);
+        transition (owner >= 0) && (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
+            true -> domains(term.previous)
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine standalone_domain(term: OmegaTypeDomainSyntax) {
+        let selected: i32 = self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain);
+        transition selected >= 0 {
+            true -> domain_vis(term, selected)
+            _ -> word_or_unresolved(term)
+        }
+    }
+    machine domain_vis(term: OmegaTypeDomainSyntax, selected: i32) {
+        transition self.declaration_public(OmegaDeclarationKind::Domain, selected) {
+            1 -> domains(term.previous)
+            _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine word_or_unresolved(term: OmegaTypeDomainSyntax) {
+        transition (source[term.name.start] != '|') && (self.word_policy(source, term.name.start, term.name.end) > 0) {
+            true -> domains(term.previous)
+            _ -> OmegaTypeVisibility::UnresolvedDomain
+        }
+    }
+}
+
 machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> record(0) }
     machine record(index: i32) {
@@ -554,6 +668,20 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine declared_field(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::GenericTemplate -> template_field(index, offset, row)
+            _ -> plain_declared_field(index, offset, row)
+        }
+    }
+    machine template_field(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
+        let owner: OmegaDataSyntax = self.parser.data_items[index];
+        transition self.public_template_type(source, owner.first_static_parameter, owner.static_parameter_count, row.type_reference) {
+            OmegaTypeVisibility::Public -> field(index, offset + 1)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
+            _ -> fail(row.start)
+        }
+    }
+    machine plain_declared_field(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
             OmegaTypeVisibility::Public -> field(index, offset + 1)
             OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
@@ -576,6 +704,20 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine payload_type(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::GenericTemplate -> template_payload(index, offset, slot, limit, row)
+            _ -> plain_payload_type(index, offset, slot, limit, row)
+        }
+    }
+    machine template_payload(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
+        let owner: OmegaDataSyntax = self.parser.data_items[index];
+        transition self.public_template_type(source, owner.first_static_parameter, owner.static_parameter_count, row.type_reference) {
+            OmegaTypeVisibility::Public -> payloads(index, offset, slot + 1, limit)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
+            _ -> fail(row.start)
+        }
+    }
+    machine plain_payload_type(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
             OmegaTypeVisibility::Public -> payloads(index, offset, slot + 1, limit)
             OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)

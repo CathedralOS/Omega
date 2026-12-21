@@ -219,6 +219,9 @@ data OmegaDataLayoutStatus {
     // Verified lifetime-only data<'a> layout. Lifetimes are erased for size
     // and offset checks only; callers must not treat Scoped as Known by-value.
     case Scoped;
+    // Validated uninstantiated generic data<T, ...> template declaration.
+    // Has no concrete layout size until instantiated; always fail-closed.
+    case GenericTemplate;
 }
 
 data OmegaResultFieldBound {
@@ -6672,7 +6675,19 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.record_templates[index] {
             OmegaRecordTemplate::Independent -> check_scoped_demanded_data(index + 1)
             OmegaRecordTemplate::ScalarArray -> check_scoped_demanded_data(index + 1)
+            _ -> generic_template(index, row)
+        }
+    }
+    machine generic_template(index: i32, row: OmegaDataSyntax) {
+        transition self.is_generic_template_row(row) {
+            1 -> validate_generic(index, row)
             _ -> incomplete(4, self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine validate_generic(index: i32, row: OmegaDataSyntax) {
+        transition self.check_generic_data_template(source, row) {
+            1 -> check_scoped_demanded_data(index + 1)
+            _ -> {}
         }
     }
     machine field_scope(index: i32, row: OmegaDataSyntax) {
@@ -9592,6 +9607,90 @@ machine OmegaScalarCompiler::has_known_layout(@mutable self, index: i32) -> i32 
     }
 }
 
+machine OmegaScalarCompiler::is_generic_template_row(@mutable self, row: OmegaDataSyntax) -> i32 {
+    return (row.static_parameter_count > row.lifetime_count) && (row.is_opaque == 0);
+}
+
+machine OmegaScalarCompiler::is_concrete_record_template(@mutable self, index: i32) -> i32 {
+    transition self.record_templates[index] {
+        OmegaRecordTemplate::Independent -> 1
+        OmegaRecordTemplate::ScalarArray -> 1
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: @[u8], row: OmegaDataSyntax) -> i32 {
+    transition (row.case_count > 0) && (row.field_count > 0) {
+        true -> invalid_shape()
+        _ -> binder(0)
+    }
+    machine binder(offset: i32) {
+        transition offset < row.static_parameter_count {
+            true -> binder_kind(offset, self.parser.static_parameters[row.first_static_parameter + offset])
+            _ -> field(0)
+        }
+    }
+    machine binder_kind(offset: i32, item: OmegaStaticParameterSyntax) {
+        transition item.kind {
+            OmegaStaticParameterKind::Type -> prior_binder(offset, 0, item.name)
+            OmegaStaticParameterKind::Lifetime -> prior_binder(offset, 0, item.name)
+            OmegaStaticParameterKind::Const -> prior_binder(offset, 0, item.name)
+            _ -> unsupported(item.name.start)
+        }
+    }
+    machine prior_binder(offset: i32, earlier: i32, name: OmegaRelativeSpan) {
+        transition earlier < offset {
+            true -> cmp_binder(offset, earlier, name, self.parser.static_parameters[row.first_static_parameter + earlier].name)
+            _ -> binder(offset + 1)
+        }
+    }
+    machine cmp_binder(offset: i32, earlier: i32, name: OmegaRelativeSpan, prev: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, source[prev.start..prev.end]) {
+            1 -> duplicate(name.start)
+            _ -> prior_binder(offset, earlier + 1, name)
+        }
+    }
+    machine field(offset: i32) {
+        transition offset < row.field_count {
+            true -> prior_field(offset, 0, self.parser.data_fields[row.first_field + offset].name)
+            _ -> case_item(0)
+        }
+    }
+    machine prior_field(offset: i32, earlier: i32, name: OmegaRelativeSpan) {
+        transition earlier < offset {
+            true -> cmp_field(offset, earlier, name, self.parser.data_fields[row.first_field + earlier].name)
+            _ -> field(offset + 1)
+        }
+    }
+    machine cmp_field(offset: i32, earlier: i32, name: OmegaRelativeSpan, prev: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, source[prev.start..prev.end]) {
+            1 -> duplicate(name.start)
+            _ -> prior_field(offset, earlier + 1, name)
+        }
+    }
+    machine case_item(offset: i32) {
+        transition offset < row.case_count {
+            true -> prior_case(offset, 0, self.parser.data_cases[row.first_case + offset].name)
+            _ -> 1
+        }
+    }
+    machine prior_case(offset: i32, earlier: i32, name: OmegaRelativeSpan) {
+        transition earlier < offset {
+            true -> cmp_case(offset, earlier, name, self.parser.data_cases[row.first_case + earlier].name)
+            _ -> case_item(offset + 1)
+        }
+    }
+    machine cmp_case(offset: i32, earlier: i32, name: OmegaRelativeSpan, prev: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, source[prev.start..prev.end]) {
+            1 -> duplicate(name.start)
+            _ -> prior_case(offset, earlier + 1, name)
+        }
+    }
+    machine invalid_shape() { self.record_reject(-1, 4, row.start); return 0; }
+    machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+}
+
 machine OmegaScalarCompiler::has_scoped_layout(@mutable self, index: i32) -> i32 {
     transition self.data_layouts[index] {
         OmegaDataLayoutStatus::Scoped -> 1
@@ -10171,6 +10270,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::Known -> 1
             OmegaDataLayoutStatus::Scoped -> 1
+            OmegaDataLayoutStatus::GenericTemplate -> 1
             OmegaDataLayoutStatus::BorrowOnly -> 1
             OmegaDataLayoutStatus::Unbound -> 1
             OmegaDataLayoutStatus::Visiting -> unsupported()
@@ -10182,8 +10282,21 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         let row: OmegaDataSyntax = self.parser.data_items[index];
         transition row.is_opaque {
             1 -> unbound()
+            _ -> generic_or_authored(row)
+        }
+    }
+    machine generic_or_authored(row: OmegaDataSyntax) {
+        transition (index < self.parser.data_count) &&
+            (self.is_generic_template_row(row) == 1) &&
+            (self.is_concrete_record_template(index) == 0) {
+            true -> generic_template_done()
             _ -> authored(row)
         }
+    }
+    machine generic_template_done() {
+        self.data_copy[index] = 0;
+        self.data_layouts[index] = OmegaDataLayoutStatus::GenericTemplate;
+        return 1;
     }
     machine unbound() {
         self.data_layouts[index] = OmegaDataLayoutStatus::Unbound;
