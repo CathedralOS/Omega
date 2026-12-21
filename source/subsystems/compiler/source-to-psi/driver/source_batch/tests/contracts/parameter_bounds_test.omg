@@ -736,6 +736,93 @@ public machine test_record_span_requires_a_strict_cursor_and_the_same_endpoint()
     );
 }
 
+public machine test_ordered_limits_require_a_strict_edge_for_the_same_cursor()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires i <= n && n <= s.length { transition i != n { true -> s[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires i <= n && n <= s.length { transition i == n { true -> s[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires n <= s.length { transition i != n { true -> s[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires i <= n && n <= s.length { transition i != k { true -> s[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires k <= n && n <= s.length { transition i < k { true -> s[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires k <= n && n <= s.length { transition i <= k { true -> s[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires n <= k && n <= s.length { transition i < k { true -> s[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires i <= n && n <= s.length { transition i == n { true -> 0, false -> s[i] } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine get(s: @mutable [u8], i: u64, n: u64, k: u64) -> u8 requires k <= n && n <= s.length { transition i < k { true -> { s[i] = 1; 1 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine read(s: @[u8], i: u64) -> u8 requires i < s.length { s[i] } machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires k <= n && n <= s.length { transition i < k { true -> read(s,i), false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine go(s: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= s.length terminates by n - i { transition i == n { true -> 0, false -> { let a: u8 = s[i]; transition a == 0 { true -> go(s,i+1,n), false -> a } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine read(s: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= s.length { transition i != n { true -> s[i+1], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64, n: u64) -> u64 requires i <= n { transition i != n { true -> i+1, false -> i } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64, n: u64) -> u64 { transition i != n { true -> i+1, false -> i } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
+
+public machine test_return_order_follows_only_the_declared_relations()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine confirm(a: u64, b: u64, c: u64) requires a <= b && b <= c ensures a <= c {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine confirm(a: u64, b: u64, c: u64) requires a <= b && b <= c ensures a < c {}", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect("machine confirm(a: u64, b: u64, c: u64) requires b <= c && a < b ensures a < c {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine confirm(a: u64, b: u64, c: u64) requires b == a && b == c ensures a == c {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine confirm(a: u64, b: u64, c: u64) requires a == b && b <= c ensures a == c {}", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
 public machine test_count_limited_calls_use_the_same_bound_as_reads()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

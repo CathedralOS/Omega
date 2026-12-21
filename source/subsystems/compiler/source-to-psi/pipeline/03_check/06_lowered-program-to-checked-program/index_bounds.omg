@@ -1,3 +1,4 @@
+use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/record_index.omg;
 use proofs/bounds/collection_bounds.omg;
@@ -758,6 +759,8 @@ machine guarded_index_below_length(
                     false,
                 |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
                 below_limit(program, facts, workspace, verdict, block, sum, index_op, field_index, receiver, true) -> true,
+                |order_proof|::below(program, machine_idx, index_op, |order_proof|::Limit::Parameter { local: receiver, length: true }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
+                    true,
                 |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::Index { receiver: receiver }, @workspace.branches[..], @workspace.dominators[block]) ->
                     true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
