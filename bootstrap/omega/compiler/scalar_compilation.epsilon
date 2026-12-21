@@ -17180,6 +17180,26 @@ machine OmegaScalarCompiler::wide128_s_bits(
             OmegaCheckedValueKind::Wide128Literal -> lit_sbits(self.value_payloads[origin])
             OmegaCheckedValueKind::Wide128Cast -> cast_sbits(self.value_payloads[origin])
             OmegaCheckedValueKind::Wide128Binary -> bin_sbits(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::Place -> guarded_sbits(origin)
+            _ -> 128
+        }
+    }
+    // Reserve one bit for each enclosing sum or difference and one
+    // for the operation being checked. The ordinary width rules below
+    // still account for both operands of a product.
+    machine guarded_sbits(origin: i32) {
+        transition (depth > 0) && (self.place_types[origin] == 129) &&
+            (self.place_indirect[origin] == 0) && (self.place_fields[origin] < 0) &&
+            (self.place_offsets[origin] == 0) && (self.immutable_integer_place(state_index, origin) == 1) {
+            true -> within(origin, 1073741824 >> depth)
+            _ -> 128
+        }
+    }
+    // The two endpoints are -2^(126-depth) and 2^(126-depth)-1.
+    machine within(origin: i32, high: i32) {
+        transition (self.prove_wide128_bound(source, state_index, before, origin, 129, 0, 0, 0, 0, -high) == 1) &&
+            (self.prove_wide128_bound(source, state_index, before, origin, 129, 1, -1, -1, -1, high - 1) == 1) {
+            true -> 127 - depth
             _ -> 128
         }
     }

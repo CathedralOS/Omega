@@ -1,0 +1,50 @@
+const DELTA_LIMIT: i128 = 1000000000000000000000000i128;
+public data Order [copy] {
+    less: bool;
+    equal: bool;
+    greater: bool;
+}
+// Translate a dominating branch's relation on `(L + bl) vs (R + br)` to a
+// query on `(L + ql) vs (R + qr)` over exact mathematical integers.
+machine shift_difference(
+    edge: Order,
+    bl: i128,
+    br: i128,
+    ql: i128,
+    qr: i128
+) -> Order {
+    let any: Order = Order { less: true, equal: true, greater: true };
+    transition bl >= -DELTA_LIMIT && bl <= DELTA_LIMIT && br >= -DELTA_LIMIT && br <= DELTA_LIMIT && ql >= -DELTA_LIMIT && ql <= DELTA_LIMIT && qr >= -DELTA_LIMIT
+            && qr <= DELTA_LIMIT {
+        false -> any,
+        true -> {
+            let diff_branch: i128 = br - bl;
+            let diff_query: i128 = qr - ql;
+            transition {
+                diff_branch == diff_query -> edge,
+                diff_branch < diff_query ->
+                    Order {
+                        less: edge.less || edge.equal || (edge.greater && diff_branch + 1i128 < diff_query),
+                        equal: edge.greater,
+                        greater: edge.greater
+                    },
+                _ -> Order {
+                        less: edge.less,
+                        equal: edge.less,
+                        greater: edge.greater || edge.equal || (edge.less && diff_query + 1i128 < diff_branch)
+                    }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let gt: Order = Order { less: false, equal: false, greater: true };
+    let lt: Order = Order { less: true, equal: false, greater: false };
+    let spaced: Order = shift_difference(gt, 0i128, 1i128, 0i128, 3i128);
+    let adjacent: Order = shift_difference(lt, 0i128, 3i128, 0i128, 2i128);
+    match spaced.less && spaced.equal && spaced.greater && adjacent.less && adjacent.equal && !adjacent.greater {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
