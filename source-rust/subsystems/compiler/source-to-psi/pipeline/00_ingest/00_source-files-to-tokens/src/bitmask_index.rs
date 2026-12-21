@@ -21,7 +21,7 @@ pub struct BitmaskTokenScratch {
     starts_masks: Vec<u64>,
 }
 
-/// Stage-1-only 1-bit/byte structural token index over a single Omega source unit.
+/// Stage 00 structural token index over a single Omega source unit.
 ///
 /// Every set bit in [`Self::starts_masks`] marks the exact byte start offset of a token in
 /// `source`. Since Omega's token stream partitions `source` contiguously, any token's span is
@@ -85,10 +85,10 @@ impl<'source> BitmaskTokenIndex<'source> {
 pub struct BitmaskTokenCursor<'mask_storage, 'source> {
     source: &'source str,
     masks: &'mask_storage [u64],
-    next_chunk_index: usize, // Index of the next unread mask word; `current_mask` came from `next_chunk_index - 1`.
-    current_mask: u64,       // Remaining unpopped start bits in the active 64-byte chunk.
-    next_token_byte_offset: usize, // Start offset of the token that `next_token()` will yield next.
-    has_next_token: bool,    // False once EOF has been reached.
+    next_chunk_index: usize,
+    current_mask: u64,
+    // source.len() is the exclusive end and can never start a token.
+    next_token_byte_offset: usize,
 }
 
 impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
@@ -100,59 +100,38 @@ impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
             next_chunk_index: 0,
             current_mask: 0,
             next_token_byte_offset: 0,
-            has_next_token: false,
         };
-        if let Some(first) = cursor.pop_next_token_byte_offset() {
-            cursor.next_token_byte_offset = first;
-            cursor.has_next_token = true;
-        }
+        cursor.next_token_byte_offset = cursor.pop_next_token_byte_offset();
         cursor
     }
 
+    /// Skip empty chunks, then remove the lowest start bit. Padding bits in
+    /// the final chunk are indistinguishable from the end of the source.
     #[inline(always)]
-    fn pop_next_token_byte_offset(&mut self) -> Option<usize> {
-        let mut remaining_mask = self.current_mask;
-        if remaining_mask != 0 {
-            let bit_offset = remaining_mask.trailing_zeros() as usize;
-            self.current_mask = remaining_mask & (remaining_mask - 1);
-            return Some((self.next_chunk_index - 1) * 64 + bit_offset);
+    fn pop_next_token_byte_offset(&mut self) -> usize {
+        while self.current_mask == 0 {
+            let Some(&mask) = self.masks.get(self.next_chunk_index) else {
+                return self.source.len();
+            };
+            self.current_mask = mask;
+            self.next_chunk_index += 1;
         }
-        let chunk_count = self.masks.len();
-        let mut chunk_index = self.next_chunk_index;
-        while chunk_index < chunk_count {
-            remaining_mask = self.masks[chunk_index];
-            chunk_index += 1;
-            if remaining_mask != 0 {
-                let bit_offset = remaining_mask.trailing_zeros() as usize;
-                self.next_chunk_index = chunk_index;
-                self.current_mask = remaining_mask & (remaining_mask - 1);
-                return Some((chunk_index - 1) * 64 + bit_offset);
-            }
-        }
-        self.next_chunk_index = chunk_index;
-        None
+        let bit_offset = self.current_mask.trailing_zeros() as usize;
+        self.current_mask &= self.current_mask - 1;
+        let chunk_start = (self.next_chunk_index - 1) * 64;
+        (chunk_start + bit_offset).min(self.source.len())
     }
 
     /// Reads the next `(TokenKind, Span)` from the index without allocating.
     #[inline(always)]
     pub fn next_token(&mut self) -> Option<(TokenKind, Span)> {
-        if !self.has_next_token {
+        let start = self.next_token_byte_offset;
+        if start == self.source.len() {
             return None;
         }
-        let start = self.next_token_byte_offset;
-        let end = match self.pop_next_token_byte_offset() {
-            Some(next) => {
-                self.next_token_byte_offset = next;
-                next
-            }
-            None => {
-                self.has_next_token = false;
-                self.source.len()
-            }
-        };
-        let span = Span::new(start, end);
-        let kind = classify_token_span(self.source, span);
-        Some((kind, span))
+        self.next_token_byte_offset = self.pop_next_token_byte_offset();
+        let span = Span::new(start, self.next_token_byte_offset);
+        Some((classify_token_span(self.source, span), span))
     }
 
     /// Decodes the cooked bytes of a `TokenKind::StringLiteral` span into `out` on demand.
@@ -199,7 +178,7 @@ impl ParallelBitmaskScratch {
     }
 }
 
-/// Builds a Stage-1-only 1-bit/byte [`BitmaskTokenIndex`] for `source`, reusing `scratch`.
+/// Builds a 1-bit/byte [`BitmaskTokenIndex`] for `source`, reusing `scratch`.
 pub fn index_unit_bitmask_reusing<'source>(
     source: &'source str,
     scratch: &mut BitmaskTokenScratch,
@@ -524,7 +503,7 @@ fn scan_bitmask_into_buf_aarch64(
     Ok(Some(state.token_count))
 }
 
-/// Builds Stage-1-only [`BitmaskTokenIndex`]es on the reusable Rayon pool, preserving
+/// Builds [`BitmaskTokenIndex`] values on the reusable Rayon pool, preserving
 /// input order and reporting the earliest failing file.
 ///
 /// Pass `threads == 0` to use `std::thread::available_parallelism()`.
@@ -536,7 +515,7 @@ pub fn index_units_bitmask_parallel<'source>(
     index_units_bitmask_parallel_reusing(sources, threads, &mut scratch)
 }
 
-/// Builds Stage-1-only [`BitmaskTokenIndex`]es for a batch of sources in parallel, reusing
+/// Builds [`BitmaskTokenIndex`] values for a batch of sources in parallel, reusing
 /// pre-allocated per-file buffers. Idle workers take the next byte batch from a shared queue.
 /// The requested thread count bounds concurrent jobs on the Rayon pool.
 ///
@@ -706,10 +685,9 @@ pub(crate) fn byte_balanced_ranges<'batch>(
     })
 }
 
-/// Core aligned 64-byte Stage-1-only scanner shared by Mode A (`BitmaskTokenIndex`) and
-/// Mode B (`SimdCompactOffsets`). Runs pure 4/cycle `vqtbl1q_u8` classification with branchless
-/// `::` resolution and zero `|:`/`u32:` false positives. Returns `None` when the caller
-/// needs to discard the emitted masks and rescan with scalar radix boundaries.
+/// Shared 64-byte scanner for `BitmaskTokenIndex` and `SimdCompactOffsets`.
+/// A `None` result tells the caller to discard the emitted masks and rescan
+/// with scalar radix boundaries.
 #[inline(always)]
 pub(crate) fn scan_bitmask_chunks<F>(
     source: &str,
@@ -1437,7 +1415,7 @@ fn is_maybe_multi_byte(b: u8) -> bool {
     )
 }
 
-/// On-demand O(1) classification of any valid token span produced by Stage 1.
+/// Classify a token span produced by the Stage 00 scanner on demand.
 #[inline(always)]
 pub(crate) fn classify_token_span(source: &str, span: Span) -> TokenKind {
     let bytes = source.as_bytes();
@@ -1507,6 +1485,31 @@ pub(crate) fn decode_quoted_span(source: &str, span: Span, out: &mut Vec<u8>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitmask_cursor_stops_at_source_end() {
+        // Bits at or beyond the source end are padding, even after a valid start.
+        for padding_bit in [3, 4, 63] {
+            let masks = [1 | (1u64 << padding_bit)];
+            let mut cursor = BitmaskTokenCursor::new("let", &masks);
+            assert_eq!(cursor.next().map(|token| token.1), Some(Span::new(0, 3)));
+            assert_eq!(cursor.next(), None);
+            assert_eq!(cursor.next(), None);
+        }
+        assert_eq!(BitmaskTokenCursor::new("", &[1]).next(), None);
+        assert_eq!(BitmaskTokenCursor::new("let", &[1 << 63]).next(), None);
+    }
+
+    #[test]
+    fn bitmask_cursor_keeps_both_sides_of_a_chunk_boundary() {
+        let source = format!("{}()", " ".repeat(63));
+        let masks = [1 | (1 << 63), 1 | (1 << 1)];
+        let mut cursor = BitmaskTokenCursor::new(&source, &masks);
+        for expected in [Span::new(0, 63), Span::new(63, 64), Span::new(64, 65)] {
+            assert_eq!(cursor.next().map(|token| token.1), Some(expected));
+        }
+        assert_eq!(cursor.next(), None);
+    }
 
     #[test]
     fn byte_balanced_ranges_handles_empty_single_worker_and_skewed_workloads() {
