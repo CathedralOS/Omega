@@ -371,7 +371,6 @@
 4 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-recovery/uses.omg
 19 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-uses/analysis/dominance.omg
 6 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-uses/analysis/unit_effects_and_constraints.omg
-3 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/activation_and_imports.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/instruction_roster.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/invariants.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/bound_framed_machine_to_image.omg

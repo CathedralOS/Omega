@@ -1,24 +1,7 @@
-// Fixed/Split activation layout, transitive may-suspend bitset closure,
-// physical import recipe/resource planning, flat sorted retained handler
-// measurement table, and physical entry stack-demand arithmetic.
-// Mirrors `entry-planning/src/{fixed_activation/,imports.rs,installation_binding/,physical/}`.
+// Fixed activation layout, suspension propagation, retained handler
+// measurements and physical entry stack demand.
 
-use {backend_target}/target_profile.omg as tp;
 use bridge_values.omg as bv;
-
-public const FMT_ELF: u8 = 0u8;
-public const FMT_MACHO: u8 = 1u8;
-public const FMT_COFF: u8 = 2u8;
-public const FMT_WASM_MODULE: u8 = 3u8;
-public const FMT_WASM_COMPONENT: u8 = 4u8;
-public const FMT_ALPHA_TAPE: u8 = 5u8;
-
-public const RECIPE_INVALID: u8 = 0u8;
-public const RECIPE_EMPTY: u8 = 1u8;
-public const RECIPE_X86_INDIRECT: u8 = 2u8;
-public const RECIPE_AARCH64_INDIRECT: u8 = 3u8;
-public const RECIPE_X86_ELF: u8 = 4u8;
-public const RECIPE_AARCH64_ELF: u8 = 5u8;
 
 public const PLAN_OK: u8 = 0u8;
 public const PLAN_ERR_INVALID_ALIGNMENT: u8 = 1u8;
@@ -29,12 +12,6 @@ public const PLAN_ERR_UNADMITTED: u8 = 5u8;
 
 public const MAX_HANDLERS: u64 = 32u64;
 public const MAX_GRAPH_NODES: u64 = 64u64;
-
-public data ImportRecipeResources [copy] {
-    entry_stack_bytes: u64;
-    has_resolver: bool8;
-    resolver_stack_bytes: u64;
-}
 
 public data FixedActivationLayout [copy] {
     status: u8;
@@ -71,244 +48,6 @@ public data OptHandler [copy] {
 public data StackDemandResult [copy] {
     status: u8;
     stack_bytes: u64;
-}
-
-public machine select_import_recipe(
-    object_format: u8,
-    arch: u8,
-    has_imports: bool8
-) -> u8 {
-    match object_format > FMT_ALPHA_TAPE || arch > |tp|::ARCH_RISCV64 {
-        true -> RECIPE_INVALID,
-        _ ->
-            match !has_imports {
-                true -> RECIPE_EMPTY,
-                _ ->
-                    match object_format == FMT_COFF || object_format == FMT_MACHO {
-                        true ->
-                            match arch == |tp|::ARCH_X86_64 {
-                                true -> RECIPE_X86_INDIRECT,
-                                _ ->
-                                    match arch == |tp|::ARCH_AARCH64 {
-                                        true -> RECIPE_AARCH64_INDIRECT,
-                                        _ -> RECIPE_INVALID
-                                    }
-                            },
-                        _ ->
-                            match object_format == FMT_ELF {
-                                true ->
-                                    match arch == |tp|::ARCH_X86_64 {
-                                        true -> RECIPE_X86_ELF,
-                                        _ ->
-                                            match arch == |tp|::ARCH_AARCH64 {
-                                                true -> RECIPE_AARCH64_ELF,
-                                                _ -> RECIPE_INVALID
-                                            }
-                                    },
-                                _ -> RECIPE_INVALID
-                            }
-                    }
-            }
-    }
-}
-
-public machine import_recipe_resources(
-    recipe: u8
-) -> ImportRecipeResources {
-    match recipe == RECIPE_X86_ELF {
-        true -> ImportRecipeResources {
-                entry_stack_bytes: 8u64,
-                has_resolver: true,
-                resolver_stack_bytes: 8u64
-            },
-        _ ->
-            match recipe == RECIPE_AARCH64_ELF {
-                true -> ImportRecipeResources {
-                        entry_stack_bytes: 0u64,
-                        has_resolver: true,
-                        resolver_stack_bytes: 16u64
-                    },
-                _ -> ImportRecipeResources {
-                        entry_stack_bytes: 0u64,
-                        has_resolver: false,
-                        resolver_stack_bytes: 0u64
-                    }
-            }
-    }
-}
-
-public const MAX_RETAINED_IMPORTS: u64 = 32u64;
-public const IMPORT_ADMIT_ADDED: u8 = 0u8;
-public const IMPORT_ADMIT_DUPLICATE: u8 = 1u8;
-public const IMPORT_ADMIT_WRONG_TARGET: u8 = 2u8;
-public const IMPORT_ADMIT_CAPACITY: u8 = 3u8;
-
-public data ImportLocatorEntry [copy] {
-    target_id: u8;
-    digest_hi: u64;
-    digest_lo: u64;
-    symbol_tag: u64;
-}
-
-public data ImportDigestSlot [copy] {
-    digest_hi: u64;
-    digest_lo: u64;
-    retained_index: u64;
-}
-
-machine digest_pair_cmp(
-    a_hi: u64,
-    a_lo: u64,
-    b_hi: u64,
-    b_lo: u64
-) -> i8 {
-    match a_hi < b_hi {
-        true -> -1i8,
-        _ ->
-            match a_hi > b_hi {
-                true -> 1i8,
-                _ ->
-                    match a_lo < b_lo {
-                        true -> -1i8,
-                        _ ->
-                            match a_lo > b_lo {
-                                true -> 1i8,
-                                _ -> 0i8
-                            }
-                    }
-            }
-    }
-}
-
-// Flat sorted `(digest, retained_index)` deduplication mirroring `plan_import_program`
-// in `entry-planning/src/imports.rs`: rejects wrong-target locators, binary-searches
-// the digest bucket via `partition_point`, preserves first-occurrence order in `retained`,
-// and inserts new entries without per-digest buckets.
-public machine retain_import_locator_by_digest(
-    expected_target_id: u8,
-    retained: @mutable [ImportLocatorEntry],
-    digest_index: @mutable [ImportDigestSlot],
-    retained_count: @mutable u64,
-    incoming: ImportLocatorEntry
-) -> u8 {
-    match incoming.target_id != expected_target_id {
-        true -> IMPORT_ADMIT_WRONG_TARGET,
-        _ -> {
-            let n: u64 = $retained_count;
-            match n > retained.length || n > digest_index.length {
-                true -> IMPORT_ADMIT_CAPACITY,
-                _ -> {
-                    let first: u64 = partition_point_digest(@digest_index[..], incoming.digest_hi, incoming.digest_lo, 0u64, n);
-                    let bucket_status: u8 = bucket_has_locator(@retained[..], @digest_index[..], n, incoming, first);
-                    match bucket_status == 2u8 {
-                        true -> IMPORT_ADMIT_CAPACITY,
-                        _ ->
-                            match bucket_status == 1u8 {
-                                true -> IMPORT_ADMIT_DUPLICATE,
-                                _ ->
-                                    match n < retained.length && n < digest_index.length && first <= n {
-                                        true -> {
-                                            shift_digest_right(digest_index, n, first);
-                                            retained[n] = incoming;
-                                            digest_index[first] = ImportDigestSlot {
-                                                digest_hi: incoming.digest_hi,
-                                                digest_lo: incoming.digest_lo,
-                                                retained_index: n
-                                            };
-                                            $retained_count = n + 1u64;
-                                            IMPORT_ADMIT_ADDED
-                                        },
-                                        _ -> IMPORT_ADMIT_CAPACITY
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    }
-
-    machine partition_point_digest(
-        slots: @[ImportDigestSlot],
-        target_hi: u64,
-        target_lo: u64,
-        low_index: u64,
-        high_index: u64
-    ) -> u64
-        requires low_index <= high_index && high_index <= slots.length
-        ensures result <= high_index
-        terminates by high_index - low_index {
-        transition low_index < high_index {
-            false -> low_index,
-            _ -> {
-                let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-                let s: ImportDigestSlot = slots[middle_index];
-                match digest_pair_cmp(s.digest_hi, s.digest_lo, target_hi, target_lo) < 0i8 {
-                    true -> {
-                        let next_low: u64 = middle_index + 1u64;
-                        match next_low <= high_index && high_index - next_low < high_index - low_index {
-                            true -> partition_point_digest(slots, target_hi, target_lo, next_low, high_index),
-                            _ -> high_index
-                        }
-                    },
-                    _ ->
-                        match middle_index - low_index < high_index - low_index {
-                            true -> partition_point_digest(slots, target_hi, target_lo, low_index, middle_index),
-                            _ -> low_index
-                        }
-                }
-            }
-        }
-    }
-
-    // Returns 0u8 = absent, 1u8 = duplicate, 2u8 = corrupt retained_index (>= n).
-    machine bucket_has_locator(
-        retained: @[ImportLocatorEntry],
-        slots: @[ImportDigestSlot],
-        n: u64,
-        incoming: ImportLocatorEntry,
-        slot_index: u64
-    ) -> u8
-        requires n <= retained.length && n <= slots.length && slot_index <= n
-        terminates by n - slot_index {
-        transition slot_index < n {
-            false -> 0u8,
-            _ -> {
-                let s: ImportDigestSlot = slots[slot_index];
-                match digest_pair_cmp(s.digest_hi, s.digest_lo, incoming.digest_hi, incoming.digest_lo) != 0i8 {
-                    true -> 0u8,
-                    _ ->
-                        match s.retained_index >= n {
-                            true -> 2u8,
-                            _ -> {
-                                let row: ImportLocatorEntry = retained[s.retained_index];
-                                let same: bool8 = row.target_id == incoming.target_id && row.digest_hi == incoming.digest_hi && row.digest_lo == incoming.digest_lo
-                                    && row.symbol_tag == incoming.symbol_tag;
-                                match same {
-                                    true -> 1u8,
-                                    _ -> bucket_has_locator(retained, slots, n, incoming, slot_index + 1u64)
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    machine shift_digest_right(
-        slots: @mutable [ImportDigestSlot],
-        slot_index: u64,
-        stop: u64
-    )
-        requires stop <= slot_index && slot_index < slots.length
-        terminates by slot_index - stop {
-        transition slot_index > stop {
-            false -> {},
-            _ -> {
-                slots[slot_index] = slots[slot_index - 1u64];
-                shift_digest_right(slots, slot_index - 1u64, stop)
-            }
-        }
-    }
 }
 
 data ReserveStep [copy] {
@@ -542,7 +281,7 @@ public machine compute_may_suspend_slice(
                 buf[idx] = 0u64;
                 zero_u64_slice(buf, limit, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -571,7 +310,7 @@ public machine compute_may_suspend_slice(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -631,7 +370,7 @@ public machine compute_may_suspend_slice(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -721,7 +460,7 @@ public machine compute_may_suspend_slice(
                 };
                 bfs_may_suspend(node_count, offsets, rev_callers, out_may_suspend, queue, q_head + 1u64, next_tail)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -897,7 +636,7 @@ public machine insert_handler_measurement_slice(
                 rows[pos] = rows[pos - 1u64];
                 shift_right(rows, slot, pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

@@ -1,9 +1,11 @@
 # Planning native entry
 
-For an allocated function, [frame binding](../allocate_bound_frame.omg) uses
-[import recipes](activation_and_imports.omg) to select the entry resources for
-the target and object format. [Bridge values](bridge_values.omg) describes
-the value pieces and storage used by the activation helpers.
+[Import planning](imports.omg) checks each locator against the native target
+and retains unique locators in first-use order. Plan once for the program.
+[Frame binding](../allocate_bound_frame.omg) checks that the plan belongs to
+its target and carries the [recipe and resources](../../../../representations/bound-framed-machine/physical-recipes/frame_and_imports.omg)
+into the bound function. [Bridge values](bridge_values.omg) describes the
+value pieces and storage used by the activation helpers.
 
 Follow the kind of entry being planned to its contract and tests.
 

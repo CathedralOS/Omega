@@ -7,7 +7,7 @@
 //   4. Callee-saved register write derivation on solved homes (`preservation-compute`)
 //   5. Callee-save storage & target ABI stack frame layout (`frame-layout`)
 //   6. Frame protocol planning & state effects (`frame-protocol`)
-//   7. Post-allocation manifest statistics & import recipe selection
+//   7. Post-allocation manifest statistics & import plan binding
 //      (`post-allocation-manifest`, `entry-planning`)
 //   8. Sealing & verifying the canonical `BoundFunctionBody` handoff (`bound-framed-machine`)
 
@@ -20,7 +20,8 @@ use {home_assignment}/production.omg;
 use {home_assignment}/solver/exact_home_solver.omg as home_solver;
 use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
 use {native03_call_plans}/internal/internal_calls.omg;
-use {native_entry_planning}/activation_and_imports.omg as entry_planning;
+use {native_entry_planning}/imports.omg as imp;
+use {physical_recipes}/frame_and_imports.omg as physical;
 use {native_stage03_frame_layout}/callee_save_storage.omg;
 use {native_stage03_frame_layout}/frame_layout.omg;
 use {native_stage03_frame_protocol}/frame_protocol.omg;
@@ -48,14 +49,13 @@ public const ALLOC_ERR_CAPACITY: u32 = 17u32;
 
 public data Stage03AllocationRequest [copy] {
     machine_id: u32;
-    target_architecture: u8;
-    object_format: u8;
+    target: |target_profile|::NativeTarget;
     frame_abi: u8;
     frame_policy: u8;
     is_hardware_entry: bool8;
     contains_call: bool8;
     writes_link_register: bool8;
-    has_imports: bool8;
+    imports: |imp|::ImportPlan;
     block_count: u64;
     expected_callee_machine: u64;
     max_solver_trials: u64;
@@ -72,8 +72,7 @@ public data Stage03AllocatedBoundFunction [copy] {
     status: u32;
     detail_code: u32;
     machine_id: u32;
-    target_architecture: u8;
-    object_format: u8;
+    target: |target_profile|::NativeTarget;
     frame_abi: u8;
     protocol_codec: u8;
     frame_size_bytes: u64;
@@ -95,8 +94,7 @@ public data Stage03AllocatedBoundFunction [copy] {
     distinct_physical_views: u64;
     broken_copies: u64;
     is_chordal: bool8;
-    import_recipe: u8;
-    import_entry_stack_bytes: u64;
+    imports: |physical|::PhysicalImportProgram;
     bound_body: |bound_machine|::BoundFunctionBody;
 }
 
@@ -234,8 +232,7 @@ machine fail_allocation(
         status: status,
         detail_code: detail_code,
         machine_id: request.machine_id,
-        target_architecture: request.target_architecture,
-        object_format: request.object_format,
+        target: request.target,
         frame_abi: request.frame_abi,
         protocol_codec: |frame_protocol|::CODEC_NONE,
         frame_size_bytes: 0u64,
@@ -257,8 +254,7 @@ machine fail_allocation(
         distinct_physical_views: 0u64,
         broken_copies: 0u64,
         is_chordal: false,
-        import_recipe: |entry_planning|::RECIPE_INVALID,
-        import_entry_stack_bytes: 0u64,
+        imports: |imp|::empty_program(request.target),
         bound_body: empty_bound_body(request.publication_digest)
     }
 }
@@ -421,7 +417,7 @@ public machine allocate_and_bind_function_into(
     planned_frame_slots: @mutable [|frame_protocol|::PlannedFrameSlot],
     manifest_overflow_scratch: @mutable [u16]
 ) -> Stage03AllocatedBoundFunction {
-    let target_contract: TargetContractOutcome = canonical_target_frame_contract(request.target_architecture, request.frame_abi);
+    let target_contract: TargetContractOutcome = canonical_target_frame_contract(request.target.architecture, request.frame_abi);
     match !target_contract.valid {
         true -> fail_allocation(ALLOC_ERR_UNSUPPORTED_TARGET_ABI, request.frame_abi as u32, request),
         false -> {
@@ -736,83 +732,84 @@ public machine allocate_and_bind_function_into(
                 match manifest_stats.verdict != |alloc_manifest|::MANIFEST_OK {
                     true -> fail_allocation(ALLOC_ERR_MANIFEST, manifest_stats.verdict, request),
                     false -> {
-                        let import_recipe: u8 = |entry_planning|::select_import_recipe(request.object_format, request.target_architecture, request.has_imports);
-                        match import_recipe == |entry_planning|::RECIPE_INVALID {
-                            true -> fail_allocation(ALLOC_ERR_IMPORT_RECIPE, 1u32, request),
-                            false -> {
-                                let import_resources: |entry_planning|::ImportRecipeResources = |entry_planning|::import_recipe_resources(import_recipe);
-                                match layout_outcome.frame_size_bytes > 4294967295u64 {
-                                    true -> fail_allocation(ALLOC_ERR_FRAME_OVERFLOW, 2u32, request),
+                        match request.imports {
+                            |imp|::ImportPlan::Planned { program } -> {
+                                transition !|target_profile|::native_target_eq(program.target, request.target) {
+                                    true -> fail_allocation(ALLOC_ERR_IMPORT_RECIPE, 2u32, request),
                                     false -> {
-                                        let issuer: |bound_issuer|::BindingIssuer = |bound_issuer|::binder();
-                                        let planned_body: |bound_machine|::PlannedFunctionBodySummary = |bound_machine|::PlannedFunctionBodySummary {
-                                            function_count: 1u32,
-                                            max_frame_bytes: layout_outcome.frame_size_bytes as u32,
-                                            frame_origin_valid: true,
-                                            import_origin_valid: true
-                                        };
-                                        let obligation_count: u32 = match saved_slot_count <= 4294967295u64 {
-                                            false -> 4294967295u32,
-                                            true -> {
-                                                let saved_u32: u32 = saved_slot_count as u32;
-                                                match layout_outcome.probe_touches <= 4294967295u32 - saved_u32 {
-                                                    true -> saved_u32 + layout_outcome.probe_touches,
-                                                    false -> 4294967295u32
-                                                }
-                                            }
-                                        };
-                                        let encoding_requirements: |bound_machine|::BoundEncodingRequirementsSummary = |bound_machine|::BoundEncodingRequirementsSummary {
-                                            publication_digest: request.publication_digest,
-                                            obligation_count: obligation_count,
-                                            requires_stack_check: layout_outcome.probe_touches > 0u32
-                                        };
-                                        let sealed_body: |bound_machine|::BoundFunctionBody = |bound_machine|::bound_function_body_from_binding(
-                                            issuer,
-                                            planned_body,
-                                            0u32,
-                                            fixed_activations,
-                                            encoding_requirements
-                                        );
-                                        match !|bound_machine|::bound_function_body_is_valid(sealed_body, fixed_activations) {
-                                            true -> fail_allocation(ALLOC_ERR_BOUND_SEAL, 1u32, request),
+                                        match layout_outcome.frame_size_bytes > 4294967295u64 {
+                                            true -> fail_allocation(ALLOC_ERR_FRAME_OVERFLOW, 2u32, request),
                                             false -> {
-                                                let planned_fn: |frame_protocol|::PlannedFrameFunction = planned_protocol_functions[0u64];
-                                                Stage03AllocatedBoundFunction {
-                                                    status: ALLOC_OK,
-                                                    detail_code: 0u32,
-                                                    machine_id: request.machine_id,
-                                                    target_architecture: request.target_architecture,
-                                                    object_format: request.object_format,
-                                                    frame_abi: request.frame_abi,
-                                                    protocol_codec: protocol_plan.codec,
-                                                    frame_size_bytes: layout_outcome.frame_size_bytes,
-                                                    committed_bytes: planned_fn.committed_bytes,
-                                                    red_zone_resident_bytes: layout_outcome.red_zone_resident_bytes,
-                                                    outgoing_byte_size: layout_outcome.outgoing_byte_size,
-                                                    outgoing_shadow_bytes: layout_outcome.outgoing_shadow_bytes,
-                                                    return_custody_kind: protocol_custody,
-                                                    probe_interval_bytes: planned_fn.probe_interval_bytes,
-                                                    probe_touches: planned_fn.probe_touches,
-                                                    split_lower_bytes: planned_fn.split_lower_bytes,
-                                                    address_scratch_register: planned_fn.address_scratch_reg,
-                                                    saved_slot_count: saved_slot_count,
-                                                    placed_local_count: placed_local_count,
-                                                    saved_gpr_mask: planned_fn.effects.saved_gpr_mask,
-                                                    saved_fp_mask: planned_fn.effects.saved_fp_mask,
-                                                    memory_access_count: planned_fn.effects.memory_access_count,
-                                                    assigned_home_count: domain_count,
-                                                    distinct_physical_views: manifest_stats.distinct_physical_views,
-                                                    broken_copies: broken_copies,
-                                                    is_chordal: is_chordal,
-                                                    import_recipe: import_recipe,
-                                                    import_entry_stack_bytes: import_resources.entry_stack_bytes,
-                                                    bound_body: sealed_body
+                                                let issuer: |bound_issuer|::BindingIssuer = |bound_issuer|::binder();
+                                                let planned_body: |bound_machine|::PlannedFunctionBodySummary = |bound_machine|::PlannedFunctionBodySummary {
+                                                    function_count: 1u32,
+                                                    max_frame_bytes: layout_outcome.frame_size_bytes as u32,
+                                                    frame_origin_valid: true,
+                                                    import_origin_valid: true
+                                                };
+                                                let obligation_count: u32 = match saved_slot_count <= 4294967295u64 {
+                                                    false -> 4294967295u32,
+                                                    true -> {
+                                                        let saved_u32: u32 = saved_slot_count as u32;
+                                                        match layout_outcome.probe_touches <= 4294967295u32 - saved_u32 {
+                                                            true -> saved_u32 + layout_outcome.probe_touches,
+                                                            false -> 4294967295u32
+                                                        }
+                                                    }
+                                                };
+                                                let encoding_requirements: |bound_machine|::BoundEncodingRequirementsSummary = |bound_machine|::BoundEncodingRequirementsSummary {
+                                                    publication_digest: request.publication_digest,
+                                                    obligation_count: obligation_count,
+                                                    requires_stack_check: layout_outcome.probe_touches > 0u32
+                                                };
+                                                let sealed_body: |bound_machine|::BoundFunctionBody = |bound_machine|::bound_function_body_from_binding(
+                                                    issuer,
+                                                    planned_body,
+                                                    0u32,
+                                                    fixed_activations,
+                                                    encoding_requirements
+                                                );
+                                                match !|bound_machine|::bound_function_body_is_valid(sealed_body, fixed_activations) {
+                                                    true -> fail_allocation(ALLOC_ERR_BOUND_SEAL, 1u32, request),
+                                                    false -> {
+                                                        let planned_fn: |frame_protocol|::PlannedFrameFunction = planned_protocol_functions[0u64];
+                                                        Stage03AllocatedBoundFunction {
+                                                            status: ALLOC_OK,
+                                                            detail_code: 0u32,
+                                                            machine_id: request.machine_id,
+                                                            target: request.target,
+                                                            frame_abi: request.frame_abi,
+                                                            protocol_codec: protocol_plan.codec,
+                                                            frame_size_bytes: layout_outcome.frame_size_bytes,
+                                                            committed_bytes: planned_fn.committed_bytes,
+                                                            red_zone_resident_bytes: layout_outcome.red_zone_resident_bytes,
+                                                            outgoing_byte_size: layout_outcome.outgoing_byte_size,
+                                                            outgoing_shadow_bytes: layout_outcome.outgoing_shadow_bytes,
+                                                            return_custody_kind: protocol_custody,
+                                                            probe_interval_bytes: planned_fn.probe_interval_bytes,
+                                                            probe_touches: planned_fn.probe_touches,
+                                                            split_lower_bytes: planned_fn.split_lower_bytes,
+                                                            address_scratch_register: planned_fn.address_scratch_reg,
+                                                            saved_slot_count: saved_slot_count,
+                                                            placed_local_count: placed_local_count,
+                                                            saved_gpr_mask: planned_fn.effects.saved_gpr_mask,
+                                                            saved_fp_mask: planned_fn.effects.saved_fp_mask,
+                                                            memory_access_count: planned_fn.effects.memory_access_count,
+                                                            assigned_home_count: domain_count,
+                                                            distinct_physical_views: manifest_stats.distinct_physical_views,
+                                                            broken_copies: broken_copies,
+                                                            is_chordal: is_chordal,
+                                                            imports: program,
+                                                            bound_body: sealed_body
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
+                            },
+                            _ -> fail_allocation(ALLOC_ERR_IMPORT_RECIPE, 1u32, request)
                         }
                     }
                 }

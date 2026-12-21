@@ -1,5 +1,4 @@
 use fixed_activation.omg as fa;
-use import_recipes.omg as imp;
 
 public trait FixedActivationTests {
     machine run()
@@ -453,88 +452,6 @@ public machine test_measure_split_activation_switches_and_storage_modes()
     assert_eq_u64(bad_callee_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
 }
 
-public machine test_import_recipe_dedup_and_target_resources()
-    satisfies FixedActivationTests::run
-    crashes? Trap {
-    let inputs: [|imp|::ImportLocatorRow; 3] = [
-        |imp|::ImportLocatorRow { target_key: 1u64, locator_digest: 100u64 },
-        |imp|::ImportLocatorRow { target_key: 1u64, locator_digest: 200u64 },
-        |imp|::ImportLocatorRow { target_key: 1u64, locator_digest: 100u64 }
-    ];
-    mutable retained: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-
-    // ELF AArch64 dedups 3 -> 2 preserving order, emits Aarch64Elf with resolver (16B stack, X16/X17/X30).
-    let elf_arm: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, |imp|::FMT_ELF, |imp|::IMP_ARCH_AARCH64, @inputs[..], @mutable retained[..]);
-    assert_eq_u64(elf_arm.status, |imp|::IMP_STATUS_OK);
-    assert_eq_u64(elf_arm.retained_count, 2u64);
-    assert_eq_u64(retained[0u64], 100u64);
-    assert_eq_u64(retained[1u64], 200u64);
-    assert_eq_u64(elf_arm.recipe, |imp|::RECIPE_AARCH64_ELF);
-    assert_true(elf_arm.has_resolver);
-    assert_eq_u64(elf_arm.resolver_resources.local_stack_bytes, 16u64);
-    assert_eq_u64(elf_arm.resolver_resources.state_mask, |imp|::IMP_STATE_IP | |imp|::IMP_STATE_SP);
-
-    // Mach-O x86_64 uses X86Indirect with no resolver.
-    let macho_x64: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
-        1u64,
-        |imp|::FMT_MACHO,
-        |imp|::IMP_ARCH_X86_64,
-        @inputs[..],
-        @mutable retained[..]
-    );
-    assert_eq_u64(macho_x64.status, |imp|::IMP_STATUS_OK);
-    assert_eq_u64(macho_x64.recipe, |imp|::RECIPE_X86_INDIRECT);
-    assert_true(!macho_x64.has_resolver);
-
-    // Foreign target mismatch rejects.
-    let bad_target: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
-        99u64,
-        |imp|::FMT_ELF,
-        |imp|::IMP_ARCH_X86_64,
-        @inputs[..],
-        @mutable retained[..]
-    );
-    assert_eq_u64(bad_target.status, |imp|::IMP_STATUS_TARGET_MISMATCH);
-
-    // Wasm with non-empty imports rejects, while Wasm with empty imports yields RECIPE_EMPTY.
-    let wasm_err: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, |imp|::FMT_WASM, |imp|::IMP_ARCH_WASM32, @inputs[..], @mutable retained[..]);
-    assert_eq_u64(wasm_err.status, |imp|::IMP_STATUS_WASM_UNSUPPORTED);
-    let empty_inputs: [|imp|::ImportLocatorRow; 0] = [];
-    let wasm_empty: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
-        1u64,
-        |imp|::FMT_WASM,
-        |imp|::IMP_ARCH_WASM32,
-        @empty_inputs[..],
-        @mutable retained[..]
-    );
-    assert_eq_u64(wasm_empty.status, |imp|::IMP_STATUS_OK);
-    assert_eq_u64(wasm_empty.recipe, |imp|::RECIPE_EMPTY);
-
-    // COFF AArch64 uses Aarch64Indirect; unknown object_format or arch fails closed.
-    let coff_arm: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
-        1u64,
-        |imp|::FMT_COFF,
-        |imp|::IMP_ARCH_AARCH64,
-        @inputs[..],
-        @mutable retained[..]
-    );
-    assert_eq_u64(coff_arm.status, |imp|::IMP_STATUS_OK);
-    assert_eq_u64(coff_arm.recipe, |imp|::RECIPE_AARCH64_INDIRECT);
-
-    let bad_fmt: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, 99u64, |imp|::IMP_ARCH_X86_64, @inputs[..], @mutable retained[..]);
-    assert_eq_u64(bad_fmt.status, |imp|::IMP_STATUS_UNSUPPORTED_TARGET);
-    let bad_arch: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, |imp|::FMT_ELF, 99u64, @inputs[..], @mutable retained[..]);
-    assert_eq_u64(bad_arch.status, |imp|::IMP_STATUS_UNSUPPORTED_TARGET);
-    let bad_empty_fmt: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
-        1u64,
-        99u64,
-        |imp|::IMP_ARCH_X86_64,
-        @empty_inputs[..],
-        @mutable retained[..]
-    );
-    assert_eq_u64(bad_empty_fmt.status, |imp|::IMP_STATUS_UNSUPPORTED_TARGET);
-}
-
 public machine test_fixed_activation_checked_bounds_and_alignment()
     satisfies FixedActivationTests::run
     crashes? Trap {
@@ -610,7 +527,7 @@ public machine test_fixed_activation_checked_bounds_and_alignment()
     assert_eq_u64(bad_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
 }
 
-public machine test_wired_all_fixed_activation_entrypoints()
+public machine test_empty_layout_and_checked_alignment()
     satisfies FixedActivationTests::run
     crashes? Trap {
     let empty: |fa|::FixedActivationLayout = |fa|::empty_layout();
@@ -621,9 +538,6 @@ public machine test_wired_all_fixed_activation_entrypoints()
 
     let bad_align: |fa|::CheckedU64 = |fa|::checked_next_multiple_of_u64(17u64, 0u64);
     assert_true(!bad_align.ok);
-
-    let empty_imp: |imp|::ImportBodyResources = |imp|::empty_import_resources();
-    assert_eq_u64(empty_imp.local_stack_bytes, 0u64);
 }
 
 machine zero_bools_loop(

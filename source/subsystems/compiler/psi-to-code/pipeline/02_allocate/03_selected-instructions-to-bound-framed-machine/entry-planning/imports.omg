@@ -1,0 +1,210 @@
+// Plan once per program. Binding reuses the planned resources for each
+// function. A digest narrows the search, and equality includes the symbol.
+use {backend_target}/target_profile.omg as tp;
+use {physical_recipes}/frame_and_imports.omg as physical;
+
+public data ImportLocatorEntry [copy] {
+    target: |tp|::NativeTarget;
+    digest_hi: u64;
+    digest_lo: u64;
+    symbol_tag: u64;
+}
+
+public data ImportPlan [copy] {
+    case Planned(program: |physical|::PhysicalImportProgram);
+    case TargetMismatch;
+    case UnsupportedTarget;
+    case WasmUnsupported;
+    case CapacityError;
+}
+
+public const REG_X86_RSP: u64 = 1u64;
+public const REG_AARCH64_X16: u64 = 2u64;
+public const REG_AARCH64_X17: u64 = 4u64;
+public const REG_AARCH64_X30: u64 = 8u64;
+public const STATE_IP: u64 = 1u64;
+public const STATE_SP: u64 = 2u64;
+
+machine resources(
+    reads: u64,
+    writes: u64,
+    stack: u64
+) -> |physical|::ImportBodyResources {
+    |physical|::ImportBodyResources {
+        reg_reads: reads,
+        reg_writes: writes,
+        state_mask: match stack == 0u64 {
+            true -> STATE_IP,
+            false -> STATE_IP | STATE_SP
+        },
+        local_stack_bytes: stack
+    }
+}
+
+public machine empty_program(
+    target: |tp|::NativeTarget
+) -> |physical|::PhysicalImportProgram {
+    |physical|::PhysicalImportProgram {
+        target: target,
+        recipe: |physical|::IMPORT_RECIPE_EMPTY,
+        import_count: 0u64,
+        entry_resources: resources(0u64, 0u64, 0u64),
+        has_resolver: false,
+        resolver_resources: resources(0u64, 0u64, 0u64)
+    }
+}
+
+machine targets_match(
+    target: |tp|::NativeTarget,
+    inputs: @[ImportLocatorEntry],
+    index: u64
+) -> bool8
+    requires index <= inputs.length
+    terminates by inputs.length - index {
+    transition index < inputs.length {
+        false -> true,
+        true -> {
+            transition |tp|::native_target_eq(target, inputs[index].target) {
+                false -> false,
+                true -> targets_match(target, inputs, index + 1u64)
+            }
+        }
+    }
+}
+
+machine clear_slots(
+    slots: @mutable [u64],
+    count: u64
+)
+    requires count <= slots.length
+    terminates by count {
+    transition count == 0u64 {
+        true -> {},
+        false -> {
+            slots[count - 1u64] = 0u64;
+            clear_slots(slots, count - 1u64)
+        }
+    }
+}
+
+// Slots store one plus a retained index. Probe the entire table if needed
+// so a duplicate succeeds even when the last free slot has just been filled.
+machine find_slot(
+    entry: ImportLocatorEntry,
+    retained: @[ImportLocatorEntry],
+    slots: @[u64],
+    slot: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || slot >= slots.length -> slots.length,
+        _ -> {
+            let key: u64 = slots[slot];
+            transition {
+                key == 0u64 -> slot,
+                key - 1u64 >= retained.length -> slots.length,
+                _ -> {
+                    let existing: ImportLocatorEntry = retained[key - 1u64];
+                    transition entry.digest_hi == existing.digest_hi && entry.digest_lo == existing.digest_lo && entry.symbol_tag == existing.symbol_tag {
+                        true -> slot,
+                        false -> {
+                            let next: u64 = match slot + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot + 1u64
+                            };
+                            find_slot(entry, retained, slots, next, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain(
+    inputs: @[ImportLocatorEntry],
+    retained: @mutable [ImportLocatorEntry],
+    slots: @mutable [u64],
+    index: u64,
+    count: u64,
+    program: |physical|::PhysicalImportProgram
+) -> ImportPlan
+    requires index <= inputs.length && count <= retained.length && slots.length > 0u64
+    terminates by inputs.length - index {
+    transition index < inputs.length {
+        false -> {
+            mutable planned: |physical|::PhysicalImportProgram = program;
+            planned.import_count = count;
+            ImportPlan::Planned { program: planned }
+        },
+        true -> {
+            let entry: ImportLocatorEntry = inputs[index];
+            let slot: u64 = find_slot(entry, @retained[0u64..count], @slots[..], entry.digest_lo % slots.length, slots.length);
+            transition {
+                slot >= slots.length -> ImportPlan::CapacityError,
+                slots[slot] != 0u64 -> retain(inputs, retained, slots, index + 1u64, count, program),
+                count >= retained.length -> ImportPlan::CapacityError,
+                _ -> {
+                    retained[count] = entry;
+                    slots[slot] = count + 1u64;
+                    retain(inputs, retained, slots, index + 1u64, count + 1u64, program)
+                }
+            }
+        }
+    }
+}
+
+public machine plan_import_program(
+    target: |tp|::NativeTarget,
+    inputs: @[ImportLocatorEntry],
+    retained: @mutable [ImportLocatorEntry],
+    slots: @mutable [u64]
+) -> ImportPlan {
+    let arch: u8 = target.architecture;
+    let fmt: u8 = target.object_format;
+    let wasm: bool8 = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64 || fmt == |tp|::FMT_WASM_MODULE || fmt == |tp|::FMT_WASM_COMPONENT;
+    transition {
+        !targets_match(target, inputs, 0u64) -> ImportPlan::TargetMismatch,
+        fmt > |tp|::FMT_ALPHA_TAPE || arch > |tp|::ARCH_RISCV64 -> ImportPlan::UnsupportedTarget,
+        inputs.length == 0u64 -> ImportPlan::Planned { program: empty_program(target) },
+        wasm -> ImportPlan::WasmUnsupported,
+        (arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64) || (fmt != |tp|::FMT_ELF && fmt != |tp|::FMT_COFF && fmt != |tp|::FMT_MACHO) ->
+            ImportPlan::UnsupportedTarget,
+        slots.length == 0u64 -> ImportPlan::CapacityError,
+        _ -> {
+            mutable program: |physical|::PhysicalImportProgram = empty_program(target);
+            match fmt == |tp|::FMT_ELF {
+                true -> {
+                    program.has_resolver = true;
+                    match arch == |tp|::ARCH_X86_64 {
+                        true -> {
+                            program.recipe = |physical|::IMPORT_RECIPE_X86_ELF;
+                            program.entry_resources = resources(REG_X86_RSP, REG_X86_RSP, 8u64);
+                            program.resolver_resources = program.entry_resources;
+                        },
+                        false -> {
+                            let scratch: u64 = REG_AARCH64_X16 | REG_AARCH64_X17;
+                            program.recipe = |physical|::IMPORT_RECIPE_AARCH64_ELF;
+                            program.entry_resources = resources(scratch, scratch, 0u64);
+                            program.resolver_resources = resources(scratch | REG_AARCH64_X30, scratch, 16u64);
+                        }
+                    }
+                },
+                false -> {
+                    match arch == |tp|::ARCH_X86_64 {
+                        true -> {
+                            program.recipe = |physical|::IMPORT_RECIPE_X86_INDIRECT;
+                        },
+                        false -> {
+                            program.recipe = |physical|::IMPORT_RECIPE_AARCH64_INDIRECT;
+                            program.entry_resources = resources(REG_AARCH64_X16, REG_AARCH64_X16, 0u64);
+                        }
+                    }
+                }
+            };
+            clear_slots(slots, slots.length);
+            retain(inputs, retained, slots, 0u64, 0u64, program)
+        }
+    }
+}

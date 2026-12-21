@@ -2,6 +2,7 @@
 // and Windows auxiliary export step sequences.
 // Mirrors `frame_protocol.rs`, `imports.rs`, `hosted_program.rs`, and `windows_internet.rs` 1:1.
 
+use {backend_target}/target_profile.omg as tp;
 use {post_allocation_machine}/adapters.omg as pam_ad;
 
 // ImportRecipe variants.
@@ -89,12 +90,22 @@ machine find_frame_effects_loop(
     }
 }
 
-public data ImportInstructionsSummary [copy] {
-    arch: u8;
-    os: u8;
+// Import programs retain locator order. Recipe values are the tags consumed
+// by entry encoding. Entry and resolver resources travel with the recipe.
+public data ImportBodyResources [copy] {
+    reg_reads: u64;
+    reg_writes: u64;
+    state_mask: u64;
+    local_stack_bytes: u64;
+}
+
+public data PhysicalImportProgram [copy] {
+    target: |tp|::NativeTarget;
     recipe: u8;
-    import_count: u32;
-    has_resolver_resources: bool8;
+    import_count: u64;
+    entry_resources: ImportBodyResources;
+    has_resolver: bool8;
+    resolver_resources: ImportBodyResources;
 }
 
 public data PrivateRamExtent [copy] {
