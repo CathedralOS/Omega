@@ -134,6 +134,93 @@ machine skip_check(bytes: @mutable [u8]) {
 }
 
 #[test]
+fn a_checked_subslice_proves_only_its_own_byte_predicate() {
+    let guarded = r#"
+machine require_path(path: @[u8]) requires |byte_observation|::no_nul(path) {}
+machine inspect(buffer: @[u8; 12], count: u64) requires count <= 12 {
+    let path: @[u8] = @buffer[0..count];
+    let suffix: @[u8] = @buffer[count..12];
+    transition |byte_observation|::no_nul(path) {
+        true -> require_path(path),
+        false -> {}
+    }
+}
+"#;
+    let verdict = judge_with_byte_observation(guarded);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    for invalid in [
+        guarded.replace("true -> require_path(path)", "true -> require_path(suffix)"),
+        guarded.replace(
+            "transition |byte_observation|::no_nul(path)",
+            "transition count < 12",
+        ),
+        guarded.replace(
+            "true -> require_path(path),\n        false -> {}",
+            "true -> {},\n        false -> require_path(path)",
+        ),
+    ] {
+        let verdict = judge_with_byte_observation(&invalid);
+        assert!(
+            matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+            "{invalid}: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn evaluating_a_window_keeps_its_inherited_and_previous_facts() {
+    let inherited = r#"
+machine require_path(path: @[u8]) requires |byte_observation|::no_nul(path) {}
+machine inspect(buffer: @[u8], count: u64) requires count <= buffer.length {
+    transition |byte_observation|::no_nul(buffer) {
+        true -> {
+            let path: @[u8] = @buffer[0..count];
+            _ = |byte_observation|::no_nul(path);
+            require_path(path);
+        },
+        false -> {}
+    }
+}
+"#;
+    let verdict = judge_with_byte_observation(inherited);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+}
+
+#[test]
+fn checked_local_byte_window_requires_an_unchanged_payload() {
+    let guarded = r#"
+machine require_path(path: @[u8]) requires |byte_observation|::no_nul(path) {}
+machine inspect(count: u64) requires count <= 12 {
+    mutable buffer: [u8; 12] = "project.json";
+    let path: @[u8] = @buffer[0..count];
+    transition |byte_observation|::no_nul(path) {
+        true -> require_path(path),
+        false -> {}
+    }
+}
+"#;
+    let verdict = judge_with_byte_observation(guarded);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let qualified = guarded.replace(
+        "machine require_path(path: @[u8]) requires |byte_observation|::no_nul(path) {}",
+        "domain[u8]::Path requires |byte_observation|::no_nul(@self [..]);\nmachine require_path(path: @[u8] in Path) {}",
+    ).replace("require_path(path)", "require_path(path as + Path)");
+    let verdict = judge_with_byte_observation(&qualified);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let modified = guarded.replace(
+        "true -> require_path(path)",
+        "true -> { buffer[0] = 0u8; require_path(path); }",
+    );
+    let verdict = judge_with_byte_observation(&modified);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "{verdict:?}"
+    );
+}
+
+#[test]
 fn nested_slice_bounds_use_the_parent_extent_after_a_call() {
     let valid = r#"
 machine observe(view: @[u8]) {}
