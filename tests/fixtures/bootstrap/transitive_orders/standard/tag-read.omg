@@ -1,0 +1,39 @@
+data Graph {
+    count: u64;
+}
+
+data State {
+    case Idle;
+    case Active(graph: Graph);
+}
+
+data Worker {
+    mark: u64;
+    state: State;
+}
+
+data Pool {
+    first: Worker;
+    second: Worker;
+}
+
+machine active(pool: @Pool) -> bool {
+    pool.second.state in State::Active
+}
+
+machine exercise(pool: @mutable Pool) -> u8 {
+    let idle: bool = pool.second.state in State::Idle;
+    pool.second.state = State::Active { graph: Graph { count: 7u64 } };
+    let live: bool = active(pool);
+    let other: bool = pool.first.state in State::Idle;
+    pool.second.state = State::Idle;
+    match idle && live && other && !active(pool) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable pool: Pool;
+    exercise(@mutable pool)
+}

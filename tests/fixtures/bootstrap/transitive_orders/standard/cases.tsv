@@ -2019,3 +2019,7 @@ pr324_call_proj_other_field_bad	refuse	2	0	ensures result <= 4096u64 {
 pr325_sum_eq_const_slice_shift_ok	exit	42
 pr325_sum_eq_const_slice_shift_bad	refuse	2	0	write_four(out, p1, b)
 pr325_sum_eq_const_upper_bad	refuse	2	0	let q: u64 = need(p);
+tag-read	exit	42
+tag-transfer	exit	42
+tag-reuse	refuse	2	0	public machine main() -> u8 {
+tag-owner	refuse	1	0	in Other::Active
