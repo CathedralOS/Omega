@@ -27,7 +27,9 @@ public const MAX_PLACE_SLOTS: u64 = 4096u64;
 // A field copy keeps its own scalar cells while the original array and
 // the enclosing record can both still be live in the same activation.
 public const MAX_LEAF_CELLS: u64 = 16384u64;
-public const MAX_CASE_CELLS: u64 = 2048u64;
+// One selected alternative can accompany every scalar leaf. A full layout
+// schema alone has 3,296 selections, and forwarding keeps prior homes live.
+public const MAX_CASE_CELLS: u64 = MAX_LEAF_CELLS;
 // A borrowed byte sequence can be live in several record homes at once.
 // Each home needs a descriptor even when they share the same arena bytes.
 public const MAX_BYTE_FIELDS: u64 = 1024u64;
@@ -799,13 +801,23 @@ machine write_leaf(
                     vm.cells[found.index] = leaf;
                     true
                 },
-                count < MAX_LEAF_CELLS -> {
-                    vm.cells[count] = leaf;
-                    vm.cell_count = count + 1u64;
-                    true
-                },
-                _ -> false
+                _ -> append_leaf(vm, leaf)
             }
+        }
+    }
+}
+
+machine append_leaf(
+    vm: @mutable InterpreterState,
+    value: LeafCell
+) -> bool {
+    let count: u64 = vm.cell_count;
+    transition count < MAX_LEAF_CELLS {
+        false -> false,
+        true -> {
+            vm.cells[count] = value;
+            vm.cell_count = count + 1;
+            true
         }
     }
 }
@@ -925,13 +937,23 @@ public machine case_set(
                     vm.cases[found.index].case_id = case_id;
                     true
                 },
-                count < MAX_CASE_CELLS -> {
-                    vm.cases[count] = CaseCell { root_id: root_id, path: path, case_id: case_id };
-                    vm.case_count = count + 1u64;
-                    true
-                },
-                _ -> false
+                _ -> append_case(vm, CaseCell { root_id: root_id, path: path, case_id: case_id })
             }
+        }
+    }
+}
+
+machine append_case(
+    vm: @mutable InterpreterState,
+    value: CaseCell
+) -> bool {
+    let count: u64 = vm.case_count;
+    transition count < MAX_CASE_CELLS {
+        false -> false,
+        true -> {
+            vm.cases[count] = value;
+            vm.case_count = count + 1;
+            true
         }
     }
 }
@@ -1035,6 +1057,7 @@ machine copy_subtree_cells_loop(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey,
+    fresh_root: bool,
     idx: u64,
     orig_count: u64
 ) -> bool
@@ -1046,15 +1069,19 @@ machine copy_subtree_cells_loop(
             let cell: LeafCell = vm.cells[idx];
             let matched: bool = cell.root_id == src_root && cell.path.len >= src_prefix.len && path_has_prefix_loop(cell.path, src_prefix, 0u64);
             match matched {
-                false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count),
+                false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
                     mutable copy: LeafCell = cell;
                     copy.root_id = dst_root;
                     copy.path = path_append_suffix_loop(dst_prefix, cell.path, plen);
-                    match fits_at_destination(cell.path, src_prefix, dst_prefix) && write_leaf(vm, copy) {
+                    let written: bool = fits_at_destination(cell.path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_leaf(vm, copy),
+                        false -> write_leaf(vm, copy)
+                    };
+                    match written {
                         false -> false,
-                        true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count)
+                        true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count)
                     }
                 }
             }
@@ -1404,9 +1431,43 @@ public machine bind_argument(
             mutable local: PlaceBinding = binding;
             local.root_id = fresh_root_id(vm);
             local.path = empty_path();
-            copy_payload(vm, binding.root_id, binding.path, local.root_id, local.path) && frame_set_place(vm, place_id, local)
+            copy_argument(vm, binding, local.root_id) && frame_set_place(vm, place_id, local)
         }
     }
+}
+
+// The argument has a newly allocated root. Removing one common prefix
+// preserves distinct paths, so each matching cell can be appended once.
+// Take the original counts before appending. The call frame rolls back
+// all three tables together on a capacity or binding failure.
+machine copy_argument(
+    vm: @mutable InterpreterState,
+    source: PlaceBinding,
+    root: u64
+) -> bool {
+    let cells: u64 = vm.cell_count;
+    let cases: u64 = vm.case_count;
+    let views: u64 = vm.byte_field_count;
+    let path: PathKey = empty_path();
+    (source.path.len as u64) <= MAX_PATH_DEPTH && cells <= MAX_LEAF_CELLS && cases <= MAX_CASE_CELLS && views <= MAX_BYTE_FIELDS && copy_subtree_cells_loop(
+        vm,
+        source.root_id,
+        source.path,
+        root,
+        path,
+        true,
+        0,
+        cells
+    ) && copy_subtree_cases_loop(vm, source.root_id, source.path, root, path, true, 0, cases) && copy_subtree_byte_fields_loop(
+        vm,
+        source.root_id,
+        source.path,
+        root,
+        path,
+        true,
+        0,
+        views
+    )
 }
 
 public machine copy_subtree_cells(
@@ -1419,7 +1480,7 @@ public machine copy_subtree_cells(
     let orig: u64 = vm.cell_count;
     transition orig <= MAX_LEAF_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
-        true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, 0u64, orig)
+        true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, false, 0u64, orig)
     }
 }
 
@@ -1429,6 +1490,7 @@ machine copy_subtree_cases_loop(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey,
+    fresh_root: bool,
     idx: u64,
     orig_count: u64
 ) -> bool
@@ -1440,13 +1502,17 @@ machine copy_subtree_cases_loop(
             let entry: CaseCell = vm.cases[idx];
             let matched: bool = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
             match matched {
-                false -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count),
+                false -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
                     let new_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, plen);
-                    match fits_at_destination(entry.path, src_prefix, dst_prefix) && case_set(vm, dst_root, new_path, entry.case_id) {
+                    let written: bool = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_case(vm, CaseCell { root_id: dst_root, path: new_path, case_id: entry.case_id }),
+                        false -> case_set(vm, dst_root, new_path, entry.case_id)
+                    };
+                    match written {
                         false -> false,
-                        true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count)
+                        true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count)
                     }
                 }
             }
@@ -1464,7 +1530,7 @@ public machine copy_subtree_cases(
     let orig: u64 = vm.case_count;
     transition orig <= MAX_CASE_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
-        true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, 0u64, orig)
+        true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, false, 0u64, orig)
     }
 }
 
@@ -2942,13 +3008,23 @@ public machine byte_field_set(
                     vm.byte_fields[found.index].binding = binding;
                     true
                 },
-                count < MAX_BYTE_FIELDS -> {
-                    vm.byte_fields[count] = ByteFieldCell { root_id: root_id, path: path, binding: binding };
-                    vm.byte_field_count = count + 1u64;
-                    true
-                },
-                _ -> false
+                _ -> append_view(vm, ByteFieldCell { root_id: root_id, path: path, binding: binding })
             }
+        }
+    }
+}
+
+machine append_view(
+    vm: @mutable InterpreterState,
+    value: ByteFieldCell
+) -> bool {
+    let count: u64 = vm.byte_field_count;
+    transition count < MAX_BYTE_FIELDS {
+        false -> false,
+        true -> {
+            vm.byte_fields[count] = value;
+            vm.byte_field_count = count + 1;
+            true
         }
     }
 }
@@ -2959,6 +3035,7 @@ machine copy_subtree_byte_fields_loop(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey,
+    fresh_root: bool,
     cursor: u64,
     original_count: u64
 ) -> bool
@@ -2970,13 +3047,17 @@ machine copy_subtree_byte_fields_loop(
             let entry: ByteFieldCell = vm.byte_fields[cursor];
             let matched: bool = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
             match matched {
-                false -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, cursor + 1u64, original_count),
+                false -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, cursor + 1u64, original_count),
                 true -> {
                     let prefix_length: u64 = src_prefix.len as u64;
                     let target_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, prefix_length);
-                    match fits_at_destination(entry.path, src_prefix, dst_prefix) && byte_field_set(vm, dst_root, target_path, entry.binding) {
+                    let written: bool = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_view(vm, ByteFieldCell { root_id: dst_root, path: target_path, binding: entry.binding }),
+                        false -> byte_field_set(vm, dst_root, target_path, entry.binding)
+                    };
+                    match written {
                         false -> false,
-                        true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, cursor + 1u64, original_count)
+                        true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, cursor + 1u64, original_count)
                     }
                 }
             }
@@ -2994,7 +3075,7 @@ public machine copy_subtree_byte_fields(
     let original_count: u64 = vm.byte_field_count;
     transition original_count <= MAX_BYTE_FIELDS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
-        true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, 0u64, original_count)
+        true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, false, 0u64, original_count)
     }
 }
 
