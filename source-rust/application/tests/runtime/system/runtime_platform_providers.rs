@@ -108,6 +108,29 @@ fn desktop_queries_keep_clipboard_permission_separate() {
 }
 
 #[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn audio_stream_builds_with_fixed_register_foreign_arguments() {
+    let directory = program::project::stage(
+        "pcm-stream",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/audio/run/stream/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/audio/run/stream/main.omg"),
+            ),
+        ],
+    );
+    let output = program::project::omega(
+        directory.path(),
+        &["build", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn audio_validates_complete_frames_and_rejects_oversized_data() {
     let build = include_str!("../../fixtures/audio/run/canonical_wave/build.omg");
