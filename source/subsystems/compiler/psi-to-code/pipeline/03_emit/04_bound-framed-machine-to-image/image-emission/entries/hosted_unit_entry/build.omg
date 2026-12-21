@@ -13,5 +13,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../../../../representations/bound-framed-machine/physical-recipes" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../hosted_receiver_instructions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../encoding-and-layout/encoding/entry_encoders" }));
     _ = builder.tests.group::<|huetest|::HostedUnitEntryTests::run, |huetest|::run_hosted_unit_entry_test>();
 }
