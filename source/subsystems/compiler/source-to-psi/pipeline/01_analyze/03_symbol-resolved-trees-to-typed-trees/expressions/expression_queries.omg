@@ -162,6 +162,7 @@ machine fresh_truth(
         _ ->
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Boolean { .. } -> true,
+                |exprs|::ExpressionNode::Membership { .. } -> true,
                 |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
                 |exprs|::ExpressionNode::Binary { expression } ->
                     expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)

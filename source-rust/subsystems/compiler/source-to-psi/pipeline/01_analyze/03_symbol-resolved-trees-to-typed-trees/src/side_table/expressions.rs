@@ -4,6 +4,29 @@ use super::*;
 use syntax_trees::expression::{TableBinaryExpression, TableUnaryExpression};
 
 impl<'input> SideTableTyper<'input> {
+    // Comparisons need operator resolution first. A declared operator fixes its result.
+    pub(super) fn is_intrinsic_truth(node: &ExpressionNode) -> bool {
+        matches!(
+            node,
+            ExpressionNode::Boolean(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Unary(TableUnaryExpression {
+                    operator: UnaryOperator::LogicalNot,
+                    ..
+                })
+                | ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::And | BinaryOperator::Or,
+                    ..
+                })
+        )
+    }
+
+    pub(super) fn truth_type(&self, expected: Option<TypeId>) -> TypeId {
+        expected
+            .filter(|&ty| self.is_boolean_carrier(ty))
+            .unwrap_or(TypeId::BOOL)
+    }
+
     fn select_imported_domain(
         &mut self,
         handle: ExpressionHandle,
@@ -756,18 +779,7 @@ impl<'input> SideTableTyper<'input> {
             (Some(TypeKind::Bool | TypeKind::GenericInstance), Some(TypeKind::Bool))
                 if actual == TypeId::BOOL
                     && self.is_boolean_carrier(expected)
-                    && matches!(
-                        self.ast.expressions.expression(expression),
-                        ExpressionNode::Boolean(_)
-                            | ExpressionNode::Unary(TableUnaryExpression {
-                                operator: UnaryOperator::LogicalNot,
-                                ..
-                            })
-                            | ExpressionNode::Binary(TableBinaryExpression {
-                                operator: BinaryOperator::And | BinaryOperator::Or,
-                                ..
-                            })
-                    ) =>
+                    && Self::is_intrinsic_truth(self.ast.expressions.expression(expression)) =>
             {
                 if let Some(slot) = expression_slot {
                     let _ = self.typed.bind_expression_type(slot, expected);
@@ -1536,7 +1548,7 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             ExpressionNode::UndeterminedNaN(format) => Some(type_id_from_float_format(*format)),
-            ExpressionNode::Boolean(_) => Some(TypeId::BOOL),
+            ExpressionNode::Boolean(_) => Some(self.truth_type(expected_type)),
             ExpressionNode::String(bytes) => {
                 // Bind the literal itself before a surrounding domain cast
                 // selects a declaration using this carrier.
@@ -1806,7 +1818,7 @@ impl<'input> SideTableTyper<'input> {
                 match unary.operator {
                     UnaryOperator::LogicalNot => {
                         if self.is_boolean_carrier(operand_type) || operand_type == TypeId::NEVER {
-                            Some(TypeId::BOOL)
+                            Some(self.truth_type(expected_type))
                         } else {
                             self.record_refusal(
                                 TypeRefusalKind::InvalidOperator,
@@ -2715,7 +2727,7 @@ impl<'input> SideTableTyper<'input> {
                         },
                     );
                 }
-                Some(TypeId::BOOL)
+                Some(self.truth_type(expected_type))
             }
             ExpressionNode::ZeroValue(type_ref) | ExpressionNode::TypeExpression(type_ref) => {
                 self.lower_type_reference(*type_ref, span)

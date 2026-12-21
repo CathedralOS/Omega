@@ -5907,9 +5907,9 @@ fn contextual_comparison_keeps_the_selected_operator_result() {
 #[test]
 fn overloaded_truth_arguments_need_a_unique_width() {
     for (first, second) in [("bool1", "bool8"), ("bool8", "bool1")] {
-        for value in ["true", "!flag", "flag && true", "n < 3u32"] {
+        for value in ["true", "!flag", "flag && true", "n < 3u32", "n in Small"] {
             let source = format!(
-                "machine pick(x: {first}) -> u8 {{ 1u8 }}
+                "domain u32::Small requires self < 3u32; machine pick(x: {first}) -> u8 {{ 1u8 }}
                  machine pick(x: {second}) -> u8 {{ 2u8 }}
                  machine read(n: u32, flag: bool8) -> u8 {{ pick({value}) }}"
             );
@@ -6152,6 +6152,65 @@ fn contextual_boolean_literals_use_the_destination_width() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn contextual_boolean_membership_uses_the_destination_width() {
+    let state = "data State { case Ready; case Done; }";
+    for (body, width) in [
+        (
+            "machine ready(value: State) -> bool8 { value in State::Ready }",
+            8,
+        ),
+        (
+            "machine ready(value: State) -> bool1 { value in State::Ready }",
+            1,
+        ),
+        (
+            "machine take(flag: bool8) -> bool8 { flag } machine ready(value: State) -> bool8 { take(value in State::Ready) }",
+            8,
+        ),
+        (
+            "machine ready(value: State, flag: bool1) -> bool8 { flag == (value in State::Ready) }",
+            1,
+        ),
+    ] {
+        let program = parse_resolve_and_type(&format!("{state} {body}"));
+        assert!(
+            program.is_ok(),
+            "{body}: {:?}",
+            program.typing_diagnostics()
+        );
+        let membership = program
+            .ast
+            .expressions
+            .iter_expressions()
+            .find_map(|(handle, node)| {
+                matches!(node, ExpressionNode::Membership(_)).then_some(handle)
+            })
+            .unwrap();
+        let ty = program.expression_type(membership).unwrap();
+        assert_eq!(
+            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            Some(width),
+            "{body}"
+        );
+    }
+    let generic = parse_resolve_and_type(&format!(
+        "{state} machine ready<const Width: u64>(value: State) -> bool<Width> requires Width > 0 {{ value in State::Ready }}"
+    ));
+    assert!(generic.is_ok(), "{:?}", generic.typing_diagnostics());
+}
+
+#[test]
+fn membership_constant_needs_a_boolean_width() {
+    let source = "data State { case Ready; case Done; } const value: State = State::Ready; const flag = value in State::Ready;";
+    let program = parse_resolve_and_type(source);
+    assert!(program.resolved.is_ok());
+    assert!(!program.typed.is_ok());
+    let annotated = source.replace("flag =", "flag: bool8 =");
+    let program = parse_resolve_and_type(&annotated);
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
 }
 
 #[test]

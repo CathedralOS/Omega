@@ -1,3 +1,48 @@
+data State {
+    case Ready;
+    case Done;
+}
+
+machine ready(
+    value: State
+) -> bool8 {
+    value in State::Ready
+}
+
+machine ready_bit(
+    value: State
+) -> bool1 {
+    value in State::Ready
+}
+
+machine ready_at<const Width: u64>(
+    value: State
+) -> bool < Width >
+    requires Width > 0 {
+    value in State::Ready
+}
+
+domain u32::Small requires self < 10u32;
+
+machine small(
+    value: u32
+) -> bool1 {
+    value in Small
+}
+
+machine same(
+    left: State,
+    right: State
+) -> bool1 {
+    left == right
+}
+
+machine enabled(
+    flag: bool8
+) -> bool1 {
+    true && flag
+}
+
 machine below<const Width: u64>(
     value: u32,
     limit: u32
@@ -21,7 +66,11 @@ public machine main()
     flags[0] = below::<16>(5u32, 6u32);
     flags[1] = false;
     flags[2] = !flags[1];
-    transition bit && high && flags[0] && !flags[1] && flags[2] && size_of::<bool9>() == 2u64 && size_of::<[bool16; 3]>() == 6u64 {
+    let ready_byte: bool8 = ready(State::Ready);
+    let done_bit: bool1 = ready_bit(State::Done);
+    let wide: bool16 = ready_at::<16>(State::Ready);
+    transition enabled(ready_byte) && !done_bit && wide && small(3u32) && !small(10u32) && same(State::Done, State::Done) && bit && high && flags[0]
+            && !flags[1] && flags[2] && size_of::<bool9>() == 2u64 && size_of::<[bool16; 3]>() == 6u64 {
         true -> done(),
         false -> bad()
     }

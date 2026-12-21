@@ -16,6 +16,7 @@ use type_syntax_entrypoints.omg as entry;
 use types/type_calls_and_items.omg as call_item;
 use types/type_domains_and_patterns.omg as dom_pat;
 use types/type_packages_and_borrows.omg as pkg_bor;
+use types/value_destinations.omg as destinations;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -1627,6 +1628,28 @@ public machine test_undeclared_type_names_and_type_ref_lowering_twins()
     require_ok(|ref_alias|::bind_inferred_type_argument(@mutable inferred[..], 7, |tside|::TYPE_U64, |tside|::TYPE_U64 as u64) == |ref_alias|::BIND_RESULT_BOUND);
     require_ok(|ref_alias|::bind_inferred_type_argument(@mutable inferred[..], 7, |tside|::TYPE_BOOL, |tside|::TYPE_BOOL as u64) == |ref_alias|::BIND_RESULT_CONFLICTING_TYPE);
     require_ok(inferred[0].bound_type_handle == |tside|::TYPE_U64);
+}
+
+public machine test_membership_takes_the_destination_width()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    tables.expressions.count = 2;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
+        expression: |exprs|::TableMembershipExpression { value: make_handle(0), .. }
+    };
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    let byte: u32 = |tside|::intern_boolean(@mutable typed.pool, 8);
+    require_ok(|destinations|::case_destination_type(@tables, @resolved, make_handle(1), byte, @mutable typed) == byte);
+    require_ok(typed.expr_types[1] == byte);
+    require_ok(|destinations|::case_destination_type(@tables, @resolved, make_handle(0), byte, @mutable typed) == |tside|::TYPE_BOOL);
 }
 
 public machine test_expression_results_use_original_slots()

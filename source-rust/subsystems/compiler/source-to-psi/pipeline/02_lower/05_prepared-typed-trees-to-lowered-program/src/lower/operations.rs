@@ -1289,7 +1289,12 @@ impl Lowering<'_> {
                     }
                     let equal = continuing!(self.structural_equal(left_expression, right, source));
                     if *operation == Strict::Equal {
-                        return Ok(Reached::Value(equal));
+                        let Value::Scalar(value) = equal else {
+                            return Err(self.internal("a structural equality produced no value"));
+                        };
+                        let carrier = self.result_type(expression)?;
+                        let truth = self.logical_result(value, carrier, source)?;
+                        return Ok(Reached::Value(Value::Scalar(truth)));
                     }
                     return self
                         .negate_equality(equal, result, source)

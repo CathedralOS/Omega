@@ -1390,7 +1390,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         });
                     }
-                    if matches!(left.kind, ExpressionKind::Boolean(false)) {
+                    if right.result == result_type
+                        && matches!(left.kind, ExpressionKind::Boolean(false))
+                    {
                         return Ok(right);
                     }
                 } else if binary.operator == BinaryOperator::And {
@@ -1403,7 +1405,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         });
                     }
-                    if matches!(left.kind, ExpressionKind::Boolean(true)) {
+                    if right.result == result_type
+                        && matches!(left.kind, ExpressionKind::Boolean(true))
+                    {
                         return Ok(right);
                     }
                 }
@@ -2687,14 +2691,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .syntax
                     .expressions
                     .identifier_path_members(membership.domain);
-                self.lower_membership(
+                let mut predicate = self.lower_membership(
                     self.context
                         .effective_expression_symbol(self.active_spec, handle),
                     membership.value,
                     members,
                     membership.domain_arguments,
                     source,
-                )
+                )?;
+                // An expanded domain can end in a stored value or a call. Keep
+                // that carrier intact and materialize the membership's own truth.
+                if let Some(ValueType::Scalar(ScalarType::BooleanBits(_), _)) = result_type
+                    && predicate.result != result_type
+                {
+                    for _ in 0..2 {
+                        predicate = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Not(Box::new(predicate)),
+                            result: result_type,
+                            source,
+                        };
+                    }
+                }
+                Ok(predicate)
             }
             _ => Err(refuse(
                 self.machine_id,

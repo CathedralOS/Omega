@@ -385,12 +385,21 @@ pub fn scalar_payload_expression(
         })
         .ok()
     }
-    let (scalar_type, denotation) = origin(value)?;
+    // Terminal and abstract operations both expand to byte-sized truth terms.
+    // Retain the typed value when substituting a term would erase its width.
+    let typed_origin = |id| {
+        let (carrier, denotation) = origin(id)?;
+        let denotation = denotation.filter(|term| {
+            !matches!(carrier, ScalarType::BooleanBits(_)) || term.scalar_type() == carrier
+        });
+        Some((carrier, denotation))
+    };
+    let (scalar_type, denotation) = typed_origin(value)?;
     let mut remaining = crate::substitution::SCALAR_EXPRESSION_NODES;
     let term = if let Some(denotation) = denotation {
         remaining = remaining.checked_sub(1)?;
         let mut term = denotation;
-        expand(&mut term, origin, &mut remaining, 1)?;
+        expand(&mut term, &typed_origin, &mut remaining, 1)?;
         term
     } else {
         ScalarTerm::value(value, scalar_type)
