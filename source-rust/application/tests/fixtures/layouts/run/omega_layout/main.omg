@@ -4,7 +4,9 @@ data Header [copy] { value: u16; }
 data Record [copy] { #2 first: u8; #3 second: u64; #1 last: Header; }
 machine explicit(value: |omega_layout|::OmegaLayout<Record>) -> |layout|::LayoutStorage<Record, |omega_layout|::OmegaPolicy<Record>> { value }
 machine main() crashes? Trap {
-    let ordinary: Record = Record { first: 17u8, second: 42u64, last: Header { value: 9u16 } };
+    check(Record { first: 17u8, second: 42u64, last: Header { value: 9u16 } })
+}
+machine check(ordinary: Record) crashes? Trap {
     let named: @|omega_layout|::OmegaLayout<Record> = @ordinary as @|omega_layout|::OmegaLayout<Record>;
     mutable record: |omega_layout|::OmegaLayout<Record>;
     record.first = 3u8;

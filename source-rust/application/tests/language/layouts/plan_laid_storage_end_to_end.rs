@@ -276,5 +276,9 @@ machine build(builder: @mutable BuildPlan) {{
         "omega-layout-mismatch",
         &[("main.omg", &mismatch), ("build.omg", &build)],
     );
-    assert!(!run_psi(scratch.path(), &library).status.success());
+    let rejected = run_psi(scratch.path(), &library);
+    assert!(!rejected.status.success());
+    let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+    assert!(diagnostic.contains("TypeMismatch"), "{diagnostic}");
+    assert!(diagnostic.contains("OmegaPolicy<Header>"), "{diagnostic}");
 }

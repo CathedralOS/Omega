@@ -69,7 +69,7 @@ machine alignment_padding(
 
 // C needs an unnumbered schema and an independently represented child.
 machine c_field(
-    field: |layout|::SchemaField
+    field: @|layout|::SchemaField
 ) -> bool
     reaches none {
     match field.identity in |option|::Optional::None {
@@ -100,17 +100,17 @@ machine place_fields(
     transition index < record.count && index < 64 && remaining_steps > 1 {
         true ->
             match record.order[index] < record.count && record.order[index] < 64 {
-                true -> place(record, plan, index, record.order[index], offset, alignment, remaining_steps - 1),
+                true -> place(record.order[index], record, plan, index, offset, alignment, remaining_steps - 1),
                 _ -> unsupported(plan)
             },
         _ -> finish(plan, offset, alignment)
     }
 
     machine place(
+        field_index: u64,
         record: RecordFields,
         plan: |layout|::LayoutPlan,
         index: u64,
-        field_index: u64,
         offset: u64,
         alignment: u64,
         remaining_steps: u64
@@ -126,7 +126,7 @@ machine place_fields(
                     true -> field_align,
                     _ -> alignment
                 };
-                match !record.c_abi || c_field(record.fields[field_index]) {
+                match !record.c_abi || c_field(@record.fields[field_index]) {
                     true -> checked(record, plan, index, field_index, offset, next_align, remaining_steps, padding, field_size),
                     _ -> unsupported(plan)
                 }
