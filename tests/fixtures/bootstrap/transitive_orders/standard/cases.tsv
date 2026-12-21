@@ -2142,3 +2142,6 @@ signed-difference-edge	exit	42
 signed-difference-upper	refuse	2	0	+ 85070591730234615865843651857942052863i128
 signed-difference-lower	refuse	2	0	- 85070591730234615865843651857942052863i128
 signed-difference-mutable	refuse	2	0	+ 1i128
+runtime-tail-mutual	exit	42
+runtime-tail-ordinary	refuse	2	0	count(n)
+runtime-tail-nested	refuse	2	0	count(n - 1u8)
