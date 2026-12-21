@@ -2,8 +2,8 @@
 // and receiver_applications. Collect method identities before receivers.
 // The enclosing publication assigns its own declaration and application
 // keys; the surface below only contains the local provider table.
-use entry_methods.omg as methods;
-use entry_policy.omg as text;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_methods.omg as methods;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as text;
 use {psi_service_surface}/identities.omg as ids;
 use {psi_service_surface}/service_surface.omg as service;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;

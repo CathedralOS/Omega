@@ -2,9 +2,9 @@
 // even though that parent contributes no methods. Its argument is the
 // verified named CallingPolicy record, including its static plan callable.
 use {psi_application_identity}/encoding.omg as enc;
-use {compiler_source_to_psi}/driver/source_batch/entry/entry_calling.omg as calling;
-use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use driver/source_batch/entry/entry_calling.omg as calling;
+use driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 

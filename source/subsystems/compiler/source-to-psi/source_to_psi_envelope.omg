@@ -582,6 +582,12 @@ public machine check_lowered(
     |stage06_check|::is_admitted(verdict)
 }
 
+public machine admitted(
+    workspace: @Stage06Workspace
+) -> bool8 {
+    |stage06_check|::is_admitted(@workspace.verdict)
+}
+
 public machine check_workspace_lowered(
     workspace: @mutable Stage06Workspace
 ) -> bool8 {

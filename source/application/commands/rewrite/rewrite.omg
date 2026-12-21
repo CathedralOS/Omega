@@ -19,7 +19,7 @@ use project_build/source_diagnostics.omg as diagnostics;
 use project_build/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
-use {cli_rewrite_analysis}/analysis.omg;
+use {compiler_facade}/rewrite.omg as analysis;
 use {cli_rewrite_analysis}/product_source.omg;
 use {source_admission}/custody.omg;
 use {cli_command_policies}/policy.omg as cmd_policies;
@@ -163,16 +163,7 @@ machine plan_rewrite(
             RewritePlan::Finished { exit_code: |cmd_policies|::REWRITE_FAILURE_EXIT }
         },
         true -> {
-            let outcome: |analysis|::Outcome = |analysis|::plan(
-                source,
-                request.rule_mask,
-                @checked.parsed.roots,
-                @checked.resolved,
-                @checked.lowered,
-                scratch,
-                edits,
-                updated
-            );
+            let outcome: |analysis|::Outcome = |analysis|::plan(source, request.rule_mask, checked, scratch, edits, updated);
             match outcome {
                 |analysis|::Outcome::Unchanged -> RewritePlan::Finished {
                         exit_code: |cmd_policies|::rewrite_outcome_exit(request.check, 0)

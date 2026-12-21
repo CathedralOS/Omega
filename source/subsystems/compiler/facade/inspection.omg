@@ -1,6 +1,7 @@
 // Inspection publishes either the checked program or one selected callable.
 // Keep the target selection and publication policy identical for all clients.
 use {compiler_source_to_psi}/driver/source_batch/machine_selection.omg as selection;
+use {compiler_source_to_psi}/driver/source_batch/complexity.omg;
 use {compiler_source_to_psi}/driver/source_batch/inspection.omg as driver;
 
 public data InspectionRequest [copy] {
@@ -87,4 +88,25 @@ public machine pack_display_names(
     lengths: @mutable [u64]
 ) -> bool8 {
     |driver|::pack_display_names(checked, bytes, starts, lengths)
+}
+
+public data ExtractionWorkspace = |complexity|::ExtractionWorkspace;
+
+public data Extraction [copy] {
+    case Invalid;
+    case Capacity;
+    case Names;
+    case Ready(count: u64);
+}
+
+public machine extract_complexity(
+    checked: @|driver|::CheckedSource,
+    output: @mutable ExtractionWorkspace
+) -> Extraction {
+    transition |complexity|::extract(checked, output) {
+        |complexity|::Extraction::Invalid -> Extraction::Invalid,
+        |complexity|::Extraction::Capacity -> Extraction::Capacity,
+        |complexity|::Extraction::Names -> Extraction::Names,
+        |complexity|::Extraction::Ready { count } -> Extraction::Ready { count: count }
+    }
 }

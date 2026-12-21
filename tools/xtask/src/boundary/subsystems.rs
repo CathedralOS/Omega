@@ -354,6 +354,7 @@ fn facade_driver(owner: &str, provider: &str, name: &str, imported: Option<&str>
                 matches!(
                     path,
                     "driver/source_batch/inspection.omg"
+                        | "driver/source_batch/complexity.omg"
                         | "driver/source_batch/machine_selection.omg"
                         | "driver/source_batch/parse_diagnostics.omg"
                         | "driver/source_batch/source_declarations.omg"
@@ -477,6 +478,13 @@ pub(super) fn source_violations(root: &Path) -> Vec<String> {
     packages.validate(&modules, &mut violations);
     check_subsystems(&modules, &packages, &mut violations);
     source_pipeline::check(root, &modules, &mut violations);
+    for tree in [
+        "source/application/commands/rewrite",
+        "source/application/commands/complexity",
+        "source/application/project_build/source_to_native",
+    ] {
+        application_boundaries(root, tree, &modules, &mut violations);
+    }
     violations.sort();
     violations
 }
@@ -517,4 +525,58 @@ fn compiler_facade_and_build_follow_package_contracts() {
         })
         .collect();
     assert!(findings.is_empty(), "{}", findings.join("\n"));
+}
+
+// The application is an interpreted Build. Its dependency registrations
+// live in product.omg as well as in ordinary nested package manifests.
+fn application_boundaries(
+    root: &Path,
+    tree: &str,
+    subsystems: &[source_graph::Module],
+    violations: &mut Vec<String>,
+) {
+    const COMPILER: &str = "source/subsystems/compiler/";
+    let internal = |directory: &str| {
+        directory.strip_prefix(COMPILER).is_some_and(|relative| {
+            under(
+                relative,
+                &[
+                    "source-to-psi/pipeline",
+                    "psi-to-code/pipeline",
+                    "psi-to-code/driver/canonical_native_pipeline",
+                ],
+            ) || (under(relative, &["source-to-psi/representations"])
+                && !under(relative, &["source-to-psi/representations/source-files"]))
+        })
+    };
+    let providers: Vec<_> = subsystems
+        .iter()
+        .filter_map(|module| {
+            let directory = module.file.strip_suffix("/build.omg")?;
+            let name = module.product.as_deref()?;
+            Some((name, directory))
+        })
+        .collect();
+    for module in source_graph::read_tree(root, tree, violations) {
+        let file = &module.file;
+        for dependency in &module.paths {
+            if internal(&dependency.directory) {
+                violations.push(format!(
+                    "{file}:{}: application registers private compiler package '{}' directly",
+                    dependency.site, dependency.directory
+                ));
+            }
+        }
+        for import in &module.imports {
+            let Some(name) = import.package.as_deref() else {
+                continue;
+            };
+            if providers.iter().any(|(provider, directory)| {
+                *provider == name
+                    && (internal(directory) || internal(&format!("{directory}/{}", import.path)))
+            }) {
+                violations.push(format!("{file}:{}: application imports private compiler module '{{{name}}}/{}' directly", import.line, import.path));
+            }
+        }
+    }
 }

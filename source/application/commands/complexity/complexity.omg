@@ -26,14 +26,12 @@ use {cli_inspection}/summary.omg as inspection_summary;
 use arguments/target.omg as target_option;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
 use {source_complexity}/helper_selection.omg as helpers;
-use {source_complexity}/inputs_and_estimate.omg as complexity_ie;
 use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
@@ -47,30 +45,8 @@ use {wire}/hashes/blake3.omg;
 const ARTIFACT_BUF_BYTES: u64 = 8388608u64;
 const REPORT_TEXT_CAPACITY: u64 = 65536u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
-const MAX_COMPLEXITY_MACHINES: u64 = 512u64;
-const MAX_COMPLEXITY_BLOCKS: u64 = 512u64;
-const MAX_COMPLEXITY_OPS: u64 = 10240u64;
-const MAX_COMPLEXITY_EDGES: u64 = 1024u64;
-const MAX_CYCLE_SLOTS: u64 = 512u64;
 
 domain ComplexityWorkspace::ComplexityMemory;
-
-data ExtractionWorkspace {
-    machines: [|complexity_paths|::PathMachine; 512];
-    blocks: [|complexity_paths|::PathBlock; 512];
-    operations: [|complexity_paths|::PathOperation; 10240];
-    edges: [|complexity_paths|::PathEdge; 1024];
-    header_params: [|complexity_ie|::HeaderParam; 512];
-    structural_params: [|complexity_paths|::StructuralParam; 1];
-    scalar_args: [u64; 8192];
-    view_args: [|complexity_paths|::StructuralViewArg; 1];
-    cleanup_actions: [|complexity_paths|::CleanupAction; 1];
-    cycle_blocks: [u64; 512];
-    name_bytes: [u8; 32768];
-    machine_ids: [u64; 512];
-    name_starts: [u64; 512];
-    name_lengths: [u64; 512];
-}
 
 data ComplexityWorkspace {
     children: |bundled|::Workspace;
@@ -81,7 +57,7 @@ data ComplexityWorkspace {
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     artifact_bytes: [u8; 8388608];
-    extraction: ExtractionWorkspace;
+    extraction: |publication_api|::ExtractionWorkspace;
     summary_table: [|complexity_sum|::SummaryRecord; 1024];
     partial_helpers: [|complexity_rep|::PartialHelperEntry; 64];
     // Rendered outputs & comparison buffers
@@ -95,13 +71,6 @@ data SingleAnalysisOutcome [copy] {
     rendered: |complexity_rep|::RenderedReport;
     report: |complexity_rep|::ComplexityReport;
     fingerprint: [u8; 32];
-}
-
-data ExtractCursor [copy] {
-    block_count: u64;
-    op_count: u64;
-    edge_count: u64;
-    cycle_count: u64;
 }
 
 machine write_stdout_chunks(
@@ -125,285 +94,6 @@ machine write_stdout_chunks(
                 true -> write_stdout_chunks(text, next_offset),
                 false -> {}
             }
-        }
-    }
-}
-
-machine lower_inst_to_path_op(
-    inst_index: u64,
-    inst: |lowered_ir|::LoweredInst
-) -> |complexity_paths|::PathOperation
-    requires inst_index < 18446744073709551615u64 {
-    let op_kind: u8 = match inst.op {
-        |lowered_ir|::OP_CONST_UINT -> |complexity_ie|::OP_INT_CONST,
-        |lowered_ir|::OP_COLLECTION_LENGTH -> |complexity_ie|::OP_SEQ_LEN,
-        |lowered_ir|::OP_ADD -> |complexity_ie|::OP_EXACT_ADD,
-        |lowered_ir|::OP_SUB -> |complexity_ie|::OP_EXACT_SUB,
-        |lowered_ir|::OP_LT -> |complexity_ie|::OP_INT_LT,
-        |lowered_ir|::OP_EQ -> |complexity_ie|::OP_INT_EQ,
-        _ -> |complexity_ie|::OP_OTHER
-    };
-    let call_kind: u8 = match inst.op {
-        |lowered_ir|::OP_CALL -> |complexity_paths|::CALL_MODULE,
-        |lowered_ir|::OP_BOUNDARY_CALL -> |complexity_paths|::CALL_BOUNDARY_PURE,
-        |lowered_ir|::OP_INDIRECT_CALL -> |complexity_paths|::CALL_INDIRECT,
-        _ -> |complexity_paths|::CALL_NONE
-    };
-    let callee_id: u64 = match inst.op {
-        |lowered_ir|::OP_CALL -> inst.arg_a as u64,
-        _ -> 0u64
-    };
-    let result_id: u64 = inst_index + 1u64;
-    let block_op: |complexity_ie|::BlockOp = |complexity_ie|::BlockOp {
-        op_id: result_id,
-        result_id: result_id,
-        left_id: inst.arg_a as u64,
-        right_id: inst.arg_b as u64,
-        const_value: inst.imm_u64,
-        seq_slot_id: inst.arg_a as u64,
-        seq_capacity: 0u64,
-        kind: op_kind,
-        has_unsigned_result: true,
-        seq_path_empty: true,
-        seq_access: |complexity_sum|::ACCESS_SHARED_BORROW,
-        seq_shape: |complexity_ie|::SEQ_SHAPE_UNBOUNDED
-    };
-    |complexity_paths|::PathOperation {
-        block_op: block_op,
-        work_units: 1u64,
-        has_scalar_result: true,
-        call_kind: call_kind,
-        callee_machine_id: callee_id,
-        call_args_start: 0u64,
-        call_args_count: 0u64,
-        call_views_start: 0u64,
-        call_views_count: 0u64,
-        sets_length: false,
-        length_slot_id: 0u64,
-        length_has_value: false,
-        length_value: 0u64
-    }
-}
-
-machine extract_block_ops_loop(
-    program: @|lowered_ir|::LoweredProgram,
-    inst_start: u64,
-    inst_offset: u64,
-    inst_count: u64,
-    operations: @mutable [|complexity_paths|::PathOperation],
-    op_cursor: u64
-) -> u64
-    requires inst_offset <= inst_count
-    requires op_cursor <= operations.length
-    ensures result <= operations.length
-    terminates by inst_count - inst_offset {
-    transition inst_offset == inst_count || op_cursor >= operations.length {
-        true -> op_cursor,
-        false -> {
-            let source_index: u64 = inst_start +| inst_offset;
-            transition source_index >= program.insts.length {
-                true -> op_cursor,
-                false -> {
-                    operations[op_cursor] = lower_inst_to_path_op(source_index, program.insts[source_index]);
-                    extract_block_ops_loop(program, inst_start, inst_offset + 1u64, inst_count, operations, op_cursor + 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine extract_machine_blocks_loop(
-    program: @|lowered_ir|::LoweredProgram,
-    block_start: u32,
-    block_offset: u32,
-    block_count: u32,
-    ws: @mutable ExtractionWorkspace,
-    cursor: ExtractCursor
-) -> ExtractCursor
-    requires block_offset <= block_count
-    terminates by block_count - block_offset {
-    transition block_offset == block_count || cursor.block_count >= MAX_COMPLEXITY_BLOCKS {
-        true -> cursor,
-        false -> {
-            let source_block_index: u64 = (block_start as u64) + (block_offset as u64);
-            transition source_block_index >= program.blocks.length {
-                true -> cursor,
-                false -> {
-                    let block_row: |lowered_ir|::LoweredBlock = program.blocks[source_block_index];
-                    let block_identity: u64 = source_block_index + 1u64;
-                    let ops_start: u64 = cursor.op_count;
-                    let next_op_count: u64 = match ops_start <= ws.operations.length {
-                        true ->
-                            extract_block_ops_loop(
-                                program,
-                                block_row.inst_start as u64,
-                                0u64,
-                                block_row.inst_count as u64,
-                                @mutable ws.operations[..],
-                                ops_start
-                            ),
-                        false -> ops_start
-                    };
-                    let ops_written: u64 = next_op_count -| ops_start;
-                    let edges_start: u64 = cursor.edge_count;
-                    let term_kind: u8 = match block_row.terminator_kind {
-                        |lowered_ir|::TERM_RETURN -> |complexity_paths|::TERM_RETURN,
-                        |lowered_ir|::TERM_CRASH -> |complexity_paths|::TERM_STOP,
-                        |lowered_ir|::TERM_JUMP -> |complexity_paths|::TERM_JUMP,
-                        |lowered_ir|::TERM_BRANCH -> |complexity_paths|::TERM_CONDITIONAL,
-                        |lowered_ir|::TERM_TAIL_CALL -> |complexity_paths|::TERM_INVOKE_NO_NORMAL,
-                        _ -> |complexity_paths|::TERM_RETURN
-                    };
-                    let next_edge_count: u64 = match block_row.terminator_kind {
-                        |lowered_ir|::TERM_JUMP -> {
-                            match edges_start < MAX_COMPLEXITY_EDGES {
-                                true -> {
-                                    ws.edges[edges_start] = |complexity_paths|::PathEdge {
-                                        edge_id: edges_start + 1u64,
-                                        target_block_id: block_row.term_target_true as u64,
-                                        is_true_branch: true,
-                                        scalar_args_start: 0u64,
-                                        scalar_args_count: 0u64,
-                                        view_args_start: 0u64,
-                                        view_args_count: 0u64,
-                                        cleanup_start: 0u64,
-                                        cleanup_count: 0u64
-                                    };
-                                    edges_start + 1u64
-                                },
-                                false -> edges_start
-                            }
-                        },
-                        |lowered_ir|::TERM_BRANCH -> {
-                            match edges_start <= MAX_COMPLEXITY_EDGES - 2u64 {
-                                true -> {
-                                    ws.edges[edges_start] = |complexity_paths|::PathEdge {
-                                        edge_id: edges_start + 1u64,
-                                        target_block_id: block_row.term_target_true as u64,
-                                        is_true_branch: true,
-                                        scalar_args_start: 0u64,
-                                        scalar_args_count: 0u64,
-                                        view_args_start: 0u64,
-                                        view_args_count: 0u64,
-                                        cleanup_start: 0u64,
-                                        cleanup_count: 0u64
-                                    };
-                                    ws.edges[edges_start + 1u64] = |complexity_paths|::PathEdge {
-                                        edge_id: edges_start + 2u64,
-                                        target_block_id: block_row.term_target_false as u64,
-                                        is_true_branch: false,
-                                        scalar_args_start: 0u64,
-                                        scalar_args_count: 0u64,
-                                        view_args_start: 0u64,
-                                        view_args_count: 0u64,
-                                        cleanup_start: 0u64,
-                                        cleanup_count: 0u64
-                                    };
-                                    edges_start + 2u64
-                                },
-                                false -> edges_start
-                            }
-                        },
-                        _ -> edges_start
-                    };
-                    let edges_written: u64 = next_edge_count -| edges_start;
-                    ws.blocks[cursor.block_count] = |complexity_paths|::PathBlock {
-                        block_id: block_identity,
-                        params_start: 0u64,
-                        params_count: 0u64,
-                        structural_params_start: 0u64,
-                        structural_params_count: 0u64,
-                        ops_start: ops_start,
-                        ops_count: ops_written,
-                        terminator_kind: term_kind,
-                        terminator_work_units: 1u64,
-                        condition_value_id: block_row.term_val_a as u64,
-                        invoke_callee_id: match block_row.terminator_kind == |lowered_ir|::TERM_TAIL_CALL {
-                            true -> block_row.term_val_a as u64,
-                            false -> 0u64
-                        },
-                        invoke_args_start: 0u64,
-                        invoke_args_count: 0u64,
-                        invoke_views_start: 0u64,
-                        invoke_views_count: 0u64,
-                        edges_start: edges_start,
-                        edges_count: edges_written,
-                        return_cleanup_start: 0u64,
-                        return_cleanup_count: 0u64
-                    };
-                    let next_cursor: ExtractCursor = ExtractCursor {
-                        block_count: cursor.block_count + 1u64,
-                        op_count: next_op_count,
-                        edge_count: next_edge_count,
-                        cycle_count: cursor.cycle_count
-                    };
-                    extract_machine_blocks_loop(program, block_start, block_offset + 1u32, block_count, ws, next_cursor)
-                }
-            }
-        }
-    }
-}
-
-machine extract_all_machines_loop(
-    program: @|lowered_ir|::LoweredProgram,
-    machine_index: u64,
-    total_machines: u64,
-    ws: @mutable ExtractionWorkspace,
-    cursor: ExtractCursor
-)
-    requires machine_index <= total_machines
-    requires total_machines <= program.machines.length && total_machines <= MAX_COMPLEXITY_MACHINES
-    terminates by total_machines - machine_index {
-    transition machine_index == total_machines {
-        true -> {},
-        false -> {
-            let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
-            let machine_id: u64 = machine_index + 1u64;
-            ws.machine_ids[machine_index] = machine_id;
-            let blocks_start: u64 = cursor.block_count;
-            let after_blocks: ExtractCursor = extract_machine_blocks_loop(program, row.block_start, 0u32, row.block_count, ws, cursor);
-            let blocks_written: u64 = after_blocks.block_count -| blocks_start;
-            let cycle_start: u64 = after_blocks.cycle_count;
-            let detected_cycles: u64 = match blocks_start <= ws.blocks.length && blocks_written <= ws.blocks.length - blocks_start && cycle_start <= ws.cycle_blocks.length {
-                true -> {
-                    let cycle_res: |complexity_rep|::CycleDetectOutcome = |src|::detect_complexity_control_cycle(
-                        @ws.blocks[..],
-                        blocks_start,
-                        blocks_written,
-                        @ws.edges[..],
-                        @mutable ws.cycle_blocks[..],
-                        cycle_start
-                    );
-                    match cycle_res.status == |complexity_rep|::CYCLE_OK && cycle_start +| cycle_res.cycle_count <= MAX_CYCLE_SLOTS {
-                        true -> cycle_res.cycle_count,
-                        false -> 0u64
-                    }
-                },
-                false -> 0u64
-            };
-            let entry_block_id: u64 = match row.entry_block > 0u32 {
-                true -> row.entry_block as u64,
-                false ->
-                    match blocks_written > 0u64 && blocks_start < ws.blocks.length {
-                        true -> ws.blocks[blocks_start].block_id,
-                        false -> 0u64
-                    }
-            };
-            ws.machines[machine_index] = |complexity_paths|::PathMachine {
-                machine_id: machine_id,
-                entry_block_id: entry_block_id,
-                blocks_start: blocks_start,
-                blocks_count: blocks_written,
-                cycle_start: cycle_start,
-                cycle_count: detected_cycles
-            };
-            let next_cursor: ExtractCursor = ExtractCursor {
-                block_count: after_blocks.block_count,
-                op_count: after_blocks.op_count,
-                edge_count: after_blocks.edge_count,
-                cycle_count: cycle_start +| detected_cycles
-            };
-            extract_all_machines_loop(program, machine_index + 1u64, total_machines, ws, next_cursor)
         }
     }
 }
@@ -527,21 +217,18 @@ machine analyze_checked_workspace(
     transition publication {
         AnalysisPublication::Refused -> fail_analysis(),
         AnalysisPublication::Ready { selected_id, fingerprint } -> {
-            let count: u64 = checked_ref.lowered.machine_count as u64;
-            transition {
-                count > checked_ref.lowered.machines.length || count > MAX_COMPLEXITY_MACHINES -> {
+            transition |publication_api|::extract_complexity(checked_ref, @mutable ws.extraction) {
+                |publication_api|::Extraction::Invalid -> fail_analysis(),
+                |publication_api|::Extraction::Capacity -> {
                     |diagnostics|::report_error("complexity machine table exceeds available storage", request.verbose);
                     fail_analysis()
                 },
-                !|publication_api|::pack_display_names(checked_ref, @mutable ws.extraction.name_bytes[..], @mutable ws.extraction.name_starts[..], @mutable ws.extraction.name_lengths[..]) -> {
+                |publication_api|::Extraction::Names -> {
                     |diagnostics|::report_error("could not store complete complexity machine names", request.verbose);
                     fail_analysis()
                 },
-                _ -> {
-                    mutable empty: ExtractCursor;
-                    extract_all_machines_loop(@checked_ref.lowered, 0u64, count, @mutable ws.extraction, empty);
+                |publication_api|::Extraction::Ready { count } ->
                     analyze_extraction(request, effective_limit, write_baseline, selected_id, fingerprint, count, ws)
-                }
             }
         }
     }

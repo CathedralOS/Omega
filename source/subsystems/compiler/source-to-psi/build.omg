@@ -1,3 +1,4 @@
+use driver/source_batch/rewrite/analysis_test.omg as rewrite_tests;
 use driver/source_batch/tests/entry/machine_selection_test.omg as selection_tests;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsa;
@@ -86,6 +87,8 @@ machine build(
     // Resolution tests inspect the publisher's result and its wire rows.
     // These build registrations authorize those field selections.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/identities/applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/interfaces/service-surface" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/reflection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/schema" }));
@@ -111,6 +114,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/checked-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/lexer-literals" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/rewrite" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/complexity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/rewrite_analysis" }));
+    _ = builder.tests.group::<|rewrite_tests|::AnalysisTests::run, |rewrite_tests|::with_workspace>();
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types" }));

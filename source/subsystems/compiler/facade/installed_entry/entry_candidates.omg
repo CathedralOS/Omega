@@ -1,7 +1,7 @@
 // The application owns the target slot and installed package inventory.
 // Keep target-specific tables out of the source-to-Psi frontend.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
-use entry_policy.omg as policy_text;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_sources.omg as provenance;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as policy_text;
 use entry_identity.omg as identity;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_storage.omg as storage_parent;
@@ -68,7 +68,7 @@ public machine append_installed_target(
                         generation,
                         workspace.surface.selection,
                         @workspace.names,
-                        @workspace.surface.types,
+                        @workspace.surface,
                         @mutable workspace.helpers.policy,
                         input
                     )
@@ -82,7 +82,7 @@ machine append_projection(
     generation: u32,
     selected: |frontend|::Selection,
     names: @|identity|::Names,
-    types: @|typed|::TypedSyntaxSideTable,
+    selected_surface: @|projection|::LocalSurface,
     policy: @mutable |plans|::PolicyBody,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8 {
@@ -95,7 +95,7 @@ machine append_projection(
         |frontend|::Selection::Selected { source_id, physical_source_digest,.. } ->
             match {
                 generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
-                slot.owner != |targets|::PROFILE_UEFI_X64 && !|plans|::check_policy(policy, names.realization, names.plan.helper, names.source_id, types) ->
+                slot.owner != |targets|::PROFILE_UEFI_X64 && !|plans|::check_policy(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types) ->
                     false,
                 declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > names.service.bytes.length -> false,
                 machine_name > names.policy_machine.bytes.length || entry_name > names.policy_entry.bytes.length -> false,
@@ -219,7 +219,7 @@ public machine project_installed_entry(
                             @mutable surface.types,
                             workspace,
                             helpers
-                        ) || !|identity|::retain_source(@mutable workspace.symbols, helpers.binding.module_scope, input, shapes).ok)) {
+                        ) || !|provenance|::retain_source(workspace, helpers.binding.module_scope, input, shapes).ok)) {
                         true -> {
                             |plans|::clear_shapes(helpers);
                             |identity|::clear(names);
@@ -298,7 +298,7 @@ machine complete_parents(
                         core_index < |core|::FILE_COUNT
                     );
                     transition {
-                        ordinal >= workspace.page.roots.import_count || route.kind != |imports|::SELECTION_SELECTED || route.target_kind != |imports|::ROOT_TARGET_TOOLCHAIN_CORE ->
+                        !|frontend|::has_import(workspace, ordinal) || route.kind != |imports|::SELECTION_SELECTED || route.target_kind != |imports|::ROOT_TARGET_TOOLCHAIN_CORE ->
                             false,
                         relative.status != |imports|::CORE_STRIP_OK || relative.prefix_offset >= path.length -> false,
                         !|storage_parent|::project_parent(|targets|::entry_slot_semantic_arrival_requirement(slot), @path[relative.prefix_offset..], |core|::source(core_index), (first + count) as u32, generation, parent, ordinal, storage) ->
@@ -368,7 +368,7 @@ machine retain_selected(
                         generation,
                         workspace,
                         calling_file,
-                        @calling_page.roots,
+                        calling_page,
                         surface,
                         |core|::source(extent_index("language/core/memory/extent.omg", 0)),
                         storage,

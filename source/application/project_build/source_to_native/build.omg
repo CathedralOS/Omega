@@ -1,67 +1,22 @@
 use {omega}/build/dependency.omg;
 use source_to_native_test.omg as tests;
-use entry_candidates_test.omg as contract_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "application_source_to_native" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/installed_entry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/source" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/prepared-source" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/lowered-program" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" })
-    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
-        })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../../subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts"
-        })
-    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/package/selection-and-generated" })
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/import-resolution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/identities/applications" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/interfaces/service-surface" }));
-    _ = Build::dependency(
-        builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire/codecs/providers/service_schema_wire" })
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/verify" }));
@@ -71,6 +26,4 @@ machine build(
     _ = builder.tests.group::<|tests|::SourceToNativeTests::portable_batch, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|tests|::SavedLocalStorageTests::run, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|tests|::SavedIdentityTests::run, |tests|::with_source_to_native_bufs>();
-    _ = builder.tests.group::<|contract_tests|::PolicyForwardingTests::run>();
-    _ = builder.tests.group::<|contract_tests|::EntryCandidateTests::run, |contract_tests|::with_workspace>();
 }

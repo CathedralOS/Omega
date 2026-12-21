@@ -1,7 +1,7 @@
 // Bind the writable page to the checked machines before solving effects.
 // Headers are indexed by root, effects by lowered machine slot. A zero
 // symbol means no unique checked declaration was found for this root.
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;
