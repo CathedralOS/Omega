@@ -1,0 +1,5 @@
+public data Alpha { x: u64; }
+public data Beta { y: u64; }
+public domain Beta::Open;
+public data Bad [linear] { a: Alpha in Beta::Open; }
+machine main() -> u8 { 42 }
