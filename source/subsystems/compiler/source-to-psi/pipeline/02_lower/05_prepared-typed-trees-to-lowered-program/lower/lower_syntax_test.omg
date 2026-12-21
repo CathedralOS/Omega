@@ -1858,6 +1858,24 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
             require_ok(!|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, outer_slot));
             resolved.generic_binders[apply_slot] = |rside|::GenericBinders { plain_types: false, .. };
             require_ok(|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, outer_slot));
+
+            // A valid applied callback only accounts for the first argument.
+            resolved.type_parameters[apply_slot] = make_span(0, 2);
+            let args: [u32; 2] = [applied[0], witness_sym];
+            let both: u32 = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 0, false, 4, @args[..]);
+            require_ok(both > 0 && (both as u64) <= |pside|::MAX_SPECS);
+            let both_slot: u64 = (both - 1) as u64;
+            require_ok(|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, both_slot));
+            let last: u64 = (prepared.specs.arg_start[both_slot] as u64) + 1;
+            match last < prepared.specs.type_args.length {
+                true -> {
+                    prepared.specs.type_args[last] = |rside|::SYMBOL_NONE;
+                },
+                false -> require_ok(false)
+            };
+            require_ok(!|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, both_slot));
+
+            resolved.type_parameters[apply_slot] = make_span(0, 1);
             prepared.specs.count = pair_spec - 1;
             require_ok(!|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, outer_slot));
         }
