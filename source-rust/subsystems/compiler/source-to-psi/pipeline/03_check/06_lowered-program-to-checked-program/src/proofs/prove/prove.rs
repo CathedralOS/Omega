@@ -791,6 +791,7 @@ pub(crate) struct Prover<'a> {
     normalized_premises: crate::known::NormalizedPremises,
     axioms: &'a [Proposition],
     values: &'a dyn ProofValues,
+    width_binders: std::cell::OnceCell<Vec<ValueId>>, // Sorted parameter widths of this immutable proof value environment.
     facts: Vec<Fact<'a>>,
     exact_facts: ExactFacts,
     // Lazy indexes over `facts`, built on first query of each kind.
@@ -1763,6 +1764,7 @@ impl<'a> Prover<'a> {
             values,
             facts,
             exact_facts,
+            width_binders: std::cell::OnceCell::new(),
             implications: std::cell::OnceCell::new(),
             float_integer_equalities: std::cell::OnceCell::new(),
             literal_landings: std::cell::OnceCell::new(),

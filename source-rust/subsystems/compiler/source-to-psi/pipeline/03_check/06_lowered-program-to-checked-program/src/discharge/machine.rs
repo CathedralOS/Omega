@@ -217,8 +217,17 @@ fn check_prepared_machine(
     // Check proof goals first, then decide published guarantees from exit verdicts.
     // Specialized machines reuse carried proofs from their generic form (`discharge_carrying`).
     let carrier = carried.and_then(|carried| carried.carrier(tables, lowered, module));
-    let mut layout_conditions = terminal_semantics::layout_call_conditions_in(analyses, lowered)
-        .map_err(|detail| {
+    // Layout substitution can walk the callee graph. The layout pass emits
+    // conditions and errors only for clauses zipped with requirement IDs.
+    // Include terminator and cleanup calls via the module iterator.
+    let has_call_requirements = lowered
+        .module_invocations()
+        .any(|call| !call.inputs.requirement_obligations.is_empty())
+        || lowered
+            .boundary_invocations()
+            .any(|call| !call.requirement_obligations.is_empty());
+    let mut layout_conditions = if has_call_requirements {
+        terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
             refusal(
                 RefusalReason::ForeignIdentity,
                 id,
@@ -226,8 +235,11 @@ fn check_prepared_machine(
                 detail,
             )
         })?
-        .into_iter()
-        .peekable();
+    } else {
+        Vec::new()
+    }
+    .into_iter()
+    .peekable();
     let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
         .map_err(|detail| {
             refusal(
