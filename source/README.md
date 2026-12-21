@@ -29,10 +29,11 @@ the module declaration and any `#[path]` on it.
 
 Start at the caller's `build.omg` and follow its `Build::dependency` paths.
 For a package in the hosted application, also check the
-[bootstrap inputs](../tests/bootstrap/independent/construct.py).
-The bootstrap adapter reads an explicit graph without executing Build.
-`CLI_PACKAGES` pairs names with roots. `CLI_DEPENDENCIES` lists the direct
-suppliers of each package. For example, the [application entry](application/project_build/entry/build.omg)
+[bootstrap hosted graph](../tests/bootstrap/independent/construct/lib/hosted_graph.omg).
+The bootstrap adapter reads the pinned rows in
+[hosted-product.sources](../tests/bootstrap/independent/hosted-product.sources)
+together with the base `HOSTED_INPUTS` graph in `hosted_graph.omg`.
+For example, the [application entry](application/project_build/entry/build.omg)
 registers the [host request package](subsystems/compiler/build/evaluation/host/requests/build.omg),
 so `build_host_requests` belongs under `build_entry`.
 

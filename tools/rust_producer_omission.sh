@@ -29,7 +29,7 @@ if [ "$#" -eq 0 ]; then
         bootstrap/delta/compiler bootstrap/epsilon/interpreter bootstrap/epsilon/compiler bootstrap/omega/compiler \
         -type f -name '*.sources')
     manifests=$(printf '%s\n' "$manifests" | LC_ALL=C sort)
-    steps=$(find tools/bootstrap -type f \( -name '*.sh' -o -name '*.py' \) \
+    steps=$(find tools/bootstrap -type f -name '*.sh' \
         ! -name 'check-chain-hygiene.sh')
     steps=$(printf '%s\n' "$steps" | LC_ALL=C sort)
     [ -n "$manifests" ] && [ -n "$steps" ] || {

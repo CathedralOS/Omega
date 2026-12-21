@@ -31,7 +31,8 @@ to check all roots from the same commit and prepare the selected constructor.
 ```sh
 revision=$(git rev-parse HEAD)
 work=/tmp/omega-hosted-cli
-python3 tests/bootstrap/independent/whole_request.py "$work" --deployment-revision "$revision"
+omega build --build-dir "$work/whole-req" tests/bootstrap/independent/whole_request/cli/build.omg
+"$work/whole-req/omega-program" "$work" --deployment-revision "$revision"
 ```
 
 At `0f2caac0356e`, the hosted packet contained 12 packages, 17 direct dependency
@@ -124,8 +125,8 @@ complete plans.
 
 ```sh
 mbx build --release -p package-manager --example bootstrap-hosted-build
-omega build tests/bootstrap/independent/replay_hosted_build/cli/build.omg --output /tmp/replay_hosted_build
-/tmp/replay_hosted_build --revision "$(git rev-parse HEAD)" /tmp/omega-hosted-plan \
+omega build --build-dir /tmp/replay_hosted_build tests/bootstrap/independent/replay_hosted_build/cli/build.omg
+/tmp/replay_hosted_build/omega-program --revision "$(git rev-parse HEAD)" /tmp/omega-hosted-plan \
   --plan-runner "${CARGO_TARGET_DIR:-target}/release/examples/bootstrap-hosted-build" --omega omega
 ```
 
@@ -153,10 +154,10 @@ To compare requester-local issuance against the ordinary graph, retain the
 ordinary test-group events in the replay above and run the scoped observer:
 
 ```sh
-/tmp/replay_hosted_build --revision "$revision" "$work/ordinary" \
+/tmp/replay_hosted_build/omega-program --revision "$revision" "$work/ordinary" \
   --plan-runner "$plan_runner" --omega omega --test-group-requests --dependency-reach
-omega build tests/bootstrap/independent/hosted/hosted_requests/cli/build.omg --output /tmp/hosted_requests
-/tmp/hosted_requests "$work/ordinary" "$work/issued" \
+omega build --build-dir /tmp/hosted_requests tests/bootstrap/independent/hosted/hosted_requests/cli/build.omg
+/tmp/hosted_requests/omega-program "$work/ordinary" "$work/issued" \
   --evaluator "$epsilon_evaluator"
 ```
 
@@ -191,7 +192,7 @@ To compile the same observer before an Omega binary exists, prepare its
 Epsilon source and support bytes from the verified replay. Use the
 [constructor publication steps](#publish-a-constructor-for-the-selected-hosted-product)
 with `observer.epsilon` as the source and the prepared directory for
-`whole_request.py --frame-result`. Run the compiled observer against the
+`whole_request --frame-result`. Run the compiled observer against the
 same replay from the same checkout.
 
 ```sh
@@ -393,12 +394,13 @@ selected the trait name at bytes 996–1008 and signature name at 1023–1026 in
 that file (half-open offsets). The root formed it without an adapter.
 
 ```sh
-omega build tests/bootstrap/independent/hosted/test_group_join/cli/build.omg --output /tmp/test_group_join
-omega build tests/bootstrap/independent/hosted/hosted_build_stage/cli/build.omg --output /tmp/hosted_build_stage
-/tmp/test_group_join "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
-/tmp/hosted_build_stage /tmp/omega-hosted-plan \
+omega build --build-dir /tmp/test_group_join tests/bootstrap/independent/hosted/test_group_join/cli/build.omg
+omega build --build-dir /tmp/hosted_build_stage tests/bootstrap/independent/hosted/hosted_build_stage/cli/build.omg
+/tmp/test_group_join/omega-program "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
+/tmp/hosted_build_stage/omega-program /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"
-python3 tests/bootstrap/independent/services/process_domain.py "$work/hosted-stage-product" \
+omega build --build-dir /tmp/process-domain tests/bootstrap/independent/services/process_domain/cli/build.omg
+/tmp/process-domain/omega-program "$work/hosted-stage-product" \
   --deployment stage-hosted-registration --evaluator "$epsilon_evaluator"
 ```
 
@@ -496,12 +498,13 @@ complete independently approved constructor for the original archive was
 `0519b9bc6327282aac86601616482f3b25b550a7bccb1f6e3173ae30e28a2301`).
 Its sealed Epsilon evaluator request was 45,239,317 bytes (SHA-256
 `4103963d2099f6f7e65bc488a5c06f3dffd94398adb3abd35353faa711452179`).
-These identities can be reproduced with the complete v2 `whole_request.py`
+These identities can be reproduced with the complete v2 [`whole_request`](whole_request/)
 command above and `revision=$(git rev-parse f1d28572a87d)`.
 
 ```sh
+omega build --build-dir /tmp/process-domain tests/bootstrap/independent/services/process_domain/cli/build.omg
 for selection in wide-capture-import wide-capture-invalid-import wide-capture-unregistered-edge; do
-  python3 tests/bootstrap/independent/services/process_domain.py "$work/$selection" \
+  /tmp/process-domain/omega-program "$work/$selection" \
     --deployment "$selection" --evaluator "$work/evaluator-profile/deployed-evaluator"
 done
 ```
@@ -519,7 +522,7 @@ Epsilon evaluator. The Linux seed and the independent Alpha interpreter each
 returned 42 with empty output.
 
 ```sh
-python3 tests/bootstrap/independent/services/process_domain.py "$work/retained-import" \
+/tmp/process-domain/omega-program "$work/retained-import" \
   --deployment wide-capture-retained-import --evaluator "$work/evaluator-profile/deployed-evaluator"
 ```
 
@@ -545,9 +548,11 @@ aliases, distinct Build-only suppliers, generated roots and directory grants
 require further evaluator support.
 
 ```sh
-python3 tests/bootstrap/independent/services/process_domain.py "$work/staged" \
+omega build --build-dir /tmp/process-domain tests/bootstrap/independent/services/process_domain/cli/build.omg
+omega build --build-dir /tmp/service-reach tests/bootstrap/independent/services/service_reach/cli/build.omg
+/tmp/process-domain/omega-program "$work/staged" \
   --deployment current-package-successor --evaluator "$epsilon_evaluator"
-python3 tests/bootstrap/independent/services/service_reach.py "$work/stage-controls" \
+/tmp/service-reach/omega-program "$work/stage-controls" \
   --evaluator "$epsilon_evaluator" --case build-nested-successor-chain \
   --case build-successor-missing --case build-successor-cycle
 ```
@@ -583,7 +588,8 @@ the compiler's own refusal. Make the larger image profile explicitly from
 the fixed-point Linux compiler and the [two publication provisions](../../../bootstrap/gamma/compiler/linux_x86_64/image-size):
 
 ```sh
-python3 tests/bootstrap/independent/native/linux_image_compiler.py "$work/compiled" "$work/image-profile" --check-output-bounds
+omega build --build-dir "$work/linux-image-cli" tests/bootstrap/independent/native/linux_image_compiler/build.omg
+"$work/linux-image-cli/omega-program" "$work/compiled" "$work/image-profile" --check-output-bounds
 "$work/image-profile/gamma-image-compiler" < "$work/omega.gamma" > "$work/omega"
 ```
 
@@ -614,13 +620,16 @@ Its default `--application` step keeps the 128 MiB construction input limit.
 The constructor compares the complete packet before reading the header.
 
 ```sh
-python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
+omega build --build-dir "$work/deploy-cli" tests/bootstrap/independent/epsilon/deployment_compiler/cli/build.omg
+omega build --build-dir "$work/whole-cli" tests/bootstrap/independent/whole_request/cli/build.omg
+omega build --build-dir "$work/delta-lit-cli" tests/bootstrap/independent/delta/delta_literal_compiler/cli/build.omg
+"$work/deploy-cli/omega-program" \
   "$work/compiled" "$work/deployment-compiler" --source "$work/whole.epsilon"
-python3 tests/bootstrap/independent/whole_request.py "$work" \
+"$work/whole-cli/omega-program" "$work" \
   --frame-result "$work/deployment-compiler/module.out"
-python3 tests/bootstrap/independent/delta/delta_literal_compiler.py \
+"$work/delta-lit-cli/omega-program" \
   "$work/compiled" "$work/packed" --controls --request "$work/omega.dcreq"
-python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
+"$work/deploy-cli/omega-program" \
   "$work/compiled" "$work/deployment-program" --application "$work/packed/product.gamma"
 "$work/deployment-program/deployed" < "$work/product.bin" > "$work/constructed.out"
 ```
@@ -649,7 +658,8 @@ Use the seed-built Linux stages from the preceding section. After framing
 the Epsilon compiler result, select the larger packed Delta compiler.
 
 ```sh
-python3 tests/bootstrap/independent/delta/delta_literal_compiler.py \
+omega build --build-dir "$work/delta-lit-cli" tests/bootstrap/independent/delta/delta_literal_compiler/cli/build.omg
+"$work/delta-lit-cli/omega-program" \
   "$work/compiled" "$work/deployment-delta" --full-deployment --compact-ropes \
   --controls --request "$work/omega.dcreq"
 ```
@@ -681,21 +691,27 @@ tools=tests/bootstrap/independent
 revision=$(git rev-parse HEAD)
 run=$(mktemp -d)
 work="$run/deployment"
-python3 tests/bootstrap/route.py "$run/route" --gamma native --delta native --epsilon native \
+omega build --build-dir "$run/bin/route" tests/bootstrap/route/cli/build.omg
+omega build --build-dir "$run/bin/whole" "$tools/whole_request/cli/build.omg"
+omega build --build-dir "$run/bin/deploy" "$tools/epsilon/deployment_compiler/cli/build.omg"
+omega build --build-dir "$run/bin/delta-lit" "$tools/delta/delta_literal_compiler/cli/build.omg"
+omega build --build-dir "$run/bin/linux-img" "$tools/native/linux_image_compiler/build.omg"
+omega build --build-dir "$run/bin/construct" "$tools/construct/cli/build.omg"
+"$run/bin/route/omega-program" "$run/route" --gamma native --delta native --epsilon native \
   --case omega-byte-classes --profile construction --live-pairs --seconds 600
 mkdir "$run/compiled"
 ln -s "$run/route/cold/gamma-compiler" "$run/compiled/gamma-compiler"
 ln -s "$run/route/delta-compiler.elf" "$run/compiled/program"
-python3 "$tools/whole_request.py" "$work" --deployment-revision "$revision" --pack-spaces
-python3 "$tools/epsilon/deployment_compiler.py" "$run/compiled" "$work/epsilon" \
+"$run/bin/whole/omega-program" "$work" --deployment-revision "$revision" --pack-spaces
+"$run/bin/deploy/omega-program" "$run/compiled" "$work/epsilon" \
   --compact-ropes --source "$work/whole.epsilon"
-python3 "$tools/whole_request.py" "$work" --frame-result "$work/epsilon/module.out"
-python3 "$tools/delta/delta_literal_compiler.py" "$run/compiled" "$work/packed" \
+"$run/bin/whole/omega-program" "$work" --frame-result "$work/epsilon/module.out"
+"$run/bin/delta-lit/omega-program" "$run/compiled" "$work/packed" \
   --full-deployment --compact-ropes --controls --request "$work/omega.dcreq"
-python3 "$tools/native/linux_image_compiler.py" "$run/route/cold" "$work/image" --check-input-bounds
-python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/full" \
+"$run/bin/linux-img/omega-program" "$run/route/cold" "$work/image" --check-input-bounds
+"$run/bin/deploy/omega-program" "$work/image" "$work/full" \
   --application "$work/packed/product.gamma" --full-input
-python3 "$tools/construct.py" --prepared-revision "$revision" --input "$work/product.bin" \
+"$run/bin/construct/omega-program" --prepared-revision "$revision" --input "$work/product.bin" \
   --epsilon-compiler "$work/full/deployed" --output "$work/omega0_compiler_bytecode.tape"
 ```
 
@@ -730,7 +746,8 @@ Build files remain in their separate scope.
 ```sh
 tools=tests/bootstrap/independent
 revision=$(git rev-parse cffe9d4be687)
-python3 "$tools/whole_request.py" "$work/plan" \
+omega build --build-dir "$work/whole-cli" "$tools/whole_request/cli/build.omg"
+"$work/whole-cli/omega-program" "$work/plan" \
   --deployment-revision "$revision" --plan-target macos_arm64
 ```
 
@@ -756,7 +773,7 @@ leave too little of the 64 MiB Delta source budget for the compiler. It works
 for an Alpha constructor, a Build plan or a Product probe.
 
 ```sh
-python3 "$tools/whole_request.py" "$work/packed-plan" \
+"$work/whole-cli/omega-program" "$work/packed-plan" \
   --deployment-revision "$revision" --plan-target linux_x86_64 --pack-spaces
 ```
 
@@ -796,14 +813,15 @@ The probe uses the ordinary construction compiler and never publishes a tape.
 ```sh
 tools=tests/bootstrap/independent
 revision=$(git rev-parse f4b4eede2a25)
-python3 "$tools/whole_request.py" "$work/probe" \
+omega build --build-dir "$work/whole-cli" "$tools/whole_request/cli/build.omg"
+"$work/whole-cli/omega-program" "$work/probe" \
   --deployment-revision "$revision" --probe-target macos_arm64
 ```
 
 Follow [the deployment compilation steps](#compile-epsilon-on-the-deployment-input-profile)
 with `$work/probe/whole.epsilon` and feed the compiled constructor
 `$work/probe/product.bin`. Keep the constructor's output in `probe.out`.
-Use [construction_observation](construct.py) with the packet and its
+Use [construct](construct/) with the packet and its
 `product.json` manifest to map a refusal coordinate to the owning Product
 or Build source, line and byte column. The guest reports 1 for invalid
 source, 2 for unsupported features and 3 for resource limits. A framing
@@ -826,16 +844,20 @@ supplied `selected-product.bin` for invocation.
 ```sh
 tools=tests/bootstrap/independent
 compiler_revision=$(git rev-parse 2e8eef12c1b1)
+omega build --build-dir "$work/bin/deploy" "$tools/epsilon/deployment_compiler/cli/build.omg"
+omega build --build-dir "$work/bin/whole" "$tools/whole_request/cli/build.omg"
+omega build --build-dir "$work/bin/delta-lit" "$tools/delta/delta_literal_compiler/cli/build.omg"
+omega build --build-dir "$work/bin/linux-img" "$tools/native/linux_image_compiler/build.omg"
 /tmp/replay_hosted_build --revision "$revision" "$work/selected" \
   --plan-runner "$plan_runner" --omega omega --prepare-selected-constructor "$compiler_revision"
-python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/source-compiler" \
+"$work/bin/deploy/omega-program" "$work/compiled" "$work/source-compiler" \
   --source "$work/selected/selected-constructor.epsilon"
-python3 "$tools/whole_request.py" "$work/selected" --frame-result "$work/source-compiler/module.out"
-python3 "$tools/delta/delta_literal_compiler.py" "$work/compiled" "$work/packed-selection" \
+"$work/bin/whole/omega-program" "$work/selected" --frame-result "$work/source-compiler/module.out"
+"$work/bin/delta-lit/omega-program" "$work/compiled" "$work/packed-selection" \
   --request "$work/selected/omega.dcreq"
-python3 "$tools/native/linux_image_compiler.py" "$work/compiled" "$work/image"
+"$work/bin/linux-img/omega-program" "$work/compiled" "$work/image"
 ln -s gamma-image-compiler "$work/image/gamma-compiler"
-python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/selected-native" \
+"$work/bin/deploy/omega-program" "$work/image" "$work/selected-native" \
   --application "$work/packed-selection/product.gamma"
 "$work/selected-native/deployed" < "$work/selected/selected-product.bin" > "$work/selected.out"
 ```
@@ -853,7 +875,7 @@ requires the complete pre-Build deployment described above.
 
 ## Build from the seed
 
-Start at the [Linux seed launcher](../linux_x86_64/README.md). [whole_request.py](whole_request.py) prepares both the Epsilon interpreter and compiler requests for the hosted application. The active packet selects `source/application/main.omg` and the package graph from the specified checkout. The [bootstrap board](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting) tracks the remaining Product work.
+Start at the [Linux seed launcher](../linux_x86_64/README.md). [whole_request](whole_request/) prepares both the Epsilon interpreter and compiler requests for the hosted application. The active packet selects `source/application/main.omg` and the package graph from the specified checkout. The [bootstrap board](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting) tracks the remaining Product work.
 
 The [previous build procedure](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#build-from-the-seed) applies only to its recorded source revisions.
 
@@ -892,7 +914,8 @@ For example, run the floating-literal controls with the native constructor
 at `$work/omega` and a new output directory.
 
 ```sh
-python3 tests/bootstrap/independent/cases/compiler_cases.py \
+omega build --build-dir "$work/compiler-cases" tests/bootstrap/independent/cases/compiler_cases/cli/build.omg
+"$work/compiler-cases/omega-program" \
   tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
 ```
 
@@ -1021,7 +1044,8 @@ ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that
 constructor and run the emitted tape on the Alpha seed, use this command.
 
 ```sh
-python3 tests/bootstrap/independent/cases/compiler_cases.py \
+omega build --build-dir "$work/compiler-cases" tests/bootstrap/independent/cases/compiler_cases/cli/build.omg
+"$work/compiler-cases/omega-program" \
   tests/fixtures/bootstrap/compiler_cases/math_kernel "$work/omega" "$work/kernel-self-test" \
   --case kernel-self-test
 ```
@@ -1079,7 +1103,9 @@ Other forms can increase the storage needed. To reproduce the counts on a
 checkout with the same product sources, run these commands from its root.
 
 ```sh
-python3 source/application/construction/construct.py --input /tmp/omega-product.bin
+# In a worktree with construct/cli:
+omega build --build-dir /tmp/construct tests/bootstrap/independent/construct/cli/build.omg
+/tmp/construct/omega-program --input /tmp/omega-product.bin
 # In a worktree at 86090d7aadaf:
 cargo -Zscript _recycling/tests/bootstrap/independent/parser-capacity.rs /tmp/omega-product.bin
 ```
@@ -1135,7 +1161,7 @@ compiler and exits 42 on the seed. Removing the dependency edge, making the
 callee private or borrowing another file's import yields the original exact
 refusal. The actual wire codec and its caller use four scalar parameter homes
 across files and produce the same 1,607-byte tape, also exiting 42.
-[Directory controls](cases/directory_names/main.omg) · [Product wire control](product/product_wire.py)
+[Directory controls](cases/directory_names/main.omg) · [Product wire control](product/product_wire/)
 
 On the 3,994,887-byte construction packet
 `a0e745fd4cc419d7bdee25e8590d3898ef3285549efab14b76c62c19c68f26f6`,
@@ -1163,7 +1189,8 @@ Alpha seed and executes it. A match requires exit 42 and empty stdout and
 stderr. The row records the tape's size and SHA-256 in `result.json`.
 
 ```sh
-python3 tests/bootstrap/route.py /tmp/whole-compiler \
+omega build --build-dir build/route-cli tests/bootstrap/route/cli/build.omg
+./build/route-cli/omega-program /tmp/whole-compiler \
   --gamma native --delta native --epsilon native --case omega-constructor
 ```
 
@@ -1180,7 +1207,7 @@ observation also checks every emitted byte. The output directory records
 both executions.
 
 ```sh
-python3 tests/bootstrap/route.py /tmp/frozen-compiler \
+./build/route-cli/omega-program /tmp/frozen-compiler \
   --gamma native --delta native --epsilon interpret \
   --source /tmp/whole-compiler/subject.epsilon --stdin /tmp/whole-compiler/stdin.bin \
   --expect-observation /tmp/whole-compiler/guest.eeout --expect-omega-exit 42
@@ -1188,10 +1215,11 @@ python3 tests/bootstrap/route.py /tmp/frozen-compiler \
 
 The following selection uses a Linux Epsilon compiler
 to produce the module and a direct Delta interpreter on Linux to run the
-compiled constructor. [Route runner](../route.py)
+compiled constructor. [Route runner](../route/)
 
 ```sh
-python3 tests/bootstrap/route.py /tmp/whole-compiler-direct-delta \
+omega build --build-dir build/route-cli tests/bootstrap/route/cli/build.omg
+./build/route-cli/omega-program /tmp/whole-compiler-direct-delta \
   --gamma native --delta native --epsilon interpret \
   --epsilon-interpreter delta --case omega-constructor
 ```
@@ -1220,7 +1248,7 @@ require the Linux backend to build the final constructor.
 To repeat the hybrid route, run
 
 ```sh
-python3 tests/bootstrap/route.py /tmp/whole-compiler-alpha-host \
+./build/route-cli/omega-program /tmp/whole-compiler-alpha-host \
   --gamma native --delta alpha --epsilon native --case omega-constructor
 ```
 
@@ -1294,10 +1322,11 @@ and uses it to construct the Epsilon compiler on Alpha.
 ```sh
 set -e
 work=$(mktemp -d)
-python3 tests/bootstrap/independent/whole_request.py "$work/inputs"
+omega build --build-dir "$work/whole-req" tests/bootstrap/independent/whole_request/cli/build.omg
+"$work/whole-req/omega-program" "$work/inputs"
 tests/bootstrap/linux_x86_64/bootstrap --alpha --delta . "$work/alpha" "$work/inputs/compiler.dcreq"
 "$work/alpha/successor" < "$work/inputs/whole.epsilon" > "$work/module.out"
-python3 tests/bootstrap/independent/whole_request.py "$work/inputs" --frame-result "$work/module.out"
+"$work/whole-req/omega-program" "$work/inputs" --frame-result "$work/module.out"
 "$work/alpha/program" < "$work/inputs/omega.dcreq" > "$work/omega.gamma"
 ```
 
@@ -1308,32 +1337,25 @@ capacity. A later Gamma compiler running on Alpha packed these same
 [Packed constructor and hashes](../../../wiki/development/bootstrap/compiled-alpha.md#building-the-packed-constructor-entirely-on-alpha)
 
 For the interpreter replay below, the host's `xtask` packs the declared
-source members. The shell and Python frame inputs, check the results and
+source members. The shell and Omega bootstrap helpers frame inputs, check the results and
 insert tapes into the seed. The seed runs every
 language implementation. [Source audit and tape-size bound](../../../wiki/development/bootstrap/source-audit.md#why-the-full-constructor-changes-the-host-choice)
 
 ```sh
-PYTHONPATH=tests/bootstrap python3 - "$work" <<'PY'
-from pathlib import Path
-import runpy
-import sys
-from compiled import execute, gamma_request, stamp
-
-work = Path(sys.argv[1])
-encode = runpy.run_path("tests/bootstrap/independent/construct.py")["encode"]
-source = b"machine main() -> u8 { 42 }\n"
-packet, _, _, _ = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-(work / "small.product").write_bytes(packet)
-request = gamma_request((work / "omega.gamma").read_bytes(), packet)
-status, result = execute(work / "alpha/gamma-evaluator", request, timeout=None)
-(work / "small.observation").write_bytes(result)
-assert status == 0 and len(result) > 5 and result[:5] == bytes(5), (status, result[:40])
-tape = work / "small.tape"
-tape.write_bytes(result[5:])
-guest = work / "small.vm"
-stamp(tape, guest)
-assert execute(guest, timeout=None) == (42, b"")
-PY
+omega build --build-dir "$work/construct-cli" tests/bootstrap/independent/construct/cli/build.omg
+mkdir -p "$work/small-pkg"
+printf 'machine main() -> u8 { 42 }\n' > "$work/small-pkg/main.omg"
+"$work/construct-cli/omega-program" --repo-root "$work/small-pkg" --entry-path main.omg --entry-symbol main --output "$work/small.product"
+omega_len=$(wc -c < "$work/omega.gamma")
+printf '\\%03o\\%03o\\%03o\\%03o' \
+  $((omega_len & 255)) $(((omega_len >> 8) & 255)) $(((omega_len >> 16) & 255)) $(((omega_len >> 24) & 255)) |
+  xargs printf > "$work/small.req"
+cat "$work/omega.gamma" "$work/small.product" >> "$work/small.req"
+"$work/alpha/gamma-evaluator" < "$work/small.req" > "$work/small.observation"
+tail -c +6 "$work/small.observation" > "$work/small.tape"
+. tools/bootstrap/alpha/seed_env.sh
+stamp_seed "$work/small.tape" "bootstrap/alpha/seeds/$ALPHA_SEED" "$work/small.vm"
+"$work/small.vm" < /dev/null
 ```
 
 The original interpreter consumed the freshly emitted Gamma and the Omega
@@ -1576,14 +1598,15 @@ the same row encoder as the full compiler product.
 [Wire decoder](../../../source/foundation/wire/codec.omg) and [caller checks](../conformance/omega/wire_word.omg)
 
 ```sh
-python3 tests/bootstrap/independent/product/product_wire.py /tmp/omega-product-wire --evaluator "$work/evaluator"
+omega build --build-dir /tmp/wire-cli tests/bootstrap/independent/product/product_wire/cli/build.omg
+/tmp/wire-cli/omega-program /tmp/omega-product-wire --evaluator "$work/evaluator"
 ```
 
 Pass the compiled construction executable to replay the same three raw packets.
 Both routes save the framed results and the linked application's Alpha tape.
 
 ```sh
-python3 tests/bootstrap/independent/product/product_wire.py /tmp/omega-native-wire --constructor "$work/omega"
+/tmp/wire-cli/omega-program /tmp/omega-native-wire --constructor "$work/omega"
 cmp /tmp/omega-product-wire/wire.tape /tmp/omega-native-wire/wire.tape
 ```
 

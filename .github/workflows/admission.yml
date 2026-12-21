@@ -35,15 +35,25 @@ jobs:
             test -f "$GITHUB_WORKSPACE/source/library/system/calling/platforms/wasm/${target}/calling.omg" || { echo "::error::Missing library calling policy for ${target}"; exit 1; }
             test -f "$GITHUB_WORKSPACE/source/library/system/entry/platforms/wasm/${target}/entry.omg" || { echo "::error::Missing library entry contract for ${target}"; exit 1; }
           done
-      - name: Check the installed core and hosted compiler Build registrations
-        working-directory: tests/bootstrap/independent
-        run: >-
-          python3 -B -S -m unittest
-          test_construct.ConstructionInputTests.test_standalone_toolchain_matches_the_installed_core
-          test_construct.ConstructionInputTests.test_compiler_input_uses_the_hosted_application_and_its_build
-      - name: Check hosted compiler supplier reachability
-        working-directory: tests/bootstrap
-        run: python3 -B -S -m unittest test_route.FixedPointTests.test_hosted_capture_contains_only_reachable_suppliers
+      - name: Check installed core, hosted compiler Build registrations, and supplier reachability
+        run: |
+          release_dir="$RUNNER_TEMP/omega-release"
+          mkdir -p "$release_dir"
+          curl -fsSL -o "$release_dir/omega.tar.gz" \
+            "https://github.com/CathedralOS/Omega/releases/download/v0.1.0-alpha.7/omega-0.1.0-alpha.7-x86_64-unknown-linux-gnu.tar.gz"
+          printf '%s  %s\n' \
+            "a2cbdb23bb50cc13baf9693f80bbe7cfc89dfdff26960dc48541f40050858f93" \
+            "$release_dir/omega.tar.gz" | sha256sum -c -
+          tar -xzf "$release_dir/omega.tar.gz" -C "$release_dir"
+          omega_bin="$release_dir/omega-0.1.0-alpha.7-x86_64-unknown-linux-gnu/bin/omega"
+          "$omega_bin" build \
+            --build-dir "$RUNNER_TEMP/construct-tests" \
+            tests/bootstrap/independent/construct/tests_cli/build.omg
+          "$RUNNER_TEMP/construct-tests/omega-program"
+          "$omega_bin" build \
+            --build-dir "$RUNNER_TEMP/route-tests" \
+            tests/bootstrap/route/tests_cli/build.omg
+          "$RUNNER_TEMP/route-tests/omega-program"
       - name: Check Omega run examples and integration fixtures
         run: |
           refuse_matches() {

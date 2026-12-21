@@ -2,6 +2,8 @@ use core.omg as core_dep;
 use {compiler_cases}/alpha_stamp.omg as stamp;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
+use {delta_literal_compiler_pkg}/delta_literal_compiler.omg as delta_literals;
+use {epsilon_bootstrap_common}/bytes.omg as epsilon_bytes;
 use {gate_lib}/frames.omg as wire_frames;
 use {gate_lib}/identity.omg as ident;
 use {gate_lib}/ocreq.omg;
@@ -74,6 +76,35 @@ machine open_zero_buffer(
             crash Trap;
         },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+machine resolve_bootstrap_tool_path(
+    env_name: @[u8],
+    repo_root: @[u8],
+    fallback_rel: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    match |proc_lib|::env_var(env_name, open_zero_buffer()) {
+        |proc_lib|::EnvVarOutcome::Present { buffer } ->
+            match buffer.length > 0u64 {
+                true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+                false -> {
+                    |byte_buffer|::buffer_close(move buffer);
+                    |source_lib|::join_path(repo_root, fallback_rel, open_zero_buffer())
+                }
+            },
+        |proc_lib|::EnvVarOutcome::Missing { buffer } -> {
+            |byte_buffer|::buffer_close(move buffer);
+            |source_lib|::join_path(repo_root, fallback_rel, open_zero_buffer())
+        },
+        |proc_lib|::EnvVarOutcome::Failed { buffer } -> {
+            |byte_buffer|::buffer_close(move buffer);
+            |source_lib|::join_path(repo_root, fallback_rel, open_zero_buffer())
+        }
     }
 }
 
@@ -3493,12 +3524,16 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let route_script_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(repo_root, "tests/bootstrap/route.py", open_zero_buffer());
+            let route_script_outcome: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
+                "OMEGA_BOOTSTRAP_ROUTE_BIN",
+                repo_root,
+                "build/bootstrap-tools/bootstrap_route/omega-program"
+            );
             let src_path_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "customer.epsilon", open_zero_buffer());
             let stdin_path_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "input.bin", open_zero_buffer());
             let result_dir_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "route", open_zero_buffer());
             let timeout_str_res: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(open_zero_buffer(), timeout_seconds);
-            transition route_script_res {
+            transition route_script_outcome {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_one_buffer } -> {
                     |byte_buffer|::buffer_close(move kept_one_buffer);
                     close_three_failed(move src_path_res, move stdin_path_res, move result_dir_res, move timeout_str_res)
@@ -3652,7 +3687,7 @@ machine run_gate(
         machine invoke_compiled_route_process(
             repo_root: @[u8],
             work_dir: @[u8],
-            route_script: @[u8],
+            route_binary: @[u8],
             result_dir: @[u8],
             customer_path: @[u8],
             input_path: @[u8],
@@ -3666,12 +3701,8 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            // The Linux process service calls execve with the exact path.
-            // Match the scripts' /usr/bin/env python3 entry with no shell.
             let no_env: [@[u8]; 0] = [];
-            let route_args: [@[u8]; 17] = [
-                "python3",
-                route_script,
+            let route_args: [@[u8]; 15] = [
                 result_dir,
                 "--gamma",
                 "native",
@@ -3689,7 +3720,7 @@ machine run_gate(
                 seconds_text
             ];
             let proc_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_watched(
-                "/usr/bin/env",
+                route_binary,
                 @route_args[..],
                 "",
                 @no_env[..],
@@ -3703,7 +3734,7 @@ machine run_gate(
             close_route_stream(proc_ok, "Compiled route stderr: ", move proc_res.stderr_buffer);
             transition proc_ok {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
-                true -> blocks? verify_compiled_outputs(repo_root, work_dir, result_dir, cust_slice, stdin_slice, timeout_seconds)
+                true -> blocks? verify_compiled_outputs(repo_root, work_dir, result_dir, cust_slice, stdin_slice)
             }
         }
 
@@ -3712,12 +3743,11 @@ machine run_gate(
             work_dir: @[u8],
             result_dir: @[u8],
             cust_slice: @[u8],
-            stdin_slice: @[u8],
-            timeout_seconds: u64
+            stdin_slice: @[u8]
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             let pins_ok: bool8 = blocks? compare_files_equal(work_dir, "delta_compiler.gamma", result_dir, "delta.gamma") && blocks? compare_files_equal(
@@ -3725,11 +3755,10 @@ machine run_gate(
                 "support.bin",
                 result_dir,
                 "support.bin"
-            ) && blocks? compare_files_equal(work_dir, "epsilon_compiler.delta", result_dir, "epsilon.delta") && blocks? verify_packed_delta_via_python(
+            ) && blocks? compare_files_equal(work_dir, "epsilon_compiler.delta", result_dir, "epsilon.delta") && blocks? verify_packed_delta(
                 repo_root,
                 work_dir,
-                result_dir,
-                timeout_seconds
+                result_dir
             );
             transition pins_ok {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
@@ -3791,25 +3820,106 @@ machine run_gate(
             }
         }
 
-        machine verify_packed_delta_via_python(
+        machine verify_packed_delta(
             repo_root: @[u8],
             directory: @[u8],
-            result_dir: @[u8],
-            timeout_seconds: u64
+            result_dir: @[u8]
         ) -> bool8
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let py_code: @[u8] = "import sys; from pathlib import Path; sys.path.insert(0, str(Path(sys.argv[1]) / 'tests/bootstrap')); from independent.delta.delta_literal_compiler import select_source; c, s = select_source((Path(sys.argv[2]) / 'delta_compiler.gamma').read_bytes(), (Path(sys.argv[2]) / 'support.bin').read_bytes(), compact_ropes=True); sys.exit(0 if (Path(sys.argv[3]) / 'packed-delta.gamma').read_bytes() == c and (Path(sys.argv[3]) / 'packed-support.bin').read_bytes() == s else 1)";
-            let py_args: [@[u8]; 6] = ["python3", "-c", py_code, repo_root, directory, result_dir];
-            let no_env: [@[u8]; 0] = [];
-            let res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process("/usr/bin/env", @py_args[..], "", @no_env[..], "", timeout_seconds);
-            let ok: bool8 = res.ok && !res.timed_out && res.exited && res.exit_code == 0u32 && res.stderr_buffer.length == 0u64;
-            |byte_buffer|::buffer_close(move res.stdout_buffer);
-            |byte_buffer|::buffer_close(move res.stderr_buffer);
-            ok
+            match blocks? read_work_member(directory, "delta_compiler.gamma", open_zero_buffer()) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_delta } -> {
+                    |byte_buffer|::buffer_close(move kept_delta);
+                    false
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as delta_buffer } ->
+                    match blocks? read_work_member(directory, "support.bin", open_zero_buffer()) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_support } -> {
+                            |byte_buffer|::buffer_close(move kept_support);
+                            |byte_buffer|::buffer_close(move delta_buffer);
+                            false
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as support_buffer } -> {
+                            let delta_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_buffer.run);
+                            let support_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@support_buffer.run);
+                            let delta_ok: bool8 = delta_buffer.length <= delta_storage.length;
+                            let support_ok: bool8 = support_buffer.length <= support_storage.length;
+                            let matched: bool8 = match delta_ok {
+                                false -> false,
+                                true ->
+                                    match support_ok {
+                                        false -> false,
+                                        true ->
+                                            match blocks? |delta_literals|::select_source(
+                                                    repo_root,
+                                                    @delta_storage[0..delta_buffer.length],
+                                                    @support_storage[0..support_buffer.length],
+                                                    true
+                                                ) {
+                                                |delta_literals|::SelectOutcome::Failed -> false,
+                                                |delta_literals|::SelectOutcome::Ok { source as packed_src, trailer as packed_sup } -> {
+                                                    let pair_matched: bool8 = blocks? compare_packed_pair(result_dir, @packed_src, @packed_sup);
+                                                    |epsilon_bytes|::buffer_close(move packed_src);
+                                                    |epsilon_bytes|::buffer_close(move packed_sup);
+                                                    pair_matched
+                                                }
+                                            }
+                                    }
+                            };
+                            |byte_buffer|::buffer_close(move delta_buffer);
+                            |byte_buffer|::buffer_close(move support_buffer);
+                            matched
+                        }
+                    }
+            }
+
+            machine compare_packed_pair(
+                result_dir: @[u8],
+                expected_src: @|epsilon_bytes|::ByteBuffer,
+                expected_sup: @|epsilon_bytes|::ByteBuffer
+            ) -> bool8
+                blocks?
+                terminates?
+                reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+                crashes? Trap
+                crashes? Abort {
+                match blocks? read_work_member(result_dir, "packed-delta.gamma", open_zero_buffer()) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_actual_src } -> {
+                        |byte_buffer|::buffer_close(move kept_actual_src);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as actual_src } ->
+                        match blocks? read_work_member(result_dir, "packed-support.bin", open_zero_buffer()) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_actual_sup } -> {
+                                |byte_buffer|::buffer_close(move kept_actual_sup);
+                                |byte_buffer|::buffer_close(move actual_src);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as actual_sup } -> {
+                                let expected_source_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |epsilon_bytes|::Placement, u8>(@expected_src.run);
+                                let expected_support_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |epsilon_bytes|::Placement, u8>(@expected_sup.run);
+                                let actual_source_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@actual_src.run);
+                                let actual_support_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@actual_sup.run);
+                                let src_eq: bool8 = expected_src.length <= expected_source_storage.length && actual_src.length <= actual_source_storage.length
+                                    && |byte_buffer|::bytes_equal(
+                                    @actual_source_storage[0..actual_src.length],
+                                    @expected_source_storage[0..expected_src.length]
+                                );
+                                let sup_eq: bool8 = expected_sup.length <= expected_support_storage.length && actual_sup.length <= actual_support_storage.length
+                                    && |byte_buffer|::bytes_equal(
+                                    @actual_support_storage[0..actual_sup.length],
+                                    @expected_support_storage[0..expected_sup.length]
+                                );
+                                |byte_buffer|::buffer_close(move actual_src);
+                                |byte_buffer|::buffer_close(move actual_sup);
+                                src_eq && sup_eq
+                            }
+                        }
+                }
+            }
         }
 
         machine verify_result_json(
@@ -3920,7 +4030,7 @@ machine run_gate(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
         match |source_lib|::join_path(work_dir, "deploy_work", open_zero_buffer()) {
@@ -3947,7 +4057,7 @@ machine run_gate(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
             let scratch_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@scratch_buffer.run);
@@ -4030,7 +4140,7 @@ machine run_gate(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
             let boot_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer());
@@ -4038,15 +4148,15 @@ machine run_gate(
             let img_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "image", open_zero_buffer());
             let eval_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "evaluator", open_zero_buffer());
             let rec_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "receipt.gamma", open_zero_buffer());
-            let dep_script1: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(
+            let dep_script1: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
+                "OMEGA_LINUX_IMAGE_COMPILER_BIN",
                 repo_root,
-                "tests/bootstrap/independent/native/linux_image_compiler.py",
-                open_zero_buffer()
+                "build/bootstrap-tools/linux_image_compiler/omega-program"
             );
-            let dep_script2: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(
+            let dep_script2: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
+                "OMEGA_DEPLOYMENT_COMPILER_BIN",
                 repo_root,
-                "tests/bootstrap/independent/epsilon/deployment_compiler.py",
-                open_zero_buffer()
+                "build/bootstrap-tools/deployment_compiler/omega-program"
             );
             match boot_res {
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as bootstrap_path } ->
@@ -4195,15 +4305,8 @@ machine run_gate(
                     let image_slice: @[u8] = @image_raw[0..image_path.length];
                     let evaluator_slice: @[u8] = @evaluator_raw[0..evaluator_path.length];
                     let args1: [@[u8]; 3] = ["--live-pairs", repo_root, cold_slice];
-                    let args2: [@[u8]; 4] = [
-                        "python3",
-                        @script_one_raw[0..image_script_path.length],
-                        cold_slice,
-                        image_slice
-                    ];
-                    let args3: [@[u8]; 7] = [
-                        "python3",
-                        @script_two_raw[0..deployment_script_path.length],
+                    let args2: [@[u8]; 2] = [cold_slice, image_slice];
+                    let args3: [@[u8]; 5] = [
                         image_slice,
                         evaluator_slice,
                         "--application",
@@ -4218,14 +4321,14 @@ machine run_gate(
                         "Cold Linux Gamma compiler",
                         open_zero_buffer()
                     )) && close_discard(blocks? run_step_watched(
-                        "/usr/bin/env",
+                        @script_one_raw[0..image_script_path.length],
                         @args2[..],
                         "",
                         timeout_seconds,
                         "Linux deployment compiler",
                         open_zero_buffer()
                     )) && close_discard(blocks? run_step_watched(
-                        "/usr/bin/env",
+                        @script_two_raw[0..deployment_script_path.length],
                         @args3[..],
                         "",
                         timeout_seconds,

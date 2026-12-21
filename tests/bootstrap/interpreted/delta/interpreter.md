@@ -3,7 +3,7 @@
 Run the same Delta programs on each host. The `gamma` row rebuilds Beta and
 the Beta-written Gamma interpreter from the audited Alpha seed. The `alpha`
 and `linux` rows take Gamma compiler executables already constructed by the
-[Gamma host matrix](../../gamma_host_matrix.py), compile the direct Delta
+[Gamma host matrix](../../gamma_host_matrix/build.omg), compile the direct Delta
 interpreter for the selected target, and run that interpreter.
 
 From the repository root, with xtask built and the Gamma host matrix output
@@ -75,12 +75,13 @@ direct interpreter checks that complete Delta source before executing its
 program as guest stdin. Use a new directory for the execution artifacts.
 
 ```sh
-python3 tests/bootstrap/independent/epsilon/composition.py program \
-  < "$work/module.out" > "$work/omega.delta"
-omega build tests/bootstrap/interpreted/delta/interpreter/cli/build.omg -- --profile construction ...
-python3 tests/bootstrap/independent/product/product_wire.py "$work/wire"
-# or run the Omega product_wire and delta/interpreter binaries:
-  --host linux --runner "$work/compiled/gamma-compiler" --profile construction \
+omega build --build-dir "$work/epsilon-comp" tests/bootstrap/independent/epsilon/composition_cli/build.omg
+"$work/epsilon-comp/omega-program" program < "$work/module.out" > "$work/omega.delta"
+omega build --build-dir "$work/product-wire" tests/bootstrap/independent/product/product_wire/cli/build.omg
+"$work/product-wire/omega-program" "$work/wire"
+omega build --build-dir "$work/delta-interp" tests/bootstrap/interpreted/delta/interpreter/cli/build.omg
+"$work/delta-interp/omega-program" --profile construction \
+  --host linux --runner "$work/compiled/gamma-compiler" \
   --source "$work/omega.delta" --stdin "$work/wire/linked.stdin"
 ```
 
@@ -103,11 +104,11 @@ evaluator's input and identity controls. Here `compiled/gamma-compiler` is
 the seed-built Linux Gamma compiler produced by the [offline launcher](../../independent/WHOLE_REQUEST.md#build-from-the-seed).
 
 ```sh
-python3 tests/bootstrap/independent/whole_request.py "$work/hosted" \
+omega build --build-dir "$work/whole-req" tests/bootstrap/independent/whole_request/cli/build.omg
+"$work/whole-req/omega-program" "$work/hosted" \
   --deployment-revision 7c42a180560cf3a11cd16b5101b646e8be4a6917
-# With the built delta/interpreter executable (`tests/bootstrap/interpreted/delta/interpreter/cli/build.omg`):
-# delta-interpreter "$work/hosted-controls" \
-python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/hosted-controls" \
+omega build --build-dir "$work/delta-interp" tests/bootstrap/interpreted/delta/interpreter/cli/build.omg
+"$work/delta-interp/omega-program" "$work/hosted-controls" \
   --host linux --runner "$work/compiled/gamma-compiler" --profile epsilon-deployment \
   --deployment-controls "$work/hosted"
 ```
@@ -129,7 +130,7 @@ the hosted CLI, followed by its pinned optimized rebuild.
 
 ```sh
 cat "$work/hosted/evaluator.delta" bootstrap/epsilon/interpreter.delta > "$work/evaluator-program.delta"
-python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/hosted-execution" \
+"$work/delta-interp/omega-program" "$work/hosted-execution" \
   --host linux --runner "$work/compiled/gamma-compiler" --profile epsilon-deployment \
   --source "$work/evaluator-program.delta" --stdin "$work/hosted/whole.eereq"
 ```
@@ -238,7 +239,7 @@ These are single CPU measurements on a shared host.
 | Run the 20,000-call countdown above | 1.124 | 1.733 | 10,368 / 10,368 |
 
 To reproduce the compiler workload, save the named classifier and wrong-base
-rows using `route.py` on the pinned sources. Pass their `epsilon-compiler.delta`
+rows using [the route runner](../../route/cli/build.omg) on the pinned sources. Pass their `epsilon-compiler.delta`
 to the direct interpreter as `--source`, and each row’s `subject.epsilon` as
 `--stdin`. Select `--profile construction`. The complete framed positive input
 has SHA-256 `14bda93ed27f1de45b28bc3079be535fe562ef7af4c9470723467a4cf11a80ff`.

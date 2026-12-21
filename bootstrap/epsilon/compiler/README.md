@@ -128,24 +128,27 @@ bound support section. Both compilations run in the source-built tools.
 set -euo pipefail
 out=$(mktemp -d)
 tests/bootstrap/linux_x86_64/bootstrap --delta . "$out/host"
-parts=tests/bootstrap/independent/epsilon/composition.py  # or built from composition_cli/build.omg
+omega build --build-dir "$out/composition" tests/bootstrap/independent/epsilon/composition_cli/build.omg
+parts="$out/composition/omega-program"
 support=bootstrap/delta/compiler/support
 awk '$1 == "member" {print $5}' "$support/support.gamma.sources" |
     while read -r name; do cat "$support/$name"; done > "$out/support.gamma"
 
 build_delta() {
-    python3 -c 'import os, struct, sys
-sys.stdout.buffer.write(b"DCREQ\x01\0\0" + struct.pack("<II", 1, os.path.getsize(sys.argv[1])))' \
-        "$1" > "$out/header"
+    size=$(wc -c < "$1")
+    printf 'DCREQ\001\000\000\001\000\000\000' > "$out/header"
+    printf "\\%03o\\%03o\\%03o\\%03o" \
+        $((size & 255)) $(((size >> 8) & 255)) $(((size >> 16) & 255)) $(((size >> 24) & 255)) |
+        xargs printf >> "$out/header"
     cat "$out/header" "$1" "$out/support.gamma" | "$out/host/program" > "$2.gamma"
     "$out/host/gamma-compiler" < "$2.gamma" > "$2"
     chmod +x "$2"
 }
 
-python3 "$parts" compiler > "$out/compiler.delta"
+"$parts" compiler > "$out/compiler.delta"
 build_delta "$out/compiler.delta" "$out/epsilon-compiler"
 "$out/epsilon-compiler" < program.epsilon > "$out/module.observation"
-python3 "$parts" program < "$out/module.observation" > "$out/program.delta"
+"$parts" program < "$out/module.observation" > "$out/program.delta"
 build_delta "$out/program.delta" "$out/program"
 "$out/program" < /dev/null | od -An -tu1
 ```

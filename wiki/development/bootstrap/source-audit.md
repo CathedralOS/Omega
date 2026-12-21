@@ -57,7 +57,7 @@ public scanner. Its 58,229-byte Epsilon source compiled to a 3,574,572-byte
 Alpha tape. On 23 inputs the tape returned the expected 465 bytes, including
 exit 42. Passing the source buffer as the scan offset gave the exact compiler
 response `rejected 18 58106`. These are construction-profile results for
-the quoted scanner. [Scanner and independent observations](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
+the quoted scanner. [Scanner and independent observations](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/)
 
 The Epsilon view writer provides a separate Delta check. We took its
 `epsilon_console_is_byte` definition and called it with the sum of the two
@@ -79,16 +79,14 @@ the source itself to the same request.
 ```sh
 set -e
 work=$(mktemp -d)
-python3 tests/bootstrap/independent/whole_request.py "$work/inputs"
+omega build --build-dir "$work/whole-cli" tests/bootstrap/independent/whole_request/cli/build.omg
+"$work/whole-cli/omega-program" "$work/inputs"
 tests/bootstrap/linux_x86_64/bootstrap --alpha --delta . "$work/alpha" "$work/inputs/compiler.dcreq"
-python3 - "$work" <<'PY'
-from pathlib import Path
-import sys
-work = Path(sys.argv[1])
-source = (work / "alpha/program.gamma").read_bytes()
-request = (work / "inputs/compiler.dcreq").read_bytes()
-(work / "direct.request").write_bytes(len(source).to_bytes(4, "little") + source + request)
-PY
+src_len=$(wc -c < "$work/alpha/program.gamma")
+printf '\\%03o\\%03o\\%03o\\%03o' \
+  $((src_len & 255)) $(((src_len >> 8) & 255)) $(((src_len >> 16) & 255)) $(((src_len >> 24) & 255)) |
+  xargs printf > "$work/direct.request"
+cat "$work/alpha/program.gamma" "$work/inputs/compiler.dcreq" >> "$work/direct.request"
 "$work/alpha/gamma-evaluator" < "$work/direct.request" > "$work/direct.gamma"
 cmp "$work/direct.gamma" "$work/alpha/producer.output"
 "$work/alpha/successor" < "$work/inputs/whole.epsilon" > "$work/alpha.module"
@@ -130,20 +128,11 @@ interpreter remains open. [Evaluator limits](../../../bootstrap/gamma/interprete
 <details>
 <summary>Count the two source forms on the generated omega.gamma</summary>
 
-```python
-import re
-from pathlib import Path
-
-literals = bindings = 0
-integer = re.compile(rb"(?<![^\s(])-?[0-9]+(?=[\s)])")
-single_let = re.compile(rb"\(let [^\s()]+ Int\s")
-with Path("omega.gamma").open("rb") as source:
-    for line in source:
-        if b";" in line or b"'" in line or line.startswith(b"(def $application "):
-            continue
-        literals += len(integer.findall(line))
-        bindings += len(single_let.findall(line))
-print(literals, bindings, literals * 29 + bindings * 28)
+```sh
+awk '/;/ || /\x27/ || /^\(def \$application / { next }
+     { line=$0; n_int += gsub(/(^|[^[:alnum:]_()-])-?[0-9]+([[:space:]\)]|$)/, "&", line)
+       line=$0; n_let += gsub(/\(let [^[:space:]()]+ Int[[:space:]]/, "&", line) }
+     END { print n_int, n_let, n_int * 29 + n_let * 28 }' omega.gamma
 ```
 
 </details>
@@ -173,7 +162,7 @@ text matched byte for byte.
 Both generated targets ran the rewritten public scanner on all 256 one-byte
 inputs. Their 5,125-byte observations matched the numeric scanner, including
 its lexical diagnostics. Passing the source view as the cursor produced
-type error 18 at the changed call, byte 58,106. [Route fixtures](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py) · [Parser and refusal controls](https://github.com/CathedralOS/Omega/pull/4643)
+type error 18 at the changed call, byte 58,106. [Route fixtures](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/) · [Parser and refusal controls](https://github.com/CathedralOS/Omega/pull/4643)
 
 The complete Epsilon-written Omega constructor exhibited the same pattern.
 The same Linux compiler compiled both its 899,558-byte numeric source and
@@ -214,10 +203,10 @@ therefore change which implementation is cheaper to run.
 
 ## Which routes agreed
 
-- **Four Gamma host and target pairs.** The #4546 Gamma compilers ran on Alpha and Linux and generated both targets. All four produced the same 726,582-byte Gamma source for the **#4542 Epsilon evaluator**. On either host the Alpha evaluator was 3,798,810 bytes and the Linux evaluator 1,985,896. Each passed five portable observations and two syntax refusals. [Host/target gate](../../../tests/bootstrap/gamma_host_matrix.py)
-- **Nine small-program routes.** With the earlier 226,861-byte Linux Gamma compiler fixed, all three Delta choices crossed with all three Epsilon choices produced `00 5a 00 00 00 5a` on the same 339-byte stdin program and one input byte `Z`. The six bytes encode exit 90 and console output `Z`. The reported rows reused the cold Linux host with SHA-256 `249ffad4eba5d86a28427a259f58dd8aecb2b9bb10e2091157c0f81cc0cbdd13`. Those nine reports cover this one program. [Route selector](../../../tests/bootstrap/route.py)
+- **Four Gamma host and target pairs.** The #4546 Gamma compilers ran on Alpha and Linux and generated both targets. All four produced the same 726,582-byte Gamma source for the **#4542 Epsilon evaluator**. On either host the Alpha evaluator was 3,798,810 bytes and the Linux evaluator 1,985,896. Each passed five portable observations and two syntax refusals. [Host/target gate](../../../tests/bootstrap/gamma_host_matrix/cli/build.omg)
+- **Nine small-program routes.** With the earlier 226,861-byte Linux Gamma compiler fixed, all three Delta choices crossed with all three Epsilon choices produced `00 5a 00 00 00 5a` on the same 339-byte stdin program and one input byte `Z`. The six bytes encode exit 90 and console output `Z`. The reported rows reused the cold Linux host with SHA-256 `249ffad4eba5d86a28427a259f58dd8aecb2b9bb10e2091157c0f81cc0cbdd13`. Those nine reports cover this one program. [Route selector](../../../tests/bootstrap/route/)
 - **One frozen Omega constructor.** On the 873,205-byte #4540 Omega compiler and construction entry, the Epsilon compilers before and after #4548 published the same 18,816,197-byte Delta module observation, SHA-256 `454b89f25d59fe14224d2cf3019acbdb2b390c6780e39dffeff5b5f6e41ec267`. The #4548 measurement ends at module publication. [Construction procedure](../../../tests/bootstrap/independent/WHOLE_REQUEST.md)
-- **One linked product and two refusals.** The #4542 evaluator and a separately compiled 58,603,133-byte Linux executable of the #4540 constructor received the same 828-byte, two-package wire decoder input. Their full 1,612-byte observations matched. The 1,607-byte Alpha tape exited 42 on the seed (SHA-256 `f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`). Removing the dependency gave guest exit 1 at coordinate 11. Appending one input byte gave guest exit 3 with empty payload. [Product and refusal controls](../../../tests/bootstrap/independent/product/product_wire.py)
+- **One linked product and two refusals.** The #4542 evaluator and a separately compiled 58,603,133-byte Linux executable of the #4540 constructor received the same 828-byte, two-package wire decoder input. Their full 1,612-byte observations matched. The 1,607-byte Alpha tape exited 42 on the seed (SHA-256 `f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`). Removing the dependency gave guest exit 1 at coordinate 11. Appending one input byte gave guest exit 3 with empty payload. [Product and refusal controls](../../../tests/bootstrap/independent/product/product_wire/)
 
 These runs use fixed revisions. The four host/target tests predate the 729,482-byte keyword-table evaluator. The wire tape exercises one Omega product; the complete Omega-in-Omega rebuild is still open.
 
@@ -256,29 +245,17 @@ work=$(mktemp -d)
 "$OMEGA_XTASK_BIN" source-closure bootstrap/omega/compiler/omega_compiler.epsilon.sources "$work/library"
 cat "$work/library" tests/bootstrap/conformance/omega/main_ocreq.epsilon > "$work/public"
 (cd "$EVAL_TREE" && "$OMEGA_XTASK_BIN" source-closure bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources "$work/evaluator-library")
-PYTHONPATH=tests/bootstrap python3 - "$work" <<'PY'
-from pathlib import Path
-import sys
-from conformance.vectors import epsilon_request, ocreq_request
-work_directory = Path(sys.argv[1])
-valid = ocreq_request(b"machine main() -> u8 { 42 }", b"program.omg")
-for name, request in [("valid", valid), ("bad-identity", valid[:3] + b"!" + valid[4:])]:
-    frame = epsilon_request((work_directory / "evaluator-library").read_bytes(), (work_directory / "public").read_bytes(), request)
-    (work_directory / (name + ".eereq")).write_bytes(frame)
-PY
+# Frame OCREQ V1 for tests/bootstrap/conformance/omega/program.omg and wrap in EEREQ
+# using omega build --build-dir "$work/check-cli" tests/bootstrap/conformance/check/build.omg
+# (or frame_epsilon_request from tests/bootstrap/lib/compiled/requests.omg), then stamp via seed_env.sh:
 for name in valid bad-identity; do
   "$EVALUATOR" < "$work/$name.eereq" > "$work/$name.out" || exit 1
 done
 sha256sum "$work"/*.eereq "$work"/*.out
-PYTHONPATH=tests/bootstrap python3 - "$work" <<'PY'
-from pathlib import Path
-import sys
-from compiled import execute, stamp
-work_directory = Path(sys.argv[1])
-(work_directory / "tape").write_bytes((work_directory / "valid.out").read_bytes()[5:])
-stamp(work_directory / "tape", work_directory / "product")
-assert execute(work_directory / "product") == (42, b"")
-PY
+. tools/bootstrap/alpha/seed_env.sh
+tail -c +6 "$work/valid.out" > "$work/tape"
+tape_in_seed "$work/tape" "$work/product"
+"$work/product" < /dev/null
 ```
 
 </details>
@@ -300,13 +277,13 @@ same 2,004,942-byte Linux evaluator, SHA-256
 Both executed the 256-byte Omega classifier and rejected its wrong-type twins
 at offsets 2032 and 2991. To exercise quoted delimiters, escapes and bad
 source coordinates on both Delta profiles, run the direct interpreter and
-compiled literal checks. [Direct tests](../../../tests/bootstrap/interpreted/delta/interpreter.py) ·
+compiled literal checks. [Direct tests](../../../tests/bootstrap/interpreted/delta/interpreter.md) ·
 [Compiled tests](../../../tests/bootstrap/independent/epsilon/literal_controls/)
 
 <details>
 <summary>Reproduce the measurements from pinned sources</summary>
 
-Run on Linux x86-64 with Python, Git and a built repository `xtask`. Use fresh output directories. From the repository root, prepare the snapshot with the earlier Gamma compiler, the snapshot with the revised Gamma classifier, and the later Epsilon lexer.
+Run on Linux x86-64 with Git, `xtask`, and `omega` on `PATH`. Use fresh output directories. From the repository root, prepare the snapshot with the earlier Gamma compiler, the snapshot with the revised Gamma classifier, and the later Epsilon lexer.
 
 ```sh
 export OMEGA_XTASK_BIN="$PWD/target/debug/xtask"
@@ -314,19 +291,24 @@ audit=$(mktemp -d)
 git worktree add --detach "$audit/early" 9063f0819b5
 git worktree add --detach "$audit/gamma" 43e334bc2b0
 git worktree add --detach "$audit/keywords" 46d91bbc777
+omega build --build-dir "$audit/route-cli" tests/bootstrap/route/cli/build.omg
+omega build --build-dir "$audit/matrix-cli" tests/bootstrap/gamma_host_matrix/cli/build.omg
+omega build --build-dir "$audit/portable-cli" tests/bootstrap/interpreted/epsilon/portable/cli/build.omg
+omega build --build-dir "$audit/whole-cli" tests/bootstrap/independent/whole_request/cli/build.omg
+omega build --build-dir "$audit/wire-cli" tests/bootstrap/independent/product/product_wire/cli/build.omg
 ```
 
 Run the small stdin control and the four host/target constructions.
 
 ```sh
 cd "$audit/early"
-python3 tests/bootstrap/route.py "$audit/nine" \
+"$audit/route-cli/omega-program" "$audit/nine" \
   --gamma native --delta all --epsilon all --case stdin --reuse-stages --seconds 360
 
 cd "$audit/gamma"
 tests/bootstrap/linux_x86_64/bootstrap --alpha . "$audit/alpha"
 tests/bootstrap/linux_x86_64/bootstrap . "$audit/linux"
-python3 tests/bootstrap/gamma_host_matrix.py --epsilon \
+"$audit/matrix-cli/omega-program" --epsilon \
   "$audit/alpha" "$audit/linux" "$audit/four"
 ```
 
@@ -334,7 +316,7 @@ For the focused envelope and keyword checks, run the portable evaluator gate aga
 
 ```sh
 cd "$audit/gamma"
-python3 tests/bootstrap/interpreted/epsilon/portable.py "$audit/envelopes" \
+"$audit/portable-cli/omega-program" "$audit/envelopes" \
   --profile envelope --receipt "$audit/four/linux-to-linux-epsilon.gamma"
 cd "$audit/keywords"
 omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --compile-epsilon
@@ -345,7 +327,7 @@ For the module comparison, the early snapshot packs the same Omega compiler and 
 ```sh
 for revision in early keywords; do
   cd "$audit/$revision"
-  python3 tests/bootstrap/independent/whole_request.py "$audit/$revision-input" --entry-control
+  "$audit/whole-cli/omega-program" "$audit/$revision-input" --entry-control
   tests/bootstrap/linux_x86_64/bootstrap --delta . "$audit/$revision-build" \
     "$audit/$revision-input/compiler.dcreq"
   "$audit/$revision-build/successor" < "$audit/early-input/whole.epsilon" > "$audit/$revision.module"
@@ -358,12 +340,12 @@ For the linked product, build the early module’s executable and replay the sam
 
 ```sh
 cd "$audit/early"
-python3 tests/bootstrap/independent/whole_request.py "$audit/early-input" --frame-result "$audit/early.module"
+"$audit/whole-cli/omega-program" "$audit/early-input" --frame-result "$audit/early.module"
 "$audit/early-build/program" < "$audit/early-input/omega.dcreq" > "$audit/omega.gamma"
 "$audit/early-build/gamma-compiler" < "$audit/omega.gamma" > "$audit/omega"
 chmod +x "$audit/omega"
-python3 tests/bootstrap/independent/product/product_wire.py "$audit/compiled-wire" --constructor "$audit/omega"
-python3 tests/bootstrap/independent/product/product_wire.py "$audit/evaluated-wire" \
+"$audit/wire-cli/omega-program" "$audit/compiled-wire" --constructor "$audit/omega"
+"$audit/wire-cli/omega-program" "$audit/evaluated-wire" \
   --evaluator "$audit/four/linux-to-linux-epsilon.bin"
 cmp "$audit/compiled-wire/wire.tape" "$audit/evaluated-wire/wire.tape"
 ```

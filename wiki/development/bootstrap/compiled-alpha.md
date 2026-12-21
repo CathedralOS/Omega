@@ -47,7 +47,7 @@ backend shares evaluation-stack push and pop helpers.
 Each emitted tape ran the 148-byte batch and returned the expected 465 bytes
 across all 23 cases (including Epsilon exit 42), matching both the evaluator and
 the native binary. The smallest tape leaves 9,434,357 bytes free in the seed.
-[Lexer cases and expected bytes](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
+[Lexer cases and expected bytes](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/)
 
 A cold run copied only `bootstrap/` into a new tree and ran the Linux launcher
 with an empty `PATH`. From the seed it built the native Gamma, Delta, and
@@ -133,7 +133,8 @@ and a fresh output directory:
 
 ```sh
 tests/bootstrap/linux_x86_64/bootstrap --alpha . /tmp/omega-packed-alpha /path/to/omega.gamma
-python3 tests/bootstrap/independent/product/product_wire.py /tmp/omega-packed-wire --constructor /tmp/omega-packed-alpha/program
+omega build --build-dir /tmp/product-wire tests/bootstrap/independent/product/product_wire/cli/build.omg
+/tmp/product-wire/omega-program /tmp/omega-packed-wire --constructor /tmp/omega-packed-alpha/program
 ```
 
 To test packed output without building the full Omega constructor, build and run
@@ -231,13 +232,9 @@ Gamma file:
 
 ```sh
 audit_dir=$(mktemp -d)
-PYTHONPATH=tests/bootstrap python3 - <<'PYCODE' > "$audit_dir/measure.gamma"
-import sys
-from compiled import gamma_backend_source
-signature = b"(def i_publish ((fields Int) (size Int) (labels Int)) Int"
-source, _ = gamma_backend_source("alpha").rsplit(signature, 1)
-sys.stdout.buffer.write(source + signature + b"\n  (i_output fields size labels size))\n")
-PYCODE
+cat bootstrap/gamma/compiler/compiler.gamma bootstrap/gamma/compiler/alpha/alpha_backend.gamma |
+  awk '/^\(def i_publish \(\(fields Int\) \(size Int\) \(labels Int\)\) Int/{ print; print "  (i_output fields size labels size))"; exit } { print }' \
+  > "$audit_dir/measure.gamma"
 tests/bootstrap/linux_x86_64/bootstrap . "$audit_dir/native" "$audit_dir/measure.gamma" /path/to/omega.gamma
 omega build --target linux_x86_64 --build-dir "$audit_dir/packed_cli" tests/bootstrap/compiled_vm/packed_tape_cli/build.omg
 "$audit_dir/packed_cli/omega-program" --inspector "$inspector" \
@@ -261,13 +258,8 @@ To reproduce that lower bound (the file has no character literals after strippin
 comments):
 
 ```sh
-python3 - "$OMEGA_GAMMA" <<'PYCODE'
-import pathlib, re, sys
-source = re.sub(rb";[^\n]*", b"", pathlib.Path(sys.argv[1]).read_bytes())
-assert b"'" not in source
-pairs = len(re.findall(rb"\(\s*pair(?=[\s)])", source))
-print(pairs, pairs * 144)
-PYCODE
+pairs=$(sed 's/;.*//' "$OMEGA_GAMMA" | grep -oE '\([[:space:]]*pair([[:space:]]|\))' | wc -l)
+echo "$pairs $((pairs * 144))"
 ```
 
 Summing instruction widths across all 7,768 definitions gave a **calculated
@@ -352,7 +344,7 @@ directly from the same 726,582-byte evaluator Gamma source:
 It also ran the live 58,127-byte lexer from `0a0b233a152` in 21.05 CPU seconds
 (52,220 KiB peak RSS), matching all 23 cases and error offsets with 465-byte
 SHA-256 `7d7a561d217ec1ce599a203fb8290b907c2582883c98dc71541c5bd0633f31aa`.
-[Lexer source and cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
+[Lexer source and cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/)
 
 ### Compile the product wire decoder through Epsilon on Alpha
 
@@ -383,7 +375,7 @@ Linux-native constructor (`ccc6eb867203f3250e9025e8f616d07e8b2253582b34499201ffe
 
 ### Compare a production request operation across evaluator hosts
 
-The [Request.clear test](../../../tests/bootstrap/independent/product/request_clear.py)
+The [Request.clear test](../../../tests/bootstrap/independent/product/request_clear/)
 uses the original `Request` type and `clear` machine, now preserved in
 [the request fixture](../../../tests/bootstrap/independent/fixtures/prototype/request.omg).
 Its caller sets both metadata words and the last byte of the 64 KiB buffer,
@@ -395,7 +387,8 @@ compare them:
 [Linux construction](../../../tests/bootstrap/linux_x86_64/README.md#run-the-compiled-alpha-tape-route)
 
 ```sh
-python3 tests/bootstrap/independent/product/request_clear.py /tmp/omega-epsilon/successor \
+omega build --build-dir /tmp/request-clear tests/bootstrap/independent/product/request_clear/cli/build.omg
+/tmp/request-clear/omega-program /tmp/omega-epsilon/successor \
     --compare-with /tmp/omega-epsilon-alpha/successor --timeout 1200
 ```
 
@@ -431,7 +424,8 @@ Pass a compiled constructor binary to test the full request storage unit
 (`main.omg` plus unchanged `request.omg` in one package):
 
 ```sh
-python3 tests/bootstrap/independent/product/request_clear.py --staging-constructor /path/to/constructor --timeout 1800
+omega build --build-dir /tmp/request-clear tests/bootstrap/independent/product/request_clear/cli/build.omg
+/tmp/request-clear/omega-program --staging-constructor /path/to/constructor --timeout 1800
 ```
 
 The caller stages 42 and reads byte 0. Reading byte 1 triggers an Alpha Trap

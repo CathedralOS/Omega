@@ -55,6 +55,13 @@ stamp_seed "$OUTPUT_DIR/gamma.tape" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$OUTPUT_DIR
 echo "Beta self-reconstruction and Gamma source construction: byte-exact"
 # Native Omega gate executable receives host paths, including any path options supplied by the caller.
 GATE_BIN=$(ensure_bootstrap_tool omega_executable "$GATE_DIR/cli") || exit $?
+OMEGA_BOOTSTRAP_ROUTE_BIN=$(ensure_bootstrap_tool bootstrap_route "$OMEGA_REPO_ROOT/tests/bootstrap/route/cli") || exit $?
+OMEGA_DEPLOYMENT_COMPILER_BIN=$(ensure_bootstrap_tool deployment_compiler "$OMEGA_REPO_ROOT/tests/bootstrap/independent/epsilon/deployment_compiler/cli") || exit $?
+export OMEGA_BOOTSTRAP_ROUTE_BIN OMEGA_DEPLOYMENT_COMPILER_BIN
+if [ "$(uname -s)" = Linux ]; then
+    OMEGA_LINUX_IMAGE_COMPILER_BIN=$(ensure_bootstrap_tool linux_image_compiler "$OMEGA_REPO_ROOT/tests/bootstrap/independent/native/linux_image_compiler") || exit $?
+    export OMEGA_LINUX_IMAGE_COMPILER_BIN
+fi
 OUTPUT_DIR_ARG=$OUTPUT_DIR
 DRIVER_ARG=$OMEGA_PATH_EPSILON_EXECUTION_DRIVER
 if command -v cygpath >/dev/null 2>&1; then

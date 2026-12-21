@@ -51,7 +51,7 @@ evaluator.
 [Signature customer](../../../tests/bootstrap/independent/epsilon/values/signature_main.epsilon)
 
 To test the last valid parser frame and the next frame in each profile,
-run `python3 tests/bootstrap/independent/delta/delta_syntax.py DELTA_EXECUTABLE PACKED_SUPPORT`.
+build and run [`delta_syntax`](../../../tests/bootstrap/independent/delta/delta_syntax/cli/build.omg) (`omega build --build-dir build/delta-syntax tests/bootstrap/independent/delta/delta_syntax/cli/build.omg && ./build/delta-syntax/omega-program DELTA_EXECUTABLE PACKED_SUPPORT`).
 
 ## Construction and acceptance
 
@@ -70,7 +70,8 @@ The native test suite rebuilds the compiler, verifies self-rebuild identity,
 and compiles the Alpha-targeting compiler with it:
 
 ```sh
-python3 tests/bootstrap/independent/native/source_test.py
+omega build --build-dir build/source-test tests/bootstrap/independent/native/source_test/build.omg
+./build/source-test/omega-program
 ```
 
 The cold build starts from the audited Alpha seed and trusted Beta tape from
@@ -334,17 +335,21 @@ Gamma and Delta compilers. [Linux seed construction](../../../tests/bootstrap/li
 
 ```sh
 tools=tests/bootstrap/independent
+omega build --build-dir "$work/bin/whole" "$tools/whole_request/cli/build.omg"
+omega build --build-dir "$work/bin/deploy" "$tools/epsilon/deployment_compiler/cli/build.omg"
+omega build --build-dir "$work/bin/delta-lit" "$tools/delta/delta_literal_compiler/cli/build.omg"
+omega build --build-dir "$work/bin/linux-img" "$tools/native/linux_image_compiler/build.omg"
 tests/bootstrap/linux_x86_64/bootstrap --live-pairs --delta . "$work/compiled"
-python3 "$tools/whole_request.py" "$work/raw" \
+"$work/bin/whole/omega-program" "$work/raw" \
   --deployment-revision f1d28572a87dd935ff4bec9f2a8cb816bea8d5de
-python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/epsilon" \
+"$work/bin/deploy/omega-program" "$work/compiled" "$work/epsilon" \
   --source "$work/raw/whole.epsilon"
-python3 "$tools/whole_request.py" "$work/raw" --frame-result "$work/epsilon/module.out"
-python3 "$tools/delta/delta_literal_compiler.py" "$work/compiled" "$work/packed" \
+"$work/bin/whole/omega-program" "$work/raw" --frame-result "$work/epsilon/module.out"
+"$work/bin/delta-lit/omega-program" "$work/compiled" "$work/packed" \
   --request "$work/raw/omega.dcreq"
-python3 "$tools/native/linux_image_compiler.py" "$work/compiled" "$work/image"
+"$work/bin/linux-img/omega-program" "$work/compiled" "$work/image"
 ln -s gamma-image-compiler "$work/image/gamma-compiler"
-python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/native" \
+"$work/bin/deploy/omega-program" "$work/image" "$work/native" \
   --application "$work/packed/product.gamma"
 ```
 
@@ -400,7 +405,7 @@ short-circuit evaluation.
 
 Extracting shared binary operators and scalar outcomes kept the 617,354-byte
 Epsilon source and its canonical Gamma and native evaluator outputs unchanged.
-The [test source packer](../../../tests/bootstrap/independent/epsilon/composition.py)
+The [test source packer](../../../tests/bootstrap/independent/epsilon/composition_cli/build.omg)
 concatenates whole files from the Epsilon manifest in order. The Epsilon-to-Delta
 compiler includes the source view, representations, lexer, parser, checker, and
 (for literals) the byte decoder in `execution/views/strings.delta`. The
@@ -647,7 +652,7 @@ compiled Linux x86-64 binary returned the same 465 bytes, including Epsilon exit
 x86-64 ELF and an Alpha tape, and both match the evaluator on all 17 cases (175
 bytes). Passing a diagnostic enum to the token classifier fails at the same call
 offset in both frontends before code emission.
-[Cases and exact output layout](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
+[Cases and exact output layout](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/)
 
 That run reused source-built native Gamma and Delta binaries (recompiling Delta
 and the evaluator matched byte for byte) and rebuilt the 610,797-byte Epsilon
@@ -697,7 +702,7 @@ The new Gamma file has SHA-256
 tape has SHA-256
 `c0cf4b55c846f46910f32ed5061416e68b66916e4e500acc09c13496721c50d6`. The gate now
 requires both lexer tapes to execute and match native outputs.
-[Public lexer cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
+[Public lexer cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/)
 
 A second test compiles the Omega compiler's state signature checker (146,904
 Epsilon bytes containing production data types and 59 machines from checking,

@@ -14,7 +14,7 @@
 # the customer bytes are compiler plus entry — so the entries bind here the
 # same way the staged-compiler development driver binds on the Delta edge:
 # separate inputs from the canonical closure, never part of the manifested
-# members. The identical pins in each gate's README, `gate.py`, and Omega `main.omg` are records
+# members. The identical pins in each gate's README and Omega `main.omg` are records
 # of these same subjects, not independent identities. A digest here is an
 # identity check on the entry source; it is not a proof of the gate's
 # judgment. Changing an entry changes the packed customer and must update

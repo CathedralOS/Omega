@@ -56,19 +56,21 @@ The direct publisher’s generated compiler is 984,196 bytes of Gamma, SHA-256 9
 
 ## Reproduce
 
-Use the Omega package/CLI in `tests/bootstrap/independent/epsilon/wide_output/` (or Python 3.11 or newer with `wide_output.py` while remaining Python suites reference it) on Linux x86-64. Keep the benchmark checkout, compiler checkout and frozen Omega sources separate. The selected source snapshots contain the seed, compiler members and test routes.
+Use the Omega package/CLI in `tests/bootstrap/independent/epsilon/wide_output/` on Linux x86-64. Keep the benchmark checkout, compiler checkout and frozen Omega sources separate. The selected source snapshots contain the seed, compiler members and test routes.
 
 ```sh
-bench=$PWD/tests/bootstrap/independent/epsilon/wide_output.py
 scratch=$(mktemp -d)
 mkdir "$scratch/peer" "$scratch/customer"
 git archive ab9a33cc15b11f6adc06ae411bdc653e1123aa4b | tar -x -C "$scratch/peer"
 git archive b95769558667b7a88654cb42d6673d08811ca4c4 bootstrap/interpreted | tar -x -C "$scratch/customer"
-(cd "$scratch/peer" && cargo build -p xtask --target-dir target)
-export OMEGA_XTASK_BIN="$scratch/peer/target/debug/xtask"
-(cd "$scratch/peer" && python3 bootstrap/independent/native/successor_test.py --compile-epsilon --seconds 3600)
-python3 "$bench" "$scratch/peer" "$scratch/profiles" --calibrate
-python3 "$bench" "$scratch/peer" "$scratch/traversal" --traverse --calibrate
+(cd "$scratch/peer" && mbx build --release -p xtask --target-dir target)
+export OMEGA_XTASK_BIN="$scratch/peer/target/release/xtask"
+omega build --build-dir "$scratch/successor" "$scratch/peer/tests/bootstrap/independent/native/successor_test/cli/build.omg"
+"$scratch/successor/omega-program" --compile-epsilon --seconds 3600
+omega build --build-dir "$scratch/wide-output" tests/bootstrap/independent/epsilon/wide_output/cli/build.omg
+bench="$scratch/wide-output/omega-program"
+"$bench" "$scratch/peer" "$scratch/profiles" --calibrate
+"$bench" "$scratch/peer" "$scratch/traversal" --traverse --calibrate
 source_root="$scratch/customer/bootstrap/interpreted"
 "$OMEGA_XTASK_BIN" source-closure "$source_root/5_omega/omega_compiler.epsilon.sources" "$scratch/customer.body"
 cat "$scratch/customer.body" "$source_root/construct_omega.epsilon" > "$scratch/customer.epsilon"
@@ -78,7 +80,7 @@ test "$stock_status" -eq 254 && test ! -s "$scratch/stock.out"
 "$scratch/profiles/compiler" < "$scratch/customer.epsilon" > "$scratch/wide.out"
 "$scratch/traversal/compiler" < "$scratch/customer.epsilon" > "$scratch/traversal.out"
 cmp "$scratch/wide.out" "$scratch/traversal.out"
-python3 "$bench" "$scratch/peer" "$scratch/framed" --frame "$scratch/wide.out"
+"$bench" "$scratch/peer" "$scratch/framed" --frame "$scratch/wide.out"
 stock_status=0
 "$scratch/peer/build/independent-successors/delta" < "$scratch/framed/program.dcreq" > "$scratch/stock-delta.out" || stock_status=$?
 test "$stock_status" -eq 2
@@ -118,4 +120,4 @@ The same source-built Delta and Gamma compilers took the module through native c
 | Gamma program | 27,177,694 | 25,928,081 |
 | Linux x86-64 executable | 58,603,133 | 55,718,620 |
 
-The revised executable compiled the two-package wire customer to the same 1,607-byte Alpha tape, SHA-256 `f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`. The stamped tape exited 42 with empty output. The wire gate also checks a missing package edge and a trailing byte. [Wire gate](../product/product_wire.py)
+The revised executable compiled the two-package wire customer to the same 1,607-byte Alpha tape, SHA-256 `f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`. The stamped tape exited 42 with empty output. The wire gate also checks a missing package edge and a trailing byte. [Wire gate](../product/product_wire/)

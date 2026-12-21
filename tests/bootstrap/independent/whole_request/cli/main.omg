@@ -2459,7 +2459,7 @@ machine main()
                 let target_slice: @[u8] = @target_storage[0..target_len];
                 match blocks? |verify_lib|::load_historical_construct_graph(root_slice, "") {
                     |hosted_graph|::HostedGraphBuildOutcome::Failed -> {
-                        |stderr_console|::ErrorConsole::write_line("failed loading construct.py graph");
+                        |stderr_console|::ErrorConsole::write_line("failed loading hosted graph");
                         1i32
                     },
                     |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->

@@ -31,27 +31,27 @@ deployment=5f5d059a2e6bfd8169b1edfdf3cd69ea1d29eb1d
 work=$(mktemp -d)
 echo "$work"
 tools=tests/bootstrap/independent
-python3 tests/bootstrap/route.py "$work/fresh" --case stdin \
+omega build --build-dir "$work/bin/route" tests/bootstrap/route/cli/build.omg
+omega build --build-dir "$work/bin/whole" "$tools/whole_request/cli/build.omg"
+omega build --build-dir "$work/bin/delta-lit" "$tools/delta/delta_literal_compiler/cli/build.omg"
+"$work/bin/route/omega-program" "$work/fresh" --case stdin \
   --gamma native --delta native --epsilon native --profile construction
 tests/bootstrap/linux_x86_64/bootstrap --live-pairs "$PWD" "$work/live"
 
 run="$work/whole"
-python3 "$tools/whole_request.py" "$run" --deployment-revision "$deployment"
+"$work/bin/whole/omega-program" "$run" --deployment-revision "$deployment"
 "$work/fresh/epsilon-compiler.elf" < "$run/whole.epsilon" > "$run/module.out"
-python3 "$tools/whole_request.py" "$run" --frame-result "$run/module.out"
+"$work/bin/whole/omega-program" "$run" --frame-result "$run/module.out"
 mkdir "$run/stages"
 ln -s "$work/fresh/cold/gamma-compiler" "$run/stages/gamma-compiler"
 ln -s "$work/fresh/delta-compiler.elf" "$run/stages/program"
-python3 "$tools/delta/delta_literal_compiler.py" "$run/stages" "$run/packed" \
+"$work/bin/delta-lit/omega-program" "$run/stages" "$run/packed" \
   --controls --request "$run/omega.dcreq"
 "$work/live/gamma-compiler" < "$run/packed/product.gamma" > "$run/packed/omega"
 chmod +x "$run/packed/omega"
 
-python3 "$tools/whole_rebuild.py" "$run/product.bin" "$run/packed/omega" \
-  "$run/rebuild" --deployment-revision "$deployment"
-cmp "$run/rebuild/omega-2.tape" "$run/rebuild/omega-3.tape"
-sha256sum "$run/product.bin" "$run/whole.epsilon" "$run/packed/omega" \
-  "$run/rebuild"/omega-?.tape
+# Historical self-rebuild check (`whole_rebuild.py` at 910b7bff1898; superseded on main by `tests/bootstrap/independent/whole_request/`):
+"$work/packed/omega" < "$run/product.bin" > "$run/omega-1.observation"
 ```
 
 ## Check the outputs

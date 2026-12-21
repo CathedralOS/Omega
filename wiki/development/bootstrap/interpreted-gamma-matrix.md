@@ -55,8 +55,9 @@ checkout with the route runner.
 ```sh
 interpreted=/tmp/omega-interpreted-inputs
 compiled=/tmp/omega-compiled-inputs
-python3 tests/bootstrap/route.py "$interpreted" --gamma interpret --delta native --epsilon interpret --seconds 1500
-python3 tests/bootstrap/route.py "$compiled" --gamma native --delta native --epsilon native --seconds 1500
+omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg
+/tmp/route-cli/omega-program "$interpreted" --gamma interpret --delta native --epsilon interpret --seconds 1500
+/tmp/route-cli/omega-program "$compiled" --gamma native --delta native --epsilon native --seconds 1500
 ```
 
 For the Delta translation, frame `subject.delta` and `support.bin` with
@@ -64,7 +65,7 @@ the runner's `delta_request` (profile 1). Pass that request as input to
 `xtask gamma-invoke` with `$compiled/delta.gamma` as source and the rebuilt
 reference as evaluator. The complete input to the reference was 255,574
 bytes, SHA-256 `e848666217551587fdb2ddbd4a346d73dda5f79fbe7f1cc5563e87d3975ab29b`.
-[Request framing](../../../tests/bootstrap/compiled.py)
+[Request framing](../../../tests/bootstrap/lib/compiled/)
 
 Run the final replays against the retained artifacts.
 
@@ -127,8 +128,9 @@ following commands with fresh output paths. The measured routes shared their
 byte-identical stages across runs.
 
 ```sh
-python3 tests/bootstrap/route.py /tmp/direct-to-alpha --gamma interpret --delta interpret --epsilon alpha --seconds 4500
-python3 tests/bootstrap/route.py /tmp/direct-to-linux --gamma interpret --delta interpret --epsilon native --seconds 4500
+omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg
+/tmp/route-cli/omega-program /tmp/direct-to-alpha --gamma interpret --delta interpret --epsilon alpha --seconds 4500
+/tmp/route-cli/omega-program /tmp/direct-to-linux --gamma interpret --delta interpret --epsilon native --seconds 4500
 cmp /tmp/direct-to-alpha/guest.eeout /tmp/direct-to-linux/guest.eeout
 ```
 
@@ -201,7 +203,7 @@ bytes `rejected 18 2032` in 0.169 seconds. The classifier uses a different
 linked program and needs its own measured lower and target stages.
 
 Replay the original stdin selection at `5144ec25e810` with
-`python3 tests/bootstrap/route.py NEW --gamma interpret --delta native --epsilon alpha --case stdin --seconds 12000`.
+`route/cli` (`omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg && /tmp/route-cli/omega-program NEW --gamma interpret --delta native --epsilon alpha --case stdin --seconds 12000`).
 Use a fresh directory and `--epsilon native` for the Linux guest.
 
 ## Original Gamma on the named classifier sources
@@ -306,7 +308,8 @@ the single `omega_digit_in_base(value, selected)` call with
 in place of `--case omega-byte-classes`.
 
 ```sh
-python3 tests/bootstrap/route.py NEW --gamma interpret --delta interpret \
+omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg
+/tmp/route-cli/omega-program NEW --gamma interpret --delta interpret \
   --delta-interpreter gamma --epsilon alpha --case omega-byte-classes --seconds 16300
 ```
 
@@ -347,13 +350,14 @@ following against current sources with fresh output directories. The default
 runner has no elapsed-time limit.
 
 ```sh
+omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg
 for target in alpha native; do
   for guest in omega-byte-classes omega-wrong-base; do
-    python3 tests/bootstrap/route.py "/tmp/original-alpha-$target-$guest" \
+    /tmp/route-cli/omega-program "/tmp/original-alpha-$target-$guest" \
       --gamma interpret --delta alpha --epsilon "$target" --case "$guest"
   done
 done
-python3 tests/bootstrap/route.py /tmp/original-alpha-stdin \
+/tmp/route-cli/omega-program /tmp/original-alpha-stdin \
   --gamma interpret --delta alpha --epsilon interpret --case stdin
 ```
 
@@ -459,7 +463,7 @@ error at byte 2,032 (0.634 CPU seconds). Both observations matched
 the independent replay on the Linux-produced tape.
 
 Replay on `9e902e188371`, which has the same bootstrap tree, with
-`python3 tests/bootstrap/route.py NEW --gamma interpret --delta alpha --epsilon interpret --case omega-byte-classes --seconds 16300`.
+`route/cli` (`omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg && /tmp/route-cli/omega-program NEW --gamma interpret --delta alpha --epsilon interpret --case omega-byte-classes --seconds 16300`).
 Use `omega-wrong-base` in a fresh directory for the paired refusal.
 
 ### Run the generated evaluator directly on Gamma
@@ -558,9 +562,9 @@ construction walker used 32,640 KiB. With 22 doublings, the output is exactly 4 
 The existing walker would allocate at least 4,294,967,296 pending pairs across those
 wrappers, above the original Gamma interpreter's 3,422,447,206-pair provision. That
 last count follows from the emitted code. The cross-profile test runs the scaled
-source at eight and ten doublings with
-`python3 tests/bootstrap/independent/delta/delta_profiles.py DELTA_COMPILER GAMMA_COMPILER`.
+source at eight and ten doublings with the retired
+`tests/bootstrap/independent/delta/delta_profiles.py DELTA_COMPILER GAMMA_COMPILER` harness (superseded by `tests/bootstrap/independent/delta/delta_syntax/`).
 [Scaled Delta source](../../../tests/bootstrap/independent/delta/shared_empty_rope.delta) ·
 [Original Gamma capacities](../../../bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md) ·
 [Profile limits and refusals](../../../bootstrap/delta/LANGUAGE.md) ·
-[Legacy receipt and extent controls](../../../tests/bootstrap/independent/delta/delta_profiles.py)
+[Delta syntax tests](../../../tests/bootstrap/independent/delta/delta_syntax/)
