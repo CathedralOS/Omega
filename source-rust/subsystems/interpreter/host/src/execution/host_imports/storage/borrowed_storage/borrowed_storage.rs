@@ -215,10 +215,15 @@ impl PointerOutputPlan {
             Some(_) => pointer_bytes,
             None => return Err(invalid_operands()),
         };
+        if usize::try_from(layout.byte_size).map_err(|_| invalid_operands())? < descriptor_bytes {
+            return Err(TerminalEffectRejection::new(
+                "native pointer output root has incompatible extent or alignment",
+            ));
+        }
         let mut selected = None;
         let mut overlaps = FlatCoordSpans::default();
         for cell in geometry::expand(layout)? {
-            if cell.byte_offset < pointer_bytes && cell.byte_size()? != 0 {
+            if cell.byte_offset < descriptor_bytes && cell.byte_size()? != 0 {
                 overlaps.push(&cell.path);
             }
         }
@@ -244,7 +249,7 @@ impl PointerOutputPlan {
                                 "declared reference output has incompatible native address/codec lanes",
                             ));
                         }
-                    } else if byte_offset < pointer_bytes && region.byte_size != 0 {
+                    } else if byte_offset < descriptor_bytes && region.byte_size != 0 {
                         overlaps.push(&path);
                     }
                     Ok(())
@@ -663,14 +668,14 @@ impl<'layout> CapturedStorage<'layout> {
                             .ok_or_else(invalid_operands)?,
                     );
                     let tag = u64::from_le_bytes(encoded);
-                    let case = layout
+                    let mut matches = layout
                         .discriminator_cases(discriminator)
-                        .find(|mapping| mapping.native_tag == tag)
-                        .ok_or_else(|| {
-                            TerminalEffectRejection::new(
-                                "native discriminator does not name a declared case",
-                            )
-                        })?;
+                        .filter(|mapping| mapping.native_tag == tag);
+                    let (Some(case), None) = (matches.next(), matches.next()) else {
+                        return Err(TerminalEffectRejection::new(
+                            "native discriminator does not uniquely name a declared case",
+                        ));
+                    };
                     TerminalStorageContents::Case(case.case)
                 }
             };
