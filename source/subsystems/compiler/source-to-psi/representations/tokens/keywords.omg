@@ -61,44 +61,39 @@ public machine lexeme_equals(
     }
 }
 
-// Indexed by the compact offsets above, in the same order as keyword.rs.
-const KEYWORD_SPELLINGS: [@[u8]; KW_COUNT] = [
-    "as",
-    "calling_convention",
-    "capability",
-    "contains",
-    "data",
-    "else",
-    "false",
-    "foreign",
-    "host",
-    "if",
-    "let",
-    "library",
-    "loop",
-    "machine",
-    "match",
-    "owns",
-    "platform",
-    "public",
-    "return",
-    "self",
-    "state",
-    "struct",
-    "target",
-    "transition",
-    "true",
-    "use",
-    "when",
-    "while"
-];
-
 public machine keyword_lexeme(
     kind: u8
 ) -> @[u8] {
-    match kind < KW_COUNT {
-        true -> KEYWORD_SPELLINGS[kind as u64],
-        false -> ""
+    transition kind {
+        0u8 -> "as",
+        1u8 -> "calling_convention",
+        2u8 -> "capability",
+        3u8 -> "contains",
+        4u8 -> "data",
+        5u8 -> "else",
+        6u8 -> "false",
+        7u8 -> "foreign",
+        8u8 -> "host",
+        9u8 -> "if",
+        10u8 -> "let",
+        11u8 -> "library",
+        12u8 -> "loop",
+        13u8 -> "machine",
+        14u8 -> "match",
+        15u8 -> "owns",
+        16u8 -> "platform",
+        17u8 -> "public",
+        18u8 -> "return",
+        19u8 -> "self",
+        20u8 -> "state",
+        21u8 -> "struct",
+        22u8 -> "target",
+        23u8 -> "transition",
+        24u8 -> "true",
+        25u8 -> "use",
+        26u8 -> "when",
+        27u8 -> "while",
+        _ -> ""
     }
 }
 
