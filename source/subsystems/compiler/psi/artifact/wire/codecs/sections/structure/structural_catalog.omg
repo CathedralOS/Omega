@@ -121,6 +121,61 @@ public machine record_fields_start(
     }
 }
 
+// A catalog row counts every field, including those inside cases. Readers
+// walking a declaration need the common fields and cases separately. Both
+// offsets here point past their count, with zero for an absent list.
+public data DeclarationFields [copy] {
+    fields_start: u64;
+    field_count: u64;
+    cases_start: u64;
+    case_count: u64;
+}
+
+public machine declaration_fields(
+    semantic: @[u8],
+    row: StructuralRow
+) -> DeclarationFields {
+    let shape: u8 = row.header.shape.shape_tag;
+    transition {
+        |types|::is_record_storage_tag(shape) -> {
+            let start: u64 = record_fields_start(semantic, row);
+            match start == 0 {
+                true -> DeclarationFields { .. },
+                false -> DeclarationFields { fields_start: start, field_count: row.field_count, .. }
+            }
+        },
+        row.case_count == 0 || row.payload_end > semantic.length || row.cases_start > row.payload_end -> DeclarationFields { .. },
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.cases_start };
+            let cases: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..row.payload_end], 1);
+            transition {
+                cases.status != |codec|::CODEC_OK || cases.value != row.case_count -> DeclarationFields { .. },
+                shape == |types|::TAG_SUM || shape == |types|::TAG_SUM_WITH_REQUIRES ->
+                    DeclarationFields { cases_start: reader.offset, case_count: cases.value, .. },
+                shape == |types|::TAG_MIXED || shape == |types|::TAG_TARGET_SUM || shape == |types|::TAG_TARGET_SUM_WITH_REQUIRES -> {
+                    let cases_start: u64 = reader.offset;
+                    // Only target sums carry a layout index before the common fields.
+                    reader.offset = match shape == |types|::TAG_MIXED {
+                        true -> row.header.shape.offset,
+                        false -> row.header.shape.offset +| 4
+                    };
+                    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..row.cases_start], 1);
+                    match count.status == |codec|::CODEC_OK && count.value <= row.field_count {
+                        true -> DeclarationFields {
+                                fields_start: reader.offset,
+                                field_count: count.value,
+                                cases_start: cases_start,
+                                case_count: cases.value
+                            },
+                        false -> DeclarationFields { .. }
+                    }
+                },
+                _ -> DeclarationFields { .. }
+            }
+        }
+    }
+}
+
 machine named_field_list(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
