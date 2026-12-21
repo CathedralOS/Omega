@@ -267,8 +267,9 @@ pub(crate) fn compute_block_order(
             {
                 continue;
             }
-            // Keep cold blocks detached from hot/warm chains so cold code sinks to the tail.
-            if !weights.is_cold[src as usize] && weights.is_cold[dst as usize] {
+            // A cold predecessor must not claim a warm join before its hot
+            // predecessor, even when both jumps have the same edge weight.
+            if weights.is_cold[src as usize] != weights.is_cold[dst as usize] {
                 continue;
             }
             following[src as usize] = dst;

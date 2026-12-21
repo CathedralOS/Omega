@@ -174,7 +174,18 @@ pub(super) fn x86_64_loop_header_blocks(
         table.sort_unstable_by_key(|&(id, _)| id);
         BlockIndex::Sorted(table)
     };
+    // A forward guard can skip over a join to an out-of-line arm. Its
+    // jump back to the join is not a loop backedge. Track the guard and
+    // arm entry across adjacent elided jumps, without using block IDs as
+    // physical positions or allocating for straight-line functions.
+    let mut guards: Vec<usize> = Vec::new();
+    let mut arm = None;
     for (src, block) in function.blocks.iter().enumerate() {
+        if let Some(&guard) = guards.get(src)
+            && guard < src
+        {
+            arm = Some((guard, src));
+        }
         for row in &block.instructions {
             let Some(branch) = row.branch.as_deref() else {
                 continue;
@@ -201,12 +212,27 @@ pub(super) fn x86_64_loop_header_blocks(
                     .ok()
                     .map(|pos| id_to_idx[pos].1),
             };
-            if let Some(dst) = dst
-                && dst > 0
-                && dst <= src
-            {
-                headers.set(dst);
+            let Some(dst) = dst else { continue };
+            if dst > src + 1 && matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
+                if guards.is_empty() {
+                    guards.resize(block_count, usize::MAX);
+                }
+                guards[dst] = guards[dst].min(src);
+            } else if dst > 0 && dst <= src {
+                let rejoin = arm.is_some_and(|(guard, entry)| guard < dst && dst < entry);
+                if !rejoin {
+                    headers.set(dst);
+                }
             }
+        }
+        if !block.instructions.last().is_some_and(|row| {
+            row.bytes.is_empty()
+                && matches!(
+                    row.branch.as_deref(),
+                    Some(FunctionFragmentBranchEvidence::Jump(_))
+                )
+        }) {
+            arm = None;
         }
     }
     // A zero-byte jump to the next block executes any intervening padding.
