@@ -908,6 +908,72 @@ public machine test_address_operations_distinguish_counts_from_addresses()
     require_true(!|evidence|::admits_operands(site));
 }
 
+public machine test_dense_operation_owners_charge_once_per_id()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap {
+    mutable sites: |evidence|::SiteMatches;
+    sites.owner = 1;
+    sites.work.limit = 8191;
+    observe_range(@mutable sites, 1);
+    require_true(!sites.exhausted && !sites.ambiguous && sites.work.used == 8191);
+    |evidence|::observe_operation(@mutable sites, 64, 0);
+    mutable keys: [|prefix|::IdentitySlot; 1];
+    let outcome: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@keys[..], @sites, 0);
+    require_true(outcome.status == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
+
+    machine observe_range(
+        sites: @mutable |evidence|::SiteMatches,
+        operation: u64
+    )
+        requires operation <= 8192
+        terminates by 8192 - operation {
+        transition operation < 8192 {
+            true -> {
+                |evidence|::observe_operation(sites, operation, 0);
+                observe_range(sites, operation + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_operation_owners_are_local_to_one_machine()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap {
+    check_owner(63);
+    check_owner(64);
+    check_owner(8191);
+    check_owner(8192);
+    check_owner(18446744073709551615);
+
+    machine check_owner(
+        operation: u64
+    )
+        crashes? Trap {
+        mutable sites: |evidence|::SiteMatches;
+        sites.work.limit = 16;
+        sites.owner = 1;
+        sites.matched = 1;
+        |evidence|::observe_operation(@mutable sites, operation, 0);
+        require_true(!sites.ambiguous && !sites.exhausted);
+        sites.owner = 2;
+        |evidence|::observe_operation(@mutable sites, operation, 1);
+        |evidence|::observe_operation(@mutable sites, operation, 1);
+        require_true(!sites.ambiguous && !sites.exhausted);
+        sites.matched = 2;
+        |evidence|::observe_operation(@mutable sites, operation, 1);
+        require_true(sites.ambiguous && !sites.exhausted);
+
+        mutable sealed_first: |evidence|::SiteMatches;
+        sealed_first.work.limit = 16;
+        sealed_first.owner = 1;
+        sealed_first.matched = 1;
+        |evidence|::observe_operation(@mutable sealed_first, operation, 0);
+        |evidence|::observe_operation(@mutable sealed_first, operation, 1);
+        require_true(sealed_first.ambiguous && !sealed_first.exhausted);
+    }
+}
+
 public machine test_finish_site_matches_unowned_seal_and_publication_error()
     satisfies OperationEvidenceTests::run
     crashes? Trap {
