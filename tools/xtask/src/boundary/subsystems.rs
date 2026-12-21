@@ -356,6 +356,7 @@ fn facade_driver(owner: &str, provider: &str, name: &str, imported: Option<&str>
                     "driver/source_batch/inspection.omg"
                         | "driver/source_batch/machine_selection.omg"
                         | "driver/source_batch/entry/installed_publication.omg"
+                        | "driver/source_batch/entry/test_entry.omg"
                         | "driver/source_batch/multi_file_compile.omg"
                 )
             }),

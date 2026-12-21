@@ -4,6 +4,7 @@ use driver/source_batch/entry/entry_candidates.omg as candidates;
 use driver/source_batch/entry/entry_projection.omg as projection;
 use driver/source_batch/entry/entry_plan.omg as plans;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
 
 public data Workspace = |frontend|::CanonicalPsiartWorkspace;
 public data Candidates = |candidates|::Workspace;
@@ -40,5 +41,61 @@ public machine append_policy(
         ) {
         |publisher|::RetainedCallable::Refused { .. } -> AppendResult::Refused,
         |publisher|::RetainedCallable::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
+    }
+}
+
+public data NativeImport [copy] {
+    case Invalid;
+    case Intrinsic;
+    case Syscall(boundary: u64, count: u8, kinds: [u8; 8], number: u64);
+    case Library(boundary: u64, count: u8, kinds: [u8; 8], library_start: u64, library_length: u64, symbol_start: u64, symbol_length: u64);
+}
+
+public machine native_count(
+    workspace: @Workspace
+) -> u64 {
+    workspace.published_native_binding_count
+}
+
+public machine native_names(
+    workspace: @Workspace
+) -> @[u8] {
+    transition workspace.published_native_bytes_used <= workspace.published_native_bytes.length {
+        true -> @workspace.published_native_bytes[..workspace.published_native_bytes_used],
+        false -> @workspace.published_native_bytes[..0]
+    }
+}
+
+public machine native_import(
+    workspace: @Workspace,
+    index: u64
+) -> NativeImport {
+    transition {
+        index >= workspace.published_native_binding_count || index >= workspace.published_native_bindings.length -> NativeImport::Invalid,
+        _ -> {
+            let row: |publisher|::PublishedNativeBinding = workspace.published_native_bindings[index];
+            transition {
+                row.boundary_id == 0 || row.parameter_count > 8 -> NativeImport::Invalid,
+                row.binding_kind == |lowered|::NATIVE_BINDING_INTRINSIC -> NativeImport::Intrinsic,
+                row.binding_kind == |lowered|::NATIVE_BINDING_SYSCALL ->
+                    NativeImport::Syscall {
+                        boundary: row.boundary_id,
+                        count: row.parameter_count,
+                        kinds: row.parameter_kinds,
+                        number: row.syscall_number
+                    },
+                row.binding_kind == |lowered|::NATIVE_BINDING_DLL_IMPORT ->
+                    NativeImport::Library {
+                        boundary: row.boundary_id,
+                        count: row.parameter_count,
+                        kinds: row.parameter_kinds,
+                        library_start: row.object_start as u64,
+                        library_length: row.object_len as u64,
+                        symbol_start: row.symbol_start as u64,
+                        symbol_length: row.symbol_len as u64
+                    },
+                _ -> NativeImport::Invalid
+            }
+        }
     }
 }

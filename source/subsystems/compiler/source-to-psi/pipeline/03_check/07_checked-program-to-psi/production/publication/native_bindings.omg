@@ -2,62 +2,190 @@ use publish_canonical_psiart.omg as publisher;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
+// Boundary applications can share a binding. Preserve the original offsets in
+// one publication-owned byte pool and classify each instantiated signature.
 machine collect_published_native_bindings(
     program: @|lowered_ir|::LoweredProgram,
     typed: @|typed_table|::TypedSyntaxSideTable,
     applications: @[u32],
     output_rows: @mutable [|publisher|::PublishedNativeBinding],
     output_count: @mutable u64,
-    app_index: u64
-) -> bool
-    requires app_index <= applications.length
-    terminates by applications.length - app_index {
+    bytes: @mutable [u8],
+    used: @mutable u64
+) -> bool {
+    let length: u64 = program.native_binding_bytes_used;
+    mutable count: u64 = 0;
     transition {
-        app_index == applications.length -> true,
-        program.native_binding_count > program.native_bindings.length -> false,
+        program.native_binding_count > program.native_bindings.length || length > program.native_binding_bytes.length || length > bytes.length -> false,
+        !collect(@program.native_bindings[..program.native_binding_count], typed, applications, output_rows, @mutable count, length, 0) -> false,
+        count == 0 -> true,
         _ -> {
-            let app_id: u64 = applications[app_index] as u64;
-            let slot: u64 = app_id -| 1u64;
-            transition {
-                app_id == 0u64 || app_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
-                _ -> {
-                    let member: u32 = typed.boundary_applications[slot].symbol;
-                    let recorded: bool = append_native_for_member(
-                        @program.native_bindings[..program.native_binding_count],
-                        member,
-                        app_index + 1u64,
-                        output_rows,
-                        output_count,
-                        0u64
-                    );
-                    transition recorded {
-                        true -> collect_published_native_bindings(program, typed, applications, output_rows, output_count, app_index + 1u64),
-                        false -> false
+            copy_names(@program.native_binding_bytes[..length], bytes, 0);
+            $used = length;
+            $output_count = count;
+            true
+        }
+    }
+
+    machine copy_names(
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_names(source, destination, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine collect(
+        rows: @[|lowered_ir|::NativeBinding],
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        applications: @[u32],
+        output: @mutable [|publisher|::PublishedNativeBinding],
+        count: @mutable u64,
+        length: u64,
+        index: u64
+    ) -> bool
+        requires index <= applications.length
+        terminates by applications.length - index {
+        transition index == applications.length {
+            true -> true,
+            false -> {
+                let application_id: u64 = applications[index] as u64;
+                let slot: u64 = application_id -| 1u64;
+                transition {
+                    application_id == 0 || application_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
+                    _ -> {
+                        let application: |typed_table|::BoundaryApplication = typed.boundary_applications[slot];
+                        let position: u64 = find_member(rows, application.symbol, 0);
+                        transition {
+                            position < rows.length && ($count >= output.length || !publish_binding(rows[position], length, typed, application.signature, index + 1, @mutable output[$count])) ->
+                                false,
+                            _ -> {
+                                match position < rows.length {
+                                    true -> {
+                                        $count = $count + 1;
+                                    },
+                                    false -> {}
+                                };
+                                collect(rows, typed, applications, output, count, length, index + 1)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    machine append_native_for_member(
+    machine find_member(
         rows: @[|lowered_ir|::NativeBinding],
         member: u32,
-        boundary_id: u64,
-        output_rows: @mutable [|publisher|::PublishedNativeBinding],
-        output_count: @mutable u64,
-        row_index: u64
-    ) -> bool
-        requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition {
-            row_index == rows.length -> true,
-            rows[row_index].requirement_member != member -> append_native_for_member(rows, member, boundary_id, output_rows, output_count, row_index + 1u64),
-            $output_count >= output_rows.length -> false,
-            _ -> {
-                let slot: u64 = $output_count;
-                output_rows[slot] = |publisher|::PublishedNativeBinding { boundary_id: boundary_id, binding: rows[row_index] };
-                $output_count = slot + 1u64;
-                true
+        index: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index == rows.length || rows[index].requirement_member == member {
+            true -> index,
+            false -> find_member(rows, member, index + 1)
+        }
+    }
+}
+
+machine publish_binding(
+    binding: |lowered_ir|::NativeBinding,
+    length: u64,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    signature: u32,
+    boundary_id: u64,
+    output: @mutable |publisher|::PublishedNativeBinding
+) -> bool {
+    mutable kinds: [u8; 8];
+    let count: u64 = match binding.binding_kind == |lowered_ir|::NATIVE_BINDING_INTRINSIC {
+        true -> 0u64,
+        false -> parameter_kinds(typed, signature, @mutable kinds)
+    };
+    transition {
+        binding.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_SYSCALL && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_INTRINSIC ->
+            false,
+        count > kinds.length || (binding.object_start as u64) + (binding.object_len as u64) > length || (binding.symbol_start as u64) + (binding.symbol_len as u64) > length || (binding.version_start as u64) + (binding.version_len as u64) > length ->
+            false,
+        _ -> {
+            $output = |publisher|::PublishedNativeBinding {
+                boundary_id: boundary_id,
+                binding_kind: binding.binding_kind,
+                import_kind: binding.import_kind,
+                target: binding.target,
+                ordinal: binding.ordinal,
+                syscall_number: binding.syscall_number,
+                object_start: binding.object_start,
+                object_len: binding.object_len,
+                symbol_start: binding.symbol_start,
+                symbol_len: binding.symbol_len,
+                version_start: binding.version_start,
+                version_len: binding.version_len,
+                parameter_count: count as u8,
+                parameter_kinds: kinds
+            };
+            true
+        }
+    }
+}
+
+// A count beyond the fixed native ABI capacity rejects the publication.
+// Use the concrete application signature, including generic substitutions.
+machine parameter_kinds(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    signature: u32,
+    kinds: @mutable [u8; 8]
+) -> u64 {
+    let start: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
+    let count: u64 = |typed_table|::type_data_b(@typed.pool, signature) as u64;
+    let available: u64 = typed.pool.args_count as u64;
+    transition {
+        |typed_table|::type_kind(@typed.pool, signature) != |typed_table|::TY_KIND_MACHINE -> 9u64,
+        count > kinds.length || available > typed.pool.args.length || start > available || count > available - start -> 9u64,
+        _ -> fill(@typed.pool, @typed.pool.args[start..start + count], kinds, 0)
+    }
+
+    machine fill(
+        pool: @|typed_table|::TypePool,
+        parameters: @[u32],
+        kinds: @mutable [u8; 8],
+        index: u64
+    ) -> u64
+        requires index <= parameters.length && parameters.length <= kinds.length
+        terminates by parameters.length - index {
+        transition index == parameters.length {
+            true -> index,
+            false -> {
+                let parameter: u32 = parameters[index];
+                let kind: u8 = |typed_table|::type_kind(pool, parameter);
+                let carrier: u8 = match {
+                    kind == |typed_table|::TY_KIND_SLICE -> 3u8,
+                    kind == |typed_table|::TY_KIND_REFERENCE -> {
+                        let referent: u8 = |typed_table|::type_kind(pool, |typed_table|::type_data_a(pool, parameter));
+                        match {
+                            referent == |typed_table|::TY_KIND_SLICE -> 3u8,
+                            referent >= |typed_table|::TY_KIND_UNIT && referent <= |typed_table|::TY_KIND_INPUT_INDEX -> 2u8,
+                            _ -> 0u8
+                        }
+                    },
+                    kind >= |typed_table|::TY_KIND_UNIT && kind <= |typed_table|::TY_KIND_INPUT_INDEX -> 1u8,
+                    _ -> 0u8
+                };
+                transition carrier == 0 {
+                    true -> 9u64,
+                    false -> {
+                        kinds[index] = carrier;
+                        fill(pool, parameters, kinds, index + 1)
+                    }
+                }
             }
         }
     }

@@ -368,9 +368,14 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         @mutable bufs.out_bytes[..]
     );
     |fixtures|::require_ok(published.result.ok && bufs.workspace.published_native_binding_count == 1u64);
+    program.native_binding_bytes[0] = 0;
+    program.native_binding_bytes[12] = 0;
+    |fixtures|::require_ok(bufs.workspace.published_native_bytes_used == 21);
+    |fixtures|::require_ok(bufs.workspace.published_native_bytes[0] == 107 && bufs.workspace.published_native_bytes[12] == 87);
+    |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].parameter_count == 0);
     |fixtures|::require_ok(|stage|::all_boundaries_discharged(@bufs.workspace));
     bufs.workspace.published_native_bindings[0].boundary_id = 2;
     |fixtures|::require_ok(!|stage|::all_boundaries_discharged(@bufs.workspace));
     bufs.workspace.published_native_bindings[0].boundary_id = 1;
-    |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64 && bufs.workspace.published_native_bindings[0].binding.binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT);
+    |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64 && bufs.workspace.published_native_bindings[0].binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT);
 }

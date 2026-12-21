@@ -6,9 +6,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use installed_application.omg as installed;
 use entry_candidates.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_pub;
+use {compiler_facade}/installed_publication.omg as publication_api;
 use {compiler_psi_to_code}/driver/psi_to_native.omg as native_driver;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
@@ -163,7 +161,7 @@ public machine emit_default_application(
                 @mutable workspace.publication,
                 @mutable workspace.artifact[..]
             );
-            finish_application(checked, published, slot, portable, installed_policy, workspace, image)
+            finish_application(published, slot, portable, installed_policy, workspace, image)
         }
     }
 }
@@ -211,143 +209,10 @@ public machine emit_bound_application(
         @mutable workspace.publication,
         @mutable workspace.artifact[..]
     );
-    finish_application(checked, published, slot, portable, installed_policy, workspace, image)
-}
-
-machine classify_external_param_kinds(
-    typed: @|tside|::TypedSyntaxSideTable,
-    member_symbol: u32,
-    out_kinds: @mutable [u8; 8]
-) -> u64 {
-    let sig: u32 = |tside|::boundary_signature(typed, member_symbol);
-    transition sig == 0u32 || |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE {
-        true -> 9u64,
-        false -> {
-            let arg_start: u64 = |tside|::type_data_a(@typed.pool, sig) as u64;
-            let arg_count: u64 = |tside|::type_data_b(@typed.pool, sig) as u64;
-            transition arg_count > 8u64 || arg_start > typed.pool.args.length || arg_count > typed.pool.args.length - arg_start {
-                true -> 9u64,
-                false -> {
-                    fill(typed, arg_start, arg_count, out_kinds, 0u64);
-                    arg_count
-                }
-            }
-        }
-    }
-
-    machine fill(
-        typed: @|tside|::TypedSyntaxSideTable,
-        start: u64,
-        count: u64,
-        out_kinds: @mutable [u8; 8],
-        idx: u64
-    )
-        requires idx <= count && count <= 8u64 && start <= typed.pool.args.length && count <= typed.pool.args.length - start
-        terminates by count - idx {
-        transition idx < count {
-            true -> {
-                let p_ty: u32 = typed.pool.args[start + idx];
-                let p_kind: u8 = |tside|::type_kind(@typed.pool, p_ty);
-                out_kinds[idx] = match {
-                    p_kind == |tside|::TY_KIND_SLICE -> 3u8,
-                    p_kind == |tside|::TY_KIND_REFERENCE -> {
-                        let referent: u32 = |tside|::type_data_a(@typed.pool, p_ty);
-                        match |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE {
-                            true -> 3u8,
-                            false -> 2u8
-                        }
-                    },
-                    _ -> 1u8
-                };
-                fill(typed, start, count, out_kinds, idx + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
-machine populate_external_imports(
-    checked: @|frontend|::Stage06Workspace,
-    target: u8,
-    workspace: @Workspace,
-    imports: @mutable |psiart_bridge|::ExternalImports
-) -> bool {
-    let count: u64 = workspace.publication.publication.published_native_binding_count;
-    register_bindings(checked, target, workspace, imports, 0u64, count)
-
-    machine register_bindings(
-        checked: @|frontend|::Stage06Workspace,
-        target: u8,
-        workspace: @Workspace,
-        imports: @mutable |psiart_bridge|::ExternalImports,
-        index: u64,
-        limit: u64
-    ) -> bool
-        requires index <= limit
-        terminates by limit - index {
-        transition {
-            index == limit -> true,
-            index >= workspace.publication.publication.published_native_bindings.length -> false,
-            _ -> {
-                let pub_b: |stage07_pub|::PublishedNativeBinding = workspace.publication.publication.published_native_bindings[index];
-                let b: |lowered_ir|::NativeBinding = pub_b.binding;
-                transition {
-                    b.binding_kind == |lowered_ir|::NATIVE_BINDING_SYSCALL && (target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64) -> {
-                        mutable kinds: [u8; 8];
-                        let count: u64 = classify_external_param_kinds(@checked.typed, b.requirement_member, @mutable kinds);
-                        transition count <= 6u64 && |psiart_bridge|::register_linux_syscall(
-                                imports,
-                                |psiart_bridge|::BoundaryImport {
-                                    id: pub_b.boundary_id,
-                                    param_count: count as u8,
-                                    param_kinds: kinds
-                                },
-                                b.syscall_number
-                            ) {
-                            true -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
-                            false -> false
-                        }
-                    },
-                    b.binding_kind == |lowered_ir|::NATIVE_BINDING_INTRINSIC -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
-                    b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT || (!|targets|::profile_imports_through_pe(target) && |targets|::profile_platform_family(target) != |targets|::FAMILY_MACOS) ->
-                        false,
-                    _ -> {
-                        let lib_start: u64 = b.object_start as u64;
-                        let lib_len: u64 = b.object_len as u64;
-                        let sym_start: u64 = b.symbol_start as u64;
-                        let sym_len: u64 = b.symbol_len as u64;
-                        let pool_len: u64 = checked.lowered.native_binding_bytes.length;
-                        mutable kinds: [u8; 8];
-                        let pcount: u64 = classify_external_param_kinds(@checked.typed, b.requirement_member, @mutable kinds);
-                        transition lib_start > pool_len || lib_len > pool_len - lib_start || sym_start > pool_len || sym_len > pool_len - sym_start
-                                || pcount > 8u64 {
-                            true -> false,
-                            false -> {
-                                let ok: bool = |psiart_bridge|::register_import(
-                                    imports,
-                                    |psiart_bridge|::BoundaryImport {
-                                        id: pub_b.boundary_id,
-                                        param_count: pcount as u8,
-                                        param_kinds: kinds
-                                    },
-                                    @checked.lowered.native_binding_bytes[lib_start..lib_start + lib_len],
-                                    @checked.lowered.native_binding_bytes[sym_start..sym_start + sym_len]
-                                );
-                                transition ok {
-                                    true -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
-                                    false -> false
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    finish_application(published, slot, portable, installed_policy, workspace, image)
 }
 
 machine finish_application(
-    checked: @|frontend|::Stage06Workspace,
     published: |frontend|::ApplicationPublication,
     slot: |targets|::EntrySlotInfo,
     portable: bool,
@@ -374,7 +239,7 @@ machine finish_application(
     transition {
         portable -> verify_portable_application(application, slot.owner, workspace),
         !application.ok || application.written == 0 || application.written > workspace.artifact.length -> Outcome::PublicationFailed,
-        !populate_external_imports(checked, slot.owner, workspace, @mutable imports) ->
+        !|publication_api|::populate_external_imports(slot.owner, @workspace.publication.publication, @mutable imports) ->
             Outcome::EmissionFailed {
                 stage: |psiart_bridge|::BRIDGE_STAGE_DECODE,
                 code: |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE,

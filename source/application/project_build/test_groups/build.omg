@@ -13,6 +13,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "application_test_groups" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../entry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }));
     _ = Build::dependency(
         builder,

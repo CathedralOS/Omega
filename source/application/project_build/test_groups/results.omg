@@ -4,7 +4,7 @@
 use comparison_diagnostic.omg as diagnostic;
 use engine_plan.omg;
 use engine_results.omg as engines;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/test_discovery.omg;
 
 public data Pass [copy] {
     case Psi;
@@ -32,7 +32,7 @@ public data Row [copy] {
 // registration of the same requirement before either runner starts.
 public data Report {
     count: u64;
-    rows: [Row; |parser|::ROOT_ITEM_CAPACITY];
+    rows: [Row; |test_discovery|::ENTRY_CAPACITY];
 }
 
 public machine append(

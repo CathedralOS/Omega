@@ -93,7 +93,19 @@ public data CanonicalPsiClosedVerification [copy] {
 
 public data PublishedNativeBinding [copy] {
     boundary_id: u64;
-    binding: |lowered_ir|::NativeBinding;
+    binding_kind: u8;
+    import_kind: u8;
+    target: u8;
+    ordinal: u16;
+    syscall_number: u64;
+    object_start: u32;
+    object_len: u32;
+    symbol_start: u32;
+    symbol_len: u32;
+    version_start: u32;
+    version_len: u32;
+    parameter_count: u8;
+    parameter_kinds: [u8; 8];
 }
 
 public const BLOCK_BYTE_VALUE_CAPACITY: u64 = 256u64;
@@ -102,6 +114,8 @@ public data CanonicalPsiPublishWorkspace {
     application_target: u32;
     published_native_bindings: [PublishedNativeBinding; |lowered_ir|::MAX_NATIVE_BINDINGS];
     published_native_binding_count: u64;
+    published_native_bytes: [u8; |lowered_ir|::MAX_NATIVE_BINDING_BYTES];
+    published_native_bytes_used: u64;
     reopen: |report|::ReopenWorkspace;
     input: |canonical_publish|::CanonicalPublishInput;
     layout: |boolean_edges|::Layout;
@@ -597,6 +611,7 @@ machine publish_selected(
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.published_native_binding_count = 0u64;
+                                            workspace.published_native_bytes_used = 0u64;
                                             workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
                                             workspace.boundaries.package_key = custody.package_key;
                                             workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
@@ -622,7 +637,7 @@ machine publish_selected(
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
                                                 !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
-                                                !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, 0u64) ->
+                                                !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) ->
                                                     failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
                                                 purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) ->
                                                     failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0),

@@ -1,0 +1,57 @@
+// The runner needs the selected declaration and whether it can run directly.
+// Specializations and lowered body identities stay with the source driver.
+use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
+
+public const ENTRY_CAPACITY: u64 = |driver|::ENTRY_CAPACITY;
+
+public data Entry [copy] {
+    requirement: u32;
+    symbol: u32;
+    direct: bool;
+}
+
+public data Discovery [copy] {
+    case Refused;
+    case Discovered(count: u64);
+}
+
+public machine discover(
+    source: @[u8],
+    page: @|driver|::ProductPage,
+    product: @|driver|::CheckedProduct,
+    output: @mutable [Entry]
+) -> Discovery {
+    mutable entries: [|driver|::Entry; ENTRY_CAPACITY];
+    transition |driver|::discover_product(source, page, product, @mutable entries[..]) {
+        |driver|::Discovery::Refused -> Discovery::Refused,
+        |driver|::Discovery::Discovered { count } -> {
+            transition count > entries.length {
+                true -> Discovery::Refused,
+                false -> project(@entries[..count], output, 0, 0)
+            }
+        }
+    }
+
+    machine project(
+        entries: @[|driver|::Entry],
+        output: @mutable [Entry],
+        index: u64,
+        written: u64
+    ) -> Discovery
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition {
+            index == entries.length -> Discovery::Discovered { count: written },
+            entries[index].symbol == 0 -> project(entries, output, index + 1, written),
+            written >= output.length -> Discovery::Refused,
+            _ -> {
+                output[written] = Entry {
+                    requirement: entries[index].requirement,
+                    symbol: entries[index].symbol,
+                    direct: entries[index].direct
+                };
+                project(entries, output, index + 1, written + 1)
+            }
+        }
+    }
+}

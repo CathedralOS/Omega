@@ -4,7 +4,7 @@
 use counts.omg;
 use comparison_diagnostic.omg as diagnostic;
 use engine_plan.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/test_discovery.omg;
 
 public data Test [copy] {
     requirement: u32;
@@ -22,7 +22,7 @@ public data Group [copy] {
 public data Plan {
     groups: [Group; 512];
     group_count: u64;
-    tests: [Test; |parser|::ROOT_ITEM_CAPACITY];
+    tests: [Test; |test_discovery|::ENTRY_CAPACITY];
     count: u64;
 }
 

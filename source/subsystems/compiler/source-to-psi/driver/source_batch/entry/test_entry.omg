@@ -1,6 +1,7 @@
 // A source test is a checked machine with a particular satisfies edge.
 // Keep the declaration symbol and the selected lowered body together.
 // A spelling alone cannot recover the trait or pick a specialization.
+use source_to_psi_envelope.omg as frontend;
 use driver/source_batch/resolve_source_batch.omg as resolution;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -282,5 +283,28 @@ machine walk(
                 true -> walk(source, roots, binding, table, typed, prepared, program, output, index + 1)
             }
         }
+    }
+}
+
+// Discovery uses one checked product. Its roots, lowered bodies and verdict
+// must come from that same workspace.
+public const ENTRY_CAPACITY: u64 = |parser|::ROOT_ITEM_CAPACITY;
+public data CheckedProduct = |frontend|::Stage06Workspace;
+public data ProductPage = |resolution|::ResolvedPage;
+
+public data Discovery [copy] {
+    case Refused;
+    case Discovered(count: u64);
+}
+
+public machine discover_product(
+    source: @[u8],
+    page: @ProductPage,
+    product: @CheckedProduct,
+    entries: @mutable [Entry]
+) -> Discovery {
+    transition discover(source, @product.parsed.roots, page, @product.resolved, @product.typed, @product.prepared, @product.lowered, @product.verdict, entries) {
+        false -> Discovery::Refused,
+        true -> Discovery::Discovered { count: product.parsed.roots.count }
     }
 }

@@ -17,7 +17,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 
 use {build_entry}/host/installed_requests.omg as installed;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
-use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg;
+use {compiler_facade}/test_discovery.omg;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -74,7 +74,7 @@ public machine admit_and_discover(
 ) -> DiscoveryOutcome
     crashes? Trap {
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
-    mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    mutable discovered: [|test_discovery|::Entry; |test_discovery|::ENTRY_CAPACITY];
     roster.group_count = 0;
     roster.count = 0;
     let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
@@ -99,29 +99,18 @@ public machine admit_and_discover(
             DiscoveryOutcome::DiscoveryFailed,
         _ -> {
             let source: @[u8] = @product_pool[start..start + len];
-            transition |test_entry|::discover(
-                    source,
-                    @product.parsed.roots,
-                    binding,
-                    @product.resolved,
-                    @product.typed,
-                    @product.prepared,
-                    @product.lowered,
-                    @product.verdict,
-                    @mutable discovered[..]
-                ) {
-                false -> DiscoveryOutcome::DiscoveryFailed,
-                true -> {
-                    let roots_count: u64 = product.parsed.roots.count;
+            transition |test_discovery|::discover(source, binding, product, @mutable discovered[..]) {
+                |test_discovery|::Discovery::Refused -> DiscoveryOutcome::DiscoveryFailed,
+                |test_discovery|::Discovery::Discovered { count as entry_count } -> {
                     transition {
-                        roots_count > discovered.length || accepted.count != session.groups.count -> DiscoveryOutcome::DiscoveryFailed,
+                        entry_count > discovered.length || accepted.count != session.groups.count -> DiscoveryOutcome::DiscoveryFailed,
                         _ ->
                             match |preflight|::prepare(
                                     roster,
                                     @session.groups.rows[..accepted.count],
                                     @rows[..accepted.count],
                                     selected,
-                                    @discovered[..roots_count],
+                                    @discovered[..entry_count],
                                     target,
                                     route
                                 ) {
