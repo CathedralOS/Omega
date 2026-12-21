@@ -61,6 +61,7 @@ impl TerminalExecution<'_> {
         }
         let byte = u8::try_from(byte).map_err(|_| malformed())?;
         let byte_index = usize::try_from(byte_index).map_err(|_| malformed())?;
+        self.require_guest_storage_mutation(&destination_field.parent)?;
         let bytes = self
             .structural_byte_sequence_fields
             .get_mut(&destination_field)

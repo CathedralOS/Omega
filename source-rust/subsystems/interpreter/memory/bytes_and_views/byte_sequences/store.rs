@@ -34,7 +34,11 @@ impl TerminalExecution<'_> {
         operation: &Operation,
     ) -> Result<(), TerminalInterpretError> {
         operation_kind!(operation => ByteSequenceStore { destination, source, length, .. });
-        if operation.result != OperationResult::Unit || source == destination {
+        if operation.result != OperationResult::Unit
+            || source == destination
+            || crate::engine::custody::place_is_claimed(&self.live_claims, *destination)
+            || crate::engine::custody::place_is_claimed(&self.live_claims, *source)
+        {
             return Err(malformed());
         }
         let binding = self.byte_sequence_values.require(destination)?;
@@ -66,12 +70,28 @@ impl TerminalExecution<'_> {
         };
         // Snapshot the source before mutating the destination so reads cannot observe a partial overwrite.
         let length = self.byte_store_length(*length, capacity)?;
-        let bytes = self.byte_sequence_values.require(source)?.snapshot(self)?;
+        let source_value = self.structural_value(*source)?;
+        if !source_value.projected_qualifications.is_empty()
+            || !matches!(
+                self.structural_types().get(&source_value.structural_type),
+                Some(declaration)
+                    if declaration.shape.is_borrowed_byte_view()
+                        || declaration.shape.is_bounded_owned_byte_sequence()
+            )
+        {
+            return Err(malformed());
+        }
+        let source_binding = self.byte_sequence_values.require(source)?;
+        if !source_binding.matches_shared_home(source_value) {
+            return Err(malformed());
+        }
+        let bytes = source_binding.snapshot(self)?;
         if bytes.len() != length {
             return Err(malformed());
         }
         match owner {
             MutableByteSequenceStorage::Field(field) => {
+                self.require_guest_storage_mutation(&field.parent)?;
                 self.structural_byte_sequence_fields
                     .insert(field.clone(), ByteSequenceBinding::Immutable(bytes))?;
                 self.invalidate_stored_provenance(&field.parent);
@@ -228,5 +248,85 @@ mod tests {
                 .unwrap();
             assert_eq!(stored.bytes(), if accepted { b"new" } else { b"old" });
         }
+    }
+
+    #[test]
+    fn byte_store_rejects_claimed_source_and_host_lent_destination() {
+        let destination = PlaceId::new(1).unwrap();
+        let source = PlaceId::new(2).unwrap();
+        let length = ValueId::new(1).unwrap();
+        let mut execution = owned_bytes(destination, source);
+        execution
+            .values
+            .insert(
+                length,
+                TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                    value: IntegerValue::Unsigned(3),
+                },
+            )
+            .unwrap();
+        let operation = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::ByteSequenceStore {
+                destination,
+                source,
+                length,
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        );
+        // Reject when the destination is backed by an opaque host-lent atom.
+        let dest_home = crate::boundary::values::StructuralRuntimePlace::from(
+            execution.structural_value(destination).unwrap(),
+        );
+        execution
+            .component_lent_host_atoms
+            .insert(dest_home.clone(), ())
+            .unwrap();
+        assert!(matches!(
+            execution.execute_byte_sequence_store(&operation),
+            Err(TerminalInterpretError::UnsupportedSemanticVariant(_))
+        ));
+        assert_eq!(
+            execution
+                .byte_sequence_values
+                .require(&destination)
+                .unwrap()
+                .immutable()
+                .unwrap()
+                .bytes(),
+            b"old"
+        );
+        execution.component_lent_host_atoms.remove(&dest_home);
+
+        // Reject when the source place carries a live claim.
+        let claim_id = semantic_vocabulary::ClaimId::new(1).unwrap();
+        execution.live_claims.insert(
+            claim_id,
+            crate::engine::execution::LiveClaim::at(
+                source,
+                Vec::new(),
+                StructuralMultiplicity::Affine,
+            ),
+        );
+        assert!(matches!(
+            execution.execute_byte_sequence_store(&operation),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        execution.live_claims.remove(&claim_id);
+
+        // Once neither guard blocks, the store succeeds cleanly.
+        execution.execute_byte_sequence_store(&operation).unwrap();
+        assert_eq!(
+            execution
+                .byte_sequence_values
+                .require(&destination)
+                .unwrap()
+                .immutable()
+                .unwrap()
+                .bytes(),
+            b"new"
+        );
     }
 }

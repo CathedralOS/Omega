@@ -1372,6 +1372,7 @@ impl TerminalExecution<'_> {
                 if !self.structural_byte_storage.contains_key(home) {
                     return Err(malformed());
                 }
+                self.require_guest_storage_mutation(home)?;
                 self.invalidate_stored_provenance(home);
                 return self.structural_byte_storage.get_mut(home).and_then(|owner| owner.local_view_mut())
             .ok_or(TerminalInterpretError::UnsupportedSemanticVariant("bounded byte owner requires its mutable byte-sequence storage representation"));
@@ -1390,6 +1391,7 @@ impl TerminalExecution<'_> {
             .get(place)
             .map(crate::boundary::values::StructuralRuntimePlace::from);
         if let Some(changed) = changed {
+            self.require_guest_storage_mutation(&changed)?;
             self.invalidate_stored_provenance(&changed);
         }
         let values = frame_field_mut!(self, *depth, byte_sequence_values);

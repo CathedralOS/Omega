@@ -402,6 +402,7 @@ impl TerminalExecution<'_> {
                 }
             }
             MutableByteSequenceStorage::Field(field) => {
+                self.require_guest_storage_mutation(&field.parent)?;
                 let bytes = self
                     .structural_byte_sequence_fields
                     .get_mut(&field)
@@ -480,6 +481,7 @@ impl TerminalExecution<'_> {
                 self.byte_owner_bytes_mut(home)?.replace_byte(index, value)
             }
             ByteSequenceBinding::MutableField { field, .. } => {
+                self.require_guest_storage_mutation(&field.parent)?;
                 self.structural_byte_sequence_fields
                     .get_mut(field)
                     .ok_or(malformed())?
@@ -684,6 +686,51 @@ mod tests {
                 .unwrap()
                 .bytes(),
             b"abcd"
+        );
+
+        // Reject byte writes when the destination is backed by an opaque host-lent atom.
+        execution
+            .values
+            .insert(
+                value_id,
+                TerminalScalarValue::Integer {
+                    scalar_type: u8_ty,
+                    value: IntegerValue::Unsigned(u128::from(b'Z')),
+                },
+            )
+            .unwrap();
+        let dest_home = crate::boundary::values::StructuralRuntimePlace::from(
+            execution.structural_value(destination).unwrap(),
+        );
+        execution
+            .component_lent_host_atoms
+            .insert(dest_home.clone(), ())
+            .unwrap();
+        assert!(matches!(
+            execution.execute_byte_sequence_write(&op),
+            Err(TerminalInterpretError::UnsupportedSemanticVariant(_))
+        ));
+        assert_eq!(
+            execution
+                .byte_sequence_values
+                .require(&destination)
+                .unwrap()
+                .immutable()
+                .unwrap()
+                .bytes(),
+            b"abcd"
+        );
+        execution.component_lent_host_atoms.remove(&dest_home);
+        execution.execute_byte_sequence_write(&op).unwrap();
+        assert_eq!(
+            execution
+                .byte_sequence_values
+                .require(&destination)
+                .unwrap()
+                .immutable()
+                .unwrap()
+                .bytes(),
+            b"Zbcd"
         );
     }
 }
