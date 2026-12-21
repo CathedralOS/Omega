@@ -22,7 +22,10 @@ const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi
 const HOST_PROVIDERS: &str = "psi-to-code/representations/admitted-native-inputs/host-providers";
 const NATIVE: &str = "psi-to-code/driver/canonical_native_pipeline";
 const WASM: &str = "psi-to-code/targets/wasm";
-const BRIDGE: &str = "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge";
+const ADMIT_NATIVE: &str =
+    "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline";
+const EMIT_NATIVE: &str = "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image";
+const HOSTED_ABI: &str = "psi-to-code/targets/runtime-abi";
 const CODEC: &str = "psi/artifact/codec";
 const SCALARS: &str = "psi/semantics/scalars/proof-bearing-scalar";
 const WIRE: &str = "psi/artifact/wire";
@@ -236,9 +239,21 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         (NATIVE, "psi/artifact/wire/codecs/machines/block_wire") => fixture(&["block_wire.omg"]),
         // Provider installation binds its grants to the admitted manifest.
         (HOST_PROVIDERS, "psi/artifact/authorization") => reads(&["authorization.omg"]),
-        (BRIDGE, "psi/interfaces/boundary-machines") => reads(&["boundary_machines.omg"]),
-        (BRIDGE, "psi/machines/operations") => reads(&["operation_result.omg"]),
-        (BRIDGE, "psi/machines/core") => reads(&["terminator.omg"]),
+        // Admission owns hosted import selection. Bound images consume the
+        // typed metadata and the standalone Mach-O reader checks the ABI.
+        (ADMIT_NATIVE, HOSTED_ABI) => reads(&["hosted_imports.omg"]),
+        ("psi-to-code/representations/target-operations/target-vocabulary", HOSTED_ABI) => {
+            reads_from("/publication.omg", "hosted_imports.omg")
+        }
+        (EMIT_NATIVE, HOSTED_ABI) => fixture(&["hosted_imports.omg"]),
+        (package, HOSTED_ABI) => match package.strip_prefix(EMIT_NATIVE) {
+            Some("/emit_pipeline") => {
+                fixture(&["hosted_imports.omg"])
+                    || reads_from("/container.omg", "hosted_imports.omg")
+            }
+            Some("/image-macho") => reads(&["hosted_imports.omg"]),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -544,6 +559,41 @@ mod tests {
             &file,
             Some("arithmetic.omg")
         ));
+    }
+
+    #[test]
+    fn native_import_metadata_does_not_expose_runtime_or_raw_psi() {
+        let owner = format!("{COMPILER}{ADMIT_NATIVE}");
+        let provider = format!("{COMPILER}{HOSTED_ABI}");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        assert!(permits(
+            &owner,
+            &provider,
+            "external_imports.omg",
+            Some("hosted_imports.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &provider,
+            "external_imports.omg",
+            Some("runtime_abi.omg")
+        ));
+        let bridge = format!(
+            "{COMPILER}psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge"
+        );
+        for package in [
+            "psi/interfaces/boundary-machines",
+            "psi/machines/operations",
+            "psi/machines/core",
+            HOSTED_ABI,
+        ] {
+            assert!(!permits(
+                &bridge,
+                &format!("{COMPILER}{package}"),
+                "build.omg",
+                None
+            ));
+        }
     }
 
     #[test]
