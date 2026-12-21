@@ -479,7 +479,8 @@ public machine admit(
                 local && !local_tickets_accounted(roots) -> Admission::UnaccountedTickets,
                 (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session.host, session.last_activation, session.host.roots.original, @session.providers, |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)), policy) ->
                     Admission::InvalidProviders,
-                !|executed|::retain(@session.host.roots, owner, @companion.roots.names, selected) -> Admission::InvalidBindings,
+                !|executed|::retain(@session.host.roots, owner, @companion.roots.names.bytes[..], @companion.roots.names.starts[..], @companion.roots.names.lengths[..], companion.roots.names.count, companion.roots.names.byte_len, selected) ->
+                    Admission::InvalidBindings,
                 _ -> Admission::Accepted
             }
         },

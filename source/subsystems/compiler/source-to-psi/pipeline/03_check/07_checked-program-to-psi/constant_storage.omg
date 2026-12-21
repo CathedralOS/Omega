@@ -1,7 +1,7 @@
 // A storage coordinate carries the actual integers in declaration order.
 // The same declaration slots determine the length of each dependent field.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 
 machine argument(
@@ -17,8 +17,8 @@ machine argument(
 }
 
 public machine closed(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     receiver: u32
 ) -> bool8 {
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
@@ -27,14 +27,14 @@ public machine closed(
     transition {
         !|types|::valid_data_application(typed, receiver) || count == 0 -> false,
         owner == 0 || owner > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.data_parameters.length -> false,
-        resolved.symbol_kind[slot] != |symbols|::KIND_DATA || resolved.type_parameters[slot].count != count -> false,
+        resolved.symbol_kind[slot] != |symbols|::KIND_DATA || resolved.parameter_count[slot] != count -> false,
         resolved.data_lifetime_count[slot] != 0 || typed.data_parameters[slot].lifetimes != 0 -> false,
-        _ -> check(resolved, typed, receiver, owner, resolved.type_parameters[slot].start.arena_index, count)
+        _ -> check(resolved, typed, receiver, owner, resolved.parameter_start[slot], count)
     }
 
     machine check(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @|types|::TypedSyntaxSideTable,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
         receiver: u32,
         owner: u32,
         start: u32,
@@ -65,8 +65,8 @@ public machine closed(
 }
 
 machine bound_argument(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     receiver: u32,
     symbol: u32
 ) -> u32 {
@@ -77,7 +77,7 @@ machine bound_argument(
         owner == 0 || key >= |symbols|::MAX_SYMBOLS || symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
         resolved.symbol_parent[slot] != owner || resolved.symbol_kind[slot] != |symbols|::KIND_GENERIC_PARAM -> 0,
         _ -> {
-            let first: u64 = resolved.type_parameters[key].start.arena_index as u64;
+            let first: u64 = resolved.parameter_start[key] as u64;
             let position: u64 = (resolved.symbol_decl_index[slot] as u64) + 1;
             transition first > 0 && position >= first && |symbols|::find_child_by_decl_and_kind(
                     resolved,
@@ -93,8 +93,8 @@ machine bound_argument(
 }
 
 public machine substitution(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     receiver: u32,
     declared: u32,
     applied: u32
@@ -123,8 +123,8 @@ public machine substitution(
     }
 
     machine nested(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @|types|::TypedSyntaxSideTable,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
         receiver: u32,
         declared: u32,
         applied: u32,

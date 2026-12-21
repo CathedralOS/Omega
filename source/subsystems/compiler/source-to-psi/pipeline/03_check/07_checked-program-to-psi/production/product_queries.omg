@@ -2,22 +2,22 @@
 // origin and path until the host can ask the selecting package for an answer.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as syntax;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use production/root_bindings.omg as roots;
 
 public data Query [copy] {
     occurrence: u32;
     operation: u8;
-    selecting_machine: |syntax|::SyntaxSourceSpan;
+    selecting_machine: |syntax|::Origin;
     operand: |types|::ProductOperands;
     result_type: u64;
 }
 
 machine matches_core(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     operation: u8,
     declaration: u32,
     record: u32
@@ -38,22 +38,22 @@ machine matches_core(
 }
 
 public machine author_of(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     caller: u32
-) -> |syntax|::SyntaxSourceSpan {
+) -> |syntax|::Origin {
     let slot: u64 = (caller as u64) -| 1;
     transition {
-        caller == 0 || caller > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |syntax|::SyntaxSourceSpan { .. },
-        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> |syntax|::SyntaxSourceSpan { .. },
-        _ -> resolved.machine_name_spans[slot]
+        caller == 0 || caller > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |syntax|::Origin { .. },
+        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> |syntax|::Origin { .. },
+        _ -> resolved.machine_origin[slot]
     }
 }
 
 // The emitter already checked the applied signature, closed service owner
 // and structural result. Rejoin the exact installed member and its call.
 public machine retain(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     inst: |ir|::LoweredInst,
     machine_id: u64,
@@ -75,13 +75,12 @@ public machine retain(
             let member: u64 = app.symbol as u64;
             let record: u32 = |types|::type_data_a(@typed.pool, inst.type_id);
             transition {
-                inst.arg_a != row.commit || !|types|::valid_description(typed, row) || row.names.start.generation == 0 -> absent,
+                inst.arg_a != row.commit || !|types|::valid_description(typed, row) || !row.names_present -> absent,
                 resolved.selection_protocol == 0 || member == 0 || member > resolved.symbol_name.length || member >(resolved.symbol_count as u64) -> absent,
-                resolved.symbol_parent[member - 1] != resolved.selection_protocol || !|symbols|::name_equals(@resolved.names, resolved.symbol_name[member - 1], |ops|::selection_protocol_requirement_name(row.protocol)) ->
-                    absent,
+                resolved.symbol_parent[member - 1] != resolved.selection_protocol || !|symbols|::matches_protocol(resolved, member - 1, row.protocol) -> absent,
                 !matches_core(resolved, row.route.operation, app.description_declaration, record) -> absent,
                 _ -> {
-                    let author: |syntax|::SyntaxSourceSpan = author_of(resolved, caller);
+                    let author: |syntax|::Origin = author_of(resolved, caller);
                     mutable saved: |types|::ProductOperands = row.operands;
                     transition {
                         author.source_id != saved.source_span.source_id || author.span.start >= author.span.end || author.span.end > saved.source_span.span.start ->

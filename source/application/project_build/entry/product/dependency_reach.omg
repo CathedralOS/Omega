@@ -5,12 +5,11 @@ use host/dependency_ceilings.omg as ceilings;
 // at a package crossing therefore includes the transitive machine calls.
 use host/package_closure.omg as packages;
 use {build_inputs}/dependency_graph.omg as graph;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {backend_target}/target_profile.omg as targets;
-use {symbol_table}/boundary_primitives.omg as primitives;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as symbols;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {checked_program_to_psi}/production/boundary_calls.omg as boundaries;
@@ -43,13 +42,13 @@ public data Selection [copy] {
 public machine check(
     closure: @|packages|::Closure,
     product: Selection,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
     entry: u64,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result {
+    let resolved: @|symbols|::Publication = @program.types.publication;
+    let typed: @|types|::LoweredTypes = @program.types;
     let count: u64 = program.machine_count as u64;
     let length: u64 = verdict.calls.count;
     mutable walk: Walk;
@@ -113,7 +112,7 @@ machine index_calls(
 
 machine visit(
     program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     calls: @[|checked|::CheckedCall],
     walk: @mutable Walk,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -175,7 +174,7 @@ machine visit(
 machine crossings(
     closure: @|packages|::Closure,
     program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     calls: @[|checked|::CheckedCall],
     walk: @Walk,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -226,7 +225,7 @@ data Crossing [copy] {
 
 machine check_use(
     closure: @|packages|::Closure,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
     call: Crossing,
@@ -262,8 +261,8 @@ machine check_use(
 machine bindings(
     closure: @|packages|::Closure,
     product: Selection,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     walk: @Walk,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -295,8 +294,8 @@ machine bindings(
     machine blocks_in_body(
         closure: @|packages|::Closure,
         product: Selection,
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @|types|::TypedSyntaxSideTable,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
         program: @|ir|::LoweredProgram,
         scratch: @mutable |canonical|::CanonicalPublishInput,
         caller: u64,
@@ -329,8 +328,8 @@ machine bindings(
     machine sites(
         closure: @|packages|::Closure,
         product: Selection,
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @|types|::TypedSyntaxSideTable,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
         program: @|ir|::LoweredProgram,
         scratch: @mutable |canonical|::CanonicalPublishInput,
         caller: u64,
@@ -353,7 +352,7 @@ machine bindings(
                         let member: u32 = typed.boundary_applications[slot].symbol;
                         let id: u64 = |ir|::requirement_id(program, member);
                         let position: u64 = (member as u64) -| 1;
-                        let service: u32 = |primitives|::owner(@resolved.primitives, member);
+                        let service: u32 = |symbols|::owner(@resolved.primitives, member);
                         let stream: bool8 = member == resolved.primitives.read_byte.primitive || member == resolved.primitives.write_byte.primitive;
                         let supplied: bool8 = |ir|::has_native_binding(program, member) || selected(program, member, 0);
                         match {
@@ -425,7 +424,7 @@ machine package_key(
 // this use. Never combine the grants from two aliases.
 machine check_edges(
     closure: @|packages|::Closure,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
     call: Crossing,
@@ -458,7 +457,7 @@ machine check_edges(
 
 machine services(
     closure: @|packages|::Closure,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
     call: Crossing,

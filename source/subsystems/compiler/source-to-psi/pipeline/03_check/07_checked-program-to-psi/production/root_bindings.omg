@@ -1,8 +1,8 @@
 // build/companions.rs::binding. A path binding has two emitted calls.
 // Keep their Product operands together under the Build publication identity.
 // The host still has to resolve both names in the selecting package.
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 
@@ -52,7 +52,7 @@ public machine keep(
 
 // Called only for the exact installed pair checked by build_requests.
 public machine retain(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     site: Site,

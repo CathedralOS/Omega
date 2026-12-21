@@ -1,6 +1,6 @@
 use production/values/returned_borrow.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
 const CRASH_CAUSE_TRAP: u8 = 1u8;
@@ -16,7 +16,7 @@ data DeclaredCrashes [copy] {
 
 // A release after the call cannot discharge a loan on a crash edge.
 machine has_loan_consumer(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     remaining: u64

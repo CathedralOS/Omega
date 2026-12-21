@@ -1,3 +1,7 @@
+use {lowered_program_names}/publication_facts.omg as publication;
+use {syntax_trees_text}/storage/relocation.omg as location;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {symbol_table}/resolved_syntax_side_table.omg as declarations;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_types.omg as frozen;
@@ -12,6 +16,7 @@ public machine freeze(
         output.symbol_count > |frozen|::MAX_SYMBOLS || symbols > |frozen|::MAX_SYMBOLS || symbols > |tside|::MAX_TYPED_SYMBOLS || input.pool.count as u64 > |tside|::MAX_TYPES || input.pool.length_count as u64 > |tside|::MAX_TYPES || input.pool.args_count as u64 > |tside|::MAX_TYPE_ARGS || input.boundary_count > |tside|::MAX_TYPES || input.field_application_count > |tside|::MAX_TYPES || input.selection_count > |tside|::MAX_BUILD_SELECTIONS || input.pool.count as u64 > |frozen|::MAX_TYPES || input.pool.length_count as u64 > |frozen|::MAX_TYPES || input.pool.args_count as u64 > |frozen|::MAX_TYPE_ARGS || input.boundary_count > |frozen|::MAX_TYPES || input.field_application_count > |frozen|::MAX_TYPES || input.selection_count > |frozen|::MAX_BUILD_SELECTIONS ->
             false,
         _ -> {
+            output.publication.symbol_count = symbols as u32;
             output.pool.count = input.pool.count;
             output.pool.length_count = input.pool.length_count;
             output.pool.args_count = input.pool.args_count;
@@ -30,7 +35,7 @@ public machine freeze(
             fields_into(input, output, 0, input.field_application_count);
             boundaries_into(input, output, 0, input.boundary_count);
             selections_into(input, output, 0, input.selection_count);
-            true
+            freeze_publication(resolved, input, output)
         }
     }
 }
@@ -64,6 +69,45 @@ machine symbols_into(
                 plain_closed: input.callable_contracts[index].plain_closed
             };
             let name: u32 = resolved.symbol_name[index];
+            output.publication.symbol_kind[index] = resolved.symbol_kind[index];
+            output.publication.symbol_name[index] = resolved.symbol_name[index];
+            output.publication.symbol_parent[index] = resolved.symbol_parent[index];
+            output.publication.symbol_is_public[index] = resolved.symbol_is_public[index];
+            output.publication.symbol_is_boundary_trait[index] = resolved.symbol_is_boundary_trait[index];
+            output.publication.module_is_toolchain[index] = resolved.module_is_toolchain[index];
+            output.publication.module_in_build_scope[index] = resolved.module_in_build_scope[index];
+            output.publication.has_applied_boundary_parent[index] = resolved.has_applied_boundary_parent[index];
+            output.publication.symbol_decl_index[index] = resolved.symbol_decl_index[index];
+            output.publication.module_filename[index] = resolved.module_filename[index];
+            output.publication.data_lifetime_count[index] = resolved.data_lifetime_count[index];
+            output.publication.stored_view_owner[index] = resolved.stored_view_owner[index];
+            output.publication.multiplicity[index] = resolved.multiplicity[index];
+            output.publication.build_prelude_data[index] = resolved.build_prelude_data[index];
+            output.publication.machine_attached_data[index] = resolved.machine_attached_data[index];
+            output.publication.core_vocabulary[index] = resolved.core_vocabulary[index];
+            output.publication.first_member[index] = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
+            output.publication.next_member[index] = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
+            output.publication.parameter_start[index] = resolved.type_parameters[index].start.arena_index;
+            output.publication.parameter_count[index] = resolved.type_parameters[index].count;
+            output.publication.lifetime_count[index] = resolved.generic_binders[index].lifetimes;
+            output.publication.has_body[index] = resolved.machine_overloads[index].has_body;
+            output.publication.contract[index] = |declarations|::contract_module(resolved, (index + 1) as u32);
+            output.publication.machine_origin[index] = origin(resolved.machine_name_spans[index]);
+            output.publication.build_role[index] = build_role(resolved, index, name);
+            output.publication.protocol_id[index] = protocol_id(resolved, index, name);
+            output.publication.installed_core[index] = installed_core(resolved, index);
+            output.has_cleanup[index] = input.cleanup_selections[index].application.arena_index != 0;
+            output.boundary_types.methods[index] = match input.boundary_types.methods[index] {
+                |tside|::DeclaredBoundary::Absent -> |frozen|::DeclaredBoundary::Absent,
+                |tside|::DeclaredBoundary::Unsupported -> |frozen|::DeclaredBoundary::Unsupported,
+                |tside|::DeclaredBoundary::Method { first, count as parameters, result, terminates_guarantee } ->
+                    |frozen|::DeclaredBoundary::Method {
+                        first: first,
+                        count: parameters,
+                        result: extent(result),
+                        terminates_guarantee: terminates_guarantee
+                    }
+            };
             output.declarations[index] = |frozen|::Declaration {
                 entry_name: match resolved.symbol_kind[index] == |declarations|::KIND_MACHINE && resolved.symbol_parent[index] == |declarations|::ROOT_SYMBOL {
                     true -> name,
@@ -219,6 +263,25 @@ machine selections_into(
                 |tside|::SelectionReceiver::Description { declaration } -> |frozen|::SelectionReceiver::Description { declaration: declaration }
             };
             output.selections[index] = |frozen|::BuildSelection {
+                root: |frozen|::RootBindingRequest {
+                    source_span: origin(selection.root.source_span),
+                    slot: selection.root.slot,
+                    implementation: selection.root.implementation
+                },
+                operands: |frozen|::ProductOperands {
+                    source_span: origin(selection.operands.source_span),
+                    subject: operand(selection.operands.subject),
+                    provider: operand(selection.operands.provider)
+                },
+                route: |frozen|::CallRoute {
+                    kind: selection.route.kind,
+                    operation: selection.route.operation
+                },
+                requirement_symbol: selection.requirement_symbol,
+                unsafe_atom: selection.unsafe_atom,
+                name_count: selection.names.count,
+                value_count: selection.values.count,
+                names_present: selection.names.start.generation != 0,
                 receiver: receiver,
                 protocol: selection.protocol,
                 prepare: selection.prepare,
@@ -283,5 +346,240 @@ machine request_member(
         name == names.member_register_bundled_dependency -> |frozen|::RequestMember::RegisterBundledDependency,
         name == names.member_register_git_dependency -> |frozen|::RequestMember::RegisterGitDependency,
         _ -> |frozen|::RequestMember::Other
+    }
+}
+
+machine build_role(
+    resolved: @|declarations|::ResolvedSyntaxSideTable,
+    slot: u64,
+    name: u32
+) -> u8 {
+    transition {
+        name == 0 || slot >= |declarations|::MAX_SYMBOLS -> 0,
+        resolved.symbol_kind[slot] == |declarations|::KIND_FIELD -> {
+            transition {
+                name == resolved.build_names.member_tests -> |frozen|::ROLE_TESTS,
+                name == resolved.build_names.member_inputs -> |frozen|::ROLE_INPUTS,
+                name == resolved.build_names.member_disabled -> |frozen|::ROLE_DISABLED,
+                name == resolved.build_names.member_private_filesystem -> |frozen|::ROLE_PRIVATE_FILESYSTEM,
+                _ -> 0
+            }
+        },
+        !resolved.build_prelude_data[slot] || resolved.symbol_kind[slot] != |declarations|::KIND_DATA || resolved.symbol_parent[slot] != |declarations|::ROOT_SYMBOL ->
+            0,
+        name == resolved.build_names.type_build_plan -> |frozen|::ROLE_BUILD_PLAN,
+        name == resolved.build_names.type_build_tests -> |frozen|::ROLE_BUILD_TESTS,
+        name == resolved.build_names.type_build_target -> |frozen|::ROLE_BUILD_TARGET,
+        name == resolved.build_names.type_composition_mode -> |frozen|::ROLE_COMPOSITION_MODE,
+        name == resolved.build_names.type_test_group_settings -> |frozen|::ROLE_TEST_GROUP_SETTINGS,
+        name == resolved.build_names.type_test_invocation_inputs -> |frozen|::ROLE_TEST_INVOCATION_INPUTS,
+        name == resolved.build_names.type_boundary_service_reference -> |frozen|::ROLE_BOUNDARY_SERVICE_REFERENCE,
+        name == resolved.build_names.type_dependency_registration -> |frozen|::ROLE_DEPENDENCY_REGISTRATION,
+        name == resolved.build_names.type_dependency_options -> |frozen|::ROLE_DEPENDENCY_OPTIONS,
+        name == resolved.build_names.type_child_filesystem -> |frozen|::ROLE_CHILD_FILESYSTEM,
+        _ -> 0
+    }
+}
+
+// Reserve zero for a non-member even though the first operation is zero.
+machine protocol_id(
+    resolved: @|declarations|::ResolvedSyntaxSideTable,
+    slot: u64,
+    name: u32
+) -> u8 {
+    transition {
+        name == 0 || slot >= |declarations|::MAX_SYMBOLS || resolved.selection_protocol == 0 -> 0,
+        resolved.symbol_kind[slot] != |declarations|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol -> 0,
+        name == resolved.build_names.member_prepare -> |ops|::SEL_PROTO_PREPARE + 1,
+        name == resolved.build_names.member_prepare_tests -> |ops|::SEL_PROTO_PREPARE_TESTS + 1,
+        name == resolved.build_names.member_await_provider -> |ops|::SEL_PROTO_AWAIT_PROVIDER + 1,
+        name == resolved.build_names.member_bind -> |ops|::SEL_PROTO_BIND + 1,
+        name == resolved.build_names.member_bind_description -> |ops|::SEL_PROTO_BIND_DESCRIPTION + 1,
+        name == resolved.build_names.member_bind_native -> |ops|::SEL_PROTO_BIND_NATIVE + 1,
+        name == resolved.build_names.member_export_native -> |ops|::SEL_PROTO_EXPORT_NATIVE + 1,
+        name == resolved.build_names.member_select -> |ops|::SEL_PROTO_SELECT + 1,
+        name == resolved.build_names.member_select_provider -> |ops|::SEL_PROTO_SELECT_PROVIDER + 1,
+        name == resolved.build_names.member_select_provider_option -> |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION + 1,
+        name == resolved.build_names.member_register_test_group -> |ops|::SEL_PROTO_REGISTER_TEST_GROUP + 1,
+        name == resolved.build_names.member_exclude -> |ops|::SEL_PROTO_EXCLUDE + 1,
+        name == resolved.build_names.member_describe_parameter -> |ops|::SEL_PROTO_DESCRIBE_PARAMETER + 1,
+        name == resolved.build_names.member_describe_field -> |ops|::SEL_PROTO_DESCRIBE_FIELD + 1,
+        name == resolved.build_names.member_describe_case -> |ops|::SEL_PROTO_DESCRIBE_CASE + 1,
+        name == resolved.build_names.member_describe_service -> |ops|::SEL_PROTO_DESCRIBE_SERVICE + 1,
+        name == resolved.build_names.member_enable_unsafe -> |ops|::SEL_PROTO_ENABLE_UNSAFE + 1,
+        _ -> 0
+    }
+}
+
+machine installed_core(
+    resolved: @|declarations|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> bool8 {
+    transition {
+        slot >= |declarations|::MAX_SYMBOLS || resolved.symbol_kind[slot] != |declarations|::KIND_DATA -> false,
+        !resolved.core_vocabulary[slot].found -> false,
+        _ -> {
+            let name: @[u8] = |vocabulary|::core_vocabulary_declaration_name(resolved.core_vocabulary[slot].vocab);
+            name.length > 0 && |declarations|::name_equals(@resolved.names, resolved.symbol_name[slot], name)
+        }
+    }
+}
+
+machine extent(
+    span: |location|::SyntaxSpan
+) -> |publication|::Range {
+    |publication|::Range { start: span.start, end: span.end }
+}
+
+machine origin(
+    source: |location|::SyntaxSourceSpan
+) -> |publication|::Origin {
+    |publication|::Origin { source_id: source.source_id, span: extent(source.span) }
+}
+
+machine operand(
+    item: |tside|::ProductOperand
+) -> |frozen|::ProductOperand {
+    |frozen|::ProductOperand {
+        name: item.name,
+        written: extent(item.written),
+        applied: item.applied
+    }
+}
+
+machine freeze_publication(
+    resolved: @|declarations|::ResolvedSyntaxSideTable,
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes
+) -> bool8 {
+    output.publication.build_plan = resolved.build_plan;
+    output.publication.selection_protocol = resolved.selection_protocol;
+    output.publication.request_protocol = resolved.request_protocol;
+    output.publication.selection_receiver = resolved.selection_receiver;
+    output.publication.selection_target = resolved.selection_target;
+    output.publication.product_package = resolved.product_package;
+    output.publication.imported_file_count = resolved.imported_file_count;
+    output.publication.primitives.process_exit = |publication|::Primitive {
+        service: resolved.primitives.process_exit.service,
+        primitive: resolved.primitives.process_exit.primitive
+    };
+    output.publication.primitives.read_byte = |publication|::Primitive {
+        service: resolved.primitives.read_byte.service,
+        primitive: resolved.primitives.read_byte.primitive
+    };
+    output.publication.primitives.write_byte = |publication|::Primitive {
+        service: resolved.primitives.write_byte.service,
+        primitive: resolved.primitives.write_byte.primitive
+    };
+    output.boundary_types.count = input.boundary_types.count;
+    output.boundary_types.used = input.boundary_types.used;
+    freeze_names(@resolved.names, @mutable output.publication.names) && freeze_names(@input.selection_names, @mutable output.selection_names)
+        && freeze_files(resolved, @mutable output.publication, resolved.imported_file_count) && freeze_prefixes(
+        resolved,
+        @mutable output.publication,
+        resolved.symbol_count as u64
+    ) && freeze_parameters(@input.boundary_types, @mutable output.boundary_types, input.boundary_types.count) && copy_bytes(
+        @input.boundary_types.bytes[..],
+        @mutable output.boundary_types.bytes[..],
+        input.boundary_types.used
+    )
+}
+
+public machine freeze_names(
+    source: @|declarations|::NamePool,
+    destination: @mutable |publication|::NamePool
+) -> bool8 {
+    destination.count = source.count;
+    destination.byte_len = source.byte_len;
+    copy_bytes(@source.bytes[..], @mutable destination.bytes[..], source.byte_len as u64) && offsets(source, destination, source.count as u64)
+}
+
+machine copy_bytes(
+    source: @[u8],
+    destination: @mutable [u8],
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > source.length || remaining > destination.length -> false,
+        _ -> {
+            destination[remaining - 1] = source[remaining - 1];
+            copy_bytes(source, destination, remaining - 1)
+        }
+    }
+}
+
+machine offsets(
+    source: @|declarations|::NamePool,
+    destination: @mutable |publication|::NamePool,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > |publication|::MAX_NAMES || remaining > |declarations|::MAX_NAMES -> false,
+        _ -> {
+            destination.starts[remaining - 1] = source.starts[remaining - 1];
+            destination.lengths[remaining - 1] = source.lengths[remaining - 1];
+            offsets(source, destination, remaining - 1)
+        }
+    }
+}
+
+machine freeze_parameters(
+    source: @|tside|::BoundaryTypes,
+    destination: @mutable |frozen|::BoundaryTypes,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > source.parameters.length || remaining > destination.parameters.length -> false,
+        _ -> {
+            destination.parameters[remaining - 1] = extent(source.parameters[remaining - 1]);
+            freeze_parameters(source, destination, remaining - 1)
+        }
+    }
+}
+
+machine freeze_files(
+    source: @|declarations|::ResolvedSyntaxSideTable,
+    destination: @mutable |publication|::Publication,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > source.imported_files.length || remaining > destination.imported_files.length -> false,
+        _ -> {
+            let file: |declarations|::ModuleFile = source.imported_files[remaining - 1];
+            let owner: |publication|::FileOwner = match file.owner {
+                |declarations|::FileOwner::Package { key } -> |publication|::FileOwner::Package { key: key },
+                |declarations|::FileOwner::Toolchain { revision } -> |publication|::FileOwner::Toolchain { revision: revision }
+            };
+            destination.imported_files[remaining - 1] = |publication|::ModuleFile { scope: file.scope, filename: file.filename, owner: owner };
+            freeze_files(source, destination, remaining - 1)
+        }
+    }
+}
+
+machine freeze_prefixes(
+    source: @|declarations|::ResolvedSyntaxSideTable,
+    destination: @mutable |publication|::Publication,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining > destination.prefix.length -> false,
+        _ -> {
+            let prefix: @[u8] = |declarations|::isa_module_prefix(source, remaining as u32);
+            destination.prefix[remaining - 1].used = prefix.length;
+            transition copy_bytes(prefix, @mutable destination.prefix[remaining - 1].bytes[..], prefix.length) {
+                true -> freeze_prefixes(source, destination, remaining - 1),
+                false -> false
+            }
+        }
     }
 }

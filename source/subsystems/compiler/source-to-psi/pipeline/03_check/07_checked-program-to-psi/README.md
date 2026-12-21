@@ -1,7 +1,9 @@
 # Publishing checked programs
 
 [Canonical publication](publish_canonical_psiart.omg) maps the admitted lowered program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg) to Psi machine bodies and proof evidence.
-[Entry selection](publish_canonical_psiart.omg) resolves a requested spelling once and matches the resulting name ID against lowered root machines. [Build requests](production/build_requests.omg) use the member role assigned during lowering. The canonical artifact path still uses resolved and typed data for provider and storage decisions.
+[Entry selection](publish_canonical_psiart.omg) resolves the requested entry once against the frozen names. Build operations, installed records and fields use declaration roles assigned during lowering. The publisher borrows both parts of the checked representation, the immutable program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg). Provider spelling, method signatures, origins and storage contracts come from the same immutable program.
+
+The [publication integration tests](../../../../../../../tests/compiler/publication/build.omg) construct source fixtures and run the Stage 05 handoff before exercising checked publication. Run them with `omega run --tests tests/compiler/publication/build.omg`.
 
 
 ## Publication path

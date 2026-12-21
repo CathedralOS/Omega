@@ -9,14 +9,14 @@ use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
 // Scalar successors carry one value. A checked case can refine the
 // source type, but a wire edge cannot change its payload carrier.
 machine accepts_scalar_jump(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     target: u32,
     source: |scalar_body|::ScalarType
@@ -79,7 +79,7 @@ machine trapping_primitive(
 machine emit_integer_site(
     primitive: u8,
     safety: u8,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -178,7 +178,7 @@ machine emit_integer_site(
 // its checked value at the requested width, reserving the sign bit. A conversion from
 // an actual fixed-width value still needs the cast's own proof.
 machine typed_literal(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     slot: u64,
@@ -220,7 +220,7 @@ machine typed_literal(
 // conversion. The proof belongs to the cast, the range to its operand,
 // and the equality witness to the actual published producer.
 machine emit_exact_cast(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -294,7 +294,7 @@ machine emit_exact_cast(
 // A type handle is not an SSA operand. Only fold target-independent layouts
 // when the checked instruction has the matching singleton interval.
 machine layout_constant(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     query: |lowered_ir|::LoweredInst,
     range: |checked_verdict|::Interval
 ) -> |lowered_ir|::LoweredInst {
@@ -395,7 +395,7 @@ machine emit_negated(
 }
 
 machine emit_inequality(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     instruction: |lowered_ir|::LoweredInst,
     slot: u64,
     state: |block_state|::MachineBlockState,
@@ -430,8 +430,8 @@ machine emit_inequality(
     }
 }
 
-machine emit_logical(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+public machine emit_logical(
+    typed: @|typed_table|::LoweredTypes,
     instruction: |lowered_ir|::LoweredInst,
     slot: u64,
     state: |block_state|::MachineBlockState,

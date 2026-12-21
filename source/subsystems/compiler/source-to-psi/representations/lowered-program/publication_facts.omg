@@ -1,0 +1,394 @@
+// Declaration identities, provenance and spellings needed after lowering.
+// No parser pages or symbol lookup indices survive the handoff.
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+
+public const MAX_SYMBOLS: u64 = 1310720u64;
+public const MAX_NAMES: u64 = 262144u64;
+public const MAX_NAME_BYTES: u64 = 4194304u64;
+public const ROOT_SYMBOL: u32 = 1u32;
+public const KIND_ROOT: u8 = 0u8;
+public const KIND_MODULE: u8 = 1u8;
+public const KIND_MACHINE: u8 = 2u8;
+public const KIND_STATE: u8 = 3u8;
+public const KIND_DATA: u8 = 4u8;
+public const KIND_TRAIT: u8 = 5u8;
+public const KIND_DOMAIN: u8 = 7u8;
+public const KIND_GENERIC_PARAM: u8 = 12u8;
+public const KIND_PARAMETER: u8 = 13u8;
+public const KIND_LOCAL: u8 = 14u8;
+public const KIND_VARIANT: u8 = 15u8;
+public const KIND_FIELD: u8 = 16u8;
+public const KIND_CONFORMANCE: u8 = 25u8;
+public const CALL_ROOT_PATH: u8 = 2;
+public const CALL_PRODUCT: u8 = 4;
+public data FileOwner [copy] {
+    case Package(key: |provenance|::PackageKeyIdentity);
+    case Toolchain(revision: [u8; 32]);
+}
+
+public data ModuleFile [copy] {
+    scope: u32;
+    filename: u32;
+    owner: FileOwner;
+}
+
+public data Range [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Origin [copy] {
+    source_id: u64;
+    span: Range;
+}
+
+public data Primitive [copy] {
+    service: u32;
+    primitive: u32;
+}
+
+public data Primitives [copy] {
+    process_exit: Primitive;
+    read_byte: Primitive;
+    write_byte: Primitive;
+}
+
+public machine owner(
+    bindings: @Primitives,
+    symbol: u32
+) -> u32 {
+    transition {
+        symbol == 0 -> 0,
+        symbol == bindings.process_exit.primitive -> bindings.process_exit.service,
+        symbol == bindings.read_byte.primitive -> bindings.read_byte.service,
+        symbol == bindings.write_byte.primitive -> bindings.write_byte.service,
+        _ -> 0
+    }
+}
+
+public data NamePool {
+    bytes: [u8; MAX_NAME_BYTES];
+    starts: [u32; MAX_NAMES];
+    lengths: [u16; MAX_NAMES];
+    count: u32;
+    byte_len: u32;
+}
+
+// The caller supplies selection names and entry bytes from distinct pools.
+public machine lookup_name_id(
+    pool: @NamePool,
+    text: @[u8]
+) -> u32 {
+    transition {
+        pool.count as u64 > MAX_NAMES || pool.byte_len as u64 > MAX_NAME_BYTES -> 0,
+        _ -> scan(pool, text, pool.count as u64)
+    }
+
+    machine scan(
+        pool: @NamePool,
+        text: @[u8],
+        remaining: u64
+    ) -> u32
+        requires remaining <= MAX_NAMES
+        terminates by remaining {
+        transition {
+            remaining == 0 -> 0,
+            _ -> {
+                let index: u64 = remaining - 1;
+                let start: u64 = pool.starts[index] as u64;
+                let end: u64 = start + (pool.lengths[index] as u64);
+                transition {
+                    end >(pool.byte_len as u64) || end > MAX_NAME_BYTES -> 0,
+                    end - start == text.length && equal(@pool.bytes[start..end], text, 0) -> remaining as u32,
+                    _ -> scan(pool, text, index)
+                }
+            }
+        }
+    }
+
+    machine equal(
+        bytes: @[u8],
+        text: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition {
+            index == bytes.length -> index == text.length,
+            index >= text.length || bytes[index] != text[index] -> false,
+            _ -> equal(bytes, text, index + 1)
+        }
+    }
+}
+
+public machine intern_name(
+    destination: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    let existing: u32 = lookup_name_id(destination, text);
+    let index: u64 = destination.count as u64;
+    let start: u64 = destination.byte_len as u64;
+    transition {
+        existing != 0 -> existing,
+        index >= MAX_NAMES || start > MAX_NAME_BYTES || text.length > 65535 || text.length > MAX_NAME_BYTES - start -> 0,
+        _ -> {
+            append(@mutable destination.bytes[start..start + text.length], text, 0);
+            destination.starts[index] = destination.byte_len;
+            destination.lengths[index] = text.length as u16;
+            destination.count = (index + 1) as u32;
+            destination.byte_len = (start + text.length) as u32;
+            destination.count
+        }
+    }
+
+    machine append(
+        bytes: @mutable [u8],
+        text: @[u8],
+        index: u64
+    )
+        requires index <= bytes.length
+        requires bytes.length == text.length
+        terminates by bytes.length - index {
+        transition index < bytes.length {
+            false -> {},
+            true -> {
+                bytes[index] = text[index];
+                append(bytes, text, index + 1)
+            }
+        }
+    }
+}
+
+public data Publication {
+    names: NamePool;
+    symbol_count: u32;
+    build_plan: u32;
+    request_protocol: u32;
+    selection_protocol: u32;
+    selection_receiver: u32;
+    selection_target: u32;
+    primitives: Primitives;
+    product_package: |provenance|::PackageKeyIdentity;
+    imported_files: [ModuleFile; 4096];
+    imported_file_count: u64;
+    first_member: [u32; MAX_SYMBOLS];
+    next_member: [u32; MAX_SYMBOLS];
+    parameter_start: [u32; MAX_SYMBOLS];
+    parameter_count: [u32; MAX_SYMBOLS];
+    lifetime_count: [u32; MAX_SYMBOLS];
+    has_body: [bool8; MAX_SYMBOLS];
+    contract: [bool8; MAX_SYMBOLS];
+    prefix: [Prefix; MAX_SYMBOLS];
+    build_role: [u8; MAX_SYMBOLS];
+    protocol_id: [u8; MAX_SYMBOLS];
+    installed_core: [bool8; MAX_SYMBOLS];
+    machine_origin: [Origin; MAX_SYMBOLS];
+    symbol_kind: [u8; MAX_SYMBOLS];
+    symbol_name: [u32; MAX_SYMBOLS];
+    symbol_parent: [u32; MAX_SYMBOLS];
+    symbol_is_public: [bool8; MAX_SYMBOLS];
+    symbol_is_boundary_trait: [bool8; MAX_SYMBOLS];
+    module_is_toolchain: [bool8; MAX_SYMBOLS];
+    module_in_build_scope: [bool8; MAX_SYMBOLS];
+    has_applied_boundary_parent: [bool8; MAX_SYMBOLS];
+    symbol_decl_index: [u32; MAX_SYMBOLS];
+    module_filename: [u32; MAX_SYMBOLS];
+    data_lifetime_count: [u32; MAX_SYMBOLS];
+    stored_view_owner: [u32; MAX_SYMBOLS];
+    multiplicity: [u8; MAX_SYMBOLS];
+    build_prelude_data: [bool8; MAX_SYMBOLS];
+    machine_attached_data: [u32; MAX_SYMBOLS];
+    core_vocabulary: [|vocabulary|::CoreVocabularyResult; MAX_SYMBOLS];
+}
+
+public machine first_child_symbol(
+    facts: @Publication,
+    parent: u32
+) -> u32 {
+    let id: u64 = parent as u64;
+    transition id > 0 && id <= MAX_SYMBOLS && parent <= facts.symbol_count {
+        true -> facts.first_member[id - 1],
+        false -> 0
+    }
+}
+
+public machine next_sibling_symbol(
+    facts: @Publication,
+    child: u32
+) -> u32 {
+    let id: u64 = child as u64;
+    transition id > 0 && id <= MAX_SYMBOLS && child <= facts.symbol_count {
+        true -> facts.next_member[id - 1],
+        false -> 0
+    }
+}
+
+public machine find_child_by_decl_and_kind(
+    facts: @Publication,
+    parent: u32,
+    index: u32,
+    kind: u8
+) -> u32 {
+    search(facts, first_child_symbol(facts, parent), index, kind, facts.symbol_count)
+
+    machine search(
+        facts: @Publication,
+        child: u32,
+        index: u32,
+        kind: u8,
+        remaining: u32
+    ) -> u32
+        terminates by remaining {
+        let id: u64 = child as u64;
+        transition {
+            remaining == 0 || child > facts.symbol_count || id == 0 || id > MAX_SYMBOLS -> 0,
+            facts.symbol_kind[id - 1] == kind && facts.symbol_decl_index[id - 1] == index -> child,
+            _ -> search(facts, next_sibling_symbol(facts, child), index, kind, remaining - 1)
+        }
+    }
+}
+
+public machine contract_module(
+    facts: @Publication,
+    scope: u32
+) -> bool8 {
+    let id: u64 = scope as u64;
+    id > 0 && id <= MAX_SYMBOLS && scope <= facts.symbol_count && facts.contract[id - 1]
+}
+
+public machine symbol_vocabulary(
+    resolved: @Publication,
+    symbol: u32
+) -> |vocabulary|::CoreVocabularyResult {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id >(resolved.symbol_count as u64) || id > resolved.core_vocabulary.length -> |vocabulary|::CoreVocabularyResult { found: false, .. },
+        _ -> resolved.core_vocabulary[id - 1]
+    }
+}
+
+public machine declaration_file(
+    resolved: @Publication,
+    scope: u32
+) -> ModuleFile {
+    let slot: u64 = (scope as u64) -| 1;
+    let count: u64 = resolved.imported_file_count;
+    transition {
+        scope == 0 || scope > resolved.symbol_count || slot >= resolved.module_filename.length -> ModuleFile { .. },
+        resolved.module_filename[slot] != 0 ->
+            ModuleFile {
+                scope: scope,
+                filename: resolved.module_filename[slot],
+                owner: FileOwner::Package { key: resolved.product_package }
+            },
+        count > resolved.imported_files.length -> ModuleFile { .. },
+        _ -> find_file(@resolved.imported_files[..count], scope, 0)
+    }
+
+    machine find_file(
+        files: @[ModuleFile],
+        scope: u32,
+        index: u64
+    ) -> ModuleFile
+        requires index <= files.length
+        terminates by files.length - index {
+        transition {
+            index == files.length -> ModuleFile { .. },
+            files[index].scope == scope -> files[index],
+            _ -> find_file(files, scope, index + 1)
+        }
+    }
+}
+
+public data Prefix [copy] {
+    bytes: [u8; 16];
+    used: u64;
+}
+
+public machine module_prefix(
+    facts: @Publication,
+    scope: u32
+) -> Prefix {
+    let id: u64 = scope as u64;
+    transition {
+        id == 0 || id > MAX_SYMBOLS || scope > facts.symbol_count -> Prefix { .. },
+        facts.prefix[id - 1].used > 16 -> Prefix { .. },
+        _ -> facts.prefix[id - 1]
+    }
+}
+
+public machine matches_protocol(
+    facts: @Publication,
+    slot: u64,
+    protocol: u8
+) -> bool8 {
+    slot < (facts.symbol_count as u64) && slot < MAX_SYMBOLS && protocol < 255 && facts.protocol_id[slot] == protocol + 1
+}
+
+machine bytes_equal_slice(
+    pool_bytes: @[u8],
+    start: u64,
+    target: @[u8],
+    offset: u64
+) -> bool8
+    requires offset <= target.length && start <= pool_bytes.length && target.length <= pool_bytes.length - start
+    terminates by target.length - offset {
+    transition offset < target.length {
+        true -> {
+            transition pool_bytes[start + offset] == target [offset] {
+                true -> bytes_equal_slice(pool_bytes, start, target, offset + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine matches_text(
+    pool: @NamePool,
+    name_id: u32,
+    target: @[u8]
+) -> bool8 {
+    transition name_id == 0u32 {
+        true -> false,
+        false -> {
+            let slot: u64 = (name_id - 1u32) as u64;
+            transition slot < (pool.count as u64) && slot < MAX_NAMES {
+                true -> {
+                    let start: u64 = pool.starts[slot] as u64;
+                    let length: u64 = pool.lengths[slot] as u64;
+                    transition length == target.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
+                        true -> bytes_equal_slice(@pool.bytes[..], start, target, 0u64),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine path(
+    names: @NamePool,
+    id: u32
+) -> @[u8] {
+    let index: u64 = (id as u64) -| 1;
+    transition {
+        id == 0 || id > names.count || index >= names.starts.length || index >= names.lengths.length -> @names.bytes[..0],
+        _ -> {
+            let start: u64 = names.starts[index] as u64;
+            let end: u64 = start + (names.lengths[index] as u64);
+            transition start < end && end <= (names.byte_len as u64) && end <= names.bytes.length {
+                true -> @names.bytes[start..end],
+                false -> @names.bytes[..0]
+            }
+        }
+    }
+}
+
+public machine bounded(
+    names: @NamePool
+) -> bool8 {
+    (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
+}

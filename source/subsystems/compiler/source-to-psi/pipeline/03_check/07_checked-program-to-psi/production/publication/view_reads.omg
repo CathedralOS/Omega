@@ -14,7 +14,7 @@ use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
@@ -47,7 +47,7 @@ machine emit_measure(
 // An omitted end denotes the measured length of this argument. The
 // checked lower bound proves start <= length but cannot replace length.
 machine emit_element_view(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -441,7 +441,7 @@ machine emit_prefix_length(
 }
 
 machine emit_byte_prefix(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -486,7 +486,7 @@ machine emit_byte_prefix(
 }
 
 machine emit_reference_field(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     type_id: u32,
     slot: u64,
     place: u64,

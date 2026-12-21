@@ -1,3 +1,5 @@
+use {lowered_program_names}/publication_facts.omg as facts;
+use publication_inputs.omg as retained_inputs;
 use product/product_imports.omg as deferred;
 use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -95,7 +97,16 @@ machine prepare(
     transition select(publication, entry, sites, waiting) {
         Selection::Refused -> 0,
         Selection::Selected { serial, query } -> {
-            let alias: @[u8] = |deferred|::query_alias(source_pool, build, member, generation, items, members, query.operand, @publication.service_names);
+            let alias: @[u8] = |deferred|::query_alias(
+                source_pool,
+                build,
+                member,
+                generation,
+                items,
+                members,
+                |retained_inputs|::operands(query.operand),
+                |facts|::path(@publication.service_names, query.operand.subject.name)
+            );
             transition {
                 alias.length == 0 -> 0,
                 semantic.length != waiting.summary.sections.semantic_len || names.length != waiting.summary.identity_count || rows.length != waiting.summary.counts.structural_type_count ->

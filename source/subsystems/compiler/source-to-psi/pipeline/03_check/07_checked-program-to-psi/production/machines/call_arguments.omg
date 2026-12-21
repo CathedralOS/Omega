@@ -1,5 +1,5 @@
 // Checked signatures select the lanes. Never recover argument types from wire widths.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use production/machines/machine_order.omg;
 use production/values/field_projection.omg as projection;
@@ -26,7 +26,7 @@ public data Arguments [copy] {
 }
 
 machine parameter_type(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     formals: Formals,
     index: u64
@@ -52,7 +52,7 @@ machine parameter_type(
 // The signature retains the written order while the wire stores values
 // and structural arguments in distinct slices.
 public machine append(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
@@ -85,7 +85,7 @@ public machine append(
                 // The private callee drops this formal only after all actuals agree.
                 rows.formals in Formals::Parameters && |callbacks|::signature(typed, ty) != 0 ->
                     append(typed, program, values, carriers, places, moves, input, rows, index + 1),
-                !|types|::accepts_runtime_argument(@typed.pool, ty, program.insts[slot].type_id) -> false,
+                !|types|::accepts_call_argument(typed, ty, program.insts[slot].type_id) -> false,
                 declare && order >= input.boundary_param_order.length -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
                 !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < moves.length && (moves[slot] as u64) == source +| 1, input) ->
@@ -143,7 +143,7 @@ machine owned_argument(
 // The formal chooses the access granted by this call. A shared
 // reborrow never upgrades the caller's original loan.
 machine structural_argument(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     ty: u32,
     place: |projection|::Place,
     rows: Arguments,
@@ -279,7 +279,7 @@ public data Emitted [copy] {
 }
 
 public machine direct(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     inst: |ir|::LoweredInst,
     numbering: |machine_order|::Numbering,
@@ -348,7 +348,7 @@ public machine bind_requirements(
 
 public machine bind_requirements_with_boundaries(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     numbering: |machine_order|::Numbering,
     applications: @[u32],
     input: @mutable |codec|::CanonicalPublishInput,

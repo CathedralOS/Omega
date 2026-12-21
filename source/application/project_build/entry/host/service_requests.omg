@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as facts;
 // The launcher has authenticated the source companion and module together.
 // Services and unsafe selections share the activation's tickets. Pair by
 // source occurrence in the emitted machine and check both the operation
@@ -5,8 +6,7 @@
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {wire}/codec_bytes.omg as codec;
 use {build_host_requests}/workspace_catalogs.omg as paths;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use host/dependency_requests.omg as dependencies;
 use host/binding_arguments.omg as binding;
 use {build_host_requests}/dependency_options.omg as options;
@@ -112,7 +112,7 @@ machine site(
 machine pair(
     host: @mutable |tickets|::Activation,
     calls: @[|source|::Call],
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     index: u64,
     prepared: u64,
     committed: u64
@@ -141,7 +141,7 @@ machine pair(
 machine install_pair(
     host: @mutable |tickets|::Activation,
     calls: @[|source|::Call],
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     row: |source|::Call
 ) -> bool8 {
     let prepare: |tickets|::Site = preparation(calls, row, 0, |tickets|::Site { .. });

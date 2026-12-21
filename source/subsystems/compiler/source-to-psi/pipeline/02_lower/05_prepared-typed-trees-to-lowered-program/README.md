@@ -98,3 +98,5 @@ The [checker](../../03_check/06_lowered-program-to-checked-program/README.md) st
 ## Integer policy lowering
 
 After substitution, `lower_type` reads the carrier and arithmetic tag from the typed result and its domain declaration. Selected operators lower as calls. A written suffix applies only to its primitive instruction.
+
+[Publication facts](../../../representations/lowered-program/publication_facts.omg) retain declaration roles, provider origins, name bytes and boundary signatures. The resolver interns the Build vocabulary. Lowering binds those IDs to the installed owner and records the operation and field roles before syntax pages are released.

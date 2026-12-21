@@ -1,8 +1,8 @@
+use {lowered_program_names}/publication_facts.omg as facts;
 // Merge the source pair into the interpreter's single ordered list. Keep
 // the original row order for registration occurrences in the activation.
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/build_requests.omg as source;
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
@@ -29,8 +29,8 @@ machine collect(
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |executed|::path(@rows.names, row.request.subject.name).length == 0 -> false,
-                row.request.provider.name != 0 && |executed|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                |facts|::path(@rows.names, row.request.subject.name).length == 0 -> false,
+                row.request.provider.name != 0 && |facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
                 !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.registration, count +| 1) -> false,
                 _ -> collect(rows, calls, count +| 2, index + 1)
             }

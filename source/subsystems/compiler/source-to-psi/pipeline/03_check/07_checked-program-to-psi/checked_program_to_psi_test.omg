@@ -1,3 +1,6 @@
+use {lowered_program_names}/lowered_types.omg as facts;
+use {lowered_program_names}/publication_facts.omg as declarations;
+use production/build_requests.omg as requests;
 use {stage07_accepted_production}/accepted_production.omg as s7_ap;
 use {stage07_production_and_build}/build_custody.omg as s7_bc;
 use {stage07_provider_supply}/supply_resolution.omg as s7_ps_res;
@@ -220,4 +223,51 @@ public machine test_stage07_target_family_and_native_service_owner_wiring()
 
     require_ok(|stage07|::stage07_native_service_package_owner_id(false, 42u64) == 42u64);
     require_ok(|stage07|::stage07_native_service_package_owner_id(true, 42u64) == 0u64);
+}
+
+// A closed request can be classified with no name bytes or syntax handles.
+// An otherwise identical declaration without the installed role must fail.
+public machine test_extend_reach_requires_installed_declaration_roles()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    mutable types: |facts|::LoweredTypes;
+    types.symbol_count = 6;
+    types.publication.symbol_count = 6;
+    types.publication.build_plan = 2;
+    types.publication.request_protocol = 5;
+    types.publication.symbol_parent[5] = 5;
+    types.publication.symbol_kind[5] = |declarations|::KIND_STATE;
+    types.boundary_owner[5] = 5;
+    types.pool.count = 23;
+    types.pool.args_count = 3;
+    types.pool.args[0] = 22;
+    types.pool.args[1] = 20;
+    types.pool.args[2] = 21;
+    types.pool.kind[21] = |facts|::TY_KIND_REFERENCE;
+    types.pool.data_a[21] = 19;
+    types.pool.data_b[21] = |facts|::REF_ACCESS_SHARED;
+    types.pool.kind[22] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[22] = 0;
+    types.pool.data_b[22] = 3;
+    types.pool.data_c[22] = 20;
+    record(@mutable types, 1, |facts|::ROLE_BUILD_PLAN);
+    record(@mutable types, 2, |facts|::ROLE_DEPENDENCY_OPTIONS);
+    record(@mutable types, 3, |facts|::ROLE_BOUNDARY_SERVICE_REFERENCE);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ExtendReach, 6, 23) in |requests|::Request::ExtendReach);
+    types.publication.build_role[3] = 0;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ExtendReach, 6, 23) in |requests|::Request::Unsupported);
+
+    machine record(
+        types: @mutable |facts|::LoweredTypes,
+        slot: u64,
+        role: u8
+    )
+        requires slot <= 3 {
+        types.publication.symbol_kind[slot] = |declarations|::KIND_DATA;
+        types.publication.symbol_parent[slot] = |declarations|::ROOT_SYMBOL;
+        types.publication.build_prelude_data[slot] = true;
+        types.publication.build_role[slot] = role;
+        types.pool.kind[slot + 17] = |facts|::TY_KIND_DATA;
+        types.pool.data_a[slot + 17] = (slot + 1) as u32;
+    }
 }

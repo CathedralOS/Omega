@@ -1,3 +1,5 @@
+use {lowered_program_names}/publication_facts.omg as facts;
+use publication_inputs.omg as retained_inputs;
 // The publication owns the written operand. Select its declaration in the
 // admitted Product before encoding typed identities. The final reply must
 // still recheck the waiting interpreter and original publication together.
@@ -40,7 +42,16 @@ public machine select(
                 !build.has_package_identity || !member.has_package_identity || !|provenance|::package_key_is_valid(build.package_identity) || !|provenance|::package_key_eq(build.package_identity, member.package_identity) ->
                     Subject::Refused,
                 _ -> {
-                    let alias: @[u8] = |imports|::query_alias(pool, build, member, generation, items, members, query.operand, @publication.service_names);
+                    let alias: @[u8] = |imports|::query_alias(
+                        pool,
+                        build,
+                        member,
+                        generation,
+                        items,
+                        members,
+                        |retained_inputs|::operands(query.operand),
+                        |facts|::path(@publication.service_names, query.operand.subject.name)
+                    );
                     let symbol: u32 = |answers|::selected(@query, @publication.service_names, alias, product);
                     let slot: u64 = (symbol as u64) -| 1;
                     transition {

@@ -38,6 +38,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict/verdict_checks" }));
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::run>();
+    _ = builder.tests.group::<|check_tests|::CheckLoweredTests::publication_domain>();
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::primitive_contracts>();
     _ = builder.tests.group::<|check_tests|::ProviderCeilingTests::run>();
     _ = builder.tests.group::<|check_tests|::ReferenceFlowTests::run>();

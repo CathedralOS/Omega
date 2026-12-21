@@ -9,7 +9,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ope
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 
@@ -49,7 +49,7 @@ public machine scalar_slice(
 // The helper can precede its caller. Intern the primitive row in
 // either order, then retain the bare sequence for its parameter.
 public machine declare_scalar_slice(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     ty: u32,
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
@@ -204,7 +204,7 @@ public machine mutable_descriptor(
 }
 
 public machine establish(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     producer: u64,
@@ -217,7 +217,7 @@ public machine establish(
 }
 
 public machine establish_for_subslice(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     producer: u64,
@@ -230,7 +230,7 @@ public machine establish_for_subslice(
 }
 
 machine establish_with_window(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     producer: u64,

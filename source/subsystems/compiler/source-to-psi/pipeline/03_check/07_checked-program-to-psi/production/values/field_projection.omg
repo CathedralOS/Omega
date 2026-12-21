@@ -4,7 +4,7 @@
 use members.omg;
 use production/storage_types.omg as storage;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 
@@ -19,7 +19,7 @@ public data Projection {
 }
 
 public machine trace(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
@@ -124,7 +124,7 @@ data Member [copy] {
 }
 
 machine field(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
@@ -238,7 +238,7 @@ public machine projected_root(
 // Stage 06 assigns a unique call argument to the field read. Capture
 // the owned field when evaluated, before subsequent sibling borrows.
 public machine transfer(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     map: @|storage|::TypeMap,
     values: @[Place],
@@ -301,7 +301,7 @@ public machine write_reborrow(
 // loans.rs::lent_from. The checked reference expression does not copy a
 // field into a temporary. Its consumer receives the original field path.
 public machine lend(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     map: @|storage|::TypeMap,
     values: @[Place],
@@ -382,7 +382,7 @@ public machine lend(
     }
 
     machine permits_loan(
-        typed: @|types|::TypedSyntaxSideTable,
+        typed: @|types|::LoweredTypes,
         local: |ir|::LoweredLocal,
         requested: u32
     ) -> bool8 {

@@ -1,6 +1,8 @@
 # Checking lowered programs
 
 The checker accepts only a [lowered program](../../../representations/lowered-program/lowered_program_ir.omg) and a mutable verdict. Its [type facts](../../../representations/lowered-program/lowered_types.omg) retain type and field IDs, array lengths, contracts, domain masks and Build selections. The checker never needs to reopen a syntax page.
+The checker verifies that the frozen declaration and type tables share one ID domain. The checked representation consists of the frozen program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg). Stage 07 borrows both rows directly so the checker never copies the program.
+
 
 Start at [check_lowered.omg](check_lowered.omg). Follow [call arguments](calls)
 or [storage places](storage/places) for a particular operation.

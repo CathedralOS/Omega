@@ -1,9 +1,9 @@
 // Resolve an immutable callback parameter only when every call of its private
 // owner supplies the same named machine. An entry or escaping owner keeps its
 // full signature and requires a runtime callable contract.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as symbols;
 
 public data Bindings {
     entry: u64;
@@ -12,7 +12,7 @@ public data Bindings {
 }
 
 public machine signature(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     ty: u32
 ) -> u32 {
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
@@ -34,7 +34,7 @@ public machine signature(
 }
 
 machine named(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     definition: |ir|::LoweredInst
 ) -> u32 {
@@ -52,7 +52,7 @@ machine named(
 // A private call can erase the callback parameter, but the selected
 // machine still has to respect the binding's closed effect contract.
 machine accepts_target(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     local: |ir|::LoweredLocal,
     target: u32
@@ -87,7 +87,7 @@ machine accepts_target(
 }
 
 public machine collect(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     bindings: @mutable Bindings,
     slot: u64
@@ -142,7 +142,7 @@ public machine collect(
 }
 
 machine bind_arguments(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     bindings: @mutable Bindings,
     slot: u64,
@@ -188,7 +188,7 @@ machine bind_arguments(
 }
 
 public machine private_owner(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     program: @|ir|::LoweredProgram,
     bindings: @Bindings,
     machine_slot: u64
@@ -246,7 +246,7 @@ public machine erased_operand(
 // contract. Only devirtualize a bounded binding when its exact scalar
 // range will be carried by that same direct target.
 machine bound_matches_target(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     local: |ir|::LoweredLocal,
     binding: u64,
@@ -294,7 +294,7 @@ machine bound_matches_target(
 }
 
 machine verified_local(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     bindings: @Bindings,
     id: u64,
@@ -318,7 +318,7 @@ machine verified_local(
 }
 
 public machine resolve_call(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     bindings: @Bindings,
     start: u64,

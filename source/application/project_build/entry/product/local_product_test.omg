@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as published_names;
 use host/installed_requests.omg as installed;
 use product/declarations/imported_member.omg as imported;
 use host/provider_requests.omg as selections;
@@ -245,8 +246,8 @@ machine provider_activation(
     row.request.subject.written.end = 63;
     row.request.provider.written.start = 65;
     row.request.provider.written.end = 78;
-    row.request.subject.name = |symbols|::intern_name(@mutable storage.companion.providers.names, "|app|::Provider");
-    row.request.provider.name = |symbols|::intern_name(@mutable storage.companion.providers.names, "|app|::Actual");
+    row.request.subject.name = |published_names|::intern_name(@mutable storage.companion.providers.names, "|app|::Provider");
+    row.request.provider.name = |published_names|::intern_name(@mutable storage.companion.providers.names, "|app|::Actual");
     storage.companion.providers.rows[0] = row;
     storage.companion.providers.count = 1;
     |binding|::pair(@mutable storage.companion.roots);

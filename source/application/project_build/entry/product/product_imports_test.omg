@@ -1,3 +1,4 @@
+use {build_evaluation_result}/executed_bindings.omg as query_paths;
 use host/package_closure.omg as packages;
 use host/dependency_ceilings.omg as ceilings;
 use product/service_declarations.omg as services;
@@ -145,7 +146,16 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     operand.source_span = span(38, 58);
     operand.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run::this");
     operand.subject.written = |rel|::SyntaxSpan { start: 59, end: 80 };
-    let selected: |product|::Selection = |product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output);
+    let selected: |product|::Selection = |product|::select_query(
+        source,
+        0,
+        1,
+        @items[..],
+        @members[..],
+        operand,
+        |query_paths|::path(@names, operand.subject.name),
+        @mutable output
+    );
     check(output.package_count == 0);
     check(
         match selected {
@@ -168,7 +178,10 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     page.path = |custody|::TextSpan { start: 0, len: 15 };
     page.source_id.index = 4;
     page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
-    check(|bytes|::bytes_equal(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names), "app"));
+    check(|bytes|::bytes_equal(
+        |product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)),
+        "app"
+    ));
     mutable files: [|custody|::SourceFile; 2] = [page, page];
     files[0].source_id.index = 0;
     files[0].path.start = 15;
@@ -183,20 +196,20 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     files[0].path.start = 0;
     check(|providers|::select(pool, @build, @items[..], @members[..], operand, @names, pool, @files[..]) in |providers|::Page::Refused);
     page.path.start = 15;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
     page.path.start = 30;
     page.package_root.start = 30;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
     page.package_root.start = 0;
     page.path.start = 0;
     page.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
     page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     build.source.start = 46;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
-    check(|product|::select_query(source, 1, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
+    check(|product|::select_query(source, 1, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
-    check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     operand.subject.applied = true;
     let applied: @[u8] = "use old.omg; use src/main.omg as app; Build::bind_native::<|app|::Ops::run < |app|::Work::call >>(builder, target, locator);";
     mutable binding: |types|::ProductOperands = operand;
@@ -215,20 +228,20 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
             _ -> false
         }
     );
-    check(|product|::select_query(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
+    check(|product|::select_query(applied, 0, 1, @items[..], @members[..], binding, |query_paths|::path(@names, binding.subject.name), @mutable output) in |product|::Selection::Refused);
     binding.subject.written.end = 95;
     check(|product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
     binding.subject.written.end = 96;
     binding.subject.name = |symbols|::intern_name(@mutable names, "|old|::Ops::run");
     check(|product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
-    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     operand.subject.applied = false;
     items[1] = |imports|::declared(name(17, 20), 1, 3, 1, name(33, 36), span(13, 36));
-    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, name(33, 36), span(13, 36));
     operand.subject.name = |symbols|::intern_name(@mutable names, "|old|::Ops::run::this");
-    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
+    check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
 }
 

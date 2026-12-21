@@ -2,8 +2,8 @@
 // A closed type application fixes byte widths independently of the active
 // case. The host still has to decode the value and resolve its Product name.
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
@@ -23,8 +23,8 @@ public data Action [copy] {
 }
 
 public machine classify(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     ty: u32,
     exporting: bool8
 ) -> Locator {

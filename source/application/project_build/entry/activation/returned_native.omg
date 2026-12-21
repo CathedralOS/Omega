@@ -7,7 +7,7 @@ use host/native_requests.omg as requests;
 use host/native_function_fields.omg as functions;
 use host/native_imports.omg as imports;
 use {checked_program_to_psi}/production/build_requests.omg as source;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {build_evaluation_result}/executed_bindings.omg as retained_paths;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
@@ -114,7 +114,11 @@ machine preserve(
                             let author: u64 = declaration.selecting_machine.source_id;
                             let first: u64 = declaration.selecting_machine.span.start;
                             let end: u64 = declaration.selecting_machine.span.end;
-                            let name: u32 = |roots|::keep(@bindings.names, declaration.operand.subject.name, @mutable output.names);
+                            let spelling: @[u8] = |retained_paths|::path(@bindings.names, declaration.operand.subject.name);
+                            let name: u32 = match spelling.length == 0 {
+                                true -> 0,
+                                false -> |symbols|::intern_name(@mutable output.names, spelling)
+                            };
                             let expected: u8 = match selection.locator {
                                 |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
                                 |native|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,

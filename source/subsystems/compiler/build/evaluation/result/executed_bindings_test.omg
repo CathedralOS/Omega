@@ -91,15 +91,15 @@ public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     check(|tickets|::dispatch(@mutable host, owner, describe, service) in |tickets|::Result::Service);
     execute(@mutable host, first);
     execute(@mutable host, second);
-    check(!|bindings|::retain(@host, owner, @names, @mutable result));
+    check(!retain(@host, owner, @names, @mutable result));
     check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
     mutable other: |tickets|::Owner = owner;
     other.fingerprint[31] = 1;
-    check(!|bindings|::retain(@host, other, @names, @mutable result));
+    check(!retain(@host, other, @names, @mutable result));
     other = owner;
     other.invocation = 9;
-    check(!|bindings|::retain(@host, other, @names, @mutable result));
-    check(|bindings|::retain(@host, owner, @names, @mutable result));
+    check(!retain(@host, other, @names, @mutable result));
+    check(retain(@host, owner, @names, @mutable result));
     |symbols|::clear(@mutable names);
     _ = |symbols|::intern_name(@mutable names, "overwritten path");
     check(result.count == 3 && |symbols|::count(@result.names) == 3);
@@ -108,9 +108,27 @@ public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     check(|symbols|::name_equals(@result.names, result.rows[1].slot, "linux_x86_64::ProgramEntry") == true);
     check(|symbols|::name_equals(@result.names, result.rows[2].implementation, "|app|::main") == true);
     check(result.rows[2].slot == result.rows[0].slot && result.rows[1].source_id == 0);
-    check(!|bindings|::retain(@host, owner, @names, @mutable result));
+    check(!retain(@host, owner, @names, @mutable result));
     check(result.count == 0 && |symbols|::empty(@result.names));
     |tickets|::begin(@mutable host, owner, original);
     check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
-    check(!|bindings|::retain(@host, owner, @names, @mutable result));
+    check(!retain(@host, owner, @names, @mutable result));
+}
+
+machine retain(
+    host: @|tickets|::Activation,
+    owner: |tickets|::Owner,
+    names: @|symbols|::NamePool,
+    result: @mutable |bindings|::Executed
+) -> bool8 {
+    |bindings|::retain(
+        host,
+        owner,
+        |symbols|::bytes(names),
+        |symbols|::starts(names),
+        |symbols|::lengths(names),
+        |symbols|::count(names),
+        |symbols|::byte_count(names),
+        result
+    )
 }

@@ -2,9 +2,9 @@ use {lowered_program_names}/lowered_types.omg as lowered;
 // Source-owned companions for the installed Build requests. A boundary
 // declaration can be shared by many invocations. The host needs the emitted
 // machine and operation as well as the boundary to identify a particular call.
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as syntax;
+use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -36,7 +36,7 @@ public data Request [copy] {
     case DescribeProductService(occurrence: u32, operand: |types|::ProductOperands);
     case PrepareUnsafe(occurrence: u32, atom: u8);
     case EnableUnsafe(occurrence: u32, atom: u8);
-    case PrepareNative(occurrence: u32, selecting_machine: |syntax|::SyntaxSourceSpan, operand: |types|::ProductOperands);
+    case PrepareNative(occurrence: u32, selecting_machine: |syntax|::Origin, operand: |types|::ProductOperands);
     case CommitNative(occurrence: u32, preparation: u64, storage: u64, locator: |native|::Locator);
     case PrepareBoundaryAcceptance(occurrence: u32, operand: |types|::ProductOperands);
     case SelectBoundaryAcceptance(occurrence: u32, operand: |types|::ProductOperands);
@@ -68,11 +68,11 @@ public data Companions {
     refused: bool8;
 }
 
-machine installed_record(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+machine has_build_role(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     ty: u32,
-    name: @[u8]
+    role: u8
 ) -> bool8 {
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let symbol: u32 = |types|::type_data_a(@typed.pool, ty);
@@ -83,7 +83,7 @@ machine installed_record(
         symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         _ ->
             resolved.build_prelude_data[slot] && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL
-                && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], name)
+                && resolved.build_role[slot] == role
     }
 }
 
@@ -111,8 +111,8 @@ public data Requirement [copy] {
 }
 
 public machine selected_requirement(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     application: u32
 ) -> Requirement {
@@ -130,8 +130,8 @@ public machine selected_requirement(
             };
             let representation: bool8 = row.route.operation == |ops|::BUILD_OP_REPRESENTATION_SELECTION && row.protocol == |ops|::SEL_PROTO_SELECT;
             transition {
-                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.target != 0 || row.values.count != 0 -> Requirement::Invalid,
-                (!representation && row.names.count != 1) || (representation && row.names.count != 2) -> Requirement::Invalid,
+                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.target != 0 || row.value_count != 0 -> Requirement::Invalid,
+                (!representation && row.name_count != 1) || (representation && row.name_count != 2) -> Requirement::Invalid,
                 application != row.prepare && application != row.commit -> Requirement::Invalid,
                 !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) || !selection_member(resolved, typed, row.commit, row.protocol) ->
                     Requirement::Invalid,
@@ -142,7 +142,7 @@ public machine selected_requirement(
                 owner == 0 && representation -> Requirement::RepresentationSelection,
                 owner == 0 || owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
                 resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> Requirement::Invalid,
-                resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> Requirement::Invalid,
+                resolved.parameter_count[index] != 0 || resolved.lifetime_count[index] != 0 -> Requirement::Invalid,
                 row.route.operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION && row.protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE ->
                     Requirement::Service { symbol: owner },
                 row.route.operation == |ops|::BUILD_OP_ENABLE_UNSAFE && row.protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE -> {
@@ -163,7 +163,7 @@ public machine selected_requirement(
 // The typed page and its name pool may be reused before the Product
 // graph exists. Keep the application spelling and its author together.
 public machine product_service(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
     names: @mutable |symbols|::NamePool
@@ -190,7 +190,7 @@ public machine product_service(
 }
 
 public machine boundary_acceptance(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
     names: @mutable |symbols|::NamePool
@@ -217,7 +217,7 @@ public machine boundary_acceptance(
 }
 
 public machine representation_selection(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
     names: @mutable |symbols|::NamePool
@@ -246,8 +246,8 @@ public machine representation_selection(
 }
 
 public machine path_binding(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     application: u32
 ) -> bool8 {
@@ -260,8 +260,8 @@ public machine path_binding(
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
                 _ -> false
             };
-            installed && row.route.kind == |symbols|::CALL_ROOT_PATH && row.protocol == |ops|::SEL_PROTO_BIND && row.target == 0 && row.names.count == 2
-                && row.values.count == 0 && (application == row.prepare || application == row.commit) && selection_member(
+            installed && row.route.kind == |symbols|::CALL_ROOT_PATH && row.protocol == |ops|::SEL_PROTO_BIND && row.target == 0 && row.name_count == 2
+                && row.value_count == 0 && (application == row.prepare || application == row.commit) && selection_member(
                 resolved,
                 typed,
                 row.prepare,
@@ -275,8 +275,8 @@ public machine path_binding(
 // the member's Value parameter. The applied option must be the very same
 // type that the signature consumes.
 public machine provider_action(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     application: u32
 ) -> |providers|::Action {
@@ -291,17 +291,17 @@ public machine provider_action(
                 _ -> false
             };
             transition {
-                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_PROVIDER_SELECTION || row.names.count != 2 ->
+                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_PROVIDER_SELECTION || row.name_count != 2 ->
                     |providers|::Action::Absent,
                 application != row.prepare && application != row.commit -> |providers|::Action::Absent,
                 !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) -> |providers|::Action::Absent,
                 _ -> {
                     let action: |providers|::Action = match {
-                        row.protocol == |ops|::SEL_PROTO_SELECT && row.values.count == 0 && row.target == 0 && selection_member(resolved, typed, row.commit, row.protocol) ->
+                        row.protocol == |ops|::SEL_PROTO_SELECT && row.value_count == 0 && row.target == 0 && selection_member(resolved, typed, row.commit, row.protocol) ->
                             |providers|::Action::Select,
-                        row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION && row.values.count == 1 && row.target == 0 ->
+                        row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION && row.value_count == 1 && row.target == 0 ->
                             option_member(resolved, typed, row, false),
-                        row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER && row.values.count == 2 && row.target != 0 && row.target == resolved.selection_target ->
+                        row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER && row.value_count == 2 && row.target != 0 && row.target == resolved.selection_target ->
                             option_member(resolved, typed, row, true),
                         _ -> |providers|::Action::Absent
                     };
@@ -318,8 +318,8 @@ public machine provider_action(
 // A native requirement names a single Product declaration. Both calls
 // must belong to the installed protocol and its exact target helper.
 public machine native_action(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     application: u32
 ) -> |native|::Action {
@@ -340,7 +340,7 @@ public machine native_action(
             };
             transition {
                 row.route.kind != |symbols|::CALL_PRODUCT || (!exporting && row.route.operation != |ops|::BUILD_OP_NATIVE_BINDING) -> absent,
-                !installed || row.protocol != protocol || row.names.count != 1 || row.values.count != 2 -> absent,
+                !installed || row.protocol != protocol || row.name_count != 1 || row.value_count != 2 -> absent,
                 row.target == 0 || row.target != resolved.selection_target || row.requirement_symbol != 0 -> absent,
                 application != row.prepare && application != row.commit -> absent,
                 !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) -> absent,
@@ -359,18 +359,18 @@ public machine native_action(
 }
 
 machine settings_loan(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     ty: u32
 ) -> bool8 {
     |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_MUTABLE
-        && installed_record(resolved, typed, |types|::type_data_a(@typed.pool, ty), "TestGroupSettings")
+        && has_build_role(resolved, typed, |types|::type_data_a(@typed.pool, ty), |types|::ROLE_TEST_GROUP_SETTINGS)
 }
 
 // Only the selectors follow the issued settings loan. Check their source
 // order here before the wire separates scalars and structural arguments.
 machine group_setting(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     role: |lowered|::RequestMember,
     selectors: @[u32]
 ) -> Request {
@@ -387,15 +387,16 @@ machine group_setting(
 }
 
 machine option_member(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     row: |types|::BuildSelection,
     targeted: bool8
 ) -> |providers|::Action {
     let option: u32 = applied_operand(resolved, typed, row, targeted);
     transition {
-        !targeted && installed_record(resolved, typed, option, "BuildTarget") -> |providers|::Action::Option { ty: option, target: true, targeted: false },
-        installed_record(resolved, typed, option, "CompositionMode") || (targeted && settings_loan(resolved, typed, option)) ->
+        !targeted && has_build_role(resolved, typed, option, |types|::ROLE_BUILD_TARGET) ->
+            |providers|::Action::Option { ty: option, target: true, targeted: false },
+        has_build_role(resolved, typed, option, |types|::ROLE_COMPOSITION_MODE) || (targeted && settings_loan(resolved, typed, option)) ->
             |providers|::Action::Option { ty: option, target: false, targeted: targeted },
         _ -> |providers|::Action::Absent
     }
@@ -404,8 +405,8 @@ machine option_member(
 // Both operations end in a single generic argument. The applied
 // member and the last parameter must identify the same source type.
 machine applied_operand(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     row: |types|::BuildSelection,
     targeted: bool8
 ) -> u32 {
@@ -434,8 +435,8 @@ machine applied_operand(
                 member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> 0,
                 resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
                     0,
-                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], |ops|::selection_protocol_requirement_name(row.protocol)) -> 0,
-                resolved.type_parameters[slot].count != 1 || resolved.generic_binders[slot].lifetimes != 0 -> 0,
+                !|symbols|::matches_protocol(resolved, slot, row.protocol) -> 0,
+                resolved.parameter_count[slot] != 1 || resolved.lifetime_count[slot] != 0 -> 0,
                 app.receiver != 0 || |types|::type_kind(@typed.pool, args) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, args) != app.symbol ->
                     0,
                 args == 0 || |types|::type_data_c(@typed.pool, args) != 1 || at >= typed.pool.args.length || at >= (typed.pool.args_count as u64) -> 0,
@@ -449,8 +450,8 @@ machine applied_operand(
 // The tests facet has no selection helper. Its only runtime inputs
 // are the shared tests field and the activation minted by prepare_tests.
 public machine test_group(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     occurrence: u32,
     application: u32
@@ -462,7 +463,7 @@ public machine test_group(
             let row: |types|::BuildSelection = typed.selections[id - 1];
             transition {
                 row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION -> false,
-                row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || !|types|::valid_test_group(typed, row) -> false,
+                row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || !row.test_operands_valid -> false,
                 application != row.prepare && application != row.commit -> false,
                 !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE_TESTS) || !selection_member(resolved, typed, row.commit, row.protocol) ->
                     false,
@@ -471,7 +472,7 @@ public machine test_group(
                     let signature: u32 = |types|::applied_boundary_signature(typed, row.commit);
                     let result: u32 = |types|::type_data_c(@typed.pool, signature);
                     let settings: u32 = |types|::type_data_a(@typed.pool, result);
-                    installed_record(resolved, typed, |groups|::settings_inputs(resolved, typed, program, settings), "TestInvocationInputs")
+                    has_build_role(resolved, typed, |groups|::settings_inputs(resolved, typed, program, settings), |types|::ROLE_TEST_INVOCATION_INPUTS)
                 }
             }
         }
@@ -479,8 +480,8 @@ public machine test_group(
 }
 
 machine selection_member(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     application: u32,
     protocol: u8
 ) -> bool8 {
@@ -500,18 +501,18 @@ machine selection_member(
                 member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> false,
                 resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
                     false,
-                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], |ops|::selection_protocol_requirement_name(protocol)) -> false,
+                !|symbols|::matches_protocol(resolved, slot, protocol) -> false,
                 protocol == |ops|::SEL_PROTO_PREPARE_TESTS ->
-                    result == |types|::TYPE_U64 && installed_record(resolved, typed, shared(@typed.pool, argument), "BuildTests"),
+                    result == |types|::TYPE_U64 && has_build_role(resolved, typed, shared(@typed.pool, argument), |types|::ROLE_BUILD_TESTS),
                 protocol == |ops|::SEL_PROTO_PREPARE -> {
                     let plan: u32 = shared(@typed.pool, argument);
-                    result == |types|::TYPE_U64 && installed_record(resolved, typed, plan, "BuildPlan") && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
+                    result == |types|::TYPE_U64 && has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
                 },
                 argument != |types|::TYPE_U64 -> false,
                 protocol == |ops|::SEL_PROTO_REGISTER_TEST_GROUP -> settings_loan(resolved, typed, result),
                 protocol == |ops|::SEL_PROTO_SELECT || protocol == |ops|::SEL_PROTO_BIND || protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE ->
                     result == |types|::TYPE_UNIT,
-                protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE -> installed_record(resolved, typed, result, "BoundaryServiceReference"),
+                protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE -> has_build_role(resolved, typed, result, |types|::ROLE_BOUNDARY_SERVICE_REFERENCE),
                 _ -> false
             }
         }
@@ -522,8 +523,8 @@ machine selection_member(
 // operands. Match its applied signature in source order before the wire
 // separates scalars from structural arguments.
 public machine classify(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     role: |lowered|::RequestMember,
     member: u32,
     signature: u32
@@ -546,25 +547,26 @@ public machine classify(
             let plan: u32 = shared(@typed.pool, formals[0]);
             transition {
                 result == |types|::TYPE_UNIT && settings_loan(resolved, typed, formals[0]) -> group_setting(typed, role, @formals[1..]),
-                !installed_record(resolved, typed, plan, "BuildPlan") || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan -> Request::Unsupported,
+                !has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
+                    Request::Unsupported,
                 // Each extension returns the next options handle. The host
                 // checks the issued identities of the prior set and service.
                 formals.length == 3 ->
-                    match role in |lowered|::RequestMember::ExtendReach && formals[1] == result && installed_record(
+                    match role in |lowered|::RequestMember::ExtendReach && formals[1] == result && has_build_role(
                             resolved,
                             typed,
                             result,
-                            "DependencyOptions"
-                        ) && installed_record(resolved, typed, formals[2], "BoundaryServiceReference") {
+                            |types|::ROLE_DEPENDENCY_OPTIONS
+                        ) && has_build_role(resolved, typed, formals[2], |types|::ROLE_BOUNDARY_SERVICE_REFERENCE) {
                         true -> Request::ExtendReach,
                         false -> Request::Unsupported
                     },
-                (formals.length == 6 || formals.length == 9) && installed_record(resolved, typed, result, "DependencyRegistration") -> {
+                (formals.length == 6 || formals.length == 9) && has_build_role(resolved, typed, result, |types|::ROLE_DEPENDENCY_REGISTRATION) -> {
                     let filesystem: u32 = shared(@typed.pool, formals[formals.length - 1]);
                     transition {
                         !|types|::is_boolean_type(@typed.pool, formals[1]) || !|views|::shared_bytes(@typed.pool, formals[2]) || !|views|::shared_bytes(@typed.pool, formals[3]) ->
                             Request::Unsupported,
-                        !installed_record(resolved, typed, formals[formals.length - 2], "DependencyOptions") || !installed_record(resolved, typed, filesystem, "ChildFilesystem") ->
+                        !has_build_role(resolved, typed, formals[formals.length - 2], |types|::ROLE_DEPENDENCY_OPTIONS) || !has_build_role(resolved, typed, filesystem, |types|::ROLE_CHILD_FILESYSTEM) ->
                             Request::Unsupported,
                         formals.length == 6 && role in |lowered|::RequestMember::RegisterPathDependency -> Request::RegisterPath,
                         formals.length == 6 && role in |lowered|::RequestMember::RegisterBundledDependency -> Request::RegisterBundled,

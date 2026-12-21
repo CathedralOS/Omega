@@ -95,7 +95,8 @@ public machine capture(
         !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> false,
         first.count != library.batch.used || first.count > library.batch.members.length -> false,
         count == 0 || count > queue.by_formation.length || execution.vm.waiting.call.available -> false,
-        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, result, @build.resolved, @build.typed) -> false,
+        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, result, @build.lowered.types.publication, @build.lowered.types) ->
+            false,
         _ -> {
             let owner: |tickets|::Owner = execution.dependencies.native.owner;
             let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);

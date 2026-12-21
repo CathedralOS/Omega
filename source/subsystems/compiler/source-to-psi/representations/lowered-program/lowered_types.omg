@@ -1,3 +1,4 @@
+use publication_facts.omg as publication;
 // Stage 05 freezes the type IDs used by instructions, their concrete storage
 // and the contracts visible to the checker. No syntax pages survive here.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -147,6 +148,14 @@ public data FieldApplication [copy] {
 }
 
 public data BuildSelection [copy] {
+    root: RootBindingRequest;
+    operands: ProductOperands;
+    route: CallRoute;
+    requirement_symbol: u32;
+    unsafe_atom: u8;
+    name_count: u32;
+    value_count: u32;
+    names_present: bool8;
     receiver: SelectionReceiver;
     protocol: u8;
     prepare: u32;
@@ -161,6 +170,10 @@ public data DomainPredicate [copy] {
 }
 
 public data LoweredTypes {
+    publication: |publication|::Publication;
+    selection_names: |publication|::NamePool;
+    boundary_types: BoundaryTypes;
+    has_cleanup: [bool8; MAX_SYMBOLS];
     declarations: [Declaration; MAX_SYMBOLS];
     symbol_count: u64;
     data_parameters: [DataParameters; MAX_SYMBOLS];
@@ -670,4 +683,72 @@ public data Declaration [copy] {
     entry_name: u32;
     default_entry: bool8;
     request: RequestMember;
+}
+
+// Zero denotes an ordinary declaration. Only the installed prelude can
+// supply a record role. Field roles are scoped by the owning record.
+public const ROLE_BUILD_PLAN: u8 = 1u8;
+public const ROLE_BUILD_TESTS: u8 = 2u8;
+public const ROLE_BUILD_TARGET: u8 = 3u8;
+public const ROLE_COMPOSITION_MODE: u8 = 4u8;
+public const ROLE_TEST_GROUP_SETTINGS: u8 = 5u8;
+public const ROLE_TEST_INVOCATION_INPUTS: u8 = 6u8;
+public const ROLE_BOUNDARY_SERVICE_REFERENCE: u8 = 7u8;
+public const ROLE_DEPENDENCY_REGISTRATION: u8 = 8u8;
+public const ROLE_DEPENDENCY_OPTIONS: u8 = 9u8;
+public const ROLE_CHILD_FILESYSTEM: u8 = 10u8;
+public const ROLE_TESTS: u8 = 11u8;
+public const ROLE_INPUTS: u8 = 12u8;
+public const ROLE_DISABLED: u8 = 13u8;
+public const ROLE_PRIVATE_FILESYSTEM: u8 = 14u8;
+public data CallRoute [copy] {
+    kind: u8;
+    operation: u8;
+}
+public data RootBindingRequest [copy] {
+    source_span: |publication|::Origin;
+    slot: u32;
+    implementation: u32;
+}
+
+// The name indexes selection_names. The source range ends at the argument
+// delimiter, preserving applied arguments that the path alone cannot name.
+public data ProductOperand [copy] {
+    name: u32;
+    written: |publication|::Range;
+    applied: bool8;
+}
+
+// Product scope resolves the subject and optional second operand. A
+// provider selection names an implementation. A test requirement may
+// name the checked machine that supplies its fixture.
+public data ProductOperands [copy] {
+    source_span: |publication|::Origin;
+    subject: ProductOperand;
+    provider: ProductOperand;
+}
+public data DeclaredBoundary [copy] {
+    case Absent;
+    case Unsupported;
+    case Method(first: u32, count: u32, result: |publication|::Range, terminates_guarantee: bool8);
+}
+
+public data BoundaryTypes {
+    methods: [DeclaredBoundary; MAX_SYMBOLS];
+    parameters: [|publication|::Range; MAX_SYMBOLS];
+    count: u64;
+    bytes: [u8; |publication|::MAX_NAME_BYTES];
+    used: u64;
+}
+
+public machine argument_extent(
+    pool: @TypePool,
+    id: u32
+) -> FixedArrayLength {
+    transition type_kind(pool, id) == TY_KIND_CONST_INTEGER && type_data_a(pool, id) == TYPE_U64 {
+        true -> FixedArrayLength::Literal {
+                value: (type_data_b(pool, id) as u64) | ((type_data_c(pool, id) as u64) << 32u64)
+            },
+        false -> FixedArrayLength::Missing
+    }
 }

@@ -5,12 +5,12 @@ use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
 // Stage 06 checks active loans and write permission. A by-value write
 // must still name the current place of the same mutable local.
-machine writable_record_root(
+public machine writable_record_root(
     program: @|lowered_ir|::LoweredProgram,
     root: |lowered_ir|::LoweredInst,
     place: u64,
@@ -98,7 +98,7 @@ machine projects_place(
 // a path. A value use needs its own home at the original read, before
 // later operands can change the parent. Index the uses once per program.
 machine mark_value_uses(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     needed: @mutable [bool8],
     last_storage_use: @mutable [u32],
@@ -281,7 +281,7 @@ machine capture_field(
 // Indexed scalar stores and structural replacements both address the
 // complete destination path. A scalar carries a value ID, never a place.
 machine element_value(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     workspace: @|publisher|::CanonicalPsiPublishWorkspace,
     slot: u64,

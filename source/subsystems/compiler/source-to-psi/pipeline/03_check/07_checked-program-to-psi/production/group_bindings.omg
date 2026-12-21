@@ -1,15 +1,15 @@
 // The host receives registration sites in preparation order. Each row
 // belongs to this publication, even when a selection is lowered twice.
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {lowered_program_names}/publication_facts.omg as syntax;
 use production/product_queries.omg as queries;
 use production/root_bindings.omg as roots;
 
 public data Binding [copy] {
-    selecting_machine: |syntax|::SyntaxSourceSpan;
+    selecting_machine: |syntax|::Origin;
     prepare: |roots|::Site;
     registration: |roots|::Site;
     request: |types|::ProductOperands;
@@ -24,8 +24,8 @@ public data Bindings {
 // The plan may grow new fields. Require the actual projected field,
 // not a second record with the same tests layout.
 machine tests_field(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     loan: |ir|::LoweredInst,
     value: u64
@@ -45,7 +45,7 @@ machine tests_field(
                     let receiver: u32 = |types|::reference_carrier(@typed.pool, program.insts[base - 1].type_id);
                     let kind: u8 = |types|::type_kind(@typed.pool, receiver);
                     (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(@typed.pool, receiver) == resolved.build_plan
-                        && field_type(resolved, program, resolved.build_plan, read.arg_b, "tests") == read.type_id
+                        && field_type(resolved, program, resolved.build_plan, read.arg_b, |types|::ROLE_TESTS) == read.type_id
                 }
             }
         }
@@ -53,11 +53,11 @@ machine tests_field(
 }
 
 machine field_type(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     program: @|ir|::LoweredProgram,
     owner: u32,
     index: u32,
-    name: @[u8]
+    role: u8
 ) -> u32 {
     let id: u64 = owner as u64;
     transition {
@@ -74,7 +74,7 @@ machine field_type(
                             transition {
                                 field.erased || key == 0 || key > resolved.symbol_kind.length || field.symbol > resolved.symbol_count -> 0,
                                 resolved.symbol_kind[key - 1] != |symbols|::KIND_FIELD || resolved.symbol_parent[key - 1] != owner -> 0,
-                                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[key - 1], name) -> 0,
+                                resolved.build_role[key - 1] != role -> 0,
                                 _ -> field.type_id
                             }
                         }
@@ -102,24 +102,25 @@ machine field_count(
 
 // Check the returned configuration before handing its carrier to the host.
 public machine settings_inputs(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     settings: u32
 ) -> u32 {
     let owner: u32 = |types|::type_data_a(@typed.pool, settings);
-    let inputs: u32 = field_type(resolved, program, owner, 1, "inputs");
+    let inputs: u32 = field_type(resolved, program, owner, 1, |types|::ROLE_INPUTS);
     let nested: u32 = |types|::type_data_a(@typed.pool, inputs);
     transition {
-        field_count(program, owner) != 2 || !|types|::is_boolean_type(@typed.pool, field_type(resolved, program, owner, 0, "disabled")) -> 0,
-        field_count(program, nested) != 1 || !|types|::is_boolean_type(@typed.pool, field_type(resolved, program, nested, 0, "private_filesystem")) -> 0,
+        field_count(program, owner) != 2 || !|types|::is_boolean_type(@typed.pool, field_type(resolved, program, owner, 0, |types|::ROLE_DISABLED)) -> 0,
+        field_count(program, nested) != 1 || !|types|::is_boolean_type(@typed.pool, field_type(resolved, program, nested, 0, |types|::ROLE_PRIVATE_FILESYSTEM)) ->
+            0,
         _ -> inputs
     }
 }
 
 public machine retain(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     site: |roots|::Site,
@@ -143,7 +144,7 @@ public machine retain(
             transition {
                 value == 0 || producer >= slot || producer >= program.insts.length -> false,
                 inst.arg_a == row.prepare -> {
-                    let author: |syntax|::SyntaxSourceSpan = |queries|::author_of(resolved, program.machines[machine_id - 1].sym_id);
+                    let author: |syntax|::Origin = |queries|::author_of(resolved, program.machines[machine_id - 1].sym_id);
                     let loan: |ir|::LoweredInst = program.insts[producer];
                     let tests: u32 = |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, loan.type_id));
                     let valid: bool8 = match row.receiver {
@@ -152,7 +153,7 @@ public machine retain(
                     };
                     valid && tests_field(resolved, typed, program, loan, value) && field_count(program, tests) == 1 && |types|::is_boolean_type(
                         @typed.pool,
-                        field_type(resolved, program, tests, 0, "disabled")
+                        field_type(resolved, program, tests, 0, |types|::ROLE_DISABLED)
                     ) && prepare(typed, author, row.operands, slot, site, pending, bindings)
                 },
                 inst.arg_a != row.commit -> false,
@@ -173,8 +174,8 @@ public machine retain(
 }
 
 machine prepare(
-    typed: @|types|::TypedSyntaxSideTable,
-    author: |syntax|::SyntaxSourceSpan,
+    typed: @|types|::LoweredTypes,
+    author: |syntax|::Origin,
     request: |types|::ProductOperands,
     slot: u64,
     site: |roots|::Site,

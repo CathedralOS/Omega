@@ -20,14 +20,14 @@ use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
-use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
 machine translate_program(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     custody: @|publisher|::CanonicalPublicationCustody,
@@ -73,7 +73,7 @@ machine translate_program(
     }
 }
 
-machine begin_local_bindings(
+public machine begin_local_bindings(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     first: u64,
     count: u64
@@ -91,8 +91,8 @@ machine begin_local_bindings(
 }
 
 machine translate_machines(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     custody: @|publisher|::CanonicalPublicationCustody,
@@ -355,8 +355,8 @@ machine translate_machines(
 }
 
 machine emit_params(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     machine_slot: u64,
     base: u64,
@@ -425,8 +425,8 @@ machine emit_order(
 }
 
 machine storage_parameter(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     local: |lowered_ir|::LoweredLocal,
     slot: u64,

@@ -22,6 +22,9 @@ public machine check_lowered_program(
         // A partial program keeps its Stage 05 diagnostic. Leave the
         // fresh verdict unadmitted without checking any partial tables.
         !|lpir|::is_ok(program) -> {},
+        // Publication and type rows share the same declaration ID domain.
+        program.types.symbol_count != (program.types.publication.symbol_count as u64) || program.types.symbol_count > program.types.declarations.length || program.types.selection_count > program.types.selections.length || program.types.boundary_count > program.types.boundary_applications.length ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         machine_count > |lpir|::MAX_LOWERED_MACHINES || program.crash_route_count > |lpir|::MAX_CRASH_ROUTES ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         _ -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict)

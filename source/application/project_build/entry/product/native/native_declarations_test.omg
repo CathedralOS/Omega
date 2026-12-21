@@ -22,7 +22,7 @@ machine select(
     definition: |machines|::TraitDefinition
 ) -> |declarations|::Selection {
     let build_pool: @[u8] = "/puse {omega}/language/core/process/external_binding.omg as native;\nuse time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
-    let product_pool: @[u8] = "/p/targets/linux_x86_64/clock_native.omguse calling.omg as abi;\nuse clock.omg as clock;\nuse calling/platforms/posix/byte_view_calling.omg as byte_views;\n\n// Linux x86-64 timed waiting uses `poll(NULL, 0, timeout_ms)`.\n// Unlike libc's `nfds_t`, the raw kernel syscall (`fs/select.c`) takes an\n// `unsigned int` descriptor count and a signed `int` timeout in milliseconds.\n// https://man7.org/linux/man-pages/man2/poll.2.html\n\n// Raw `poll` syscall trait bound in `system/build.omg`.\nboundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {\n    machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)\n    reaches\n        |clock|::Clock\n    blocks?\n;\n}\n";
+    let product_pool: @[u8] = "/p/time/platforms/linux/x86_64/clock_native.omguse calling.omg as abi;\nuse clock.omg as clock;\nuse calling/platforms/posix/byte_view_calling.omg as byte_views;\n\n// Linux x86-64 timed waiting uses `poll(NULL, 0, timeout_ms)`.\n// Unlike libc's `nfds_t`, the raw kernel syscall (`fs/select.c`) takes an\n// `unsigned int` descriptor count and a signed `int` timeout in milliseconds.\n// https://man7.org/linux/man-pages/man2/poll.2.html\n\n// Raw `poll` syscall trait bound in `system/build.omg`.\nboundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {\n    machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)\n    reaches\n        |clock|::Clock\n    blocks?\n;\n}\n";
     |declarations|::select(
         session,
         0,
@@ -60,25 +60,25 @@ machine verify(
     build.has_package_identity = true;
     build.package_identity.digest[0] = 1;
     mutable page: |fixtures|::Page;
-    |fixtures|::setup(@mutable page, 7, 657);
+    |fixtures|::setup(@mutable page, 7, 666, "time/platforms/linux/x86_64/clock_native.omg");
     page.file = build;
     page.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     page.file.source_id.index = 4;
-    page.file.path = |custody|::TextSpan { start: 0, len: 40 };
-    page.file.source = |custody|::TextSpan { start: 40, len: 657 };
-    page.names[0] = |fixtures|::name(7, 533, 537);
+    page.file.path = |custody|::TextSpan { start: 0, len: 47 };
+    page.file.source = |custody|::TextSpan { start: 47, len: 666 };
+    page.names[0] = |fixtures|::name(7, 542, 546);
     let first: |syntax|::PageHandleSpan = |syntax|::page_handle_span(0, 1, 7);
     mutable definition: |machines|::TraitDefinition = |machines|::TraitDefinition {
-        name: |fixtures|::name(7, 449, 463),
+        name: |fixtures|::name(7, 458, 472),
         machines: first,
         is_boundary: true,
         ..
     };
     page.signatures.used = 1;
     page.signatures.items[0] = |machines|::Machine { path: first, bodyless: true, boundary: true, .. };
-    let owner: u32 = |fixtures|::insert(@mutable page, "LinuxClockWait", |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0, 449);
+    let owner: u32 = |fixtures|::insert(@mutable page, "LinuxClockWait", |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0, 458);
     page.roots[0] = owner;
-    let symbol: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 533);
+    let symbol: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
     |fixtures|::check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
     |fixtures|::check(symbol > 0 && (symbol as u64) <= page.typed.boundary_owner.length);
     let outer: u64 = (owner - 1) as u64;
@@ -141,14 +141,14 @@ machine verify(
     page.file.package_root.start = 0;
     page.file.path.len = 12;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    page.file.path.len = 40;
+    page.file.path.len = 47;
     page.file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     page.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Requirement);
 
     // Two symbols match the complete owner and method path.
-    let duplicate: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 533);
+    let duplicate: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
     |fixtures|::check(duplicate != symbol && |symbols|::is_ok(@page.product));
     |fixtures|::check(duplicate > 0 && (duplicate as u64) <= page.typed.boundary_owner.length);
     page.typed.boundary_owner[(duplicate - 1) as u64] = owner;

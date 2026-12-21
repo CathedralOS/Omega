@@ -10,6 +10,9 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 
 public trait CheckLoweredTests {
+    machine publication_domain()
+        crashes? Trap;
+
     machine primitive_contracts()
         crashes? Trap;
 
@@ -11057,4 +11060,18 @@ machine run_array_length_entry_range_case(
         true -> require_ok(|checker|::is_admitted(@verdict)),
         false -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)
     };
+}
+
+public machine test_publication_cannot_reuse_a_different_declaration_domain()
+    satisfies CheckLoweredTests::publication_domain
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.types.symbol_count = 1;
+    program.types.publication.symbol_count = 2;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    verdict.admitted = true;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
 }

@@ -1,12 +1,12 @@
 use publish_canonical_psiart.omg as publisher;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
 // Boundary applications can share a binding. Preserve the original offsets in
 // one publication-owned byte pool and classify each instantiated signature.
-machine collect_published_native_bindings(
+public machine collect_published_native_bindings(
     program: @|lowered_ir|::LoweredProgram,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     applications: @[u32],
     output_rows: @mutable [|publisher|::PublishedNativeBinding],
     output_count: @mutable u64,
@@ -47,7 +47,7 @@ machine collect_published_native_bindings(
 
     machine collect(
         rows: @[|lowered_ir|::NativeBinding],
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        typed: @|typed_table|::LoweredTypes,
         applications: @[u32],
         output: @mutable [|publisher|::PublishedNativeBinding],
         count: @mutable u64,
@@ -102,7 +102,7 @@ machine collect_published_native_bindings(
 machine publish_binding(
     binding: |lowered_ir|::NativeBinding,
     length: u64,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     signature: u32,
     boundary_id: u64,
     output: @mutable |publisher|::PublishedNativeBinding
@@ -142,7 +142,7 @@ machine publish_binding(
 // A count beyond the fixed native ABI capacity rejects the publication.
 // Use the concrete application signature, including generic substitutions.
 machine parameter_kinds(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     signature: u32,
     kinds: @mutable [u8; 8]
 ) -> u64 {

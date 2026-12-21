@@ -1322,8 +1322,6 @@ public machine publish_imported_batch(
                 false -> PublishedBatchResult::CheckFailed,
                 true -> {
                     let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-                        resolved,
-                        typed,
                         program,
                         checked,
                         custody,

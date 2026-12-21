@@ -1,8 +1,8 @@
 // Static provider candidates belong to the closed applications that made it
 // into this module. Join on requirement symbols before translating either ID.
 // Matches attach_provider_contracts and the static conformance publisher.
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/provider_candidates.omg as candidates;
@@ -12,8 +12,8 @@ use production/providers/selected_providers.omg as selected;
 
 public machine publish(
     program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     numbering: |order|::Numbering,
     applications: @[u32],
     target: u32,
@@ -77,8 +77,8 @@ machine index_selections(
 // calls to the same boundary share exactly one candidate.
 machine emit(
     program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     numbering: |order|::Numbering,
     applications: @[u32],
     by_member: @[u32],
@@ -121,8 +121,8 @@ machine emit(
 }
 
 machine append(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     app: |types|::BoundaryApplication,
     implementation: u32,
     boundary: u64,

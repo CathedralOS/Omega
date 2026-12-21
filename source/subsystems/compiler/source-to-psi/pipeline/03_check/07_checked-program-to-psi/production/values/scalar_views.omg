@@ -5,13 +5,13 @@
 use production/values/returned_borrow.omg;
 use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 
 machine shared(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     ty: u32
 ) -> u32 {
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
@@ -23,7 +23,7 @@ machine shared(
 }
 
 public machine handles(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     inst: |ir|::LoweredInst
 ) -> bool8 {
     let op: u8 = inst.op;
@@ -48,7 +48,7 @@ machine immutable(
 }
 
 public machine retain(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     block: u64,
@@ -92,7 +92,7 @@ public machine retain(
 }
 
 public machine readable_scalar_ref(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     ty: u32
 ) -> u32 {
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
@@ -114,7 +114,7 @@ public data ReadResult [copy] {
 }
 
 public machine read(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     block: u64,

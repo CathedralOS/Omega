@@ -1,3 +1,5 @@
+use {lowered_program_names}/publication_facts.omg as published_names;
+use prepare.omg as handoff;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
@@ -7,8 +9,8 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
-use production/build_requests.omg as requests;
-use publish_canonical_psiart.omg as publisher;
+use {checked_program_to_psi}/production/build_requests.omg as requests;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use publish_canonical_psiart_test.omg as fixtures;
 
 public trait ProductQueryTests {
@@ -83,7 +85,7 @@ machine prepare(
     program: @mutable |ir|::LoweredProgram
 )
     crashes? Trap {
-    |symbols|::init_side_table(resolved);
+    |handoff|::initialize(resolved);
     |types|::init_typed_side_table(typed);
     |ir|::init_lowered_program(program);
     let plan: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "BuildPlan");
@@ -162,17 +164,17 @@ machine prepare(
 machine publish(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @mutable |ir|::LoweredProgram,
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-) -> bool8 {
+) -> bool8
+    crashes? Trap {
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checks|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     verdict.checked_machine_count = 1;
     let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    |handoff|::freeze(resolved, typed, @mutable program.types);
     let publication: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_build_entry(
-        resolved,
-        typed,
         program,
         @verdict,
         @custody,
@@ -193,7 +195,7 @@ public machine test_nullary_calls_retain_independent_product_origins()
     mutable typed: |types|::TypedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
     prepare(@mutable resolved, @mutable typed, @mutable program);
-    |fixtures|::require_ok(publish(@resolved, @typed, @program, @mutable bufs));
+    |fixtures|::require_ok(publish(@resolved, @typed, @mutable program, @mutable bufs));
     typed.selection_names = zero_value::<|symbols|::NamePool>();
     |fixtures|::require_ok(bufs.workspace.boundaries.requests.entry_id == 1 && bufs.workspace.boundaries.requests.count == 2);
     |fixtures|::require_ok(bufs.workspace.input.boundary_machine_count == 1 && bufs.workspace.input.struct_op_result_count == 2);
@@ -208,7 +210,7 @@ public machine test_nullary_calls_retain_independent_product_origins()
             |fixtures|::require_ok(query.occurrence == 1 && query.operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION && query.result_type == answer);
             |fixtures|::require_ok(query.selecting_machine.source_id == 32 && query.selecting_machine.span.start == 8 && query.selecting_machine.span.end == 13);
             |fixtures|::require_ok(query.operand.source_span.source_id == 32 && query.operand.source_span.span.start == 800 && query.operand.subject.written.start == 810);
-            |fixtures|::require_ok(|symbols|::name_equals(
+            |fixtures|::require_ok(|published_names|::matches_text(
                 @bufs.workspace.boundaries.requests.service_names,
                 query.operand.subject.name,
                 "|uefi_handoff|::UefiBootServices::allocate_pages::this"
@@ -221,7 +223,7 @@ public machine test_nullary_calls_retain_independent_product_origins()
     match next.request {
         |requests|::Request::ProductQuery { query } -> {
             |fixtures|::require_ok(query.occurrence == 2 && query.operand.source_span.span.start == 900 && query.result_type == answer);
-            |fixtures|::require_ok(|symbols|::name_equals(
+            |fixtures|::require_ok(|published_names|::matches_text(
                 @bufs.workspace.boundaries.requests.service_names,
                 query.operand.subject.name,
                 "|uefi_handoff|::UefiBootServices::free_pages::this"
@@ -246,16 +248,16 @@ public machine test_wrong_author_or_core_role_cannot_publish_a_query()
     |fixtures|::require_ok(caller != 0 && (caller as u64) <= resolved.machine_name_spans.length);
     |fixtures|::require_ok(info != 0 && (info as u64) <= resolved.core_vocabulary.length);
     resolved.machine_name_spans[(caller - 1) as u64].source_id = 31;
-    |fixtures|::require_ok(!publish(@resolved, @typed, @program, @mutable bufs) && bufs.workspace.boundaries.requests.entry_id == 0);
+    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs) && bufs.workspace.boundaries.requests.entry_id == 0);
     resolved.machine_name_spans[(caller - 1) as u64].source_id = 32;
     resolved.core_vocabulary[(info - 1) as u64] = reflection(|vocabulary|::REFL_FIELD_INFO);
-    |fixtures|::require_ok(!publish(@resolved, @typed, @program, @mutable bufs));
+    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs));
     resolved.core_vocabulary[(info - 1) as u64] = reflection(|vocabulary|::REFL_PARAMETER_INFO);
     typed.selections[0].operands.subject.applied = true;
-    |fixtures|::require_ok(!publish(@resolved, @typed, @program, @mutable bufs));
+    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs));
     typed.selections[0].operands.subject.applied = false;
     program.insts[1].selection = 0;
-    |fixtures|::require_ok(!publish(@resolved, @typed, @program, @mutable bufs));
+    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs));
 }
 
 public machine test_imported_description_keeps_the_installed_result_owner()
@@ -272,11 +274,11 @@ public machine test_imported_description_keeps_the_installed_result_owner()
     |fixtures|::require_ok(scope > |symbols|::ROOT_SYMBOL && owner != 0 && index < resolved.core_vocabulary.length);
     resolved.symbol_parent[index] = scope;
     resolved.core_vocabulary[index] = |vocabulary|::CoreVocabularyResult { .. };
-    |fixtures|::require_ok(!publish(@resolved, @typed, @program, @mutable bufs));
+    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs));
     resolved.core_vocabulary[index] = reflection(|vocabulary|::REFL_FIELD_INFO);
-    |fixtures|::require_ok(!publish(@resolved, @typed, @program, @mutable bufs));
+    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs));
     resolved.core_vocabulary[index] = reflection(|vocabulary|::REFL_PARAMETER_INFO);
-    |fixtures|::require_ok(publish(@resolved, @typed, @program, @mutable bufs));
+    |fixtures|::require_ok(publish(@resolved, @typed, @mutable program, @mutable bufs));
     let answer: u64 = bufs.workspace.input.boundary_machines[0].result.structural_type;
     |fixtures|::require_ok(answer != 0 && answer <= bufs.workspace.input.structural_types.length);
     let start: u64 = bufs.workspace.input.structural_types[answer - 1].name_start;

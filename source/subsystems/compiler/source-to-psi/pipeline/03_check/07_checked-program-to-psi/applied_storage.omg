@@ -1,20 +1,20 @@
 // Select a nominal storage application from resolved and typed evidence.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use constant_storage.omg as constants;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 
 public machine is_record(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     ty: u32
 ) -> bool8 {
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
     transition {
         owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length -> false,
-        resolved.type_parameters[owner - 1].count != 0 -> type_argument(resolved, typed, ty) != 0 || |constants|::closed(resolved, typed, ty),
+        resolved.parameter_count[owner - 1] != 0 -> type_argument(resolved, typed, ty) != 0 || |constants|::closed(resolved, typed, ty),
         resolved.data_lifetime_count[owner - 1] == 0 -> kind == |types|::TY_KIND_DATA,
         _ ->
             resolved.data_lifetime_count[owner - 1] == 1 && typed.data_parameters[owner - 1].lifetimes == 1 && |types|::valid_data_application(typed, ty)
@@ -46,8 +46,8 @@ public machine stored_argument(
 }
 
 public machine type_argument(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     ty: u32
 ) -> u32 {
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
@@ -55,7 +55,7 @@ public machine type_argument(
     transition {
         owner == 0 || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length || first >= typed.pool.args.length -> 0,
         !|types|::valid_data_application(typed, ty) || |types|::type_data_c(@typed.pool, ty) != 1 -> 0,
-        resolved.type_parameters[owner - 1].count != 1 || resolved.data_lifetime_count[owner - 1] != 0 || typed.data_parameters[owner - 1].lifetimes != 0 -> 0,
+        resolved.parameter_count[owner - 1] != 1 || resolved.data_lifetime_count[owner - 1] != 0 || typed.data_parameters[owner - 1].lifetimes != 0 -> 0,
         _ -> {
             let argument: u32 = typed.pool.args[first];
             let symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
@@ -63,7 +63,7 @@ public machine type_argument(
                 fixed_storage_scalar(argument) != |types|::TYPE_NONE || stored_argument(@typed.pool, argument) -> argument,
                 |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0 || symbol >(resolved.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS ->
                     0,
-                resolved.symbol_kind[symbol - 1] != |symbols|::KIND_DATA || resolved.type_parameters[symbol - 1].count != 0 || resolved.data_lifetime_count[symbol - 1] != 0 ->
+                resolved.symbol_kind[symbol - 1] != |symbols|::KIND_DATA || resolved.parameter_count[symbol - 1] != 0 || resolved.data_lifetime_count[symbol - 1] != 0 ->
                     0,
                 _ -> argument
             }
@@ -75,7 +75,7 @@ public machine type_argument(
 // Resolution records the vocabulary of the installed core file. Match the
 // role and canonical name before using the toolchain type coordinate.
 public machine installed_record(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     owner: u32
 ) -> bool8 {
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, owner);
@@ -87,15 +87,12 @@ public machine installed_record(
         !selected.found || slot >= |symbols|::MAX_SYMBOLS -> false,
         !description && selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> false,
         resolved.symbol_kind[slot] != |symbols|::KIND_DATA -> false,
-        _ -> {
-            let name: @[u8] = |vocabulary|::core_vocabulary_declaration_name(selected.vocab);
-            name.length > 0 && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], name)
-        }
+        _ -> resolved.installed_core[slot]
     }
 }
 
 public machine known_owner(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     owner: u32
 ) -> bool8 {
     let slot: u64 = (owner as u64) -| 1;
@@ -103,15 +100,15 @@ public machine known_owner(
         false -> false,
         true -> {
             let parent: u32 = resolved.symbol_parent[slot];
-            let prefix: @[u8] = |symbols|::isa_module_prefix(resolved, parent);
-            parent == |symbols|::ROOT_SYMBOL || prefix.length > 0 || |symbols|::contract_module(resolved, parent) || installed_record(resolved, owner)
+            let prefix: |symbols|::Prefix = |symbols|::module_prefix(resolved, parent);
+            parent == |symbols|::ROOT_SYMBOL || prefix.used > 0 || |symbols|::contract_module(resolved, parent) || installed_record(resolved, owner)
                 || package_module(resolved, parent)
         }
     }
 }
 
 machine package_module(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     parent: u32
 ) -> bool8 {
     let slot: u64 = (parent as u64) -| 1;
@@ -132,8 +129,8 @@ machine package_module(
 
 // A substituted payload must belong to this receiver's own binder.
 public machine direct_argument(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     receiver: u32,
     declared: u32,
     applied: u32

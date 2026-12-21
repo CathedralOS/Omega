@@ -1,9 +1,9 @@
+use publication_inputs.omg as retained_inputs;
 // BuildConfig.test_groups keeps the executed registration order. Product
 // resolution still needs the original source ranges and any fixture name
 // after the compiler reuses the Build publication and its intern table.
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_evaluation_host_results}/group_engines.omg;
 use {build_evaluation_host_results}/group_streams.omg;
@@ -90,12 +90,12 @@ machine collect(
             transition {
                 index >= publication.count || index >= publication.rows.length -> false,
                 _ -> {
-                    mutable saved: |types|::ProductOperands = publication.rows[index].request;
+                    mutable saved: |types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
                     let fixture: u32 = saved.provider.name;
-                    saved.subject.name = |roots|::keep(@publication.names, saved.subject.name, @mutable output.names);
+                    saved.subject.name = |retained_inputs|::keep(@publication.names, saved.subject.name, @mutable output.names);
                     match fixture != 0 {
                         true -> {
-                            saved.provider.name = |roots|::keep(@publication.names, fixture, @mutable output.names);
+                            saved.provider.name = |retained_inputs|::keep(@publication.names, fixture, @mutable output.names);
                         },
                         false -> {}
                     };
@@ -104,7 +104,7 @@ machine collect(
                         _ -> {
                             output.rows[cursor] = Registration {
                                 engines: group.engines,
-                                selecting_machine: publication.rows[index].selecting_machine,
+                                selecting_machine: |retained_inputs|::origin(publication.rows[index].selecting_machine),
                                 request: saved,
                                 disabled: group.disabled,
                                 private_filesystem: group.private_filesystem
