@@ -951,7 +951,7 @@ machine OmegaScalarCompiler::record_console_slice_write(
     machine range(backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> place_range(place)
-            OmegaSliceBacking::Descriptor{slot} -> self.call_effects.record(state_index, before, slot, 0, 16, -1, 0)
+            OmegaSliceBacking::Descriptor{slot} -> self.call_effects.record(state_index, before, slot, 0, 8, -1, 0)
             OmegaSliceBacking::Constant{image, extent} -> 0
         }
     }

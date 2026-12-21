@@ -6975,7 +6975,9 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -7649,6 +7651,47 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
     machine case_arm_join(row: OmegaExpressionSyntax) {
         transition (row.payload1 - 2 > row.payload0) && (self.is_arm_join_stmt(row.payload1 - 2) == 1) {
             true -> joined_match(self.parser.statements[row.payload1 - 2].item_index)
+            _ -> case_arm_trans_start(row.payload0 + 1, row.payload1 - 1)
+        }
+    }
+    machine case_arm_trans_start(first: i32, limit: i32) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition (first >= base) && (first < limit) && (depth > 0) {
+            true -> case_arm_trans_find(base, first, limit)
+            _ -> 0
+        }
+    }
+    machine case_arm_trans_find(base: i32, cursor: i32, limit: i32) {
+        transition cursor < limit {
+            true -> case_arm_trans_kind(base, cursor, limit, self.parser.statements[cursor])
+            _ -> 0
+        }
+    }
+    machine case_arm_trans_kind(base: i32, cursor: i32, limit: i32, stmt: OmegaStatementSyntax) {
+        transition stmt.kind {
+            OmegaStatementKind::CaseArmBody -> case_arm_trans_find(base, self.parser.arm_scope_ends[cursor], limit)
+            OmegaStatementKind::Transition -> case_arm_trans_run_head(base, cursor, limit, self.parser.transition_statements[stmt.item_index])
+            _ -> case_arm_trans_find(base, cursor + 1, limit)
+        }
+    }
+    machine case_arm_trans_run_head(base: i32, cursor: i32, limit: i32, trow: OmegaTransitionStatementSyntax) {
+        transition self.case_arm_trans_verify_end(state_index, base, cursor, limit, trow.has_subject, trow.subject) {
+            1 -> case_arm_trans_walk(base, cursor, limit, trow.has_subject, trow.subject, 0)
+            _ -> 0
+        }
+    }
+    machine case_arm_trans_walk(base: i32, cursor: i32, limit: i32, has_subject: i32, subject: i32, found: i32) {
+        transition cursor < limit {
+            true -> case_arm_trans_arm(base, cursor, limit, has_subject, subject,
+                self.parser.transition_statements[self.parser.statements[cursor].item_index])
+            _ -> found
+        }
+    }
+    machine case_arm_trans_arm(base: i32, cursor: i32, limit: i32, has_subject: i32, subject: i32,
+        trow: OmegaTransitionStatementSyntax) {
+        transition self.prove_case_arm_trans_target(source, state_index, base, cursor, trow,
+            field, param, is_slice_len, strict, guard, truth, depth - 1) {
+            1 -> case_arm_trans_walk(base, base + self.next_transition_offset(state_index, cursor - base), limit, has_subject, subject, 1)
             _ -> 0
         }
     }
@@ -7700,7 +7743,9 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -9811,7 +9856,9 @@ machine OmegaScalarCompiler::prove_result_field_param_lower(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -10635,7 +10682,9 @@ machine OmegaScalarCompiler::prove_expr_not_equal_const(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -10870,7 +10919,9 @@ machine OmegaScalarCompiler::prove_expr_exact_const(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -11076,7 +11127,9 @@ machine OmegaScalarCompiler::prove_result_field_exact_const(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -11597,7 +11650,9 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -18051,7 +18106,9 @@ machine OmegaScalarCompiler::prove_result_param_diff_upper(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -18988,7 +19045,9 @@ machine OmegaScalarCompiler::prove_result_param_sum_upper(
         }
     }
     machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
-        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+        transition (cursor > test + 1) &&
+            ((self.is_arm_join_stmt(cursor - 1) == 1) ||
+             (self.is_transition_stmt(cursor - 1) == 1)) {
             true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
@@ -19268,6 +19327,176 @@ machine OmegaScalarCompiler::returned_slice_remainder(
         transition arg_slot == slice_slot {
             1 -> 1
             _ -> call_scan(callee, crow, offset + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::case_arm_trans_verify_end(
+    @mutable self, state_index: i32, base: i32, cursor: i32, limit: i32, has_subject: i32, subject: i32
+) -> i32 {
+    transition cursor < limit {
+        true -> verify_stmt(self.parser.statements[cursor])
+        _ -> cursor == limit
+    }
+    machine verify_stmt(stmt: OmegaStatementSyntax) {
+        transition stmt.kind {
+            OmegaStatementKind::Transition -> verify_same(self.parser.transition_statements[stmt.item_index])
+            _ -> 0
+        }
+    }
+    machine verify_same(trow: OmegaTransitionStatementSyntax) {
+        transition (trow.has_subject == has_subject) && (trow.subject == subject) {
+            true -> self.case_arm_trans_verify_end(state_index, base,
+                base + self.next_transition_offset(state_index, cursor - base), limit, has_subject, subject)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_case_arm_trans_target(
+    @mutable self, source: @[u8], state_index: i32, base: i32, cursor: i32,
+    trow: OmegaTransitionStatementSyntax, field: i32, param: i32,
+    is_slice_len: i32, strict: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition depth > 0 {
+        true -> dispatch()
+        _ -> 0
+    }
+    machine dispatch() {
+        transition trow.target_kind {
+            OmegaTransitionTargetKind::Result -> self.prove_result_field_param_upper(source, state_index, cursor - base,
+                trow.result_expression, field, param, is_slice_len, strict, guard, truth, depth)
+            OmegaTransitionTargetKind::Block{bfirst, bend} -> block(bfirst, bend)
+            OmegaTransitionTargetKind::Machine -> machine_target(self.transition_targets[self.parser.statements[cursor].item_index])
+            _ -> 0
+        }
+    }
+    machine block(bfirst: i32, bend: i32) {
+        transition bend > bfirst {
+            true -> block_tail(bfirst, bend, self.parser.statements[bend - 1])
+            _ -> 0
+        }
+    }
+    machine block_tail(bfirst: i32, bend: i32, tail: OmegaStatementSyntax) {
+        transition tail.kind {
+            OmegaStatementKind::ArmResult -> block_expr(bfirst, bend, tail.item_index)
+            _ -> 0
+        }
+    }
+    machine block_expr(bfirst: i32, bend: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> self.prove_result_field_param_upper(source, state_index, bend - 1 - base,
+                expr, field, param, is_slice_len, strict, guard, truth, depth)
+            _ -> block_nested(bfirst, bend - 1)
+        }
+    }
+    machine block_nested(bfirst: i32, limit: i32) {
+        transition bfirst < limit {
+            true -> find_nested(bfirst, limit)
+            _ -> 0
+        }
+    }
+    machine find_nested(cur: i32, limit: i32) {
+        transition cur < limit {
+            true -> nested_kind(cur, limit, self.parser.statements[cur])
+            _ -> 0
+        }
+    }
+    machine nested_kind(cur: i32, limit: i32, stmt: OmegaStatementSyntax) {
+        transition stmt.kind {
+            OmegaStatementKind::CaseArmBody -> find_nested(self.parser.arm_scope_ends[cur], limit)
+            OmegaStatementKind::Transition -> nested_run(cur, limit, self.parser.transition_statements[stmt.item_index])
+            _ -> find_nested(cur + 1, limit)
+        }
+    }
+    machine nested_run(cur: i32, limit: i32, ntrow: OmegaTransitionStatementSyntax) {
+        transition self.case_arm_trans_verify_end(state_index, base, cur, limit, ntrow.has_subject, ntrow.subject) {
+            1 -> nested_walk(cur, limit, ntrow.has_subject, ntrow.subject, 0)
+            _ -> 0
+        }
+    }
+    machine nested_walk(cur: i32, limit: i32, has_subject: i32, subject: i32, found: i32) {
+        transition cur < limit {
+            true -> nested_arm(cur, limit, has_subject, subject,
+                self.parser.transition_statements[self.parser.statements[cur].item_index])
+            _ -> found
+        }
+    }
+    machine nested_arm(cur: i32, limit: i32, has_subject: i32, subject: i32, ntrow: OmegaTransitionStatementSyntax) {
+        transition self.prove_case_arm_trans_target(source, state_index, base, cur, ntrow,
+            field, param, is_slice_len, strict, guard, truth, depth - 1) {
+            1 -> nested_walk(base + self.next_transition_offset(state_index, cur - base), limit, has_subject, subject, 1)
+            _ -> 0
+        }
+    }
+    machine machine_target(callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> call_scan(callee, 0)
+            _ -> 0
+        }
+    }
+    machine call_scan(callee: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> call_bound(callee, offset, self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine call_bound(callee: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == field) && (b.is_slice_len == 2) &&
+            (b.param_offset >= 0) && (b.param_offset <= 2147483647 - strict) {
+            true -> call_const_upper(callee, offset, b.param_offset)
+            _ -> call_param_bound(callee, offset, b)
+        }
+    }
+    machine call_const_upper(callee: i32, offset: i32, cap: i32) {
+        transition ((cap + strict == 0) &&
+                ((is_slice_len == 1) || (omega_unsigned_width(self.parameter_types[param]) > 0))) ||
+            ((is_slice_len == 1) &&
+                (self.prove_place_bound(source, state_index, cursor - base, param, 8, -1, 64, cap + strict, -1, guard, truth) == 1)) ||
+            ((is_slice_len == 0) && (omega_unsigned_width(self.parameter_types[param]) > 0) &&
+                (self.prove_place_bound(source, state_index, cursor - base, param, 0, -1, self.parameter_types[param], cap + strict, -1, guard, truth) == 1)) {
+            true -> 1
+            _ -> call_scan(callee, offset + 1)
+        }
+    }
+    machine call_param_bound(callee: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == field) &&
+            ((b.is_slice_len == 0) || (b.is_slice_len == 1)) &&
+            (b.param_offset >= 0) && (b.param_offset < trow.argument_count) {
+            true -> call_arg(callee, offset, b, self.parser.call_arguments[trow.first_argument + b.param_offset])
+            _ -> call_pfield_eq_bound(callee, offset, b)
+        }
+    }
+    machine call_pfield_eq_bound(callee: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (((b.is_slice_len == 19) && (b.strict == 0)) || (b.is_slice_len == 24)) &&
+            (b.field == field) && (b.param_offset >= 0) &&
+            (b.guard_value == 0) &&
+            (b.outer_field >= 0) && (b.outer_field < trow.argument_count) &&
+            (self.prove_result_field_param_upper(source, state_index, cursor - base,
+                self.parser.call_arguments[trow.first_argument + b.outer_field],
+                b.param_offset, param, is_slice_len, (strict == 1) && (b.strict == 0), guard, truth, depth - 1) == 1) {
+            true -> 1
+            _ -> call_scan(callee, offset + 1)
+        }
+    }
+    machine call_arg(callee: i32, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition b.is_slice_len {
+            1 -> call_arg_slice(callee, offset, b, arg)
+            _ -> call_arg_scalar(callee, offset, b, arg)
+        }
+    }
+    machine call_arg_slice(callee: i32, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition self.prove_slice_arg_upper(source, state_index, cursor - base, arg,
+            param, is_slice_len, (strict == 1) && (b.strict == 0), guard, truth, depth - 1) {
+            1 -> 1
+            _ -> call_scan(callee, offset + 1)
+        }
+    }
+    machine call_arg_scalar(callee: i32, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition self.prove_result_param_upper(source, state_index, cursor - base, arg,
+            param, is_slice_len, (strict == 1) && (b.strict == 0), guard, truth, depth - 1) {
+            1 -> 1
+            _ -> call_scan(callee, offset + 1)
         }
     }
 }
