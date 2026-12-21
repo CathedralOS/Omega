@@ -35,6 +35,7 @@ pub(crate) struct GuestExposedSpan {
     pub(crate) base: u32,
     pub(crate) byte_len: u32,
     pub(crate) frame_depth: usize,
+    pub(crate) frame_machine: MachineId,
     pub(crate) referent: Option<TerminalStructuralValue>,
     pub(crate) scalar_array_place: Option<PlaceId>,
     pub(crate) scalar_array_path: Vec<StructuralPathSegment>,
@@ -282,7 +283,7 @@ pub(crate) fn type_size_align(
                         .as_ref()
                         .and_then(|s| s.byte_offset())
                         .unwrap_or(0);
-                    max_end = max_end.max(off + sz);
+                    max_end = max_end.max(off.saturating_add(sz));
                     max_align = max_align.max(al);
                 }
                 return (align_up_u64(max_end, max_align), max_align);
@@ -295,7 +296,7 @@ pub(crate) fn type_size_align(
                 }
                 let (sz, al) = field_size_align(types, &f.field_type, pointer_bytes);
                 let al = al.max(1);
-                cursor = align_up_u64(cursor, al) + sz;
+                cursor = align_up_u64(cursor, al).saturating_add(sz);
                 max_align = max_align.max(al);
             }
             (align_up_u64(cursor, max_align), max_align)
@@ -340,7 +341,7 @@ fn record_field_offsets(
         let (sz, al) = field_size_align(types, &f.field_type, pointer_bytes);
         cursor = align_up_u64(cursor, al.max(1));
         out.push((idx, cursor, sz));
-        cursor += sz;
+        cursor = cursor.saturating_add(sz);
     }
     out
 }
@@ -453,14 +454,16 @@ fn decode_scalar_bytes(
             IeeeFloatValue::Binary64(u64::from_le_bytes(slice.try_into().unwrap())),
         )),
         ScalarType::Integer(integer) => {
-            let mut buf = [0u8; 16];
-            let copy_len = slice.len().min(16);
-            buf[..copy_len].copy_from_slice(&slice[..copy_len]);
-            let raw_u128 = u128::from_le_bytes(buf);
             let bits = integer.bits().unwrap_or((pointer_bytes as u16) * 8);
+            if bits == 0 || bits > 128 || slice.len() > 16 {
+                return Err(malformed());
+            }
+            let mut buf = [0u8; 16];
+            buf[..slice.len()].copy_from_slice(slice);
+            let raw_u128 = u128::from_le_bytes(buf);
             let value = match integer.sign() {
                 IntegerSign::Unsigned => {
-                    let mask = if bits >= 128 {
+                    let mask = if bits == 128 {
                         u128::MAX
                     } else {
                         (1u128 << bits) - 1
@@ -468,7 +471,7 @@ fn decode_scalar_bytes(
                     IntegerValue::Unsigned(raw_u128 & mask)
                 }
                 IntegerSign::Signed => {
-                    let shift = 128u16.saturating_sub(bits);
+                    let shift = 128u16 - bits;
                     IntegerValue::Signed(((raw_u128 << shift) as i128) >> shift)
                 }
             };
@@ -578,10 +581,13 @@ impl TerminalExecution<'_> {
                     byte_len,
                 )
             };
+        let frame_machine =
+            *crate::storage_primitives::frame_fields!(self, frame_depth => current_machine);
         let span = GuestExposedSpan {
             base: 0,
             byte_len,
             frame_depth,
+            frame_machine,
             referent,
             scalar_array_place,
             scalar_array_path,
@@ -607,6 +613,7 @@ impl TerminalExecution<'_> {
         if let Some(place) = span.scalar_array_place {
             self.read_scalar_array_range(
                 span.frame_depth,
+                span.frame_machine,
                 place,
                 &span.scalar_array_path,
                 span.structural_type,
@@ -643,6 +650,7 @@ impl TerminalExecution<'_> {
         if let Some(place) = span.scalar_array_place {
             return self.write_scalar_array_range(
                 span.frame_depth,
+                span.frame_machine,
                 place,
                 &span.scalar_array_path,
                 span.structural_type,
@@ -667,14 +675,20 @@ impl TerminalExecution<'_> {
     fn scalar_array_base_index_stride(
         &self,
         depth: usize,
+        expected_machine: MachineId,
         place: PlaceId,
         path: &[StructuralPathSegment],
         structural_type: Option<StructuralTypeId>,
         pointer_bytes: u64,
     ) -> Result<(usize, usize, ScalarType, usize), TerminalInterpretError> {
-        let array = crate::storage_primitives::frame_fields!(self, depth => scalar_array_values)
-            .backing(&place)
-            .ok_or_else(malformed)?;
+        let (machine, scalar_arrays) = crate::storage_primitives::frame_fields!(
+            self,
+            depth => current_machine, scalar_array_values
+        );
+        if *machine != expected_machine {
+            return Err(malformed());
+        }
+        let array = scalar_arrays.backing(&place).ok_or_else(malformed)?;
         let mut cur_ty = array.structural_type;
         let mut total = array.len();
         let mut start = 0usize;
@@ -683,7 +697,11 @@ impl TerminalExecution<'_> {
             let (elem, index, length) = fixed_index_step(&types, cur_ty, seg)?;
             let length = usize::try_from(length).map_err(|_| malformed())?;
             let chunk = total / length.max(1);
-            start += usize::try_from(index).map_err(|_| malformed())? * chunk;
+            let step = usize::try_from(index)
+                .ok()
+                .and_then(|i| i.checked_mul(chunk))
+                .ok_or_else(malformed)?;
+            start = start.checked_add(step).ok_or_else(malformed)?;
             total = chunk;
             cur_ty = elem;
         }
@@ -692,12 +710,18 @@ impl TerminalExecution<'_> {
             .scalar_array_leaf_shape(leaf_ty)
             .ok_or_else(malformed)?;
         let (elem_bytes, _) = scalar_size_align(leaf_scalar, pointer_bytes);
-        Ok((start, total, leaf_scalar, elem_bytes as usize))
+        let elem_size = usize::try_from(elem_bytes)
+            .ok()
+            .filter(|size| *size > 0)
+            .ok_or_else(malformed)?;
+        Ok((start, total, leaf_scalar, elem_size))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn read_scalar_array_range(
         &self,
         depth: usize,
+        expected_machine: MachineId,
         place: PlaceId,
         path: &[StructuralPathSegment],
         structural_type: Option<StructuralTypeId>,
@@ -707,6 +731,7 @@ impl TerminalExecution<'_> {
     ) -> Result<(), TerminalInterpretError> {
         let (base_idx, elem_count, leaf_scalar, elem_size) = self.scalar_array_base_index_stride(
             depth,
+            expected_machine,
             place,
             path,
             structural_type,
@@ -717,14 +742,20 @@ impl TerminalExecution<'_> {
             .ok_or_else(malformed)?;
         let cells = array.cells();
         let first_elem = offset / elem_size;
-        let end_byte = offset.saturating_add(out.len());
+        let end_byte = offset.checked_add(out.len()).ok_or_else(malformed)?;
         let last_elem = end_byte.div_ceil(elem_size).min(elem_count);
         for elem_i in first_elem..last_elem {
-            let cell_val = cells.get(base_idx + elem_i).ok_or_else(malformed)?.read()?;
+            let cell_val = cells
+                .get(base_idx.checked_add(elem_i).ok_or_else(malformed)?)
+                .ok_or_else(malformed)?
+                .read()?;
             let encoded = encode_scalar_bytes(leaf_scalar, &cell_val, pointer_bytes);
-            let elem_byte_start = elem_i * elem_size;
+            let elem_byte_start = elem_i.checked_mul(elem_size).ok_or_else(malformed)?;
+            let elem_byte_end = elem_byte_start
+                .checked_add(elem_size)
+                .ok_or_else(malformed)?;
             let copy_start = offset.max(elem_byte_start);
-            let copy_end = end_byte.min(elem_byte_start + elem_size);
+            let copy_end = end_byte.min(elem_byte_end);
             if copy_start < copy_end {
                 out[copy_start - offset..copy_end - offset].copy_from_slice(
                     &encoded[copy_start - elem_byte_start..copy_end - elem_byte_start],
@@ -734,9 +765,11 @@ impl TerminalExecution<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn write_scalar_array_range(
         &mut self,
         depth: usize,
+        expected_machine: MachineId,
         place: PlaceId,
         path: &[StructuralPathSegment],
         structural_type: Option<StructuralTypeId>,
@@ -746,25 +779,42 @@ impl TerminalExecution<'_> {
     ) -> Result<(), TerminalInterpretError> {
         let (base_idx, elem_count, leaf_scalar, elem_size) = self.scalar_array_base_index_stride(
             depth,
+            expected_machine,
             place,
             path,
             structural_type,
             pointer_bytes,
         )?;
-        let end_byte = offset.saturating_add(bytes.len());
+        let storage_identity =
+            crate::storage_primitives::frame_fields!(self, depth => scalar_array_values)
+                .backing(&place)
+                .ok_or_else(malformed)?
+                .storage_identity;
+        let changed_place = storage_identity.map(|opaque_identity| StructuralRuntimePlace {
+            opaque_identity,
+            path: path.to_vec(),
+        });
+        if let Some(changed) = &changed_place {
+            self.require_guest_storage_mutation(changed)?;
+        }
+        let end_byte = offset.checked_add(bytes.len()).ok_or_else(malformed)?;
         let first_elem = offset / elem_size;
         let last_elem = end_byte.div_ceil(elem_size).min(elem_count);
         let array = frame_field_mut!(self, depth, scalar_array_values)
             .backing_mut(&place)
             .ok_or_else(malformed)?;
         for elem_i in first_elem..last_elem {
-            let elem_byte_start = elem_i * elem_size;
+            let elem_byte_start = elem_i.checked_mul(elem_size).ok_or_else(malformed)?;
+            let elem_byte_end = elem_byte_start
+                .checked_add(elem_size)
+                .ok_or_else(malformed)?;
             let copy_start = offset.max(elem_byte_start);
-            let copy_end = end_byte.min(elem_byte_start + elem_size);
+            let copy_end = end_byte.min(elem_byte_end);
             if copy_start >= copy_end {
                 continue;
             }
-            let current = match array.element(base_idx + elem_i)? {
+            let slot = base_idx.checked_add(elem_i).ok_or_else(malformed)?;
+            let current = match array.element(slot)? {
                 Some(val) => val,
                 None => zero_scalar_for_type(leaf_scalar)?,
             };
@@ -772,7 +822,10 @@ impl TerminalExecution<'_> {
             encoded[copy_start - elem_byte_start..copy_end - elem_byte_start]
                 .copy_from_slice(&bytes[copy_start - offset..copy_end - offset]);
             let decoded = decode_scalar_bytes(leaf_scalar, &encoded, pointer_bytes)?;
-            array.set_element(base_idx + elem_i, decoded)?;
+            array.set_element(slot, decoded)?;
+        }
+        if let Some(changed) = &changed_place {
+            self.invalidate_stored_provenance(changed);
         }
         Ok(())
     }
@@ -951,7 +1004,7 @@ impl TerminalExecution<'_> {
         req_offset: usize,
         bytes: &[u8],
     ) -> Result<(), TerminalInterpretError> {
-        let req_end = req_offset + bytes.len();
+        let req_end = req_offset.checked_add(bytes.len()).ok_or_else(malformed)?;
         let decl = self.structural_types().get(&structural_type).cloned();
         let Some(decl) = decl else {
             return Ok(());
@@ -959,12 +1012,14 @@ impl TerminalExecution<'_> {
         match &decl.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => {
                 let (sz, _) = scalar_size_align(*scalar, pointer_bytes);
-                let node_end = node_offset + sz as usize;
+                let sz = usize::try_from(sz).map_err(|_| malformed())?;
+                let node_end = node_offset.checked_add(sz).ok_or_else(malformed)?;
                 let start = req_offset.max(node_offset);
                 let end = req_end.min(node_end);
                 if start >= end {
                     return Ok(());
                 }
+                self.require_guest_storage_mutation(place)?;
                 let current = match self
                     .structural_primitive_storage
                     .get(place)
@@ -980,17 +1035,20 @@ impl TerminalExecution<'_> {
                 let decoded = decode_scalar_bytes(*scalar, &encoded, pointer_bytes)?;
                 self.structural_primitive_storage
                     .insert(place.clone(), decoded)?;
+                self.invalidate_stored_provenance(place);
                 Ok(())
             }
             StructuralTypeShape::AtomicCell(cell) => {
                 let scalar = cell.scalar_type();
                 let (sz, _) = scalar_size_align(scalar, pointer_bytes);
-                let node_end = node_offset + sz as usize;
+                let sz = usize::try_from(sz).map_err(|_| malformed())?;
+                let node_end = node_offset.checked_add(sz).ok_or_else(malformed)?;
                 let start = req_offset.max(node_offset);
                 let end = req_end.min(node_end);
                 if start >= end {
                     return Ok(());
                 }
+                self.require_guest_storage_mutation(place)?;
                 let current = match self
                     .structural_primitive_storage
                     .get(place)
@@ -1006,14 +1064,22 @@ impl TerminalExecution<'_> {
                 let decoded = decode_scalar_bytes(scalar, &encoded, pointer_bytes)?;
                 self.structural_primitive_storage
                     .insert(place.clone(), decoded)?;
+                self.invalidate_stored_provenance(place);
                 Ok(())
             }
             StructuralTypeShape::FixedArray { element, length } => {
                 let ArrayExtent::Literal(count) = length else {
                     return Ok(());
                 };
-                if let Some(byte_storage) = self.structural_byte_storage.get_mut(place) {
-                    let node_end = node_offset + byte_storage.len();
+                if self.structural_byte_storage.contains_key(place) {
+                    self.require_guest_storage_mutation(place)?;
+                    let byte_storage = self
+                        .structural_byte_storage
+                        .get_mut(place)
+                        .ok_or_else(malformed)?;
+                    let node_end = node_offset
+                        .checked_add(byte_storage.len())
+                        .ok_or_else(malformed)?;
                     let start = req_offset.max(node_offset);
                     let end = req_end.min(node_end);
                     for byte_pos in start..end {
@@ -1024,16 +1090,21 @@ impl TerminalExecution<'_> {
                     return Ok(());
                 }
                 let is_u8_array = self.structural_types().get(element).is_some_and(|row| {
-                    matches!(
-                        row.shape,
-                        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(carrier))
-                            if carrier.bits() == Some(8)
-                                && !carrier.is_address()
-                                && carrier.sign() == IntegerSign::Unsigned
-                    )
+                    row.scalar_restriction.is_none()
+                        && !row.owns_linear_claim
+                        && row.requires.is_empty()
+                        && matches!(
+                            row.shape,
+                            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(carrier))
+                                if carrier.bits() == Some(8)
+                                    && !carrier.is_address()
+                                    && carrier.sign() == IntegerSign::Unsigned
+                        )
                 });
                 if is_u8_array {
-                    let len_usize = *count as usize;
+                    self.require_guest_storage_mutation(place)?;
+                    let len_usize = usize::try_from(*count).map_err(|_| malformed())?;
+                    let node_end = node_offset.checked_add(len_usize).ok_or_else(malformed)?;
                     let view = ByteSequenceView::new(ByteSequenceStorage::zeroed(
                         len_usize,
                         self.account.as_ref(),
@@ -1043,7 +1114,6 @@ impl TerminalExecution<'_> {
                         view,
                         self.account.as_ref(),
                     );
-                    let node_end = node_offset + len_usize;
                     let start = req_offset.max(node_offset);
                     let end = req_end.min(node_end);
                     for byte_pos in start..end {
@@ -1059,11 +1129,12 @@ impl TerminalExecution<'_> {
                     let types = self.structural_types();
                     type_size_align(&types, *element, pointer_bytes)
                 };
-                let stride = align_up_u64(elem_size, elem_align.max(1)) as usize;
+                let stride = usize::try_from(align_up_u64(elem_size, elem_align.max(1)))
+                    .map_err(|_| malformed())?;
                 if stride == 0 {
                     return Ok(());
                 }
-                let count_usize = *count as usize;
+                let count_usize = usize::try_from(*count).map_err(|_| malformed())?;
                 let first = req_offset.saturating_sub(node_offset) / stride;
                 let last = req_end
                     .saturating_sub(node_offset)
@@ -1074,11 +1145,15 @@ impl TerminalExecution<'_> {
                     child_place
                         .path
                         .push(StructuralPathSegment::FixedIndex(idx as u64));
+                    let child_offset = idx
+                        .checked_mul(stride)
+                        .and_then(|delta| node_offset.checked_add(delta))
+                        .ok_or_else(malformed)?;
                     self.write_structural_range(
                         &child_place,
                         *element,
                         pointer_bytes,
-                        node_offset + idx * stride,
+                        child_offset,
                         req_offset,
                         bytes,
                     )?;
@@ -1091,13 +1166,16 @@ impl TerminalExecution<'_> {
                     record_field_offsets(&types, fields, storage, pointer_bytes)
                 };
                 for (field_idx, rel_off, sz) in layout {
-                    let field_off = node_offset + rel_off as usize;
-                    let field_end = field_off + sz as usize;
+                    let rel_off = usize::try_from(rel_off).map_err(|_| malformed())?;
+                    let sz = usize::try_from(sz).map_err(|_| malformed())?;
+                    let field_off = node_offset.checked_add(rel_off).ok_or_else(malformed)?;
+                    let field_end = field_off.checked_add(sz).ok_or_else(malformed)?;
                     if field_end <= req_offset || field_off >= req_end {
                         continue;
                     }
                     let field = &fields[field_idx];
                     if let Some(scalar) = field.field_type.scalar_type() {
+                        self.require_guest_storage_mutation(place)?;
                         let key = StructuralScalarRuntimeField::member(place.clone(), field.id);
                         let current = match self
                             .structural_scalar_fields
@@ -1115,6 +1193,7 @@ impl TerminalExecution<'_> {
                             .copy_from_slice(&bytes[start - req_offset..end - req_offset]);
                         let decoded = decode_scalar_bytes(scalar, &encoded, pointer_bytes)?;
                         self.structural_scalar_fields.insert(key, decoded)?;
+                        self.invalidate_stored_provenance(place);
                     } else if let Some(child_ty) = field.field_type.as_structural() {
                         let mut child_place = place.clone();
                         child_place
@@ -1176,5 +1255,132 @@ impl TerminalGuestMemory for TerminalExecutionGuestMemory<'_, '_> {
             .write_exposed_span_bytes(span_idx, offset, bytes)
             .map_err(|error| TerminalEffectRejection::new(error.to_string()))?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::structural_storage::HostStructuralPayload;
+    use semantic_vocabulary::IntegerType;
+    use std::sync::Arc;
+    use terminal_psi::StructuralMultiplicity;
+
+    #[test]
+    fn decode_scalar_bytes_rejects_wide_integers_and_decodes_exact_widths() {
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let decoded = decode_scalar_bytes(
+            ScalarType::Integer(u32_ty),
+            &0x1234_5678_u32.to_le_bytes(),
+            8,
+        )
+        .unwrap();
+        assert_eq!(
+            decoded,
+            TerminalScalarValue::Integer {
+                scalar_type: u32_ty,
+                value: IntegerValue::Unsigned(0x1234_5678),
+            }
+        );
+
+        let u256_ty = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+        assert!(matches!(
+            decode_scalar_bytes(ScalarType::Integer(u256_ty), &[0u8; 32], 8),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+    }
+
+    #[test]
+    fn write_structural_range_guards_host_lent_storage_and_invalidates_provenance() {
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let scalar_ty = StructuralTypeId::new(1).unwrap();
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: scalar_ty,
+                identity: Default::default(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u32_ty)),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let place = StructuralRuntimePlace {
+            opaque_identity: 9,
+            path: Vec::new(),
+        };
+        execution
+            .structural_primitive_storage
+            .insert(
+                place.clone(),
+                TerminalScalarValue::Integer {
+                    scalar_type: u32_ty,
+                    value: IntegerValue::Unsigned(7),
+                },
+            )
+            .unwrap();
+        execution
+            .component_lent_host_atoms
+            .insert(place.clone(), ())
+            .unwrap();
+        assert!(matches!(
+            execution.write_structural_range(&place, scalar_ty, 8, 0, 0, &42_u32.to_le_bytes()),
+            Err(TerminalInterpretError::UnsupportedSemanticVariant(_))
+        ));
+        assert_eq!(
+            execution
+                .structural_primitive_storage
+                .get(&place)
+                .unwrap()
+                .read()
+                .unwrap(),
+            TerminalScalarValue::Integer {
+                scalar_type: u32_ty,
+                value: IntegerValue::Unsigned(7),
+            }
+        );
+
+        execution.component_lent_host_atoms.remove(&place);
+        execution
+            .structural_host_atoms
+            .insert(place.clone(), HostStructuralPayload::Opaque(9))
+            .unwrap();
+        execution
+            .write_structural_range(&place, scalar_ty, 8, 0, 0, &42_u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(
+            execution
+                .structural_primitive_storage
+                .get(&place)
+                .unwrap()
+                .read()
+                .unwrap(),
+            TerminalScalarValue::Integer {
+                scalar_type: u32_ty,
+                value: IntegerValue::Unsigned(42),
+            }
+        );
+        assert!(matches!(
+            execution.structural_host_atoms.get(&place),
+            Some(HostStructuralPayload::Modified)
+        ));
     }
 }

@@ -218,6 +218,15 @@ impl BoundaryByteBufferBinding {
         execution: &mut TerminalExecution,
         buffer: TerminalBoundaryByteBuffer,
     ) -> Result<(), TerminalInterpretError> {
+        if buffer.argument_index != self.argument_index
+            || buffer.capacity != self.capacity
+            || buffer.scope != self.scope
+            || buffer.bytes().len() as u128 > u128::from(self.capacity)
+            || (self.scope == BoundaryByteWriteScope::View
+                && buffer.bytes().len() as u128 != u128::from(self.capacity))
+        {
+            return Err(malformed());
+        }
         match self.source {
             ByteSequenceBinding::MutableArray {
                 array,
@@ -240,14 +249,23 @@ impl BoundaryByteBufferBinding {
                     )?;
                 }
             }
-            ByteSequenceBinding::MutableField { field, .. } => {
+            ByteSequenceBinding::MutableField {
+                field, capacity, ..
+            } => {
+                if buffer.bytes().len() as u128 > u128::from(capacity) {
+                    return Err(malformed());
+                }
+                execution.require_guest_storage_mutation(&field.parent)?;
                 execution.structural_byte_sequence_fields.insert(
                     field.clone(),
                     ByteSequenceBinding::Immutable(ByteSequenceView::new(buffer.bytes)),
                 )?;
                 execution.invalidate_stored_provenance(&field.parent);
             }
-            ByteSequenceBinding::MutableOwner { home, .. } => {
+            ByteSequenceBinding::MutableOwner { home, capacity, .. } => {
+                if buffer.bytes().len() as u128 > u128::from(capacity) {
+                    return Err(malformed());
+                }
                 *execution.byte_owner_bytes_mut(&home)? = ByteSequenceView::new(buffer.bytes);
             }
             ByteSequenceBinding::Representation(view)
@@ -297,5 +315,128 @@ mod tests {
             checked_writeback_range(4, 3, 6),
             Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
+    }
+
+    #[test]
+    fn commit_mutable_field_rejects_over_capacity_and_host_lent_parent() {
+        use crate::boundary::values::{
+            StructuralByteSequenceRuntimeField, StructuralRuntimePlace, TerminalStructuralValue,
+        };
+        use crate::engine::calls::frames::tests::empty_program;
+        use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
+
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let parent = StructuralRuntimePlace {
+            opaque_identity: 11,
+            path: Vec::new(),
+        };
+        let field = StructuralByteSequenceRuntimeField {
+            parent: parent.clone(),
+            namespace: crate::boundary::values::StructuralFieldNamespace::Member,
+            field: StructuralFieldId::new(1).unwrap(),
+        };
+        execution
+            .structural_byte_sequence_fields
+            .insert(
+                field.clone(),
+                ByteSequenceBinding::Immutable(ByteSequenceView::new(
+                    ByteSequenceStorage::copy(b"ok", None).unwrap(),
+                )),
+            )
+            .unwrap();
+        let source = ByteSequenceBinding::MutableField {
+            field: field.clone(),
+            capacity: 4,
+            parent_type: StructuralTypeId::new(1).unwrap(),
+            referent: TerminalStructuralValue::minted(
+                11,
+                StructuralTypeId::new(2).unwrap(),
+                vec![],
+            ),
+            descriptor_home: None,
+        };
+
+        // Over-capacity buffer is rejected even if binding capacity was inflated.
+        let binding_over = BoundaryByteBufferBinding {
+            argument_index: 0,
+            capacity: 8,
+            scope: BoundaryByteWriteScope::Owner,
+            source: source.clone(),
+        };
+        let buffer_over = TerminalBoundaryByteBuffer {
+            argument_index: 0,
+            capacity: 8,
+            scope: BoundaryByteWriteScope::Owner,
+            bytes: ByteSequenceStorage::copy(b"12345", None).unwrap(),
+        };
+        assert!(matches!(
+            binding_over.commit(&mut execution, buffer_over),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+
+        // Host-lent parent refuses guest byte-field writeback without overwriting.
+        execution
+            .component_lent_host_atoms
+            .insert(parent.clone(), ())
+            .unwrap();
+        let binding_lent = BoundaryByteBufferBinding {
+            argument_index: 0,
+            capacity: 4,
+            scope: BoundaryByteWriteScope::Owner,
+            source: source.clone(),
+        };
+        let buffer_ok = TerminalBoundaryByteBuffer {
+            argument_index: 0,
+            capacity: 4,
+            scope: BoundaryByteWriteScope::Owner,
+            bytes: ByteSequenceStorage::copy(b"new", None).unwrap(),
+        };
+        assert!(matches!(
+            binding_lent.commit(&mut execution, buffer_ok),
+            Err(TerminalInterpretError::UnsupportedSemanticVariant(_))
+        ));
+        assert_eq!(
+            execution
+                .structural_byte_sequence_fields
+                .require(&field)
+                .unwrap()
+                .immutable()
+                .unwrap()
+                .bytes(),
+            b"ok"
+        );
+
+        // Once the host-lent guard is removed, valid writeback succeeds.
+        execution.component_lent_host_atoms.remove(&parent);
+        let binding_valid = BoundaryByteBufferBinding {
+            argument_index: 0,
+            capacity: 4,
+            scope: BoundaryByteWriteScope::Owner,
+            source,
+        };
+        let buffer_valid = TerminalBoundaryByteBuffer {
+            argument_index: 0,
+            capacity: 4,
+            scope: BoundaryByteWriteScope::Owner,
+            bytes: ByteSequenceStorage::copy(b"new", None).unwrap(),
+        };
+        binding_valid.commit(&mut execution, buffer_valid).unwrap();
+        assert_eq!(
+            execution
+                .structural_byte_sequence_fields
+                .require(&field)
+                .unwrap()
+                .immutable()
+                .unwrap()
+                .bytes(),
+            b"new"
+        );
     }
 }
