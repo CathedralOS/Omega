@@ -59,7 +59,7 @@ public machine empty_resident_slot(
 
 // Single-lookup combined check over unbounded caller-owned allocation and resident slices,
 // mirroring `binding_is_live` + `live_provider_allocation`.
-public machine live_binding_and_base_slices(
+public machine live_binding_and_base(
     allocations: @[AllocationSlotMeta],
     residents: @[ResidentSlotMeta],
     binding: ProviderStorageBinding
@@ -99,19 +99,10 @@ public machine live_binding_and_base_slices(
     }
 }
 
-// Single-lookup combined check mirroring `binding_is_live` + `live_provider_allocation`.
-public machine live_binding_and_base(
-    allocs: [AllocationSlotMeta; 8],
-    residents: [ResidentSlotMeta; 8],
-    binding: ProviderStorageBinding
-) -> LiveBindingCheck {
-    live_binding_and_base_slices(@allocs[..], @residents[..], binding)
-}
-
 // Mirrors `RuntimeProviderStorage::prepare_view` validation order over unbounded caller-owned slices:
 // liveness -> required size <= binding.length -> supplied & admitted profile
 // compatibility and base congruence (`base % modulus == residue`).
-public machine prepare_view_admission_slices(
+public machine prepare_view_admission(
     allocations: @[AllocationSlotMeta],
     residents: @[ResidentSlotMeta],
     binding: ProviderStorageBinding,
@@ -123,7 +114,7 @@ public machine prepare_view_admission_slices(
     admitted_modulus: u64,
     admitted_residue: u64
 ) -> PrepareViewResult {
-    let check: LiveBindingCheck = live_binding_and_base_slices(allocations, residents, binding);
+    let check: LiveBindingCheck = live_binding_and_base(allocations, residents, binding);
     transition (!check.live) {
         true -> PrepareViewResult { status: VIEW_ERR_NOT_LIVE, base_address: 0u64 },
         false -> {
@@ -154,35 +145,6 @@ public machine prepare_view_admission_slices(
             }
         }
     }
-}
-
-// Mirrors `RuntimeProviderStorage::prepare_view` validation order:
-// liveness -> required size <= binding.length -> supplied & admitted profile
-// compatibility and base congruence (`base % modulus == residue`).
-public machine prepare_view_admission(
-    allocs: [AllocationSlotMeta; 8],
-    residents: [ResidentSlotMeta; 8],
-    binding: ProviderStorageBinding,
-    required_size: u64,
-    supplied_compatible: bool,
-    supplied_modulus: u64,
-    supplied_residue: u64,
-    admitted_compatible: bool,
-    admitted_modulus: u64,
-    admitted_residue: u64
-) -> PrepareViewResult {
-    prepare_view_admission_slices(
-        @allocs[..],
-        @residents[..],
-        binding,
-        required_size,
-        supplied_compatible,
-        supplied_modulus,
-        supplied_residue,
-        admitted_compatible,
-        admitted_modulus,
-        admitted_residue
-    )
 }
 
 public data ProjectedClaimRow [copy] {
