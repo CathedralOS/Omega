@@ -11,16 +11,6 @@ Semantics/payload-reachability/entry_reachability_and_homes.omg:
 
 use payload_reachability.omg as pr;
 
-public const ER_MAX_POSITIONS: u64 = 16u64;
-public const ER_MAX_STEPS: u64 = 128u64;
-
-public data EntryReachWork [copy] {
-    visited: [bool8; 16];
-    queue: [u64; 16];
-    head: u64;
-    tail: u64;
-}
-
 public data EntryReachOutcome [copy] {
     valid: bool8;
     reaches: bool8;
@@ -157,7 +147,7 @@ machine all_edges_in_bounds(
 // Unbounded slice-backed `reaches_entry_dense` using caller-owned `visited_scratch`
 // and `queue_scratch` (`>= pos_count`). Fails closed (`valid == false`) on undersized
 // scratch slices or out-of-range endpoints.
-public machine reaches_entry_dense_with_scratch(
+public machine reaches_entry_dense(
     edges: @[|pr|::FlowEdgeDesc],
     pos_count: u64,
     entry: u64,
@@ -201,32 +191,6 @@ public machine reaches_entry_dense_with_scratch(
                     }
             }
     }
-}
-
-// Mirrors Rust `QueryFlow::reaches_entry_with_incoming` (predicate-free fast path)
-// with dense `known[0..pos_count]` array instead of a HashSet.
-public machine reaches_entry_dense(
-    edges: @[|pr|::FlowEdgeDesc],
-    pos_count: u64,
-    entry: u64,
-    query: u64,
-    known: @mutable [bool8]
-) -> EntryReachOutcome
-    reaches none {
-    match pos_count > ER_MAX_POSITIONS {
-        true -> EntryReachOutcome { valid: false, reaches: false },
-        false -> {
-            mutable visited: [bool8; 16];
-            mutable queue: [u64; 16];
-            reaches_entry_dense_with_scratch(edges, pos_count, entry, query, known, @mutable visited[..], @mutable queue[..])
-        }
-    }
-}
-
-// Mirrors Rust `storage_queries.rs::match_reference_initializer` sorted pending removal.
-public data PendingHomes [copy] {
-    ids: [u64; 16];
-    len: u64;
 }
 
 machine home_lower_bound(
@@ -293,7 +257,7 @@ machine home_shift_left_slice(
 
 // Unbounded slice-backed sorted pending-home removal. Fails closed (`valid == false`)
 // if `len > ids.length` or `ids[0..len]` is not strictly ascending.
-public machine pending_homes_remove_slice(
+public machine pending_homes_remove(
     ids: @mutable [u64],
     len: u64,
     capture_id: u64
@@ -329,21 +293,5 @@ public machine pending_homes_remove_slice(
                         }
                     }
             }
-    }
-}
-
-public machine pending_homes_remove(
-    pending: @mutable PendingHomes,
-    capture_id: u64
-) -> bool8
-    reaches none {
-    let len: u64 = pending.len;
-    match len <= ER_MAX_POSITIONS {
-        false -> false,
-        true -> {
-            let res: PendingHomesRemoveResult = pending_homes_remove_slice(@mutable pending.ids[..], len, capture_id);
-            pending.len = res.new_len;
-            res.valid && res.empty
-        }
     }
 }

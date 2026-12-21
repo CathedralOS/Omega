@@ -4,9 +4,6 @@
 // - `predecessors_backward` (predicate-free fast path + predicate-sensitive backward worklist)
 // - `compatible_frontier` (incoming-edge compatibility check and frontier extraction)
 
-public const MAX_POSITIONS: u64 = 32u64;
-public const MAX_EDGES: u64 = 64u64;
-
 public const TERM_UNKNOWN: u32 = 0u32;
 public const TERM_CONST: u32 = 1u32;
 public const TERM_VAR: u32 = 2u32;
@@ -43,16 +40,6 @@ public data FlowEdgeDesc [copy] {
 public data PositionDesc [copy] {
     param_mask: u64;
     def_mask: u64;
-}
-
-public data ReachSet [copy] {
-    positions: u64;
-    edges: u64;
-}
-
-public data FrontierResult [copy] {
-    compatible: bool8;
-    frontier: u64;
 }
 
 public machine bit_u64(
@@ -298,14 +285,13 @@ machine clear_bool_prefix(
 /// caller-owned multi-word bitsets (`out_positions_bits`, `out_edges_bits`) and
 /// scratch arrays (`conds_scratch`, `in_queue_scratch`, `queue_scratch`), each
 /// sized to the active domain (`positions.length` / `edges.length`).
-/// Uses a predicate-free O(V + E) BFS fast path when no edge carries a predicate,
-/// and a single-pass O(65 * (V + E)) ring-buffer worklist otherwise.
+/// Uses a predicate-free search when no edge carries a predicate,
+/// and a ring-buffer worklist otherwise.
 /// Fails closed (`false`) if inputs or scratch buffers are invalid or undersized.
-public machine predecessors_backward_slices(
+public machine predecessors_backward(
     positions: @[PositionDesc],
     edges: @[FlowEdgeDesc],
     bindings: @[EdgeBinding],
-    has_any_predicates: bool8,
     query: u64,
     out_positions_bits: @mutable [u64],
     out_edges_bits: @mutable [u64],
@@ -324,7 +310,7 @@ public machine predecessors_backward_slices(
         _ -> {
             clear_u64_prefix(out_positions_bits, pos_words, 0u64);
             clear_u64_prefix(out_edges_bits, edge_words, 0u64);
-            match !has_any_predicates && !edges_have_predicate(edges, 0u64) {
+            match !edges_have_predicate(edges, 0u64) {
                 true -> {
                     _ = bitset_set(out_positions_bits, query);
                     queue_scratch[0u64] = query;
@@ -656,47 +642,11 @@ public machine predecessors_backward_slices(
     }
 }
 
-/// 1:1 port of `QueryFlow::predecessors_with_incoming` (including the
-/// predicate-free fast path and O(1) `in_queue` tracking).
-public machine predecessors_backward(
-    positions: @[PositionDesc],
-    edges: @[FlowEdgeDesc],
-    bindings: @[EdgeBinding],
-    has_any_predicates: bool8,
-    query: u64
-) -> ReachSet {
-    match positions.length > MAX_POSITIONS || edges.length > MAX_EDGES || query >= positions.length {
-        true -> ReachSet { positions: 0u64, edges: 0u64 },
-        _ -> {
-            mutable out_pos: [u64; 1];
-            mutable out_edges: [u64; 1];
-            mutable conds: [BoolConds; 32];
-            mutable in_queue: [bool8; 32];
-            mutable queue: [u64; 32];
-            match predecessors_backward_slices(
-                    positions,
-                    edges,
-                    bindings,
-                    has_any_predicates,
-                    query,
-                    @mutable out_pos[..],
-                    @mutable out_edges[..],
-                    @mutable conds[..],
-                    @mutable in_queue[..],
-                    @mutable queue[..]
-                ) {
-                true -> ReachSet { positions: out_pos[0u64], edges: out_edges[0u64] },
-                _ -> ReachSet { positions: 0u64, edges: 0u64 }
-            }
-        }
-    }
-}
-
 /// Unbounded slice-backed `Reachability::compatible_frontier` over caller-owned
 /// multi-word position and edge bitsets. Fails closed (`false`) on undersized
 /// slices, out-of-range edge endpoints, stray edge bits at or beyond
 /// `edges.length`, or incompatible edge/position sets.
-public machine compatible_frontier_slices(
+public machine compatible_frontier(
     edges: @[FlowEdgeDesc],
     pos_count: u64,
     cur_pos_bits: @[u64],
@@ -820,28 +770,6 @@ public machine compatible_frontier_slices(
                     _ -> {}
                 };
                 collect_frontier(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, out_frontier_bits, idx + 1u64)
-            }
-        }
-    }
-}
-
-/// 1:1 port of `Reachability::compatible_frontier`.
-public machine compatible_frontier(
-    edges: @[FlowEdgeDesc],
-    current: ReachSet,
-    previous: ReachSet
-) -> FrontierResult {
-    match edges.length > MAX_EDGES {
-        true -> FrontierResult { compatible: false, frontier: 0u64 },
-        _ -> {
-            let cur_pos: [u64; 1] = [current.positions];
-            let cur_edges: [u64; 1] = [current.edges];
-            let prev_pos: [u64; 1] = [previous.positions];
-            let prev_edges: [u64; 1] = [previous.edges];
-            mutable out_frontier: [u64; 1];
-            match compatible_frontier_slices(edges, 64u64, @cur_pos[..], @cur_edges[..], @prev_pos[..], @prev_edges[..], @mutable out_frontier[..]) {
-                true -> FrontierResult { compatible: true, frontier: out_frontier[0u64] },
-                _ -> FrontierResult { compatible: false, frontier: 0u64 }
             }
         }
     }
