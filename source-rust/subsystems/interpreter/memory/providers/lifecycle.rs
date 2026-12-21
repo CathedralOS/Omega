@@ -11,7 +11,7 @@ use crate::engine::custody::{bind_result_claim, projected_ownership_claims};
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
-use semantic_vocabulary::{ClaimId, IntegerValue};
+use semantic_vocabulary::{ClaimId, IntegerSign, IntegerValue};
 use std::hash::BuildHasher;
 use terminal_psi::{
     BoundaryMachineDeclaration, Operation, OperationKind, StructuralAccess,
@@ -138,11 +138,14 @@ impl TerminalExecution<'_> {
             .owned_content()
             .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
         operation_kind!(operation => BoundaryCall {
-            structural_arguments, completion_receipts, ..
+            arguments, structural_arguments, completion_receipts, ..
         });
         let [extent, original, _profile] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
         let result = self.require_fresh_access_result(operation)?;
         if prepared.binding.resident != arena::Handle::default() {
             return Err(malformed());
@@ -193,6 +196,14 @@ impl TerminalExecution<'_> {
                 .value
                 .qualifications
                 .contains(&resident_domain)
+            || crate::engine::custody::has_live_loan(
+                self.reference_referents.as_map(),
+                &retained_extent.value,
+            )
+            || crate::engine::custody::has_live_loan(
+                self.reference_referents.as_map(),
+                &custody.value,
+            )
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
@@ -268,17 +279,21 @@ impl TerminalExecution<'_> {
                     .iter()
                     .find(|field| field.id == count)
                     .ok_or(malformed())?;
+                let count_scalar = count
+                    .field_type
+                    .scalar_type()
+                    .and_then(|scalar| scalar.as_integer())
+                    .ok_or(malformed())?;
+                if count_scalar.sign() != IntegerSign::Unsigned || count_scalar.bits() == Some(0) {
+                    return Err(malformed());
+                }
                 storage.stage_scalar_endpoint(
                     &PrimitiveStorageEndpoint::ScalarField(StructuralScalarRuntimeField::member(
                         destination,
                         count.id,
                     )),
                     TerminalScalarValue::Integer {
-                        scalar_type: count
-                            .field_type
-                            .scalar_type()
-                            .and_then(|scalar| scalar.as_integer())
-                            .ok_or(malformed())?,
+                        scalar_type: count_scalar,
                         value: IntegerValue::Unsigned(1),
                     },
                 )?;
@@ -315,22 +330,38 @@ impl TerminalExecution<'_> {
         self.stage_result_affine_frontier(result, &mut frontier, &selected)?;
         let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
         let storage = storage.into_detached()?;
-        storage.install(self)?;
-        self.structural_values.insert(result.place, value)?;
+        let start = usize::try_from(prepared.binding.offset).map_err(|_| malformed())?;
+        let end = start
+            .checked_add(prepared.image.bytes().len())
+            .ok_or(malformed())?;
+        {
+            let ProviderStorageSlot::Live { allocation, .. } = self
+                .provider_storage
+                .allocations
+                .get(prepared.binding.allocation)
+            else {
+                return Err(malformed());
+            };
+            let backing = allocation
+                .bytes
+                .read()
+                .map_err(TerminalInterpretError::ResidentStorage)?;
+            if backing.get(start..end).is_none() {
+                return Err(malformed());
+            }
+        }
         let lease = self
             .account
             .as_ref()
             .map(|account| account.reserve_storage(1, 0))
             .transpose()
             .map_err(TerminalInterpretError::Storage)?;
+        storage.install(self)?;
+        self.structural_values.insert(result.place, value)?;
         let descriptor = self
             .provider_storage
             .descriptors
             .insert_vacant(backing_destination, prepared.binding)?;
-        let start = usize::try_from(prepared.binding.offset).map_err(|_| malformed())?;
-        let end = start
-            .checked_add(prepared.image.bytes().len())
-            .ok_or(malformed())?;
         let ProviderStorageSlot::Live { allocation, .. } = self
             .provider_storage
             .allocations
@@ -343,7 +374,7 @@ impl TerminalExecution<'_> {
             .write()
             .map_err(TerminalInterpretError::ResidentStorage)?;
         // Only copy the image bytes and allocate the resident slot after all
-        // claim, frontier, and descriptor checks have succeeded.
+        // claim, frontier, lease, and descriptor checks have succeeded.
         let bytes = backing.get_mut(start..end).ok_or(malformed())?;
 
         bytes.copy_from_slice(prepared.image.bytes());
@@ -373,11 +404,14 @@ impl TerminalExecution<'_> {
         rejection: InitializationRejection,
     ) -> Result<(), TerminalInterpretError> {
         operation_kind!(operation => BoundaryCall {
-            structural_arguments, completion_receipts, ..
+            arguments, structural_arguments, completion_receipts, ..
         });
         let [extent, original, ..] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
+        if !arguments.is_empty() {
+            return Err(malformed());
+        }
         let result = operation.result.structural().ok_or(malformed())?;
         if !self
             .loan_completions_for_operation(operation.id)?

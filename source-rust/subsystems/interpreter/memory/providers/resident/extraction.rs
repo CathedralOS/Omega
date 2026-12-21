@@ -5,10 +5,12 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
+use access_admission::ValidatedResourceProfile;
 use access_vocabulary::StableCapability;
 use terminal_psi::{
-    BoundaryMachineDeclaration, Operation, OperationKind, StructuralAffineDiscard,
-    StructuralPathQualification, StructuralPathSegment, TerminalAccessLifecyclePlan,
+    BoundaryMachineDeclaration, Operation, OperationKind, StructuralAccess,
+    StructuralAffineDiscard, StructuralPathQualification, StructuralPathSegment,
+    TerminalAccessLifecyclePlan,
 };
 use terminal_semantics::{AccessResultContract, access_result_contract};
 
@@ -24,11 +26,14 @@ impl TerminalExecution<'_> {
             .owned_content()
             .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
         operation_kind!(operation => BoundaryCall {
-            structural_arguments, completion_receipts, ..
+            arguments, structural_arguments, completion_receipts, ..
         });
         let [source, profile_argument] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
+        if !arguments.is_empty() || profile_argument.access != StructuralAccess::SharedBorrow {
+            return Err(malformed());
+        }
         let [parameter, _] = boundary.structural_parameters.as_slice() else {
             return Err(malformed());
         };
@@ -71,6 +76,10 @@ impl TerminalExecution<'_> {
                 .iter()
                 .any(|path| path != expected_owner_claim)
             || !owner.value.qualifications.contains(&resident_domain)
+            || crate::engine::custody::has_live_loan(
+                self.reference_referents.as_map(),
+                &owner.value,
+            )
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
@@ -84,6 +93,10 @@ impl TerminalExecution<'_> {
             .qualifications
             .contains(&plan.storage.granted)
             || original_extent.qualifications.contains(&vacant)
+            || crate::engine::custody::has_live_loan(
+                self.reference_referents.as_map(),
+                original_extent,
+            )
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
@@ -147,33 +160,10 @@ impl TerminalExecution<'_> {
             ));
         }
         // Verify contiguous `StableCapability::Read | ReadWrite` regions cover
-        // `[0, required)` before reading any bytes from the backing allocation.
-        let mut covered = 0;
-        for region in supplied.regions() {
-            if covered == required {
-                break;
-            }
-            if region.offset != covered
-                || !matches!(
-                    region.stable,
-                    StableCapability::Read | StableCapability::ReadWrite
-                )
-            {
-                return Err(TerminalInterpretError::ContentTransformationMismatch(
-                    "whole resident extraction requires complete Stable read supply",
-                ));
-            }
-            covered = region
-                .offset
-                .checked_add(region.length)
-                .ok_or(malformed())?
-                .min(required);
-        }
-        if covered != required {
-            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                "resident extraction image has incomplete read supply",
-            ));
-        }
+        // `[0, required)` in both the caller-supplied profile and the admitted
+        // allocation profile before reading any bytes from the backing allocation.
+        require_stable_read_coverage(&observed_profile, required)?;
+        require_stable_read_coverage(&supplied, required)?;
         let start = usize::try_from(binding.offset).map_err(|_| malformed())?;
         let end = binding
             .offset
@@ -300,5 +290,102 @@ impl TerminalExecution<'_> {
         self.local_structural_identities
             .commit_cursor(identity_cursor);
         Ok(())
+    }
+}
+
+fn require_stable_read_coverage(
+    profile: &ValidatedResourceProfile,
+    required: u64,
+) -> Result<(), TerminalInterpretError> {
+    let mut covered = 0;
+    for region in profile.regions() {
+        if covered == required {
+            break;
+        }
+        if region.offset != covered
+            || !matches!(
+                region.stable,
+                StableCapability::Read | StableCapability::ReadWrite
+            )
+        {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "whole resident extraction requires complete Stable read supply",
+            ));
+        }
+        covered = region
+            .offset
+            .checked_add(region.length)
+            .ok_or(malformed())?
+            .min(required);
+    }
+    if covered != required {
+        return Err(TerminalInterpretError::ContentTransformationMismatch(
+            "resident extraction image has incomplete read supply",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_stable_read_coverage;
+    use access_admission::validate_resource_profile;
+    use access_vocabulary::{
+        AtomicCapability, BoundaryReach, ExternalCapability, PeerWritability, ResourceProfile,
+        ResourceRegion, StableCapability,
+    };
+
+    fn region(offset: u64, length: u64, stable: StableCapability) -> ResourceRegion {
+        ResourceRegion {
+            offset,
+            length,
+            peer: PeerWritability::Exclusive,
+            stable,
+            external: ExternalCapability::None,
+            atomic: AtomicCapability::None,
+            reach: BoundaryReach::default(),
+        }
+    }
+
+    fn profile(
+        length: u64,
+        regions: Vec<ResourceRegion>,
+    ) -> access_admission::ValidatedResourceProfile {
+        validate_resource_profile(ResourceProfile { regions }, length).unwrap()
+    }
+
+    #[test]
+    fn stable_read_coverage_accepts_contiguous_reads_and_rejects_gaps_or_write_only() {
+        let contiguous = profile(
+            16,
+            vec![
+                region(0, 8, StableCapability::Read),
+                region(8, 8, StableCapability::ReadWrite),
+            ],
+        );
+        assert!(require_stable_read_coverage(&contiguous, 0).is_ok());
+        assert!(require_stable_read_coverage(&contiguous, 12).is_ok());
+        assert!(require_stable_read_coverage(&contiguous, 16).is_ok());
+        assert!(require_stable_read_coverage(&contiguous, 17).is_err());
+
+        let write_only_tail = profile(
+            16,
+            vec![
+                region(0, 8, StableCapability::ReadWrite),
+                region(8, 8, StableCapability::Write),
+            ],
+        );
+        assert!(require_stable_read_coverage(&write_only_tail, 8).is_ok());
+        assert!(require_stable_read_coverage(&write_only_tail, 9).is_err());
+
+        let gapped = profile(
+            16,
+            vec![
+                region(0, 4, StableCapability::Read),
+                region(8, 8, StableCapability::Read),
+            ],
+        );
+        assert!(require_stable_read_coverage(&gapped, 4).is_ok());
+        assert!(require_stable_read_coverage(&gapped, 8).is_err());
     }
 }

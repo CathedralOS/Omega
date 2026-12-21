@@ -156,6 +156,7 @@ impl TerminalExecution<'_> {
         } else {
             compatibility.field_regions().iter().any(|region| {
                 region.key() == entry.key()
+                    && region.observation() == descriptor.observation()
                     && footprint.byte_offset() >= region.byte_offset()
                     && region
                         .byte_offset()
