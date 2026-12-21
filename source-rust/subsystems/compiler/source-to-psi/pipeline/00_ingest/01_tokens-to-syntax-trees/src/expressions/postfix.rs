@@ -511,10 +511,12 @@ pub(crate) fn try_parse_static_machine_arguments<'tokens, 'source>(
         return parsed;
     }
     syntax_trees.rewind_appended(checkpoint);
-    match parsed {
-        Err(error) if error.kind == crate::ParseRefusalKind::RetiredSyntax => Err(error),
-        _ => Ok(None),
+    if let Err(error) = parsed
+        && error.kind == crate::ParseRefusalKind::RetiredSyntax
+    {
+        return Err(error);
     }
+    Ok(None)
 }
 
 // Names and applied members have the same scoped syntax in static operands
