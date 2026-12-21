@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // statements/statement_lowering/statement/root_bindings.rs. A Product path
 // belongs to the successor. Retain its spelling without looking it up as
 // an identifier in the Build program.
@@ -8,7 +9,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public machine retain(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|exprs|::ExpressionTable,
     site: |exprs|::TableCallExpression,
     description: bool,
@@ -35,7 +36,7 @@ public machine retain(
 }
 
 machine product_path(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|exprs|::ExpressionTable,
     handle: |rel|::PageHandle,
     names: @mutable |symbols|::NamePool
@@ -59,7 +60,7 @@ machine product_path(
                             };
                             let fragment: @[|ids|::Identifier] = @table.path_members[base..end];
                             let path: |ids|::Identifier = match fragment.length >= 1 {
-                                true -> |ids|::ident_from_path(source, @mutable arena, fragment),
+                                true -> |ids|::pooled_path(source, @mutable arena, fragment),
                                 false -> |ids|::ident_missing()
                             };
                             intern_path(source, @arena, path, names)
@@ -75,7 +76,7 @@ machine product_path(
 // path has no runtime argument slot. Retain only an unapplied name until
 // applied member graphs have their own checked representation.
 public machine retain_description(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|exprs|::ExpressionTable,
     site: |exprs|::TableCallExpression,
     names: @mutable |symbols|::NamePool
@@ -124,7 +125,7 @@ public machine retain_description(
 // belong to the Product. Resolution and schema checks happen after its
 // imports have been supplied, never by looking up a Build-side namesake.
 public machine retain_product(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     table: @|exprs|::ExpressionTable,
     site: |exprs|::TableCallExpression,
     with_provider: bool,
@@ -153,7 +154,7 @@ public machine retain_product(
     }
 
     machine operand(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         table: @|exprs|::ExpressionTable,
         index: u64,
         generation: u32,
@@ -181,7 +182,7 @@ public machine retain_product(
                                     owned_len: table.path_text.owned_len,
                                     owned_bytes: table.path_text.owned_bytes
                                 };
-                                let name: |ids|::Identifier = |exprs|::selected_name(
+                                let name: |ids|::Identifier = |exprs|::pooled_selected_name(
                                     source,
                                     @mutable arena,
                                     item,
@@ -225,7 +226,7 @@ public machine test_requirement(
 }
 
 machine intern_path(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     arena: @|ids|::IdentifierTextArena,
     path: |ids|::Identifier,
     names: @mutable |symbols|::NamePool
@@ -235,7 +236,7 @@ machine intern_path(
             let start: u64 = path.source_span.span.start;
             let limit: u64 = path.source_span.span.end;
             transition start < limit && limit <= source.length {
-                true -> |symbols|::intern_name(names, @source[start..limit]),
+                true -> |symbols|::intern_name(names, |spelling_pool|::spelling(source, start, limit)),
                 false -> 0
             }
         },

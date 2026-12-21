@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/domain_bindings_and_casts.omg as domains;
 use expressions/expression_queries.omg as queries;
 use expressions/finish_expression.omg as finish;
@@ -77,7 +78,7 @@ machine schedule_constant(
 // An expansion schedules its finish first. Children then run in reverse
 // push order, with the same destination available to the final check.
 machine expand_expression(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     item: |work|::ExprWorkItem,
@@ -252,7 +253,7 @@ machine schedule_call(
 }
 
 machine drain_expr_worklist(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],

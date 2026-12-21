@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/expression_queries.omg as queries;
 use types/type_declarations.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
@@ -13,7 +14,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 // spelling takes precedence over relative spellings. Only a bare leaf
 // without an exact declaration needs a search by carrier.
 machine late_membership_domain(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     path: |rel|::PageHandleSpan,
@@ -196,7 +197,7 @@ machine check_domain_indices(
 
 // Both expression nodes and direct contract facts select the same targets.
 machine membership_target(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     expression: |exprs|::TableMembershipExpression,

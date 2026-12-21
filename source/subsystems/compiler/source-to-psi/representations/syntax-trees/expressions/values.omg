@@ -1,3 +1,4 @@
+use storage/string_pool.omg as strings;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use names/identifiers.omg;
 use names/import_qualifiers.omg as imports;
@@ -613,11 +614,36 @@ public machine selected_name(
     paths: @[|identifiers|::Identifier],
     members: @[StaticMachineArgument]
 ) -> |identifiers|::Identifier {
+    select_name(SelectionText::Input { bytes: source }, arena, selection, paths, members)
+}
+
+public machine pooled_selected_name(
+    pool: @|strings|::StringPool,
+    arena: @mutable |identifiers|::IdentifierTextArena,
+    selection: StaticMachineArgument,
+    paths: @[|identifiers|::Identifier],
+    members: @[StaticMachineArgument]
+) -> |identifiers|::Identifier {
+    select_name(SelectionText::Pooled { pool: pool }, arena, selection, paths, members)
+}
+
+data SelectionText<'page> [copy] {
+    case Input(bytes: @'page [u8]);
+    case Pooled(pool: @'page |strings|::StringPool);
+}
+
+machine select_name<'page>(
+    source: SelectionText<'page>,
+    arena: @mutable |identifiers|::IdentifierTextArena,
+    selection: StaticMachineArgument,
+    paths: @[|identifiers|::Identifier],
+    members: @[StaticMachineArgument]
+) -> |identifiers|::Identifier {
     let base: u64 = arena.owned_len;
     select_path(source, arena, selection, paths, members, base, |rel|::SyntaxSourceSpan { .. }, members.length)
 
-    machine select_path(
-        source: @[u8],
+    machine select_path<'page>(
+        source: SelectionText<'page>,
         arena: @mutable |identifiers|::IdentifierTextArena,
         selection: StaticMachineArgument,
         paths: @[|identifiers|::Identifier],
@@ -641,13 +667,21 @@ public machine selected_name(
                         let end: u64 = start + count;
                         let fragment: @[|identifiers|::Identifier] = @paths[start..end];
                         transition remaining == members.length && next == 0 {
-                            true -> |identifiers|::ident_from_path(source, arena, fragment),
+                            true ->
+                                match source {
+                                    SelectionText::Input { bytes } -> |identifiers|::ident_from_path(bytes, arena, fragment),
+                                    SelectionText::Pooled { pool } -> |identifiers|::pooled_path(pool, arena, fragment)
+                                },
                             false -> {
                                 let span: |rel|::SyntaxSourceSpan = match remaining == members.length {
                                     true -> paths[start].source_span,
                                     false -> location
                                 };
-                                transition |identifiers|::write_path_fragment(source, arena, fragment, "::", cursor) {
+                                let outcome: |identifiers|::PathWrite = match source {
+                                    SelectionText::Input { bytes } -> |identifiers|::write_path_fragment(bytes, arena, fragment, "::", cursor),
+                                    SelectionText::Pooled { pool } -> |identifiers|::write_pooled_fragment(pool, arena, fragment, cursor)
+                                };
+                                transition outcome {
                                     |identifiers|::PathWrite::Invalid -> |identifiers|::ident_missing(),
                                     |identifiers|::PathWrite::Written { written } -> {
                                         transition next == 0 {

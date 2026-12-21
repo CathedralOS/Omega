@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Finish a Stage 03 expression in its original syntax slot. Type, meaning
 // and result route share this slot through preparation.
 
@@ -113,7 +114,7 @@ machine record_expression_result(
 }
 
 machine finish_expression_type(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
@@ -139,7 +140,7 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::String { .. } -> |destinations|::shared_slice(|tside|::TYPE_U8, typed),
                         |exprs|::ExpressionNode::Integer { value,.. } -> |destinations|::integer_literal_type(value, typed),
                         |exprs|::ExpressionNode::Float { spelling } ->
-                            match |floats|::landing(@spelling, @tables.text, source) {
+                            match |floats|::pooled_landing(@spelling, @tables.text, source) {
                                 |floats|::FloatLanding::F32 -> |tside|::TYPE_F32,
                                 |floats|::FloatLanding::F64 -> |tside|::TYPE_F64,
                                 |floats|::FloatLanding::Anonymous -> |tside|::TYPE_UNTYPED_FLOAT,

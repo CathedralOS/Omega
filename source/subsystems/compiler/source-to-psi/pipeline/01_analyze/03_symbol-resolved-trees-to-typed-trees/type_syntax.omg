@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // Stage 03 checks declaration bodies against the signatures in the shared typed side table.
 // The batch driver enters here. The worklist schedules statements and finishes expressions.
 
@@ -151,25 +152,25 @@ public machine complete_stored_fields(
 }
 
 public machine type_domain_predicates(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     clauses: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
     let empty: [|machines|::StateParameterNode; 0] = [];
     |contracts|::type_predicates(source, tables, resolved, @empty[..], clauses, facts, false, typed);
 }
 
 public machine type_measure_body(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
     declaration: |decl|::MeasureDefinition,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
     let count: u64 = parameters.used as u64;
     transition {
         !|tside|::is_ok(typed) -> {},
@@ -196,7 +197,7 @@ machine direct_integer_view(
 }
 
 machine direct_integer_ranking(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     path: |rel|::PageHandleSpan
 ) -> bool {
@@ -211,7 +212,7 @@ machine direct_integer_ranking(
             let length: u64 = member.owned_len;
             transition {
                 member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-                    direct_integer_view(@source[span.start..span.end]),
+                    direct_integer_view(|spelling_pool|::spelling(source, span.start, span.end)),
                 member.kind == |ids|::IDENT_KIND_OWNED && start <= tables.expressions.path_text.owned_len && tables.expressions.path_text.owned_len <= tables.expressions.path_text.owned_bytes.length && length <= tables.expressions.path_text.owned_len - start ->
                     direct_integer_view(@tables.expressions.path_text.owned_bytes[start..start + length]),
                 _ -> false
@@ -221,7 +222,7 @@ machine direct_integer_ranking(
 }
 
 machine type_ranking_list(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
@@ -292,7 +293,7 @@ machine ranking_view(
 }
 
 machine type_declaration_expression(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
@@ -312,18 +313,18 @@ machine type_declaration_expression(
 
 // Infer open declarations before checking bodies that can refer to them.
 public machine infer_unannotated_types_in_cohort(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pending: @mutable [PendingConstant],
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
     mutable stack: |work|::ExprWorkStack;
     mutable locals: |work|::LocalTypeContext;
     visit(source, tables, resolved, pending, 0, @mutable stack, @mutable locals, typed)
 
     machine visit(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         pending: @mutable [PendingConstant],
@@ -367,13 +368,13 @@ public machine infer_unannotated_types_in_cohort(
 // A written destination checks the initializer through the ordinary worklist.
 // Otherwise only the initializer can supply the constant's type.
 public machine type_const_declaration(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     declaration: |decl|::ConstSyntax,
     constant_symbol: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
     transition !|tside|::is_ok(typed) || constant_symbol == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
@@ -402,7 +403,6 @@ public machine type_const_declaration(
 
 // Typechecks a machine's statements and nested machine bodies.
 public machine type_machine_body(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
@@ -411,6 +411,7 @@ public machine type_machine_body(
     machine_sym: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
     let count: u64 = parameters.used as u64;
     transition {
         !|tside|::is_ok(typed) || machine_sym == |rside|::SYMBOL_NONE -> {},
@@ -437,7 +438,7 @@ public machine type_machine_body(
     }
 
     machine type_preconditions(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         parameters: @[|machines|::StateParameterNode],
@@ -468,7 +469,7 @@ public machine type_machine_body(
     }
 
     machine check_body(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         parameters: @[|machines|::StateParameterNode],
@@ -555,7 +556,7 @@ public machine type_machine_body(
     }
 
     machine drain_nested_bodies(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         parameters: @[|machines|::StateParameterNode],

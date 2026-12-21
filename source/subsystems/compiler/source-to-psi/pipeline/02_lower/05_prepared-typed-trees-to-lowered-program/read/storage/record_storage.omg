@@ -116,7 +116,7 @@ machine default_application(
 public machine retain_candidate(
     prepared: @|prep|::PreparedSyntaxSideTable,
     clauses: @|machines|::ClausePage,
-    policy_source: @[u8],
+    policy_enabled: bool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -135,7 +135,7 @@ public machine retain_candidate(
                 next >= program.record_candidates.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
                 _ -> {
                     let application: u32 = default_application(tables, resolved, typed, prepared, clauses, definition, owner);
-                    let permits: bool = plain_storage(policy_source, tables, resolved, typed, definition, true, application) && (application != 0
+                    let permits: bool = plain_storage(policy_enabled, tables, resolved, typed, definition, true, application) && (application != 0
                         || definition.requires_facts.count == 0 || zero_satisfies_bounds(program, @typed.pool, owner, first_bound));
                     program.record_candidates[next] = |ir|::RecordCandidate {
                         owner: owner,
@@ -500,7 +500,7 @@ public machine close_records(
 // Explicit constructors need every case. A default needs only the first
 // payload and a later proof for each nested declaration.
 public machine plain_storage(
-    policy_source: @[u8],
+    policy_enabled: bool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -521,7 +521,7 @@ public machine plain_storage(
         _ -> {
             let base: u64 = first - 1;
             base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(
-                policy_source,
+                policy_enabled,
                 tables,
                 resolved,
                 typed,
@@ -533,7 +533,7 @@ public machine plain_storage(
     }
 
     machine payload_fields(
-        policy_source: @[u8],
+        policy_enabled: bool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -545,14 +545,14 @@ public machine plain_storage(
         transition {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
-            !direct_field(policy_source, tables, resolved, typed, tables.payload_fields[first - 1], match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
+            !direct_field(policy_enabled, tables, resolved, typed, tables.payload_fields[first - 1], match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
                 false,
-            _ -> payload_fields(policy_source, tables, resolved, typed, first + 1, count - 1, defaulting)
+            _ -> payload_fields(policy_enabled, tables, resolved, typed, first + 1, count - 1, defaulting)
         }
     }
 
     machine eligible(
-        policy_source: @[u8],
+        policy_enabled: bool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -569,7 +569,7 @@ public machine plain_storage(
                 let supported: bool = match member {
                     |decl|::DataMember::Field { value } ->
                         direct_field(
-                            policy_source,
+                            policy_enabled,
                             tables,
                             resolved,
                             typed,
@@ -581,7 +581,7 @@ public machine plain_storage(
                         ),
                     |decl|::DataMember::Variant { identity, payload, retired,.. } ->
                         !identity.some && retired.count == 0 && payload_fields(
-                            policy_source,
+                            policy_enabled,
                             tables,
                             resolved,
                             typed,
@@ -593,7 +593,7 @@ public machine plain_storage(
                 transition {
                     !supported -> false,
                     defaulting && member in |decl|::DataMember::Variant -> true,
-                    _ -> eligible(policy_source, tables, resolved, typed, slot + 1, end, defaulting)
+                    _ -> eligible(policy_enabled, tables, resolved, typed, slot + 1, end, defaulting)
                 }
             }
         }
@@ -609,7 +609,7 @@ data FieldUse [copy] {
 }
 
 machine direct_field(
-    policy_source: @[u8],
+    policy_enabled: bool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -622,14 +622,14 @@ machine direct_field(
         false -> false,
         true -> {
             let ty: u32 = typed.type_ref_types[ref - 1];
-            supported(policy_source, tables, resolved, typed, ref, ty, context, 8)
+            supported(policy_enabled, tables, resolved, typed, ref, ty, context, 8)
         }
     }
 
     // Check every written dimension against its resolved extent. A nested
     // array cannot hide a refinement or an unresolved element reference.
     machine supported(
-        policy_source: @[u8],
+        policy_enabled: bool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -646,7 +646,7 @@ machine direct_field(
                 let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
                 transition node {
                     |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, context),
-                    |references|::TypeReferenceNode::Constrained { .. } -> policy_field(policy_source, tables, resolved, typed, ref, ty, context),
+                    |references|::TypeReferenceNode::Constrained { .. } -> policy_field(policy_enabled, tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                         transition depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation
                                 && same_extent(length, |types|::array_length(@typed.pool, ty)) && (context in FieldUse::Default || |types|::type_kind(
@@ -656,7 +656,7 @@ machine direct_field(
                             false -> false,
                             true ->
                                 supported(
-                                    policy_source,
+                                    policy_enabled,
                                     tables,
                                     resolved,
                                     typed,
@@ -677,7 +677,7 @@ machine direct_field(
     // Reject refinements, alias carriers and mixed constraint lists even
     // when typing has erased them to the same integer as a policy.
     machine policy_field(
-        source: @[u8],
+        policy_enabled: bool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -714,8 +714,8 @@ machine direct_field(
                                             field_type
                                         ) && |policies|::numeric_policy_from_type_id(resolved, typed, field_type) != 0,
                                     false ->
-                                        context in FieldUse::Default && !resolved.has_file_selection && |policies|::numeric_policy_from_constraint(
-                                            source,
+                                        policy_enabled && context in FieldUse::Default && !resolved.has_file_selection && |policies|::numeric_policy_from_constraint(
+                                            @tables.spellings,
                                             @tables.type_references,
                                             constraint
                                         ) != 0

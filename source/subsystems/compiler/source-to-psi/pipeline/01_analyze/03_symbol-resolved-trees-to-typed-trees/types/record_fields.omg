@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/domain_bindings_and_casts.omg as domains;
 use expressions/expression_queries.omg as queries;
 use expressions/member_resolution.omg as members;
@@ -16,7 +17,7 @@ use {typed_trees_type_system_indices}/substitution.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 machine literal_field(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -54,7 +55,7 @@ machine unspecialized_generic_data(
 // Keep its receiver in the resolved table and select the field on the
 // receiver's declared type, including any applied field substitutions.
 machine type_argument_fields(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -202,7 +203,7 @@ machine check_field_coverage(
 }
 
 machine check_struct_literal_fields(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -241,7 +242,7 @@ machine check_struct_literal_fields(
     applied
 
     machine collect(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner: u32,
@@ -281,7 +282,7 @@ machine check_struct_literal_fields(
     }
 
     machine check_fields(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         receiver: u32,

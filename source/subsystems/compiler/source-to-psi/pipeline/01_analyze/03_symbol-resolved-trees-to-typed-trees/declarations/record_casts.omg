@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // domain_cast_accounting.rs::account_run for an unqualified constructor
 // entering a field or machine result. The outer cast and its entries are one operation.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -223,7 +224,7 @@ machine placeholder(
 // Resolution inserts one row per declared domain. Return its one-based
 // handle so the cast run can use dense atoms even for large symbol IDs.
 machine domain_handle(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     page: @|refs|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     reference: |refs|::DomainConstraint,
@@ -247,7 +248,7 @@ machine domain_handle(
                 true ->
                     select(
                         resolved,
-                        |symbols|::lookup_name_id(@resolved.names, @source[span.start..span.end]),
+                        |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start, span.end)),
                         carrier,
                         reference.arguments.count,
                         typed,
@@ -295,7 +296,7 @@ data RecordCastRun {
 }
 
 public machine account(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     destination: |spans|::PageHandle,
@@ -342,7 +343,7 @@ public machine account(
 }
 
 machine collect(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     carrier: u32,
@@ -392,7 +393,7 @@ machine collect(
 }
 
 machine matches_destination(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     page: @|refs|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     carrier: u32,

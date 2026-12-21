@@ -1,3 +1,5 @@
+use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
+use {syntax_trees_text}/storage/string_pool.omg as strings;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg as references;
@@ -113,12 +115,14 @@ public machine test_quotient_admission()
 public machine test_empty_progress_and_missing_argument_regions()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
     crashes? Trap {
+    mutable fixture_pool: |strings|::StringPool;
     mutable prog: [|ir|::MachineProgress; 1];
     require_ok(!|private_progress|::needed(@prog[..], 0u64));
 
     let empty_refs: |references|::TypeReferenceTable = zero_value::<|references|::TypeReferenceTable>();
     let zero_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
-    require_ok(!|lower_syntax|::preserves_argument_regions("", @empty_refs, zero_handle, zero_handle));
+    |fixtures|::prepare(@mutable fixture_pool, "");
+    require_ok(!|lower_syntax|::preserves_argument_regions(@fixture_pool, @empty_refs, zero_handle, zero_handle));
 }
 
 public machine test_private_progress_follows_calls_and_public_contracts()

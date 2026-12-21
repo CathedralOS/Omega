@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/expression_queries.omg as queries;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -15,7 +16,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 // A builtin collection member need not occur in the declaration name
 // pool. Select it from the syntax spelling on the receiving page.
 machine is_collection_length(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     arena: @|ids|::IdentifierTextArena,
     member: |ids|::Identifier
 ) -> bool {
@@ -23,7 +24,8 @@ machine is_collection_length(
     let start: u64 = member.owned_start;
     let length: u64 = member.owned_len;
     transition {
-        member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> matches(@source[span.start..span.end]),
+        member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+            matches(|spelling_pool|::spelling(source, span.start, span.end)),
         member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
             matches(@arena.owned_bytes[start..start + length]),
         _ -> false
@@ -65,7 +67,7 @@ machine bytes_equal(
 }
 
 machine atomic_member(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     arena: @|ids|::IdentifierTextArena,
     member: |ids|::Identifier
 ) -> |atomic_ops|::AtomicCellMember {
@@ -74,7 +76,7 @@ machine atomic_member(
     let length: u64 = member.owned_len;
     transition {
         member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-            |atomic_ops|::cell_member_from_name(@source[span.start..span.end]),
+            |atomic_ops|::cell_member_from_name(|spelling_pool|::spelling(source, span.start, span.end)),
         member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
             |atomic_ops|::cell_member_from_name(@arena.owned_bytes[start..start + length]),
         _ -> |atomic_ops|::AtomicCellMember { found: false, .. }
@@ -119,7 +121,7 @@ machine atomic_method_result(
 }
 
 machine atomic_call_return_type(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     callee: |rel|::PageHandle,
     typed: @|tside|::TypedSyntaxSideTable
@@ -147,7 +149,7 @@ machine atomic_call_return_type(
 }
 
 machine builtin_special_name_type(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     members: |rel|::PageHandleSpan
 ) -> u32 {
@@ -161,7 +163,7 @@ machine builtin_special_name_type(
             let length: u64 = ident.owned_len;
             transition {
                 ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-                    classify_special(@source[span.start..span.end]),
+                    classify_special(|spelling_pool|::spelling(source, span.start, span.end)),
                 ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.expressions.path_text.owned_len && tables.expressions.path_text.owned_len <= tables.expressions.path_text.owned_bytes.length && length <= tables.expressions.path_text.owned_len - start ->
                     classify_special(@tables.expressions.path_text.owned_bytes[start..start + length]),
                 _ -> |tside|::TYPE_NONE
@@ -297,7 +299,7 @@ machine resolve_callable_type(
 }
 
 machine resolve_qualified_name_member(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,

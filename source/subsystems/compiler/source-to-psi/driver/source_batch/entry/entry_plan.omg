@@ -431,16 +431,7 @@ machine forwarding_body(
                                 false -> missing,
                                 true -> {
                                     |types|::type_machine_signature(@roots.tables, table, @roots.parameters, declaration, row.machine, typed);
-                                    |typing|::type_machine_body(
-                                        source,
-                                        @roots.tables,
-                                        table,
-                                        @roots.parameters,
-                                        @roots.clauses,
-                                        declaration,
-                                        row.machine,
-                                        typed
-                                    );
+                                    |typing|::type_machine_body(@roots.tables, table, @roots.parameters, @roots.clauses, declaration, row.machine, typed);
                                     let ty: u32 = |types|::get_sym_type(typed, row.machine);
                                     let other: u32 = |types|::get_sym_type(typed, target);
                                     let result: u32 = typed.expr_types[pos - 1];
@@ -856,16 +847,7 @@ machine visit_helpers(
                                                 true -> {
                                                     |types|::extend_typed_side_table(table, typed, first);
                                                     |types|::type_nested_signatures(@roots.tables, table, @roots.parameters, declaration, id, typed);
-                                                    |typing|::type_machine_body(
-                                                        source,
-                                                        @roots.tables,
-                                                        table,
-                                                        @roots.parameters,
-                                                        @roots.clauses,
-                                                        declaration,
-                                                        id,
-                                                        typed
-                                                    );
+                                                    |typing|::type_machine_body(@roots.tables, table, @roots.parameters, @roots.clauses, declaration, id, typed);
                                                 },
                                                 false -> {}
                                             };
@@ -1036,7 +1018,7 @@ machine predicates(
                         |records|::DataItem::Definition { definition } -> {
                             let symbol: u32 = |symbols|::find_child_by_decl_and_kind(table, table.active_module, index as u32, |symbols|::KIND_DATA);
                             symbols[index] = symbol;
-                            |typing|::type_domain_predicates(source, @roots.tables, table, @roots.clauses, definition.requires_facts, typed);
+                            |typing|::type_domain_predicates(@roots.tables, table, @roots.clauses, definition.requires_facts, typed);
                             symbol != |symbols|::SYMBOL_NONE && definition.name.source_span.source_id == source_id
                         },
                         _ -> true

@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/expression_queries.omg as queries;
 use types/record_fields.omg as records;
 use types/value_destinations.omg as destinations;
@@ -18,7 +19,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 // each written pattern against its own captured subject, including the
 // pattern's explicit type arguments, before joining the arm results.
 machine check_pattern(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
@@ -93,7 +94,7 @@ machine check_pattern(
 }
 
 machine check_destructure(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pattern: |exprs|::TableDestructurePattern,
@@ -124,7 +125,7 @@ machine check_destructure(
     }
 
     machine select(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         table: @|exprs|::ExpressionTable,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         fields: |rel|::PageHandleSpan,

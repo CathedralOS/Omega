@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use expressions/const_implementation_arguments.omg as static_values;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -167,7 +168,8 @@ public machine test_type_zero_identity_definition_twins()
     |declarations|::set_sym_type(@mutable typed, pos_field, nat_ty);
     |declarations|::set_sym_type(@mutable typed, neg_field, nat_ty);
     |declarations|::set_sym_type(@mutable typed, add_sym, add_sig);
-    |declarations|::type_mathematical_definition(source, @tables, @resolved, definition, owner, @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(owner > 0 && (owner as u64) <= typed.sym_types.length && |types|::is_ok(@typed) && |predicates|::is_type_sort(
         @resolved,
         @typed,
@@ -190,7 +192,8 @@ public machine test_type_zero_identity_definition_twins()
     |declarations|::set_sym_type(@mutable typed, pos_field, nat_ty_n1);
     |declarations|::set_sym_type(@mutable typed, neg_field, nat_ty_n1);
     |declarations|::set_sym_type(@mutable typed, add_sym, add_sig_n1);
-    |declarations|::type_mathematical_definition(source, @tables, @resolved, definition, owner, @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 
     // Negative 2: Strict<0> result sort must reject Identity body.
@@ -208,7 +211,8 @@ public machine test_type_zero_identity_definition_twins()
     |declarations|::set_sym_type(@mutable typed, pos_field, nat_ty_n2);
     |declarations|::set_sym_type(@mutable typed, neg_field, nat_ty_n2);
     |declarations|::set_sym_type(@mutable typed, add_sym, add_sig_n2);
-    |declarations|::type_mathematical_definition(source, @tables, @resolved, definition, owner, @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 
     // Negative 3: non-plain (generic) data parameter must be refused.
@@ -227,7 +231,8 @@ public machine test_type_zero_identity_definition_twins()
     |declarations|::set_sym_type(@mutable typed, pos_field, nat_ty_n3);
     |declarations|::set_sym_type(@mutable typed, neg_field, nat_ty_n3);
     |declarations|::set_sym_type(@mutable typed, add_sym, add_sig_n3);
-    |declarations|::type_mathematical_definition(source, @tables, @resolved, definition, owner, @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 }
 
@@ -324,14 +329,16 @@ public machine test_mathematical_identity_preserves_rigid_indices()
     mutable typed: |types|::TypedSyntaxSideTable;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, index, |types|::TYPE_U64);
-    |declarations|::type_mathematical_definition("", @tables, @resolved, definition, owner, @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, "");
+    |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(|types|::is_ok(@typed) && |types|::type_kind(@typed.pool, typed.expr_types[0]) == |types|::TY_KIND_GENERIC_INSTANCE);
 
     // Both indices have the same carrier. Only the result binder changes.
     resolved.type_syms[3] = right;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, index, |types|::TYPE_U64);
-    |declarations|::type_mathematical_definition("", @tables, @resolved, definition, owner, @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, "");
+    |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
@@ -465,11 +472,13 @@ public machine test_data_predicate_embeds_only_integer_values()
     mutable typed: |types|::TypedSyntaxSideTable;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, input, |types|::TYPE_U64);
-    |typer|::type_domain_predicates("", @tables, @resolved, @clauses, one(1), @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, "");
+    |typer|::type_domain_predicates(@tables, @resolved, @clauses, one(1), @mutable typed);
     check(|types|::is_ok(@typed) && typed.call_targets[2] == builtin && |types|::type_kind(@typed.pool, typed.expr_types[2]) == |types|::TY_KIND_MATHEMATICAL_INTEGER);
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
     |declarations|::set_sym_type(@mutable typed, input, |types|::TYPE_BOOL);
-    |typer|::type_domain_predicates("", @tables, @resolved, @clauses, one(1), @mutable typed);
+    |fixtures|::prepare(@mutable tables.spellings, "");
+    |typer|::type_domain_predicates(@tables, @resolved, @clauses, one(1), @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 }
 
@@ -513,16 +522,16 @@ public machine test_open_values_distinguish_operands_and_operators()
         ..
     };
     tables.expressions.nodes[5] = |expressions|::ExpressionNode::Binary { expression: supplied };
-    check(|static_values|::same_value("", @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
+    check(|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
     resolved.expr_syms[1] = other;
-    check(!|static_values|::same_value("", @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
+    check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
     resolved.expr_syms[1] = base;
     tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
-    check(!|static_values|::same_value("", @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
+    check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
     tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
     supplied.operator = |expressions|::BinaryOperator::Subtract;
     tables.expressions.nodes[5] = |expressions|::ExpressionNode::Binary { expression: supplied };
-    check(!|static_values|::same_value("", @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
+    check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
 }
 
 public machine test_type_syntax_entrypoints()

@@ -88,17 +88,16 @@ public machine type_file_headers(
                         match declaration.type_reference.arena_index != 0 {
                             true -> {
                                 let symbol: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
-                                |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, symbol, typed);
+                                |stage03_type|::type_const_declaration(@roots.tables, resolved, declaration, symbol, typed);
                             },
                             false -> {}
                         };
                     },
-                    |parser|::Root::Measure { declaration } ->
-                        |stage03_type|::type_measure_body(source, @roots.tables, resolved, @roots.parameters, declaration, typed),
+                    |parser|::Root::Measure { declaration } -> |stage03_type|::type_measure_body(@roots.tables, resolved, @roots.parameters, declaration, typed),
                     |parser|::Root::Data { item } ->
                         match item {
                             |records|::DataItem::Definition { definition } ->
-                                |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
+                                |stage03_type|::type_domain_predicates(@roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
                             _ -> {}
                         },
                     |parser|::Root::Domain { declaration } -> {
@@ -115,7 +114,7 @@ public machine type_file_headers(
                             },
                             false -> {}
                         };
-                        |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed);
+                        |stage03_type|::type_domain_predicates(@roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed);
                     },
                     _ -> {}
                 };
@@ -136,7 +135,7 @@ public machine type_single_machine(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     select_projection(source, roots, declaration, machine_sym, resolved, typed);
-    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
+    |stage03_type|::type_machine_body(@roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
     typed.projection.machine_symbol = 0;
     typed.projection.embed = 0;
 }
@@ -379,7 +378,7 @@ machine type_signatures(
                             let id: u64 = owner as u64;
                             match headers_only && id > 0 && id <= resolved.expression_references.length && !resolved.expression_references[id - 1] {
                                 true -> {},
-                                false -> |type_declarations|::type_mathematical_definition(source, @roots.tables, resolved, declaration, owner, typed)
+                                false -> |type_declarations|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed)
                             };
                         },
                         |parser|::Root::Constant { declaration } -> {
@@ -713,7 +712,7 @@ machine type_page_bodies(
     requires count <= roots.items.length {
     mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
     match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
-        true -> |stage03_type|::infer_unannotated_types_in_cohort(source, @roots.tables, resolved, @mutable pending[..count], typed),
+        true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
         false -> {}
     };
     type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, typed)
@@ -778,17 +777,16 @@ machine type_bodies(
                     match declaration.type_reference.arena_index != 0 {
                         true -> {
                             let symbol: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
-                            |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, symbol, typed);
+                            |stage03_type|::type_const_declaration(@roots.tables, resolved, declaration, symbol, typed);
                         },
                         false -> {}
                     };
                 },
-                |parser|::Root::Measure { declaration } ->
-                    |stage03_type|::type_measure_body(source, @roots.tables, resolved, @roots.parameters, declaration, typed),
+                |parser|::Root::Measure { declaration } -> |stage03_type|::type_measure_body(@roots.tables, resolved, @roots.parameters, declaration, typed),
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } ->
-                            |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
+                            |stage03_type|::type_domain_predicates(@roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
                         _ -> {}
                     },
                 |parser|::Root::Domain { declaration } -> {
@@ -805,7 +803,7 @@ machine type_bodies(
                         },
                         false -> {}
                     };
-                    |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed);
+                    |stage03_type|::type_domain_predicates(@roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed);
                 },
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
@@ -827,16 +825,7 @@ machine type_bodies(
                         true -> {},
                         false -> {
                             select_projection(source, roots, declaration, machine_sym, resolved, typed);
-                            |stage03_type|::type_machine_body(
-                                source,
-                                @roots.tables,
-                                resolved,
-                                @roots.parameters,
-                                @roots.clauses,
-                                declaration,
-                                machine_sym,
-                                typed
-                            );
+                            |stage03_type|::type_machine_body(@roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
                             typed.projection.machine_symbol = 0;
                             typed.projection.embed = 0;
                         }
@@ -875,7 +864,7 @@ machine type_bodies(
                 match {
                     id == 0 || id > typed.boundary_owner.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, symbol),
                     !member.bodyless || (typed.boundary_owner[id - 1] == owner && member.clauses.count > 0u32) ->
-                        |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, member, symbol, typed),
+                        |stage03_type|::type_machine_body(@roots.tables, resolved, @roots.parameters, @roots.clauses, member, symbol, typed),
                     _ -> {}
                 };
                 type_requirement_bodies(source, roots, resolved, signatures, owner, offset + 1u32, typed)
@@ -914,7 +903,6 @@ machine type_bodies(
                                     |rside|::body_deferred(resolved, member_symbol) || member_decl.bodyless -> {},
                                     _ ->
                                         |stage03_type|::type_machine_body(
-                                            source,
                                             @roots.tables,
                                             resolved,
                                             @roots.parameters,
@@ -1158,7 +1146,7 @@ machine retain_policy_operators(
                             );
                             let owner: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, name, |rside|::KIND_DOMAIN);
                             |policy_operators|::retain(
-                                source,
+                                @roots.tables.spellings,
                                 @roots.tables.type_references,
                                 @roots.parameters,
                                 declaration,

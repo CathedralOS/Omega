@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/types.omg as references;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -42,7 +43,7 @@ machine numeric_policy_from_bytes(
 }
 
 public machine numeric_policy_from_constraint(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     page: @|references|::TypeReferenceTable,
     constraint: |references|::DomainConstraint
 ) -> u8 {
@@ -52,13 +53,13 @@ public machine numeric_policy_from_constraint(
     let first: u64 = name.path.start.arena_index as u64;
     transition {
         name.qualifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || qspan.start >= qspan.end || qspan.end > source.length -> 0u8,
-        !policy_bytes_eq(@source[qspan.start..qspan.end], "numeric_policy") -> 0u8,
+        !policy_bytes_eq(|spelling_pool|::spelling(source, qspan.start, qspan.end), "numeric_policy") -> 0u8,
         count != 1u64 || first == 0u64 || first > page.names.length -> 0u8,
         _ -> {
             let leaf: |ids|::Identifier = page.names[first - 1u64];
             let lspan: |rel|::SyntaxSpan = leaf.source_span.span;
             match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lspan.start < lspan.end && lspan.end <= source.length {
-                true -> numeric_policy_from_bytes(@source[lspan.start..lspan.end]),
+                true -> numeric_policy_from_bytes(|spelling_pool|::spelling(source, lspan.start, lspan.end)),
                 false -> 0u8
             }
         }
@@ -66,14 +67,14 @@ public machine numeric_policy_from_constraint(
 }
 
 public machine numeric_policy_from_type_ref(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     handle: |rel|::PageHandle
 ) -> u8 {
     unwrap_ref(source, tables, handle, 4u64)
 
     machine unwrap_ref(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle,
         fuel: u64
@@ -103,7 +104,7 @@ public machine numeric_policy_from_type_ref(
     }
 
     machine scan_constraints(
-        source: @[u8],
+        source: @|spelling_pool|::StringPool,
         page: @|references|::TypeReferenceTable,
         slot: u64,
         remaining: u64
@@ -123,7 +124,7 @@ public machine numeric_policy_from_type_ref(
 }
 
 public machine field_policy_from_symbol(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     field_sym: u32

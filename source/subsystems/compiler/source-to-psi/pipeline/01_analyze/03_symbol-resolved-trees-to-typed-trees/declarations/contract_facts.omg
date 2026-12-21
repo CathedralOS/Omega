@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use types/domain_membership.omg as membership;
 use declarations/proof_applications.omg as proofs;
 use expressions/statement_and_expression_worklist.omg as driver;
@@ -11,7 +12,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 machine type_predicates(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
@@ -33,7 +34,7 @@ machine type_predicates(
 }
 
 machine type_predicate_facts(
-    source: @[u8],
+    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
