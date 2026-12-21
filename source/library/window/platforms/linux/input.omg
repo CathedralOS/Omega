@@ -82,6 +82,7 @@ machine key_event(
             mutable consumed: u32;
             transition pressed && (mask & 4) == 0 && |imports|::Calls::translated(display, key, mask, @mutable consumed, @mutable translated, symbols) != 0 {
                 true -> {
+                    state.pending_time_ms = event.input.timestamp_ms;
                     state.pending = unicode(keyboard, translated);
                     true
                 },
@@ -108,6 +109,8 @@ public machine decode(
     let kind: u64 = |x11|::event_type(native);
     let mask: u32 = |numeric|::narrow_u64_to_u32_wrapping(native.words[10]);
     let code: u32 = |numeric|::narrow_u64_to_u32_wrapping(native.words[10] >> 32);
+    // On LP64 the XKey, XButton and XMotion records share this Time slot.
+    event.input.timestamp_ms = native.words[7] & 0xFFFF_FFFF;
     event.input.modifiers = modifiers(mask);
     transition {
         kind == 9 || kind == 10 -> |api|::focus(state, event, kind == 9),

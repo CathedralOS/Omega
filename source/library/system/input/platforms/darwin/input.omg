@@ -1,13 +1,13 @@
 use window/platforms/darwin/gui.omg as cocoa;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
-use {omega}/language/core/memory/unsafe.omg as trust;
-use {omega}/language/core/memory/c_layout.omg as c;
+use {omega}/language/core/memory/unsafe.omg;
+use {omega}/language/core/memory/c_layout.omg;
 
 public data Coordinates {
     horizontal: f64;
     vertical: f64;
 }
-public data Point = |c|::CLayout<Coordinates>;
+public data Point = |c_layout|::CLayout<Coordinates>;
 
 // NSEvent methods returning CGFloat or NSPoint require floating-point
 // return registers, not the integer objc_msgSend call shape.
@@ -16,17 +16,24 @@ public boundary trait AppKitInput {
         receiver: u64,
         selector: u64
     ) -> Point
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine timestamp(
+        receiver: u64,
+        selector: u64
+    ) -> f64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine delta(
         receiver: u64,
         selector: u64
     ) -> f64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 }
 
 public data Selectors {
     kind: u64;
+    timestamp: u64;
     key: u64;
     flags: u64;
     text: u64;
@@ -49,6 +56,7 @@ public machine configure(
     window: u64
 ) {
     selectors.kind = |cocoa|::macos_objc_selector("type");
+    selectors.timestamp = |cocoa|::macos_objc_selector("timestamp");
     selectors.key = |cocoa|::macos_objc_selector("keyCode");
     selectors.flags = |cocoa|::macos_objc_selector("modifierFlags");
     selectors.text = |cocoa|::macos_objc_selector("characters");

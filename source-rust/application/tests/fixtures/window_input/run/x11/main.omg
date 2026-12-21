@@ -5,7 +5,7 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 
 use {window}/input.omg;
 use {window}/platforms/linux/x11.omg;
@@ -51,6 +51,7 @@ machine emit(
     packet.words[0] = kind;
     packet.words[3] = window.display;
     packet.words[4] = window.handle;
+    packet.words[7] = 0xFFFF_FFFE;
     packet.words[8] = match code == 4 {
         true -> 0x00000011FFFFFFF4,
         false -> 0x000000110000000C
@@ -68,7 +69,7 @@ machine emit(
 }
 
 public machine main()
-    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     terminates? {
     mutable window: |api|::Window;
@@ -112,6 +113,7 @@ machine checked(
     let buttons: |input|::PointerButtons = event.input.motion_buttons;
     transition {
         event.kind == |input|::FOCUS && event.input.focused -> 32,
+        event.input.timestamp_ms != 0xFFFF_FFFE -> 0,
         event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
         event.kind == |input|::TEXT && event.input.scalar != 0 -> 2,
         event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 && buttons.left && buttons.right && !buttons.middle && !buttons.side_one && buttons.side_two && (event.input.modifiers & |input|::SHIFT) != 0 ->

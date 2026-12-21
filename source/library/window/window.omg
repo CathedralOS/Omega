@@ -145,6 +145,7 @@ public machine pending_text(
     event.kind = 0;
     transition |input|::printable(scalar) {
         true -> {
+            event.input.timestamp_ms = state.pending_time_ms;
             event.input.scalar = scalar;
             event.input.repeated = false;
             event.kind = |input|::TEXT;
@@ -168,6 +169,7 @@ public machine focus(
     state.focused = focused;
     state.high_surrogate = 0;
     state.modifiers = 0;
+    event.input.timestamp_ms = 0;
     event.input.focused = focused;
     event.kind = |input|::FOCUS;
     true

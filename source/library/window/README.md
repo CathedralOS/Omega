@@ -64,6 +64,14 @@ owns both records. Only the fields listed for the current event are meaningful.
 | `SCROLL` | Signed `horizontal` (right positive) and `vertical` (up positive) deltas. `unit` distinguishes wheel `STEPS`, precise `PIXELS` and Wayland `SURFACE` distances. `scroll_position` is `Client { x, y }` in the same coordinates as motion or `Unavailable` if the window system could not convert the point. |
 | `FOCUS` | `focused` reports keyboard focus. Clear application-held keys and buttons on focus loss. |
 
+Use `event.input.timestamp_ms` for intervals between key, text, motion,
+button and scroll events from the same window. It holds the low 32 bits
+of the native event time in milliseconds. Subtract modulo 2^32 across a
+wrap. The clock origin depends on the provider. Text queued by a key
+keeps that key's timestamp. Windows uses each character message's own
+time. Wayland pointer entry reports a position without a timestamp, so
+that motion event carries zero. Zero is also a possible clock value.
+
 Use `event.input.motion_buttons.left` to tell a left-button drag from
 ordinary motion. The flags are independent, so releasing one button
 can leave another held. Windows and X11 use the motion event's button
