@@ -331,67 +331,53 @@ machine all_spans_in_bounds(
     }
 }
 
-machine span_bytes_lt(
-    pool: @[u8],
-    a: ByteSpan,
-    b: ByteSpan
-) -> bool8 {
-    let a_start: u64 = a.start;
-    let a_len: u64 = a.len;
-    let b_start: u64 = b.start;
-    let b_len: u64 = b.len;
-    transition a_start > pool.length || a_len > pool.length - a_start || b_start > pool.length || b_len > pool.length - b_start {
-        true -> false,
-        _ -> step(@pool[a_start..a_start + a_len], @pool[b_start..b_start + b_len], 0u64)
-    }
-
-    machine step(
-        sa: @[u8],
-        sb: @[u8],
-        i: u64
-    ) -> bool8
-        requires i <= sa.length && i <= sb.length
-        terminates by sa.length - i {
-        transition i < sa.length && i < sb.length {
-            true -> {
-                let ab: u8 = sa[i];
-                let bb: u8 = sb[i];
-                match ab == bb {
-                    true -> step(sa, sb, i + 1u64),
-                    _ -> ab < bb
-                }
-            },
-            _ -> sa.length < sb.length
-        }
-    }
-}
-
-machine all_spans_strictly_sorted(
+// Rust stores service identities in strict byte order. Check each span
+// before borrowing its spelling, including the first and only service.
+machine services_in_canonical_order(
     spans: @[ByteSpan],
-    n: u64,
     pool: @[u8]
-) -> bool8
-    requires n <= spans.length {
-    match n <= 1u64 {
-        true -> true,
-        _ -> scan(spans, n, pool, 1u64)
-    }
+) -> bool8 {
+    scan(spans, pool, 0, ByteSpan { .. })
 
     machine scan(
         spans: @[ByteSpan],
-        n: u64,
         pool: @[u8],
-        i: u64
+        index: u64,
+        previous: ByteSpan
     ) -> bool8
-        requires i >= 1u64 && i <= n && n <= spans.length
-        terminates by n - i {
-        transition i < n {
-            true ->
-                match span_bytes_lt(pool, spans[i - 1u64], spans[i]) {
-                    true -> scan(spans, n, pool, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        requires index <= spans.length
+        requires previous.start <= pool.length && previous.len <= pool.length - previous.start
+        terminates by spans.length - index {
+        transition index == spans.length {
+            true -> true,
+            false -> {
+                let span: ByteSpan = spans[index];
+                transition span.start <= pool.length && span.len <= pool.length - span.start {
+                    false -> false,
+                    true -> {
+                        let prior: @[u8] = @pool[previous.start..previous.start + previous.len];
+                        let current: @[u8] = @pool[span.start..span.start + span.len];
+                        transition index == 0 || precedes(prior, current, 0) {
+                            false -> false,
+                            true -> scan(spans, pool, index + 1, span)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine precedes(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset <= left.length && offset <= right.length
+        terminates by left.length - offset {
+        transition {
+            offset == left.length || offset == right.length -> left.length < right.length,
+            left[offset] != right[offset] -> left[offset] < right[offset],
+            _ -> precedes(left, right, offset + 1)
         }
     }
 }
@@ -445,11 +431,7 @@ public machine compute_receipt_digest_checked_slice(
     transition (cm & 252u8) != 0u8 || !span_in_bounds(text_pool, header.target_span) {
         true -> ReceiptDigestResult { ok: false, digest: zero_digest32() },
         _ -> {
-            transition !all_spans_in_bounds(service_spans, sn, text_pool, 0u64) || !|ex|::u64_slice_strictly_sorted(selected_machines, mn) || !all_spans_strictly_sorted(
-                    service_spans,
-                    sn,
-                    text_pool
-                ) {
+            transition !|ex|::u64_slice_strictly_sorted(selected_machines, mn) || !services_in_canonical_order(service_spans, text_pool) {
                 true -> ReceiptDigestResult { ok: false, digest: zero_digest32() },
                 _ -> {
                     let domain: [u8; 35] = "omega.behavior-exclusion-receipt.v1";

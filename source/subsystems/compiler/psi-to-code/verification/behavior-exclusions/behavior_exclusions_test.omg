@@ -1512,7 +1512,16 @@ public machine test_behavior_exclusions_hardening_cycles_ordering_and_canonical_
     require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, hdr, @ok_machines[..], @dup_spans[..], @pool[..]).ok);
     require_true(|rcpt|::receipt_verify_integrity_slice(@mutable bufs.enc, sealed_ok.header, @bad_order_machines[..], @ok_spans[..], @pool[..]) == |rcpt|::RCPT_ERR_MALFORMED);
 
+    let names: @[u8] = "read_all";
+    let prefix: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0, len: 4 };
+    let full: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0, len: 8 };
+    let ascending: [|rcpt|::ByteSpan; 2] = [prefix, full];
+    let descending: [|rcpt|::ByteSpan; 2] = [full, prefix];
+    require_true(|rcpt|::receipt_seal_slice(@mutable bufs.enc, hdr, @ok_machines[..], @ascending[..], names).ok);
+    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, hdr, @ok_machines[..], @descending[..], names).ok);
+
     let oob_super: [|rcpt|::ByteSpan; 1] = [|rcpt|::ByteSpan { start: 9u64, len: 5u64 }];
+    require_true(!|rcpt|::receipt_seal_slice(@mutable bufs.enc, hdr, @ok_machines[..], @oob_super[..], @pool[..]).ok);
     let empty_req: [|rcpt|::ByteSpan; 0] = [];
     require_true(!|rcpt|::canonical_set_covers_slice(hdr.exclusion_masks, @oob_super[..], @pool[..], hdr.exclusion_masks, @empty_req[..], @pool[..]));
 }
