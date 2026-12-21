@@ -1268,9 +1268,10 @@ fn x86_scalar_load_folding_respects_dependencies_and_operand_order() {
         let operation = [0x4c, opcode, 0xc8];
         let inputs = [load, shift, &operation];
         assert_eq!(
-            optimize(&inputs, dead_temp),
-            [shift, &[0x4b, memory, 0x44, 0x93, 0x20]].concat()
+            optimize(&[load, &operation], dead_temp),
+            [0x4b, memory, 0x44, 0x93, 0x20]
         );
+        assert_eq!(optimize(&inputs, dead_temp), inputs.concat());
         assert_eq!(optimize(&inputs, u16::MAX), inputs.concat());
     }
     let compare: &[u8] = &[0x4c, 0x39, 0xc8];
@@ -1609,7 +1610,7 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
         FunctionFragmentConditionalBranchPredicate,
     };
 
-    let build_cfg = |b0_insns: &[&[u8]], b1_insns: &[&[u8]], b2_insns: &[&[u8]]| {
+    let build_branch = |b0_insns: &[&[u8]], b1_insns: &[&[u8]], b2_insns: &[&[u8]], join: bool| {
         let mut bytes = Vec::new();
         let mut offset = 0u64;
         let mut next_id = 0u32;
@@ -1685,11 +1686,20 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
                 ),
             },
         );
-        let blocks = vec![
-            make_block(0, b0_insns, Some(cond_br), false),
-            make_block(1, b1_insns, None, true),
-            make_block(2, b2_insns, None, true),
-        ];
+        let entry = make_block(0, b0_insns, Some(cond_br), false);
+        let blocks = if join {
+            vec![
+                entry,
+                make_block(2, b2_insns, None, false),
+                make_block(1, b1_insns, None, true),
+            ]
+        } else {
+            vec![
+                entry,
+                make_block(1, b1_insns, None, true),
+                make_block(2, b2_insns, None, true),
+            ]
+        };
         FunctionFragment {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -1700,6 +1710,17 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
         }
     };
 
+    // The branch can bypass the reload and enter the ADD directly.
+    let reload: &[u8] = &[0x4c, 0x8b, 0x54, 0x24, 8];
+    let add: &[u8] = &[0x4c, 0x01, 0xd0];
+    let mut targeted = build_branch(&[], &[add, &[0x45, 0x31, 0xd2]], &[reload], true);
+    optimize_function_fragment(&mut targeted, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(targeted.blocks[1].instructions[0].bytes, reload);
+    assert_eq!(targeted.blocks[2].instructions[0].bytes, add);
+
+    let build_cfg = |entry: &[&[u8]], taken: &[&[u8]], fallthrough: &[&[u8]]| {
+        build_branch(entry, taken, fallthrough, false)
+    };
     // A branch consumes but does not kill flags. Check both outgoing
     // paths independently, including a read of carry after a safe JE.
     let kill: &[u8] = &[0x31, 0xc9];
@@ -2212,7 +2233,7 @@ fn x86_peephole_folds_mov_plus_alu_into_three_address_lea_when_flags_dead() {
 }
 
 #[test]
-fn x86_peephole_folds_mov_into_mem_addressing_and_mov_mem_test_to_cmp_zero() {
+fn x86_peephole_folds_mov_into_mem_addressing_and_preserves_self_test() {
     // 1. VEX memory op base replacement with 2-byte -> 3-byte VEX promotion:
     //    `mov %r9, %rax; vmovups 0x20(%rax), %ymm0; xor %eax, %eax`
     //    -> `vmovups 0x20(%r9), %ymm0; xor %eax, %eax`.
@@ -2245,7 +2266,7 @@ fn x86_peephole_folds_mov_into_mem_addressing_and_mov_mem_test_to_cmp_zero() {
     assert_eq!(f2.bytes, vec![0x48, 0x8b, 0x45, 0x00]); // mov 0(%rbp), %rax
 
     // 3. `mov 0x18(%rsp), %rcx; test %rcx, %rcx; xor %ecx, %ecx`
-    //    -> `cmpq $0, 0x18(%rsp); xor %ecx, %ecx`.
+    // Both TEST inputs are the temporary. Keep the original instruction pair.
     let mut f3 = make_x86_single_block_fragment(&[
         &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
         &[0x48, 0x85, 0xc9],             // test %rcx, %rcx
@@ -2253,11 +2274,7 @@ fn x86_peephole_folds_mov_into_mem_addressing_and_mov_mem_test_to_cmp_zero() {
     ]);
     let f3_orig = f3.clone();
     optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
-    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
-    assert_eq!(
-        f3.blocks[0].instructions[1].bytes,
-        vec![0x48, 0x83, 0x7c, 0x24, 0x18, 0x00] // cmpq $0, 0x18(%rsp)
-    );
+    assert_eq!(f3.bytes, f3_orig.bytes);
     assert_eq!(
         f3.bytes,
         replay_optimized_source(&f3_orig, Architecture::X86_64, None, None)

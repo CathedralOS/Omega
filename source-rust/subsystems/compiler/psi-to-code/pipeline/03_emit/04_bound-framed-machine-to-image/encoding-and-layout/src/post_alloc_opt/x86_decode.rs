@@ -361,15 +361,14 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         };
     }
 
-    // `test r8, imm8` (`0xf6 /0 imm8`) and `test r32/r64, imm32` (`0xf7 /0 imm32`), reg only, no 0x66.
-    if matches!(op, 0xf6 | 0xf7) && bytes[0] != 0x66 {
-        let imm_len = if op == 0xf6 { 1 } else { 4 };
+    // Byte TEST without REX can name a high byte register.
+    if op == 0xf6 && bytes[0] != 0x66 {
         let Some((subop, RmOperand::Reg(rm_reg), end)) =
             decode_modrm(bytes, idx, 0, rex_x, rex_b, 8)
         else {
             return DecodedInsn::BARRIER;
         };
-        if subop == 0 && end + imm_len == bytes.len() && (op != 0xf6 || rex != 0 || rm_reg < 4) {
+        if subop == 0 && end + 1 == bytes.len() && (rex != 0 || rm_reg < 4) {
             return DecodedInsn::pure(x86_gpr(rm_reg), REG_FLAGS, 1);
         }
         return DecodedInsn::BARRIER;
@@ -391,14 +390,27 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         return DecodedInsn::pure(destination | count_reads, destination | REG_FLAGS, 1);
     }
 
-    // Immediate ALU (`0x81` imm32, `0x83` imm8) and shifts (`0xc1` imm8) on registers only.
-    if matches!(op, 0x81 | 0x83 | 0xc1) {
-        let imm_len = if op == 0x81 { 4 } else { 1 };
-        let Some((subop, rm, end)) = decode_modrm(bytes, idx, 0, rex_x, rex_b, 8) else {
+    // Only CMP and TEST can read memory here without writing it.
+    if matches!(op, 0x81 | 0x83 | 0xc1 | 0xf7) {
+        let imm_len = if matches!(op, 0x81 | 0xf7) { 4 } else { 1 };
+        let size = if rex & 8 != 0 { 8 } else { 4 };
+        let Some((subop, rm, end)) = decode_modrm(bytes, idx, 0, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
-        if end + imm_len != bytes.len() {
+        if end + imm_len != bytes.len() || (op == 0xf7 && subop != 0) {
             return DecodedInsn::BARRIER;
+        }
+        if op == 0xf7 || (op != 0xc1 && subop == 7) {
+            return match rm {
+                RmOperand::Reg(register) => DecodedInsn::pure(x86_gpr(register), REG_FLAGS, 1),
+                RmOperand::Mem { reads, loc } => DecodedInsn {
+                    reads,
+                    writes: REG_FLAGS,
+                    mem: MemAccess::Load(loc),
+                    latency: 4,
+                    is_barrier: false,
+                },
+            };
         }
         let RmOperand::Reg(rm_reg) = rm else {
             return DecodedInsn::BARRIER;
@@ -406,7 +418,6 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         if op == 0xc1 && !matches!(subop, 4 | 5 | 7) {
             return DecodedInsn::BARRIER;
         }
-        let is_cmp = op != 0xc1 && subop == 7;
         let writes_flags = if op == 0xc1 {
             let count_mask = if (rex & 0x08) != 0 { 63 } else { 31 };
             (bytes[end] & count_mask) != 0
@@ -414,11 +425,7 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             true
         };
         let flag_write = if writes_flags { REG_FLAGS } else { 0 };
-        let writes = if is_cmp {
-            flag_write
-        } else {
-            x86_gpr(rm_reg) | flag_write
-        };
+        let writes = x86_gpr(rm_reg) | flag_write;
         let carry = if op != 0xc1 && matches!(subop, 2 | 3) {
             REG_FLAGS
         } else {
