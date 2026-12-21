@@ -156,6 +156,7 @@ public data ElementViewLengthOutcome [copy] {
 }
 
 public data ElementViewFixedArraySpec [copy] {
+    result_home: DescriptorHomeSummary;
     has_structural_result: bool;
     access: u32;
     result_multiplicity: u32;
@@ -176,6 +177,7 @@ public data ElementViewFixedArraySpec [copy] {
 }
 
 public data ElementViewSubsliceSpec [copy] {
+    result_home: DescriptorHomeSummary;
     has_structural_result: bool;
     result_slot_equals_source_slot: bool;
     producer_matches_slot_and_type: bool;
@@ -243,10 +245,7 @@ public machine matches_descriptor_home(
     view: ElementViewDesc,
     value: DescriptorHomeSummary
 ) -> bool {
-    match view.has_descriptor_home {
-        true -> same_descriptor_home(view.descriptor_home, value),
-        false -> value.segment_empty
-    }
+    view.has_descriptor_home && same_descriptor_home(view.descriptor_home, value)
 }
 
 // Mirrors `ElementView::matches_bound_descriptor_home`.
@@ -255,9 +254,7 @@ public machine matches_bound_descriptor_home(
     binding: DescriptorHomeSummary,
     selected: DescriptorHomeSummary
 ) -> bool {
-    let same_binding: bool = same_descriptor_home(binding, selected);
-    let home_ok: bool = !view.has_descriptor_home || same_descriptor_home(view.descriptor_home, selected);
-    same_binding && home_ok
+    same_descriptor_home(binding, selected) && matches_descriptor_home(view, selected)
 }
 
 // Mirrors `ElementView::relocated_descriptor`.
@@ -845,20 +842,39 @@ public machine admit_element_view_length(
     }
 }
 
+// A narrowed window is detached until its destination is known.
+machine bind_window(
+    view: ElementViewDesc,
+    start: u64,
+    end: u64,
+    access: u32,
+    result_home: DescriptorHomeSummary
+) -> SubsliceViewOutcome {
+    mutable window: SubsliceViewOutcome = view_subslice(view, start, end, access);
+    transition window.status == EVC_OK {
+        true -> {
+            window.view.has_descriptor_home = true;
+            window.view.descriptor_home = result_home;
+            window
+        },
+        false -> window
+    }
+}
+
 // Mirrors `execute_element_view_fixed_array`.
 public machine admit_element_view_fixed_array(
     spec: ElementViewFixedArraySpec
 ) -> SubsliceViewOutcome {
     let fail: SubsliceViewOutcome = SubsliceViewOutcome { status: EVC_ERR_MALFORMED, view: spec.view };
     let reading_borrow: bool = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW;
-    let source_ok: bool = (spec.source_is_element_view && spec.source_element_matches) || spec.source_is_borrowed_byte_view;
+    let source_ok: bool = (spec.source_is_element_view && spec.view.has_descriptor_home && spec.source_element_matches) || spec.source_is_borrowed_byte_view;
     let len: u64 = element_view_len(spec.view);
     let ok: bool = spec.has_structural_result && reading_borrow && spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE && spec.declared_extent_matches
         && source_ok && len == spec.claimed_length && spec.claimed_length == spec.extent && |bso|::bso_access_covers(spec.view.access, spec.access)
         && spec.source_qualifications_empty && spec.result_qualifications_empty && spec.result_projected_empty && spec.result_establishments_empty
         && spec.result_claims_empty && !spec.destination_already_live && !spec.destination_has_live_affine_discard;
     match ok {
-        true -> view_subslice(spec.view, 0u64, spec.claimed_length, spec.access),
+        true -> bind_window(spec.view, 0u64, spec.claimed_length, spec.access, spec.result_home),
         false -> fail
     }
 }
@@ -876,12 +892,13 @@ public machine admit_element_view_subslice(
     let len: u64 = element_view_len(spec.view);
     let prev_ok: bool = spec.prev_slot_kind == EVC_PREV_EMPTY || (spec.prev_slot_kind == EVC_PREV_COMPATIBLE_VIEW && spec.prev_slot_compatible);
     let projected_subset_ok: bool = len == 0u64 || spec.result_projected_subset_of_source;
-    let ok: bool = spec.has_structural_result && mult_valid && !spec.result_slot_equals_source_slot && spec.producer_matches_slot_and_type && len == spec.claimed_length
-        && spec.same_element_and_ceiling_ok && |bso|::bso_access_covers(spec.view.access, access) && spec.source_qualifications_empty && projected_subset_ok
-        && spec.result_qualifications_empty && spec.all_result_projected_are_element_membership && spec.result_establishments_empty && spec.result_is_element_view
-        && spec.result_claims_empty && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard && prev_ok;
+    let ok: bool = spec.has_structural_result && spec.view.has_descriptor_home && mult_valid && !spec.result_slot_equals_source_slot && spec.producer_matches_slot_and_type
+        && len == spec.claimed_length && spec.same_element_and_ceiling_ok && |bso|::bso_access_covers(spec.view.access, access) && spec.source_qualifications_empty
+        && projected_subset_ok && spec.result_qualifications_empty && spec.all_result_projected_are_element_membership && spec.result_establishments_empty
+        && spec.result_is_element_view && spec.result_claims_empty && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard
+        && prev_ok;
     match ok {
-        true -> view_subslice(spec.view, spec.start, spec.end, access),
+        true -> bind_window(spec.view, spec.start, spec.end, access, spec.result_home),
         false -> fail
     }
 }

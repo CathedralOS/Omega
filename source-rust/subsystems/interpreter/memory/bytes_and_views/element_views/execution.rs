@@ -32,9 +32,7 @@ impl TerminalExecution<'_> {
             .get(&crate::boundary::values::StructuralRuntimePlace::from(
                 resolved,
             ))
-            .filter(|view| {
-                view.descriptor_home().is_some() && view.matches_descriptor_home(resolved)
-            })
+            .filter(|view| view.matches_descriptor_home(resolved))
             .or_else(|| match (&self.returned_element_view, &self.result) {
                 (Some(view), Some(crate::TerminalExecutionResult::Structural(returned)))
                     if view.matches_bound_descriptor_home(&returned.value, resolved) =>
@@ -869,7 +867,7 @@ impl TerminalExecution<'_> {
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::TypeParameter => {
                 let view = if let Some(view) = borrowed_view {
-                    view.with_descriptor_home(descriptor_value.clone())
+                    view
                 } else {
                     let CollectionStorage {
                         collection, home, ..
@@ -896,7 +894,8 @@ impl TerminalExecution<'_> {
                         .ok_or(malformed())?
                 } else {
                     view
-                };
+                }
+                .with_descriptor_home(descriptor_value.clone());
                 (
                     None,
                     Some(RuntimeRows::from_rows(
