@@ -55,6 +55,9 @@ impl Entry {
         let pinned = match self.pinned(flags) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound && flags & libc::O_CREAT != 0 => {
+                if flags & libc::O_DIRECTORY != 0 {
+                    return Err(io::ErrorKind::NotADirectory.into());
+                }
                 // O_EXCL guarantees a newly created regular file. A concurrent creator
                 // may win the name; re-enter through the checked existing-object path.
                 let fd = unsafe {
@@ -330,8 +333,14 @@ impl Filesystem {
                 if flags & !supported != 0 {
                     return Err(io::ErrorKind::Unsupported.into());
                 }
+                if flags & libc::O_ACCMODE == libc::O_ACCMODE {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
                 if flags & (libc::O_ACCMODE | libc::O_CREAT | libc::O_TRUNC | libc::O_APPEND) != 0 {
                     entry.writable()?;
+                }
+                if !fs.has_free_slot() {
+                    return Err(io::Error::from_raw_os_error(libc::EMFILE));
                 }
                 let file = entry.open(self.fd_directory, flags, *mode as libc::mode_t)?;
                 let guest = fs.issue(OwnedFd::from(file))?;
@@ -446,6 +455,9 @@ impl Filesystem {
                     .get_descriptor(*original)
                     .cloned()
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EBADF))?;
+                if !fs.has_free_slot() {
+                    return Err(io::Error::from_raw_os_error(libc::EMFILE));
+                }
                 let guest = fs.raw_call(number, operands, KernelResult::Descriptor)?;
                 if guest >= 0 {
                     self.set_descriptor(guest as i32, grant);

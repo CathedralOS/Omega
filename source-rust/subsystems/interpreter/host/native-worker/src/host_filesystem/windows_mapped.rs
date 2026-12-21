@@ -356,6 +356,14 @@ impl WindowsFilesystem {
         self.record_error(code);
     }
 
+    fn has_free_slot(&self) -> bool {
+        self.handles.len() < DESCRIPTOR_LIMIT
+            || self
+                .handles
+                .get(self.first_free_slot..)
+                .is_some_and(|tail| tail.iter().any(|slot| matches!(slot, HandleState::Free)))
+    }
+
     fn issue(&mut self, entry: IssuedHandle) -> Result<i64, u32> {
         if let Some(offset) = self.handles.get(self.first_free_slot..).and_then(|tail| {
             tail.iter()
@@ -542,6 +550,9 @@ impl WindowsFilesystem {
         if entry.root && (requests_write || flags_and_attributes & FILE_FLAG_BACKUP_SEMANTICS == 0)
         {
             return Err(ERROR_ACCESS_DENIED);
+        }
+        if !self.has_free_slot() {
+            return Err(ERROR_TOO_MANY_OPEN_FILES);
         }
 
         let nt_access = translate_access(desired_access) | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
@@ -762,6 +773,10 @@ impl WindowsFilesystem {
                 return None;
             }
         };
+        if !self.has_free_slot() {
+            self.record_error(ERROR_TOO_MANY_OPEN_FILES);
+            return None;
+        }
         let owned = match duplicate_raw_handle(native) {
             Ok(handle) => handle,
             Err(code) => {
@@ -810,6 +825,10 @@ impl WindowsFilesystem {
             desired_access & WRITE_ACCESS_MASK != 0 || flags & FILE_FLAG_DELETE_ON_CLOSE != 0;
         if requests_write && (access == DirectoryAccess::ReadOnly || root) {
             self.record_error(ERROR_ACCESS_DENIED);
+            return -1;
+        }
+        if !self.has_free_slot() {
+            self.record_error(ERROR_TOO_MANY_OPEN_FILES);
             return -1;
         }
         let allow_reparse_metadata =

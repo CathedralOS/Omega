@@ -91,6 +91,9 @@ impl Entry {
         let existing = match self.lstat() {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound && flags & libc::O_CREAT != 0 => {
+                if flags & libc::O_DIRECTORY != 0 {
+                    return Err(io::ErrorKind::NotADirectory.into());
+                }
                 // O_EXCL guarantees a newly created regular file. A concurrent creator
                 // may win the name; re-enter through the checked existing-object path.
                 let fd = unsafe {
@@ -225,6 +228,16 @@ impl DarwinFilesystem {
             Some(_) => Err(io::ErrorKind::PermissionDenied.into()),
             None => Err(io::Error::from_raw_os_error(libc::EBADF)),
         }
+    }
+
+    fn has_free_slot(&self) -> bool {
+        (self.first_free_slot..DESCRIPTOR_LIMIT).any(|guest_index| {
+            !self.models_standard(guest_index as i32)
+                && matches!(
+                    self.descriptors.get(guest_index),
+                    None | Some(DescriptorSlot::Free)
+                )
+        })
     }
 
     fn issue(
@@ -375,9 +388,15 @@ impl DarwinFilesystem {
         if flags & !supported != 0 {
             return Err(io::ErrorKind::Unsupported.into());
         }
+        if flags & libc::O_ACCMODE == libc::O_ACCMODE {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let entry = self.entry(dir, path)?;
         if flags & (libc::O_ACCMODE | libc::O_CREAT | libc::O_TRUNC | libc::O_APPEND) != 0 {
             entry.writable()?;
+        }
+        if !self.has_free_slot() {
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
         }
         let fd = entry.open(flags, mode)?;
         self.issue(fd, entry.mapping.access(), entry.guest_path)
@@ -429,6 +448,9 @@ impl DarwinFilesystem {
                 issued.guest_path.clone(),
             )
         };
+        if !self.has_free_slot() {
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        }
         let duplicated = unsafe { libc::fcntl(native, libc::F_DUPFD_CLOEXEC, 0) };
         if duplicated < 0 {
             return Err(io::Error::last_os_error());
@@ -993,5 +1015,76 @@ mod tests {
             .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
             .unwrap();
         assert_eq!(reused, 3);
+    }
+
+    #[test]
+    fn open_emfile_is_atomic_and_rejects_invalid_access_and_create_directory() {
+        let temp = TemporaryDirectory::create("darwin-guest-emfile-atomic", false).unwrap();
+        std::fs::write(temp.path().join("keep"), b"preserved").unwrap();
+        let mut grants = DirectoryMappings::default();
+        grants
+            .grant(temp.path(), "/", DirectoryAccess::ReadWrite)
+            .unwrap();
+        let mut fs = DarwinFilesystem::mapped(grants);
+
+        // Invalid O_ACCMODE == 3 is refused with EINVAL.
+        let invalid_access = fs
+            .open(libc::AT_FDCWD, c"/keep", libc::O_ACCMODE, 0o600)
+            .unwrap_err();
+        assert_eq!(DarwinFilesystem::errno_code(&invalid_access), libc::EINVAL);
+
+        // O_CREAT | O_DIRECTORY on a nonexistent path fails with ENOTDIR without creating a file.
+        let creat_dir = fs
+            .open(
+                libc::AT_FDCWD,
+                c"/no_such_dir",
+                libc::O_CREAT | libc::O_DIRECTORY | libc::O_WRONLY,
+                0o600,
+            )
+            .unwrap_err();
+        assert_eq!(DarwinFilesystem::errno_code(&creat_dir), libc::ENOTDIR);
+        assert!(!temp.path().join("no_such_dir").exists());
+
+        // Keep one valid descriptor open in slot 3 and fill all remaining slots.
+        let existing = fs
+            .open(libc::AT_FDCWD, c"/keep", libc::O_RDONLY, 0)
+            .unwrap();
+        assert_eq!(existing, 3);
+        fs.descriptors
+            .resize_with(DESCRIPTOR_LIMIT, || DescriptorSlot::Uncertain);
+        fs.first_free_slot = 0;
+
+        // O_CREAT under EMFILE must not create a stray file on disk.
+        let creat_err = fs
+            .open(
+                libc::AT_FDCWD,
+                c"/stray",
+                libc::O_CREAT | libc::O_WRONLY,
+                0o600,
+            )
+            .unwrap_err();
+        assert_eq!(DarwinFilesystem::errno_code(&creat_err), libc::EMFILE);
+        assert!(!temp.path().join("stray").exists());
+
+        // O_TRUNC under EMFILE must not wipe the existing file on disk.
+        let trunc_err = fs
+            .open(
+                libc::AT_FDCWD,
+                c"/keep",
+                libc::O_WRONLY | libc::O_TRUNC,
+                0o600,
+            )
+            .unwrap_err();
+        assert_eq!(DarwinFilesystem::errno_code(&trunc_err), libc::EMFILE);
+        assert_eq!(
+            std::fs::read(temp.path().join("keep")).unwrap(),
+            b"preserved"
+        );
+
+        // dup under EMFILE fails cleanly with EMFILE.
+        let dup_err = fs.dup(existing).unwrap_err();
+        assert_eq!(DarwinFilesystem::errno_code(&dup_err), libc::EMFILE);
+
+        fs.close(existing).unwrap();
     }
 }

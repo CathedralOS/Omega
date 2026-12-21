@@ -224,6 +224,9 @@ impl LinuxFilesystem {
         }
         let number = libc::c_long::try_from(number)
             .map_err(|_| io::Error::other("system call number exceeds its carrier"))?;
+        if result == KernelResult::Descriptor && !self.has_free_slot() {
+            return Ok(-i64::from(libc::EMFILE));
+        }
         let status = kernel_status(unsafe {
             libc::syscall(
                 number,
@@ -242,6 +245,17 @@ impl LinuxFilesystem {
             .map_err(|_| io::Error::other("kernel descriptor exceeds its native carrier"))?;
         let native = unsafe { std::os::fd::OwnedFd::from_raw_fd(native) };
         self.issue(native)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn has_free_slot(&self) -> bool {
+        (self.first_free_slot..DESCRIPTOR_LIMIT).any(|guest_index| {
+            !self.models_standard(guest_index as i32)
+                && matches!(
+                    self.descriptors.get(guest_index),
+                    None | Some(DescriptorSlot::Free)
+                )
+        })
     }
 
     #[cfg(target_os = "linux")]
