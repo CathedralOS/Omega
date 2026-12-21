@@ -3,7 +3,7 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 machine unreported(
     count: |core_wait|::WakeCount
-) -> bool {
+) -> bool8 {
     match count {
         |core_wait|::WakeCount::Unreported -> true,
         |core_wait|::WakeCount::Known { .. } -> false
@@ -15,7 +15,7 @@ public machine main()
     crashes? Trap {
     mutable notifications: AtomicU64;
     let zero: |core_wait|::WakeCount = |wait_wake|::AtomicWaitWake::wake_many(@notifications, 0u64);
-    let empty: bool = match zero {
+    let empty: bool8 = match zero {
         |core_wait|::WakeCount::Known { count } -> count == 0u64,
         |core_wait|::WakeCount::Unreported -> false
     };
