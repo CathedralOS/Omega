@@ -409,7 +409,7 @@ fn successor_selects_only_the_requested_build_from_its_frozen_package() {
         checkpoint.product_roots.as_deref().unwrap(),
         std::slice::from_ref(&main)
     );
-    let storage = &mut checkpoint.source_storage;
+    let storage = std::sync::Arc::make_mut(&mut checkpoint.source_storage);
     assert!(
         storage
             .sources
@@ -603,8 +603,7 @@ fn product_subject_sources_excludes_unregistered_nested_packages() {
         &mut Default::default(),
     )
     .unwrap();
-    let subject = checkpoint
-        .source_storage
+    let subject = std::sync::Arc::make_mut(&mut checkpoint.source_storage)
         .product_subject_sources(&mut Default::default())
         .unwrap();
     assert!(!subject.contains(&build));
@@ -667,8 +666,7 @@ fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() 
             &mut catalogue,
         )
         .unwrap();
-        let subject = checkpoint
-            .source_storage
+        let subject = std::sync::Arc::make_mut(&mut checkpoint.source_storage)
             .product_subject_sources(&mut catalogue)
             .unwrap();
         let (_, mut build) = checkpoint
