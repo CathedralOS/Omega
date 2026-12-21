@@ -888,3 +888,59 @@ mod bundled_child_stack_tests {
         assert!(!stack.has_active_frame());
     }
 }
+
+#[cfg(test)]
+mod product_tests {
+    use super::*;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+    use std::path::Path;
+
+    #[test]
+    fn warm_window_products_replan_on_handoff_input_miss() {
+        // Isolate both the process-wide retained records and the persistent store.
+        let workspace = TemporaryDirectory::create("window-handoffs", false).unwrap();
+        if std::env::var_os("OMEGA_WINDOW_CACHE_TEST").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .env("OMEGA_WINDOW_CACHE_TEST", "1")
+                .env("OMEGA_CACHE_DIR", workspace.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        package_compilation::toolchain_library::configure(
+            &manifest.join("../../../source/library"),
+        )
+        .unwrap();
+        let fixtures = manifest.join("../../application/tests/fixtures/linux_window/run");
+        let open = |case: &str| {
+            super::super::open_products(
+                super::super::ProjectInput::File(&fixtures.join(case).join("build.omg")),
+                &[TargetProfile::LinuxX64],
+                true,
+                false,
+                workspace.path(),
+                Default::default(),
+            )
+            .unwrap()
+            .into_single()
+            .unwrap();
+        };
+        open("selection");
+        open("paste");
+        // A valid target slot can describe a different transitive input graph.
+        // Force that miss independently of the host and prior cache contents.
+        let mut records = retained_records().lock().unwrap();
+        assert!(!records.entries.is_empty());
+        for (_, record) in &mut records.entries {
+            for ((_, _, digest), _) in &mut Arc::make_mut(record).stored_handoffs {
+                digest[0] ^= 1;
+            }
+        }
+        drop(records);
+        open("portable");
+    }
+}
