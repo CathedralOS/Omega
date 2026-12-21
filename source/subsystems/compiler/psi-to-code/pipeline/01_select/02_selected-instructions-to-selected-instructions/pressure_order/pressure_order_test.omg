@@ -1215,9 +1215,35 @@ public machine test_feedback_xor_exchange()
             defined_register: 10u32
         }
     ];
-    require_true(|fb|::has_serial_work(1u64, 12u64, true, 1u32, @callee_rows[..], 3u64, true, 10u32));
+    mutable has_depth: [bool8; 12];
+    mutable depths: [u64; 12];
+    require_true(|fb|::has_serial_work(
+        |fb|::PRIVATE_XOR_LIMITS,
+        1u64,
+        12u64,
+        true,
+        1u32,
+        @callee_rows[..],
+        3u64,
+        true,
+        10u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
     // Parameter 7 is consumed only by the final OR (depth 1) -> must not qualify.
-    require_true(!|fb|::has_serial_work(1u64, 12u64, true, 7u32, @callee_rows[..], 3u64, true, 10u32));
+    require_true(!|fb|::has_serial_work(
+        |fb|::PRIVATE_XOR_LIMITS,
+        1u64,
+        12u64,
+        true,
+        7u32,
+        @callee_rows[..],
+        3u64,
+        true,
+        10u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
 
     // 3. Positive feedback exchange: r3 is loop-carried feedback, r7 is independent header param.
     // Body: r8 = r1 ^ r3; r9 = r8 ^ r5; r10 = r9 ^ r7; r0 = call(r10).
@@ -1310,6 +1336,7 @@ public machine test_feedback_xor_exchange()
     };
 
     let plan1: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        |fb|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1328,6 +1355,7 @@ public machine test_feedback_xor_exchange()
     // Negative twin: shared intermediate r8 (mentions == 3) -> refused.
     mentions[8u64] = 3u64;
     let plan_shared: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        |fb|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1346,6 +1374,7 @@ public machine test_feedback_xor_exchange()
     // Negative twin: non-movable first XOR -> refused.
     body[0u64].is_movable_reduction = false;
     let plan_pinned: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        |fb|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1365,6 +1394,7 @@ public machine test_feedback_xor_exchange()
     require_true(|fb|::apply_feedback_exchange(@mutable body[..], 4u64, plan1));
     require_true(body[0u64].right_use == 7u32 && body[2u64].right_use == 3u32);
     let plan2: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        |fb|::PRIVATE_XOR_LIMITS,
         @body[..],
         4u64,
         @empty_edge[..],
@@ -1557,6 +1587,7 @@ public machine test_latency_prefix_and_budgeted_apply()
         7u64,
         small_budget,
         |lat|::LatencyTrial {
+            max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
             distance: |lat|::SCHEDULE_DISTANCE_NEAR,
             has_machine_filter: false,
             machine_id: 0u64
@@ -1572,6 +1603,7 @@ public machine test_latency_prefix_and_budgeted_apply()
         7u64,
         full_budget,
         |lat|::LatencyTrial {
+            max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
             distance: |lat|::SCHEDULE_DISTANCE_NEAR,
             has_machine_filter: true,
             machine_id: 0u64
@@ -1586,6 +1618,7 @@ public machine test_latency_prefix_and_budgeted_apply()
         7u64,
         full_budget,
         |lat|::LatencyTrial {
+            max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
             distance: |lat|::SCHEDULE_DISTANCE_NEAR,
             has_machine_filter: true,
             machine_id: 42u64
@@ -1630,8 +1663,22 @@ public machine test_pressure_order_empty_inputs_and_budgets()
     require_true(dout.status in |disc|::DiscoveryStatus::Complete && dout.site_count == 0u64);
 
     // 2. feedback
+    mutable has_depth: [bool8; 0];
+    mutable depths: [u64; 0];
     let empty_callees: [|fb|::CalleeRow; 0] = [];
-    require_true(!|fb|::has_serial_work(0u64, 0u64, true, 0u32, @empty_callees[..], 0u64, false, 0u32));
+    require_true(!|fb|::has_serial_work(
+        |fb|::PRIVATE_XOR_LIMITS,
+        0u64,
+        0u64,
+        true,
+        0u32,
+        @empty_callees[..],
+        0u64,
+        false,
+        0u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
 
     // 3. interactions
     let delta: |inter|::SignedDelta128 = |inter|::compute_extra_savings(10u64, 10u64, 10u64, 10u64);
@@ -1891,7 +1938,7 @@ public machine test_pressure_order_unbounded_slices()
     require_true(!over_chain.admitted);
 }
 
-public machine test_latency_and_feedback_unbounded_slices()
+public machine test_latency_and_feedback_limits_and_workspace()
     satisfies PressureOrderTests::run
     crashes? Trap {
     // 1. Latency scheduling on a 1032-row block (> LATENCY_MAX_BLOCK_ROWS = 1024) using in-place cycle permutation.
@@ -1902,18 +1949,18 @@ public machine test_latency_and_feedback_unbounded_slices()
     block[1031u64].defined_register = 7u32;
 
     let budget: |lat|::LatencyBudget = |lat|::clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
-    let trial: |lat|::LatencyTrial = |lat|::LatencyTrial {
+    mutable trial: |lat|::LatencyTrial = |lat|::LatencyTrial {
+        max_block_rows: |lat|::LATENCY_MAX_BLOCK_ROWS,
         distance: |lat|::SCHEDULE_DISTANCE_NEAR,
         has_machine_filter: false,
         machine_id: 0u64
     };
-    // Legacy wrapper enforces LATENCY_MAX_BLOCK_ROWS = 1024.
-    let legacy_res: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
-    require_true(legacy_res.windows_changed == 0u64 && block[1027u64].kind == |po|::KIND_WRAPPING_ADD_I64);
+    let skipped: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
+    require_true(skipped.windows_changed == 0u64 && skipped.next_budget.remaining_visits == 4095u64 && block[1027u64].kind == |po|::KIND_WRAPPING_ADD_I64);
 
-    // Slice entrypoint lifts the 1024-row cap and schedules the window in place.
-    let slice_res: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block_slices(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
-    require_true(slice_res.windows_changed == 1u64 && slice_res.next_budget.remaining_commits == 7u64);
+    trial.max_block_rows = block.length;
+    let scheduled: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
+    require_true(scheduled.windows_changed == 1u64 && scheduled.next_budget.remaining_commits == 7u64);
     require_true(block[1026u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1027u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1028u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64
         && block[1029u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1030u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1031u64].defined_register == 7u32);
     require_true(block[0u64].instruction_id == 0u32 && block[1031u64].instruction_id == 1031u32);
@@ -1929,9 +1976,29 @@ public machine test_latency_and_feedback_unbounded_slices()
     has_depth[79u64] = true;
     depths[79u64] = 999u64;
 
-    // Legacy wrapper rejects >64 regs / >32 rows; undersized scratch fails closed.
-    require_true(!|fb|::has_serial_work(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32));
-    require_true(!|fb|::has_serial_work_slices(
+    // Eligibility and workspace are independent checks.
+    let expanded: |fb|::FeedbackLimits = |fb|::FeedbackLimits {
+        callee_regs: 80u64,
+        callee_rows: 40u64,
+        body_rows: 40u64,
+        edge_rows: 64u64,
+        edge_bindings: 40u64
+    };
+    require_true(!|fb|::has_serial_work(
+        |fb|::PRIVATE_XOR_LIMITS,
+        1u64,
+        80u64,
+        true,
+        1u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        41u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
+    require_true(!|fb|::has_serial_work(
+        expanded,
         1u64,
         80u64,
         true,
@@ -1943,11 +2010,11 @@ public machine test_latency_and_feedback_unbounded_slices()
         @mutable small_has_depth[..],
         @mutable small_depths[..]
     ));
-    require_true(|fb|::has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(|fb|::has_serial_work(expanded, 1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
     // Unrelated dirty reg 79 was cleared -> returns false.
-    require_true(!|fb|::has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 79u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(!|fb|::has_serial_work(expanded, 1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 79u32, @mutable has_depth[..], @mutable depths[..]));
     // Reg 70 used only in final OR (depth 1) -> returns false.
-    require_true(!|fb|::has_serial_work_slices(1u64, 80u64, true, 70u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(!|fb|::has_serial_work(expanded, 1u64, 80u64, true, 70u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
 
     // 3. Feedback exchange planning over 40 body rows (> MAX_BODY_ROWS=32) and 40 edge bindings (> MAX_EDGE_BINDINGS=32).
     mutable body40: [|po|::SelectedRow; 40];
@@ -2040,7 +2107,8 @@ public machine test_latency_and_feedback_unbounded_slices()
         scratch_inst_id: 37u32
     };
 
-    let fb_legacy: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+    let declined: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        |fb|::PRIVATE_XOR_LIMITS,
         @body40[..],
         40u64,
         @empty_edge[..],
@@ -2053,9 +2121,10 @@ public machine test_latency_and_feedback_unbounded_slices()
         @origins[..],
         12u64
     );
-    require_true(!fb_legacy.found);
+    require_true(!declined.found);
 
-    let fb_slice: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange_slices(
+    let exchange: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        expanded,
         @body40[..],
         40u64,
         @empty_edge[..],
@@ -2068,10 +2137,10 @@ public machine test_latency_and_feedback_unbounded_slices()
         @origins[..],
         12u64
     );
-    require_true(fb_slice.found && fb_slice.first_row == 36u64 && fb_slice.last_row == 38u64 && fb_slice.feedback_reg == 3u32 && fb_slice.independent_reg == 7u32);
-    require_true(|fb|::carried_input_slices(@body40[..], 40u64, 39u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == 3u32);
-    require_true(|fb|::carried_input_slices(@body40[..], 40u64, 38u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == |po|::NO_REGISTER);
-    require_true(|fb|::apply_feedback_exchange(@mutable body40[..], 40u64, fb_slice));
+    require_true(exchange.found && exchange.first_row == 36u64 && exchange.last_row == 38u64 && exchange.feedback_reg == 3u32 && exchange.independent_reg == 7u32);
+    require_true(|fb|::carried_input(expanded, @body40[..], 40u64, 39u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == 3u32);
+    require_true(|fb|::carried_input(expanded, @body40[..], 40u64, 38u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == |po|::NO_REGISTER);
+    require_true(|fb|::apply_feedback_exchange(@mutable body40[..], 40u64, exchange));
     require_true(body40[36u64].right_use == 7u32 && body40[38u64].right_use == 3u32);
 
     machine fill_copy_prefix(
