@@ -585,3 +585,76 @@ public machine shared_mutation_unbounded_scratch_and_cycle_cache_soundness_test(
     cyc_fields[3u64].kind = |sm|::SM_FIELD_SCALAR;
     expect(|ep|::shared_mutation_for_type_with_scratch(@cyc_types[..], 4u64, @cyc_fields[..], 1u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
 }
+
+public machine test_writable_element_view_and_atomic_bounded_integer_fields()
+    satisfies PsiSemanticsSharedMutationTests::run
+    crashes? Trap {
+    mutable types: [|sm|::SharedMutTypeRow; 6];
+    types[0u64] = |sm|::SharedMutTypeRow {
+        type_id: 1u32,
+        shape: |sm|::SM_SHAPE_PRIMITIVE_SCALAR,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[1u64] = |sm|::SharedMutTypeRow {
+        type_id: 2u32,
+        shape: |sm|::SM_SHAPE_ELEMENT_VIEW,
+        array_len_zero: false,
+        child_type_id: 1u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[2u64] = |sm|::SharedMutTypeRow {
+        type_id: 3u32,
+        shape: |sm|::SM_SHAPE_ELEMENT_VIEW_WRITABLE,
+        array_len_zero: false,
+        child_type_id: 1u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types[3u64] = |sm|::SharedMutTypeRow {
+        type_id: 4u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 1u64
+    };
+    types[4u64] = |sm|::SharedMutTypeRow {
+        type_id: 5u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 1u64,
+        fields_len: 1u64
+    };
+    types[5u64] = |sm|::SharedMutTypeRow {
+        type_id: 6u32,
+        shape: |sm|::SM_SHAPE_ELEMENT_VIEW,
+        array_len_zero: false,
+        child_type_id: 5u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    mutable fields: [|sm|::SharedMutFieldRow; 2];
+    fields[0u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 3u32
+    };
+    fields[1u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_ATOMIC_BOUNDED_INTEGER,
+        structural_type_id: 0u32
+    };
+
+    expect(|ep|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 2u32) == |sm|::MUT_NONE);
+    expect(|ep|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 3u32) == |sm|::MUT_UNBOUNDED);
+    expect(|ep|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 4u32) == |sm|::MUT_UNBOUNDED);
+    expect(|ep|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 5u32) == |sm|::MUT_INLINE);
+    expect(|ep|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 6u32) == |sm|::MUT_UNBOUNDED);
+    expect(|ep|::shared_mutation_for_field(@types[..], 6u64, @fields[..], fields[1u64]) == |sm|::MUT_INLINE);
+}
