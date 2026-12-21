@@ -97,7 +97,7 @@ machine probe(
     show("cases ", workspace.helpers.policy.lowered.program.case_count);
     show("fields ", workspace.helpers.policy.lowered.program.field_count);
     show("bounds ", workspace.helpers.policy.lowered.program.field_bound_count);
-    let ok: bool = chosen == |selection|::SEED_OK && status == |selection|::SEED_OK && selection in |vocabulary|::Binding::Bound && workspace.helpers.policy.lowered.program.machine_count > 0
+    let ok: bool8 = chosen == |selection|::SEED_OK && status == |selection|::SEED_OK && selection in |vocabulary|::Binding::Bound && workspace.helpers.policy.lowered.program.machine_count > 0
         && |plans|::check_policy(
         @mutable workspace.helpers.policy,
         workspace.names.realization,

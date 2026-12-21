@@ -979,7 +979,7 @@ fn fail_open_pattern_ratchet_counts_rust_and_omega_violations() {
     assert_eq!(count_fail_open_patterns_rust(rust_sample), 3);
 
     let omega_sample = r#"
-        machine check(tag: u8) -> bool {
+        machine check(tag: u8) -> bool8 {
             // comment: _ -> true
             let s = "_ -> true";
             match tag {
@@ -987,7 +987,7 @@ fn fail_open_pattern_ratchet_counts_rust_and_omega_violations() {
                 _ -> true
             }
         }
-        machine safe(tag: u8) -> bool {
+        machine safe(tag: u8) -> bool8 {
             match tag {
                 0u8 -> true,
                 _ -> false

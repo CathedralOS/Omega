@@ -1918,7 +1918,7 @@ machine main() -> u64 { exported_add(41u64) }
     fn side_table_float_equality_routes_directly_with_canonical_numeric_intrinsic() {
         let mut timings = CompileTimings::default();
         let float_cmp_source = "\
-machine main() -> bool {
+machine main() -> bool8 {
     let left: f64 = 212.0;
     let right: f64 = 2.0;
     left == right

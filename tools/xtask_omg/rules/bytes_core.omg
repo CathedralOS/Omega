@@ -125,7 +125,7 @@ public machine copy_bytes<'target_life, 'source_life>(
 public machine slice_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -137,7 +137,7 @@ public machine slice_equal(
         right: @[u8],
         offset: u64,
         remaining_count: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && remaining_count <= left.length && offset == left.length - remaining_count
         reaches none
         terminates by remaining_count {
@@ -198,7 +198,7 @@ public machine slice_compare_lex(
 public machine starts_with(
     text: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     ensures !result || text.length >= prefix.length
     reaches none {
     transition text.length >= prefix.length {
@@ -210,7 +210,7 @@ public machine starts_with(
 public machine ends_with(
     text: @[u8],
     suffix: @[u8]
-) -> bool
+) -> bool8
     ensures !result || text.length >= suffix.length
     reaches none {
     transition text.length >= suffix.length {
@@ -333,14 +333,14 @@ public machine find_subslice_from(
 
 public machine is_ascii_whitespace(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 32 || byte_value == 9 || byte_value == 10 || byte_value == 13
 }
 
 public machine is_ascii_digit(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value >= 48 && byte_value <= 57
 }
@@ -680,7 +680,7 @@ public machine buffer_append_u64(
 
 public machine is_path_separator(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 47 || byte_value == 92
 }
@@ -779,7 +779,7 @@ public machine path_join_to_buffer(
     buffer: DynamicBytes,
     base: @[u8],
     child: @[u8],
-    use_backslash: bool
+    use_backslash: bool8
 ) -> BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -884,13 +884,13 @@ public machine buffer_append_stripped_windows_path(
 
 public machine needs_win32_extended_prefix(
     path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition path.length >= 240 {
         false -> false,
         true -> {
             let first_byte: u8 = path[0];
-            let is_alpha: bool = (first_byte >= 65 && first_byte <= 90) || (first_byte >= 97 && first_byte <= 122);
+            let is_alpha: bool8 = (first_byte >= 65 && first_byte <= 90) || (first_byte >= 97 && first_byte <= 122);
             is_alpha && path[1] == 58 && (path[2] == 47 || path[2] == 92)
         }
     }
@@ -951,7 +951,7 @@ public machine build_win32_extended_path(
 
 public machine is_regular_file_kind(
     kind: |fs_api|::FileKind
-) -> bool
+) -> bool8
     reaches none {
     transition kind {
         |fs_api|::FileKind::File -> true,
@@ -967,7 +967,7 @@ public machine is_regular_file_kind(
 
 public machine is_directory_kind(
     kind: |fs_api|::FileKind
-) -> bool
+) -> bool8
     reaches none {
     transition kind {
         |fs_api|::FileKind::Directory -> true,
@@ -983,7 +983,7 @@ public machine is_directory_kind(
 
 public machine is_interrupted_error(
     kind: |fs_api|::ErrorKind
-) -> bool
+) -> bool8
     reaches none {
     transition kind {
         |fs_api|::ErrorKind::Interrupted -> true,
@@ -1003,7 +1003,7 @@ public machine is_interrupted_error(
 
 machine is_canonicalize_fatal_error(
     kind: |fs_api|::ErrorKind
-) -> bool
+) -> bool8
     reaches none {
     transition kind {
         |fs_api|::ErrorKind::InvalidInput -> true,
@@ -1247,11 +1247,11 @@ public machine discover_current_repository(
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         let candidate_view: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@candidate_buffer.run);
         let candidate_slice: @[u8] = @candidate_view[0..min_u64(candidate_buffer.length, candidate_view.length)];
-        let is_workspace: bool = blocks? has_workspace_markers(candidate_slice);
+        let is_workspace: bool8 = blocks? has_workspace_markers(candidate_slice);
         transition is_workspace {
             true -> RepoDiscoverOutcome::Found { root_buffer: move candidate_buffer },
             false -> {
-                let is_git_root: bool = blocks? join_exists(candidate_slice, ".git", false);
+                let is_git_root: bool8 = blocks? join_exists(candidate_slice, ".git", false);
                 match is_git_root {
                     true -> RepoDiscoverOutcome::GitCheckoutNotWorkspace { root_buffer: move candidate_buffer },
                     false ->
@@ -1274,13 +1274,13 @@ public machine discover_current_repository(
 
     machine has_workspace_markers(
         directory: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        let has_cargo: bool = blocks? join_exists(directory, "Cargo.toml", true);
-        let has_xtask: bool = match has_cargo {
+        let has_cargo: bool8 = blocks? join_exists(directory, "Cargo.toml", true);
+        let has_xtask: bool8 = match has_cargo {
             false -> false,
             true -> blocks? join_exists(directory, "tools/xtask/Cargo.toml", true)
         };
@@ -1293,8 +1293,8 @@ public machine discover_current_repository(
     machine join_exists(
         base: @[u8],
         relative: @[u8],
-        require_regular_file: bool
-    ) -> bool
+        require_regular_file: bool8
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
@@ -1306,7 +1306,7 @@ public machine discover_current_repository(
                     BufferAppendOutcome::Ok { buffer as appended } -> move appended,
                     BufferAppendOutcome::Failed { buffer as failed_append } -> move failed_append
                 };
-                let need_sep: bool = path_step1.length > 0 && base.length > 0 && !is_path_separator(base[base.length - 1]);
+                let need_sep: bool8 = path_step1.length > 0 && base.length > 0 && !is_path_separator(base[base.length - 1]);
                 let path_step2: DynamicBytes = match need_sep {
                     false -> move path_step1,
                     true ->
@@ -1320,7 +1320,7 @@ public machine discover_current_repository(
                     BufferAppendOutcome::Failed { buffer as failed_append } -> move failed_append
                 };
                 let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@joined_buffer.run);
-                let found: bool = blocks? query_path_exists(@joined_view[0..min_u64(joined_buffer.length, joined_view.length)], require_regular_file);
+                let found: bool8 = blocks? query_path_exists(@joined_view[0..min_u64(joined_buffer.length, joined_view.length)], require_regular_file);
                 buffer_release(move joined_buffer);
                 found
             }
@@ -1329,8 +1329,8 @@ public machine discover_current_repository(
 
     machine query_path_exists(
         path: @[u8],
-        require_regular_file: bool
-    ) -> bool
+        require_regular_file: bool8
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
@@ -1346,7 +1346,7 @@ public machine discover_current_repository(
                             BufferCreateOutcome::Ok { buffer as extent_storage } -> {
                                 let extent_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@extent_storage.run);
                                 let safe_extent_length: u64 = min_u64(extent_storage.length, extent_bytes.length);
-                                let exists: bool = blocks? query_metadata_slice(@extent_bytes[0..safe_extent_length], require_regular_file);
+                                let exists: bool8 = blocks? query_metadata_slice(@extent_bytes[0..safe_extent_length], require_regular_file);
                                 buffer_release(move extent_storage);
                                 exists
                             }
@@ -1356,8 +1356,8 @@ public machine discover_current_repository(
 
         machine query_metadata_slice(
             target_path: @[u8],
-            require_regular_file: bool
-        ) -> bool
+            require_regular_file: bool8
+        ) -> bool8
             blocks?
             reaches |fs_auth|::FilesystemMetadataQuery {
             transition |byte_obs|::no_nul(target_path) {

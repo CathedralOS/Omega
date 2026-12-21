@@ -781,6 +781,13 @@ machine enter_named(
         |names|::NameResult::Parsed { name, rest } -> {
             let next: u8 = |input|::cursor_code(stream, rest);
             transition {
+                next != LESS && |keywords|::lexeme_equals(|text|::spelling(source, |input|::current_word_span(stream, cursor)), "bool") ->
+                    Step::Stop {
+                        result: TypeResult::Refused {
+                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::PlainBoolean },
+                            site: cursor
+                        }
+                    },
                 !application && next == |input|::PUNCT_LEFT_BRACKET ->
                     Step::Stop {
                         result: TypeResult::Refused {

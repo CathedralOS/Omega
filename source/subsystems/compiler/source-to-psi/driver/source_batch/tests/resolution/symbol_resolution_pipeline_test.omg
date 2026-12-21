@@ -207,7 +207,7 @@ public machine test_signature_predicate_uses_its_parameter_scope()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
-    let source: @[u8] = "machine premise(input: bool) -> bool { true } data Observe = machine(kept: bool) -> bool requires premise(kept);";
+    let source: @[u8] = "machine premise(input: bool8) -> bool8 { true } data Observe = machine(kept: bool8) -> bool8 requires premise(kept);";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let premise: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "premise", |side|::KIND_MACHINE);
     let alias: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Observe", |side|::KIND_TYPE_ALIAS);
@@ -218,7 +218,7 @@ public machine test_signature_predicate_uses_its_parameter_scope()
     require_ok(contains (@workspace.resolved.expr_syms[..], premise, count));
     require_ok(contains (@workspace.resolved.expr_syms[..], kept, count));
     expect_refused(
-        "machine premise(input: bool) -> bool { true } data Observe = machine(kept: bool) -> bool requires premise(input);",
+        "machine premise(input: bool8) -> bool8 { true } data Observe = machine(kept: bool8) -> bool8 requires premise(input);",
         |side|::REFUSAL_UNDECLARED_IDENTIFIER,
         @mutable workspace
     );
@@ -497,7 +497,7 @@ public machine test_end_to_end_duplicate_declaration_and_member_refusals()
     expect_refused("data Pair { first: u64; } data Pair { second: u64; }", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
     expect_refused("data Counter {} machine Counter::reset() {}", |side|::REFUSAL_DATA_OWNED_MACHINE, @mutable workspace);
     // Unscoped const colliding with data declaration name.
-    expect_refused("data Flag { bit: bool; } const Flag: u64 = 1u64;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
+    expect_refused("data Flag { bit: bool8; } const Flag: u64 = 1u64;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
     // Duplicate data fields inside the same record.
     expect_refused("data Point { coord: u64; coord: u64; }", |side|::REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
     // Duplicate variant cases inside the same tagged union.
@@ -551,7 +551,7 @@ public machine test_domain_declarations_keep_carriers_and_generic_scope()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
-    let source: @[u8] = "data A { x: u8; } data B { x: u8; } public domain A::Point; domain B::Point; domain<T> T::Selected; domain<P> u64::Indexed<P>; machine use_point(x: A in A::Point, y: B in Selected) -> bool { x in A::Point }";
+    let source: @[u8] = "data A { x: u8; } data B { x: u8; } public domain A::Point; domain B::Point; domain<T> T::Selected; domain<P> u64::Indexed<P>; machine use_point(x: A in A::Point, y: B in Selected) -> bool8 { x in A::Point }";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let a: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "A::Point", |side|::KIND_DOMAIN) as u64;
     let b: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "B::Point", |side|::KIND_DOMAIN) as u64;
@@ -568,9 +568,9 @@ public machine test_case_and_domain_membership_share_the_exact_carrier()
     satisfies SymbolResolutionTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
-    let source: @[u8] = "data A { case One; case Two; } domain A::Point; machine first(x: A) -> bool { x in A::One }";
+    let source: @[u8] = "data A { case One; case Two; } domain A::Point; machine first(x: A) -> bool8 { x in A::One }";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    expect_refused("data A { case One; } domain A::One; machine f(x: A) -> bool { x in A::One }", |side|::REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
+    expect_refused("data A { case One; } domain A::One; machine f(x: A) -> bool8 { x in A::One }", |side|::REFUSAL_DUPLICATE_MEMBER, @mutable workspace);
 }
 
 public machine test_deferred_resolution_refusals_reach_typing()
@@ -580,7 +580,7 @@ public machine test_deferred_resolution_refusals_reach_typing()
     // Only typing has the signatures needed to distinguish overloads.
     refuses("machine run() {} machine run() {}", |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, @mutable workspace);
     refuses("data UsesMissing { value: |absent|::Thing; }", |types|::TYPE_REFUSAL_UNDECLARED_TYPE, @mutable workspace);
-    refuses("data A { value: u8 } machine f(x: A) -> bool { x in A::value }", |types|::TYPE_REFUSAL_DOMAIN_CARRIER, @mutable workspace);
+    refuses("data A { value: u8 } machine f(x: A) -> bool8 { x in A::value }", |types|::TYPE_REFUSAL_DOMAIN_CARRIER, @mutable workspace);
 
     machine refuses(
         source: @[u8],

@@ -2166,7 +2166,7 @@ public data ChildFilesystem<'view> {}
         let requests = r#"
 public boundary trait BuildRequestOperations {
     machine register_path_dependency<'plan, 'view>(
-        builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], location: @[u8],
+        builder: @BuildPlan<'plan>, explicit_alias: bool8, alias: @[u8], location: @[u8],
         max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>
     ) -> DependencyRegistration reaches none;
 }

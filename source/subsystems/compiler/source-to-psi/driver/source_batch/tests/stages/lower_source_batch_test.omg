@@ -404,7 +404,7 @@ public machine test_fixed_array_defaults_keep_the_declared_extent()
 
     let signed: @[u8] = "machine first() -> i8 { let values: [i8; 2]; values[0] }";
     check(|envelope|::parse_through_check_text(signed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let flags: @[u8] = "machine last() -> bool { let values: [bool; 2]; values[1] }";
+    let flags: @[u8] = "machine last() -> bool8 { let values: [bool8; 2]; values[1] }";
     check(|envelope|::parse_through_check_text(flags, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let outside: @[u8] = "machine past() -> u64 { let values: [u64; 2]; values[2] }";
     check(|envelope|::parse_through_check_text(outside, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -429,7 +429,7 @@ public machine test_publication_requires_closed_machine_instances()
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine main() crashes? Trap { transition identity::<bool>(true) && identity::<u64>(77u64) == 77u64 { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine main() crashes? Trap { transition identity::<bool8>(true) && identity::<u64>(77u64) == 77u64 { true -> {}, false -> { crash Trap; } } }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.lowered.machine_count == 3 && work.prepared.specs.type_args_count == 2);
     let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
@@ -589,7 +589,7 @@ public machine test_stored_machine_has_a_value_and_a_checked_declaration()
 public machine test_record_defaults_follow_the_declaring_page()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let bytes: @[u8] = "machine fresh() -> Pair { let row: Pair; row } data Pair [copy] { count: i32; valid: bool; }";
+    let bytes: @[u8] = "machine fresh() -> Pair { let row: Pair; row } data Pair [copy] { count: i32; valid: bool8; }";
     let split: u64 = 47;
     check(split <= bytes.length);
     mutable pair: PreparedPair;
@@ -711,7 +711,7 @@ public machine test_record_fields_reject_wrong_projection_ordinal()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data Status { code: u64; active: bool; } machine code(x: @Status) -> u64 { x.code }";
+    let source: @[u8] = "data Status { code: u64; active: bool8; } machine code(x: @Status) -> u64 { x.code }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let value: u64 = work.lowered.blocks[0].term_val_a as u64;
     check(value > 0 && value <= work.lowered.insts.length);
@@ -727,8 +727,8 @@ public machine test_record_fields_reject_wrong_projection_ordinal()
 public machine test_record_fields_keep_their_page_owner()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let bytes: @[u8] = "data First { id: u64; active: bool; }data Second { id: u8; } data Mode { case A; case B; }";
-    let split: u64 = 37;
+    let bytes: @[u8] = "data First { id: u64; active: bool8; }data Second { id: u8; } data Mode { case A; case B; }";
+    let split: u64 = 38;
     check(split <= bytes.length);
     mutable pair: PreparedPair;
     prepare_pair(bytes, split, false, @mutable pair);
@@ -1038,7 +1038,7 @@ public machine test_application_publishes_wide_integer_locals()
     );
     publish("machine main() { let x: u128 = 18446744073709551616u128; let y: u128 = x >>% 64u64; }", @mutable work, @mutable publication, @mutable bytes[..]);
     publish(
-        "machine main() { mutable x: u128 = 36893488147419103232u128; x = ~x; let flag: bool = x == 0u128; }",
+        "machine main() { mutable x: u128 = 36893488147419103232u128; x = ~x; let flag: bool8 = x == 0u128; }",
         @mutable work,
         @mutable publication,
         @mutable bytes[..]
@@ -1064,37 +1064,37 @@ public machine test_structured_call_operands()
     mutable work: |envelope|::Stage06Workspace;
     exercise(
         "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @u64 { identity::<@u64>(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @u64 { identity::<@bool>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @u64 { identity::<@bool8>(x) }",
         @mutable work
     );
     exercise(
         "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a u64 { identity::<@'a u64>(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a u64 { identity::<@'a bool>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a u64 { identity::<@'a bool8>(x) }",
         @mutable work
     );
     exercise(
         "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable u64 { identity::<@mutable u64>(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable u64 { identity::<@mutable bool>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable u64 { identity::<@mutable bool8>(x) }",
         @mutable work
     );
     exercise(
         "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[u64] { identity::<@[u64]>(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[u64] { identity::<@[bool]>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[u64] { identity::<@[bool8]>(x) }",
         @mutable work
     );
     exercise(
         "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [u64; 2] { identity::<[u64; 2]>(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [u64; 2] { identity::<[bool; 2]>(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [u64; 2] { identity::<[bool8; 2]>(x) }",
         @mutable work
     );
     exercise(
         "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) }",
-        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<bool>>(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<bool8>>(x) }",
         @mutable work
     );
     exercise(
         "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<u64> { identity::<@Box<u64>>(x) }",
-        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<u64> { identity::<@Box<bool>>(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<u64> { identity::<@Box<bool8>>(x) }",
         @mutable work
     );
 
@@ -1107,7 +1107,7 @@ public machine test_structured_call_operands()
     check(work.lowered.machines[0].return_type == work.lowered.machines[2].return_type);
     check(work.lowered.insts[4].arg_a == work.lowered.machines[0].spec_id);
     check(|envelope|::parse_through_check_text(
-        "data Box<T> { item: T; } machine second<A, B>(x: A, y: B) -> B { y } machine run(x: Box<u64>) -> Box<u64> { second::<bool, Box<u64>>(true,x) }",
+        "data Box<T> { item: T; } machine second<A, B>(x: A, y: B) -> B { y } machine run(x: Box<u64>) -> Box<u64> { second::<bool8, Box<u64>>(true,x) }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.specs.type_args[0] != 0 && work.prepared.specs.structured_types[0] == 0);
@@ -1135,7 +1135,7 @@ public machine test_structured_call_operands()
 public machine test_structured_operand_identity_across_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) } machine other(x: Box<bool>) -> Box<bool> { identity::<Box<bool>>(x) } machine again(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) }";
+    let source: @[u8] = "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) } machine other(x: Box<bool8>) -> Box<bool8> { identity::<Box<bool8>>(x) } machine again(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) }";
     let split: u64 = 126;
     check(split <= source.length);
     mutable pair: PreparedPair;
@@ -1179,43 +1179,43 @@ public machine test_closed_machine_structured_types()
     mutable work: |envelope|::Stage06Workspace;
     exercise(
         "machine keep<T>(v: @T) -> @T { v } machine run(x: @u64) -> @u64 { keep::<u64>(x) }",
-        "machine keep<T>(v: @T) -> @T { v } machine run(x: @u64) -> @u64 { keep::<bool>(x) }",
+        "machine keep<T>(v: @T) -> @T { v } machine run(x: @u64) -> @u64 { keep::<bool8>(x) }",
         |types|::TY_KIND_REFERENCE,
         @mutable work
     );
     exercise(
         "machine keep<'a, T>(v: @'a T) -> @'a T { v } machine run<'a>(x: @'a u64) -> @'a u64 { keep::<u64>(x) }",
-        "machine keep<'a, T>(v: @'a T) -> @'a T { v } machine run<'a>(x: @'a u64) -> @'a u64 { keep::<bool>(x) }",
+        "machine keep<'a, T>(v: @'a T) -> @'a T { v } machine run<'a>(x: @'a u64) -> @'a u64 { keep::<bool8>(x) }",
         |types|::TY_KIND_REFERENCE,
         @mutable work
     );
     exercise(
         "machine keep<'a, T>(v: @'a mutable T) -> @'a mutable T { v } machine run<'a>(x: @'a mutable u64) -> @'a mutable u64 { keep::<u64>(x) }",
-        "machine keep<'a, T>(v: @'a mutable T) -> @'a mutable T { v } machine run<'a>(x: @'a mutable u64) -> @'a mutable u64 { keep::<bool>(x) }",
+        "machine keep<'a, T>(v: @'a mutable T) -> @'a mutable T { v } machine run<'a>(x: @'a mutable u64) -> @'a mutable u64 { keep::<bool8>(x) }",
         |types|::TY_KIND_REFERENCE,
         @mutable work
     );
     exercise(
         "machine keep<'a, T>(v: @'a [T]) -> @'a [T] { v } machine run<'a>(x: @'a [u64]) -> @'a [u64] { keep::<u64>(x) }",
-        "machine keep<'a, T>(v: @'a [T]) -> @'a [T] { v } machine run<'a>(x: @'a [u64]) -> @'a [u64] { keep::<bool>(x) }",
+        "machine keep<'a, T>(v: @'a [T]) -> @'a [T] { v } machine run<'a>(x: @'a [u64]) -> @'a [u64] { keep::<bool8>(x) }",
         |types|::TY_KIND_REFERENCE,
         @mutable work
     );
     exercise(
         "machine keep<T>(v: [T; 2]) -> [T; 2] { v } machine run(x: [u64; 2]) -> [u64; 2] { keep::<u64>(x) }",
-        "machine keep<T>(v: [T; 2]) -> [T; 2] { v } machine run(x: [u64; 2]) -> [u64; 2] { keep::<bool>(x) }",
+        "machine keep<T>(v: [T; 2]) -> [T; 2] { v } machine run(x: [u64; 2]) -> [u64; 2] { keep::<bool8>(x) }",
         |types|::TY_KIND_ARRAY,
         @mutable work
     );
     exercise(
         "data Box<T> { item: T; } machine keep<T>(v: Box<T>) -> Box<T> { v } machine run(x: Box<u64>) -> Box<u64> { keep::<u64>(x) }",
-        "data Box<T> { item: T; } machine keep<T>(v: Box<T>) -> Box<T> { v } machine run(x: Box<u64>) -> Box<u64> { keep::<bool>(x) }",
+        "data Box<T> { item: T; } machine keep<T>(v: Box<T>) -> Box<T> { v } machine run(x: Box<u64>) -> Box<u64> { keep::<bool8>(x) }",
         |types|::TY_KIND_GENERIC_INSTANCE,
         @mutable work
     );
     exercise(
         "data Box<T> { item: T; } machine keep<'a, T>(v: @'a Box<T>) -> @'a Box<T> { v } machine run<'a>(x: @'a Box<u64>) -> @'a Box<u64> { keep::<u64>(x) }",
-        "data Box<T> { item: T; } machine keep<'a, T>(v: @'a Box<T>) -> @'a Box<T> { v } machine run<'a>(x: @'a Box<u64>) -> @'a Box<u64> { keep::<bool>(x) }",
+        "data Box<T> { item: T; } machine keep<'a, T>(v: @'a Box<T>) -> @'a Box<T> { v } machine run<'a>(x: @'a Box<u64>) -> @'a Box<u64> { keep::<bool8>(x) }",
         |types|::TY_KIND_REFERENCE,
         @mutable work
     );
@@ -1252,7 +1252,7 @@ public machine test_closed_machine_structured_types()
 public machine test_closed_calls_share_one_body_per_argument_list()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine run() -> bool { identity::<bool>(true) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool { identity::<bool>(false) }";
+    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine run() -> bool8 { identity::<bool8>(true) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool8 { identity::<bool8>(false) }";
     mutable work: |envelope|::Stage06Workspace;
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.specs.count == 5 && work.lowered.machine_count == 5 && work.verdict.checked_machine_count == 5);
@@ -1279,7 +1279,7 @@ public machine test_closed_calls_share_one_body_per_argument_list()
     |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
     check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNRESOLVED_CALL);
     check(|envelope|::parse_through_check_text(
-        "machine identity<T>(value: T) -> T { value } machine run() -> bool { identity::<bool>(7u64) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool { identity::<bool>(false) }",
+        "machine identity<T>(value: T) -> T { value } machine run() -> bool8 { identity::<bool8>(7u64) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool8 { identity::<bool8>(false) }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
@@ -1298,7 +1298,7 @@ public machine test_result_lifetime_selects_only_matching_inputs()
 public machine test_specialization_follows_parameter_order_into_locals()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine last<A, B>(first: A, chosen: B) -> B { let local: B = chosen; local } machine run() -> u64 { last::<bool, u64>(true, 7u64) }";
+    let source: @[u8] = "machine last<A, B>(first: A, chosen: B) -> B { let local: B = chosen; local } machine run() -> u64 { last::<bool8, u64>(true, 7u64) }";
     mutable work: |envelope|::Stage06Workspace;
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.lowered.machine_count == 2 && work.lowered.local_count == 3);
@@ -1306,7 +1306,7 @@ public machine test_specialization_follows_parameter_order_into_locals()
     check(!work.lowered.locals[2].is_param && work.lowered.locals[2].type_id == |types|::TYPE_U64);
     check(work.lowered.machines[0].return_type == |types|::TYPE_U64);
     check(|envelope|::parse_through_check_text(
-        "machine last<A, B>(first: A, chosen: B) -> B { let local: B = chosen; local } machine run() -> u64 { last::<u64, bool>(true, 7u64) }",
+        "machine last<A, B>(first: A, chosen: B) -> B { let local: B = chosen; local } machine run() -> u64 { last::<u64, bool8>(true, 7u64) }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
@@ -1314,8 +1314,8 @@ public machine test_specialization_follows_parameter_order_into_locals()
 public machine test_closed_call_into_another_page()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine run() -> bool { identity::<bool>(true) }machine identity<T>(value: T) -> T { value }";
-    let split: u64 = 48;
+    let source: @[u8] = "machine run() -> bool8 { identity::<bool8>(true) }machine identity<T>(value: T) -> T { value }";
+    let split: u64 = 50;
     check(split <= source.length);
     mutable pair: PreparedPair;
     prepare_pair(source, split, false, @mutable pair);
@@ -1417,7 +1417,7 @@ public machine test_lower_calls_across_pages()
 public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text; domain[u8; 2]::Text requires |obs|::valid_utf8(@self[..]); public machine main() { let a: [u8; 2] in Text = \"ok\" as +Text; let b: [u8; 2] in Text = [195u8, 169u8] as +Text; }core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;";
+    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text; domain[u8; 2]::Text requires |obs|::valid_utf8(@self[..]); public machine main() { let a: [u8; 2] in Text = \"ok\" as +Text; let b: [u8; 2] in Text = [195u8, 169u8] as +Text; }core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool8 reaches none;";
     let entry: @[u8] = @bytes[..259];
     let files: [|custody|::SourceFile; 2] = [
         file(0, 0, entry.length),
@@ -1512,7 +1512,7 @@ public machine test_lower_selected_rankings()
     expect("machine low(n: @u64) terminates by n in n..=n {}", 0, true);
     expect("machine missing(n: u64) terminates by n -> Unknown in 0..=n {}", 0, true);
     expect("machine signed(n: i32) terminates by n {}", 0, true);
-    expect("machine bounded(n: bool) terminates by n in 0..=1 {}", 0, true);
+    expect("machine bounded(n: bool8) terminates by n in 0..=1 {}", 0, true);
     expect("machine pair(n: u64, m: u64) terminates by (n, m) in n..=m {}", 0, true);
     expect("machine scalar(n: u64) terminates by n -> Slice::Length {}", 0, true);
     expect("machine pair(xs: @[u8], ys: @[u8]) terminates by (xs, ys) -> Slice::Length {}", 0, true);
@@ -1960,7 +1960,7 @@ public machine test_lower_refuses_foreign_ranking_handles()
 public machine test_forwarded_call_uses_the_current_specialization()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine identity<T>(v: T) -> T { v } machine relay<U>(v: U) -> U { identity::<U>(v) } machine run() -> bool { relay::<bool>(true) } machine other() -> u64 { relay::<u64>(4u64) }";
+    let source: @[u8] = "machine identity<T>(v: T) -> T { v } machine relay<U>(v: U) -> U { identity::<U>(v) } machine run() -> bool8 { relay::<bool8>(true) } machine other() -> u64 { relay::<u64>(4u64) }";
     mutable work: |envelope|::Stage06Workspace;
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.open_count == 1 && work.prepared.closed_count == 2);
@@ -1982,7 +1982,7 @@ public machine test_forwarded_call_uses_the_current_specialization()
 public machine test_direct_call_inference_reuses_the_explicit_specialization()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine take<T, U>(v: T, extra: U) -> U { extra } machine run() -> u64 { take::<bool>(true, 4u64) } machine other() -> u64 { take(false, 5u64) } machine complete() -> u64 { take::<bool, u64>(true, 6u64) }";
+    let source: @[u8] = "machine take<T, U>(v: T, extra: U) -> U { extra } machine run() -> u64 { take::<bool8>(true, 4u64) } machine other() -> u64 { take(false, 5u64) } machine complete() -> u64 { take::<bool8, u64>(true, 6u64) }";
     mutable work: |envelope|::Stage06Workspace;
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.specs.count == 4 && work.prepared.specs.type_args_count == 2);
@@ -1994,27 +1994,27 @@ public machine test_direct_call_inference_reuses_the_explicit_specialization()
     check(work.lowered.insts[8].op == |ir|::OP_CALL && work.lowered.insts[8].arg_a == target.spec_id);
     check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == target.spec_id);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(3u64, 4u64); }",
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(3u64, 4u64); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, false); }",
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(true, false); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U>(v: T, extra: U, again: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, 4u64, false); }",
+        "machine take<T, U>(v: T, extra: U, again: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(true, 4u64, false); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U, V>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, 4u64); }",
+        "machine take<T, U, V>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(true, 4u64); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true); }",
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(true); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool, u64, bool>(true, 4u64); }",
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8, u64, bool8>(true, 4u64); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
@@ -2023,18 +2023,18 @@ public machine test_returned_binder_lands_a_bare_integer_argument()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u8 = take::<bool>(true, 4); }", |types|::TYPE_U8, @mutable work);
-    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u16 = take::<bool>(true, 4); }", |types|::TYPE_U16, @mutable work);
-    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u32 = take::<bool>(true, 4); }", |types|::TYPE_U32, @mutable work);
-    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool>(true, 4); }", |types|::TYPE_U64, @mutable work);
-    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: i32 = take::<bool>(true, 4); }", |types|::TYPE_I32, @mutable work);
-    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: i64 = take::<bool>(true, 4); }", |types|::TYPE_I64, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u8 = take::<bool8>(true, 4); }", |types|::TYPE_U8, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u16 = take::<bool8>(true, 4); }", |types|::TYPE_U16, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u32 = take::<bool8>(true, 4); }", |types|::TYPE_U32, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u64 = take::<bool8>(true, 4); }", |types|::TYPE_U64, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: i32 = take::<bool8>(true, 4); }", |types|::TYPE_I32, @mutable work);
+    landed("machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: i64 = take::<bool8>(true, 4); }", |types|::TYPE_I64, @mutable work);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: bool = take::<bool>(true, 4); }",
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: bool8 = take::<bool8>(true, 4); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
     check(|envelope|::parse_through_check_text(
-        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u8 = take::<bool>(true, 256); }",
+        "machine take<T, U>(v: T, extra: U) -> U { extra } machine main() { let result: u8 = take::<bool8>(true, 256); }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::LowerRefused);
 
@@ -2058,42 +2058,42 @@ public machine test_inferred_structures_share_explicit_machine_keys()
     mutable work: |envelope|::Stage06Workspace;
     inferred(
         "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @u64 { identity(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @bool { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @bool8 { identity(x) }",
         @mutable work
     );
     inferred(
         "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a u64 { identity(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a bool { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a bool8 { identity(x) }",
         @mutable work
     );
     inferred(
         "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable u64 { identity(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable bool { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable bool8 { identity(x) }",
         @mutable work
     );
     inferred(
         "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [u64; 2] { identity(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [bool; 2] { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [bool8; 2] { identity(x) }",
         @mutable work
     );
     inferred(
         "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[u64] { identity(x) }",
-        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[bool] { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[bool8] { identity(x) }",
         @mutable work
     );
     inferred(
         "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity(x) }",
-        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<bool> { identity(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<bool8> { identity(x) }",
         @mutable work
     );
     inferred(
         "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<u64> { identity(x) }",
-        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<bool> { identity(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<bool8> { identity(x) }",
         @mutable work
     );
 
     check(|envelope|::parse_through_check_text(
-        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity(x) } machine again(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) } machine other(x: Box<bool>) -> Box<bool> { identity(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity(x) } machine again(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) } machine other(x: Box<bool8>) -> Box<bool8> { identity(x) }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.verdict.checked_machine_count == 5 && work.prepared.specs.type_args_count == 2);
@@ -2105,7 +2105,7 @@ public machine test_inferred_structures_share_explicit_machine_keys()
     check(work.lowered.insts[12].op == |ir|::OP_CALL && work.lowered.insts[12].arg_a == second.spec_id);
 
     check(|envelope|::parse_through_check_text(
-        "data Box<T> { item: T; } machine take<T, U>(v: T, w: U) -> U { w } machine run(x: Box<u64>) -> Box<u64> { take::<bool>(true, x) }",
+        "data Box<T> { item: T; } machine take<T, U>(v: T, w: U) -> U { w } machine run(x: Box<u64>) -> Box<u64> { take::<bool8>(true, x) }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.specs.type_args[0] != 0 && work.prepared.specs.structured_types[0] == 0);
@@ -2131,46 +2131,46 @@ public machine test_declared_inference_matches_nested_formals()
     mutable work: |envelope|::Stage06Workspace;
     inferred(
         "machine carry<T>(x: @T) -> @T { x } machine run(x: @u64) -> @u64 { carry(x) }",
-        "machine carry<T>(x: @T) -> @T { x } machine run(x: @u64) -> @bool { carry(x) }",
+        "machine carry<T>(x: @T) -> @T { x } machine run(x: @u64) -> @bool8 { carry(x) }",
         @mutable work
     );
     inferred(
         "machine carry<T>(x: @mutable T) -> @mutable T { x } machine run(x: @mutable u64) -> @mutable u64 { carry(x) }",
-        "machine carry<T>(x: @mutable T) -> @mutable T { x } machine run(x: @mutable u64) -> @mutable bool { carry(x) }",
+        "machine carry<T>(x: @mutable T) -> @mutable T { x } machine run(x: @mutable u64) -> @mutable bool8 { carry(x) }",
         @mutable work
     );
     inferred(
         "machine carry<T>(x: [T; 2]) -> [T; 2] { x } machine run(x: [u64; 2]) -> [u64; 2] { carry(x) }",
-        "machine carry<T>(x: [T; 2]) -> [T; 2] { x } machine run(x: [u64; 2]) -> [bool; 2] { carry(x) }",
+        "machine carry<T>(x: [T; 2]) -> [T; 2] { x } machine run(x: [u64; 2]) -> [bool8; 2] { carry(x) }",
         @mutable work
     );
     inferred(
         "machine carry<T>(x: @[T]) -> @[T] { x } machine run(x: @[u64]) -> @[u64] { carry(x) }",
-        "machine carry<T>(x: @[T]) -> @[T] { x } machine run(x: @[u64]) -> @[bool] { carry(x) }",
+        "machine carry<T>(x: @[T]) -> @[T] { x } machine run(x: @[u64]) -> @[bool8] { carry(x) }",
         @mutable work
     );
     inferred(
         "data Box<T> { value: T; } machine carry<T>(x: Box<T>) -> Box<T> { x } machine run(x: Box<u64>) -> Box<u64> { carry(x) }",
-        "data Box<T> { value: T; } machine carry<T>(x: Box<T>) -> Box<T> { x } machine run(x: Box<u64>) -> Box<bool> { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: Box<T>) -> Box<T> { x } machine run(x: Box<u64>) -> Box<bool8> { carry(x) }",
         @mutable work
     );
     inferred(
         "data Box<T> { value: T; } machine carry<T>(x: @Box<T>) -> @Box<T> { x } machine run(x: @Box<u64>) -> @Box<u64> { carry(x) }",
-        "data Box<T> { value: T; } machine carry<T>(x: @Box<T>) -> @Box<T> { x } machine run(x: @Box<u64>) -> @Box<bool> { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: @Box<T>) -> @Box<T> { x } machine run(x: @Box<u64>) -> @Box<bool8> { carry(x) }",
         @mutable work
     );
     inferred(
         "data Box<T> { value: T; } machine carry<T>(x: @[Box<T>]) -> @[Box<T>] { x } machine run(x: @[Box<u64>]) -> @[Box<u64>] { carry(x) }",
-        "data Box<T> { value: T; } machine carry<T>(x: @[Box<T>]) -> @[Box<T>] { x } machine run(x: @[Box<u64>]) -> @[Box<bool>] { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: @[Box<T>]) -> @[Box<T>] { x } machine run(x: @[Box<u64>]) -> @[Box<bool8>] { carry(x) }",
         @mutable work
     );
     inferred(
         "data Box<T> { value: T; } machine carry<T>(x: Box<Box<T>>) -> Box<Box<T>> { x } machine run(x: Box<Box<u64>>) -> Box<Box<u64>> { carry(x) }",
-        "data Box<T> { value: T; } machine carry<T>(x: Box<Box<T>>) -> Box<Box<T>> { x } machine run(x: Box<Box<u64>>) -> Box<Box<bool>> { carry(x) }",
+        "data Box<T> { value: T; } machine carry<T>(x: Box<Box<T>>) -> Box<Box<T>> { x } machine run(x: Box<Box<u64>>) -> Box<Box<bool8>> { carry(x) }",
         @mutable work
     );
     check(|envelope|::parse_through_check_text(
-        "data Pair<A,B> { left: A; right: B; } machine swap<T,U>(x: Pair<U,T>) -> Pair<U,T> { x } machine run(x: Pair<u64,bool>) -> Pair<u64,bool> { swap(x) }",
+        "data Pair<A,B> { left: A; right: B; } machine swap<T,U>(x: Pair<U,T>) -> Pair<U,T> { x } machine run(x: Pair<u64,bool8>) -> Pair<u64,bool8> { swap(x) }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.prepared.specs.type_args_count == 2 && work.prepared.specs.type_args[0] != work.prepared.specs.type_args[1]);
@@ -2185,7 +2185,7 @@ public machine test_declared_inference_matches_nested_formals()
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
     check(|envelope|::parse_through_check_text(
-        "data Box<T> { value: T; } machine one<T>(x: Box<T>, y: T) -> T { y } machine run(x: Box<u64>, y: bool) -> bool { one(x,y) }",
+        "data Box<T> { value: T; } machine one<T>(x: Box<T>, y: T) -> T { y } machine run(x: Box<u64>, y: bool8) -> bool8 { one(x,y) }",
         @mutable work
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
 
@@ -2208,7 +2208,7 @@ public machine test_nested_transition_leaves_return_from_the_machine()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let source: @[u8] = "machine choose(a: bool, b: bool) -> u64 { transition a { true -> { let x: u64 = 8u64; transition b { true -> x, _ -> 2 } }, _ -> { transition b { false -> 3, _ -> 4 } } } }";
+    let source: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { transition a { true -> { let x: u64 = 8u64; transition b { true -> x, _ -> 2 } }, _ -> { transition b { false -> 3, _ -> 4 } } } }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     // The two inner decisions each terminate twice. No join or
     // synthetic return is needed after either decision.
@@ -2226,9 +2226,9 @@ public machine test_match_exit_uses_machine_result_instead_of_join_type()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let exit: @[u8] = "machine choose(a: bool, b: bool) -> u64 { let seen: bool = match a { true -> { transition b { true -> 1u64, _ -> 2u64 } }, _ -> false }; 3u64 }";
+    let exit: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let seen: bool8 = match a { true -> { transition b { true -> 1u64, _ -> 2u64 } }, _ -> false }; 3u64 }";
     check(|envelope|::parse_through_check_text(exit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let wrong: @[u8] = "machine choose(a: bool, b: bool) -> u64 { let seen: bool = match a { true -> { transition b { true -> true, _ -> 2u64 } }, _ -> false }; 3u64 }";
+    let wrong: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let seen: bool8 = match a { true -> { transition b { true -> true, _ -> 2u64 } }, _ -> false }; 3u64 }";
     check(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
 
@@ -2236,9 +2236,9 @@ public machine test_nested_transition_refuses_missing_or_closed_exits()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let partial: @[u8] = "machine choose(a: bool, b: bool) -> u64 { transition a { true -> { transition b { true -> 1u64 } }, _ -> 3u64 } }";
+    let partial: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { transition a { true -> { transition b { true -> 1u64 } }, _ -> 3u64 } }";
     check(|envelope|::parse_through_check_text(partial, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
-    let closed: @[u8] = "machine choose(a: bool, b: bool) -> u64 crashes? Trap { transition a { true -> { crash Trap; transition b { true -> 1u64, _ -> 2u64 } }, _ -> 3u64 } }";
+    let closed: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 crashes? Trap { transition a { true -> { crash Trap; transition b { true -> 1u64, _ -> 2u64 } }, _ -> 3u64 } }";
     check(|envelope|::parse_through_check_text(closed, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
@@ -2248,7 +2248,7 @@ public machine test_saved_case_patterns_publish_on_borrowed_subjects()
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
-    let source: @[u8] = "data Variant { case Plain; case Data(value: u64); } machine main() crashes? Trap { let v: Variant = Variant::Data { value: 7u64 }; transition selected(@v) { false -> { crash Trap; }, true -> {} } } machine selected(v: @Variant) -> bool { match v { Variant::Data { .. } -> true, _ -> false } }";
+    let source: @[u8] = "data Variant { case Plain; case Data(value: u64); } machine main() crashes? Trap { let v: Variant = Variant::Data { value: 7u64 }; transition selected(@v) { false -> { crash Trap; }, true -> {} } } machine selected(v: @Variant) -> bool8 { match v { Variant::Data { .. } -> true, _ -> false } }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
     check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
@@ -2283,7 +2283,7 @@ public machine test_applied_record_projections_require_the_exact_application()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data Box<T> { value: T; } machine flags(a: @Box<bool>) -> bool { a.value } machine count(b: @Box<u64>) -> u64 { b.value }";
+    let source: @[u8] = "data Box<T> { value: T; } machine flags(a: @Box<bool8>) -> bool8 { a.value } machine count(b: @Box<u64>) -> u64 { b.value }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.typed.field_application_count == 2);
     check(work.typed.field_applications[0].symbol == work.typed.field_applications[1].symbol);
@@ -2303,7 +2303,7 @@ public machine test_named_scalar_aliases_establish_the_declared_zero()
     let delta: @[u8] = "data Delta = i32; machine read() -> i32 { let x: Delta; x }";
     check(|envelope|::parse_through_check_text(delta, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check_zero(@work.lowered, |ir|::OP_CONST_INT, |types|::TYPE_I32);
-    let flag: @[u8] = "data Flag = bool; machine read() -> bool { mutable x: Flag; x }";
+    let flag: @[u8] = "data Flag = bool8; machine read() -> bool8 { mutable x: Flag; x }";
     check(|envelope|::parse_through_check_text(flag, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check_zero(@work.lowered, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL);
 
@@ -2328,14 +2328,14 @@ public machine test_alias_defaults_require_a_plain_builtin_target()
     check(!(|envelope|::parse_through_check_text(missing, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
     let reference: @[u8] = "data View = @u64; machine read() -> @u64 { let x: View; x }";
     check(!(|envelope|::parse_through_check_text(reference, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
-    let different: @[u8] = "data Wrong = i32; machine main() { let x: Wrong; let y: bool = x; }";
+    let different: @[u8] = "data Wrong = i32; machine main() { let x: Wrong; let y: bool8 = x; }";
     check(!(|envelope|::parse_through_check_text(different, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 
     // Rust accepts the next two shapes. They require a longer expansion
     // or an application, so the single-hop path must leave them unestablished.
     let nested: @[u8] = "data Size = u64; data Count = Size; machine read() -> u64 { let x: Count; x }";
     check(!(|envelope|::parse_through_check_text(nested, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
-    let generic: @[u8] = "data Size<T> = u64; machine read() -> u64 { let x: Size<bool>; x }";
+    let generic: @[u8] = "data Size<T> = u64; machine read() -> u64 { let x: Size<bool8>; x }";
     check(!(|envelope|::parse_through_check_text(generic, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
@@ -2420,7 +2420,7 @@ public machine test_paired_guarded_borrows()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data Field [copy] { shape: u64; } data Signature [copy] { shapes: [Field; 256]; count: u64; } machine words(a: @Field, b: @Field) -> bool { a.shape == b.shape } machine fields(s: @Signature, a: @Field, b: @Field) -> bool { transition a.shape < 256 && b.shape < 256 && a.shape < s.count && b.shape < s.count { true -> words(@s.shapes[a.shape], @s.shapes[b.shape]), false -> false } }",
+        "data Field [copy] { shape: u64; } data Signature [copy] { shapes: [Field; 256]; count: u64; } machine words(a: @Field, b: @Field) -> bool8 { a.shape == b.shape } machine fields(s: @Signature, a: @Field, b: @Field) -> bool8 { transition a.shape < 256 && b.shape < 256 && a.shape < s.count && b.shape < s.count { true -> words(@s.shapes[a.shape], @s.shapes[b.shape]), false -> false } }",
         true
     );
 }
@@ -2429,7 +2429,7 @@ public machine test_paired_borrows_need_both_bounds()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data Field [copy] { shape: u64; } data Signature [copy] { shapes: [Field; 256]; } machine words(a: @Field, b: @Field) -> bool { a.shape == b.shape } machine fields(s: @Signature, a: @Field, b: @Field) -> bool { transition a.shape < 256 { true -> words(@s.shapes[a.shape], @s.shapes[b.shape]), false -> false } }",
+        "data Field [copy] { shape: u64; } data Signature [copy] { shapes: [Field; 256]; } machine words(a: @Field, b: @Field) -> bool8 { a.shape == b.shape } machine fields(s: @Signature, a: @Field, b: @Field) -> bool8 { transition a.shape < 256 { true -> words(@s.shapes[a.shape], @s.shapes[b.shape]), false -> false } }",
         false
     );
 }
@@ -2483,7 +2483,7 @@ public machine test_write_on_one_incoming_path_invalidates_the_guard()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row, change: bool) -> u64 { transition r.first < 4 { true -> { match change { true -> { r.first = 5; }, false -> {} }; r.table[r.first] }, false -> 0u64 } }",
+        "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row, change: bool8) -> u64 { transition r.first < 4 { true -> { match change { true -> { r.first = 5; }, false -> {} }; r.table[r.first] }, false -> 0u64 } }",
         false
     );
 }
@@ -2501,7 +2501,7 @@ public machine test_guarded_shared_field()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @R) -> bool { transition b.x.length > 0 { true -> b.x[0].length == 0, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @R) -> bool8 { transition b.x.length > 0 { true -> b.x[0].length == 0, false -> false } }",
         true
     );
 }
@@ -2510,7 +2510,7 @@ public machine test_guard_before_mutating_call()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine replace(b: @mutable R) { b.x = b.y; } machine ok(b: @mutable R) -> bool { transition b.x.length > 0 { true -> { replace(b); b.x[0].length == 0 }, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine replace(b: @mutable R) { b.x = b.y; } machine ok(b: @mutable R) -> bool8 { transition b.x.length > 0 { true -> { replace(b); b.x[0].length == 0 }, false -> false } }",
         false
     );
 }
@@ -2519,7 +2519,7 @@ public machine test_length_guard_applies_to_the_same_field()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { b.x.length == 1 && b.x[0].length == 0 }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { b.x.length == 1 && b.x[0].length == 0 }",
         true
     );
 }
@@ -2528,7 +2528,7 @@ public machine test_length_guard_handles_the_reversed_false_edge()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition 1 > b.x.length { true -> false, false -> b.x[0].length == 0 } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { transition 1 > b.x.length { true -> false, false -> b.x[0].length == 0 } }",
         true
     );
 }
@@ -2537,7 +2537,7 @@ public machine test_nested_read_needs_both_guarded_lengths()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { b.x.length > 0 && b.x[0].length > 0 && b.x[0][0] == 45u8 }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { b.x.length > 0 && b.x[0].length > 0 && b.x[0][0] == 45u8 }",
         true
     );
 }
@@ -2546,7 +2546,7 @@ public machine test_length_guard_does_not_cover_a_sibling()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition b.x.length == 1 { true -> b.y[0].length == 0, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { transition b.x.length == 1 { true -> b.y[0].length == 0, false -> false } }",
         false
     );
 }
@@ -2555,7 +2555,7 @@ public machine test_length_guard_does_not_cover_a_different_element()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { b.x.length == 2 && b.x[1].length != 0 && b.x[0][0] == 45u8 }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { b.x.length == 2 && b.x[1].length != 0 && b.x[0][0] == 45u8 }",
         false
     );
 }
@@ -2564,7 +2564,7 @@ public machine test_merged_paths_lose_the_length_guard()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { match b.x.length > 0 { true -> {}, false -> {} }; b.x[0].length == 0 }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { match b.x.length > 0 { true -> {}, false -> {} }; b.x[0].length == 0 }",
         false
     );
 }
@@ -2573,7 +2573,7 @@ public machine test_replacing_the_field_invalidates_its_length()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition b.x.length > 0 { true -> { b.x = b.y; b.x[0].length == 0 }, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { transition b.x.length > 0 { true -> { b.x = b.y; b.x[0].length == 0 }, false -> false } }",
         false
     );
 }
@@ -2582,7 +2582,7 @@ public machine test_writing_a_sibling_preserves_the_length()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool { transition b.x.length > 0 { true -> { b.y = b.x; b.x[0].length == 0 }, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { transition b.x.length > 0 { true -> { b.y = b.x; b.x[0].length == 0 }, false -> false } }",
         true
     );
 }
@@ -2672,7 +2672,7 @@ public machine test_payload_ordinal_belongs_to_its_case()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, _ -> 0u64 } }";
+    let source: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, _ -> 0u64 } }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.lowered.case_count == 2 && work.lowered.insts[3].op == |ir|::OP_FIELD_READ);
     check(work.lowered.insts[3].imm_u64 == work.lowered.insts[2].imm_u64 && work.lowered.insts[3].arg_b == 1);
@@ -2706,10 +2706,10 @@ public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_sy
     let entry_src: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
     let helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
     let policy_src: @[u8] = "use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();";
-    let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool { true }";
+    let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool8 { true }";
     let console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
 
-    let bytes: @[u8] = "main.omghelper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool { true }public machine tag() -> u64 { 2u64 }";
+    let bytes: @[u8] = "main.omghelper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool8 { true }public machine tag() -> u64 { 2u64 }";
 
     let o_helper: u64 = p_main.length;
     let o_policy: u64 = o_helper + p_helper.length;
@@ -3045,7 +3045,7 @@ public machine test_imported_case_payload_uses_the_constant_or_field_type()
         false
     );
     check_imported_case(
-        "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; const Pick: |buffers|::Chosen<u64> = |buffers|::Chosen::Some { value: 7u64 }; data Saved { pick: |buffers|::Chosen<bool>; } machine main() { let saved: Saved = Saved { pick: |buffers|::Chosen::Some { value: true } }; }",
+        "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; const Pick: |buffers|::Chosen<u64> = |buffers|::Chosen::Some { value: 7u64 }; data Saved { pick: |buffers|::Chosen<bool8>; } machine main() { let saved: Saved = Saved { pick: |buffers|::Chosen::Some { value: true } }; }",
         true
     );
 }
@@ -3460,9 +3460,9 @@ public machine test_boolean_projection_requires_true_at_the_call()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    let good: @[u8] = "data Mark [copy] { kept: bool; } machine project(mark: Mark) -> bool requires mark.kept ensures result == true { mark.kept } machine read() -> bool { let mark: Mark = Mark { kept: true }; project(mark) }";
+    let good: @[u8] = "data Mark [copy] { kept: bool8; } machine project(mark: Mark) -> bool8 requires mark.kept ensures result == true { mark.kept } machine read() -> bool8 { let mark: Mark = Mark { kept: true }; project(mark) }";
     check(|envelope|::parse_through_check_text(good, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let bad: @[u8] = "data Mark [copy] { kept: bool; } machine project(mark: Mark) -> bool requires mark.kept ensures result == true { mark.kept } machine read() -> bool { let mark: Mark = Mark { kept: false }; project(mark) }";
+    let bad: @[u8] = "data Mark [copy] { kept: bool8; } machine project(mark: Mark) -> bool8 requires mark.kept ensures result == true { mark.kept } machine read() -> bool8 { let mark: Mark = Mark { kept: false }; project(mark) }";
     check(|envelope|::parse_through_check_text(bad, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -3471,7 +3471,7 @@ public machine test_closed_tuple_dispatch()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage05Workspace;
-    let source: @[u8] = "data Step = machine(kept: bool) -> bool; machine left(kept: bool) -> bool { kept } machine right(kept: bool) -> bool { true } machine pair<const First: Step, const Second: Step>(kept: bool) -> bool { transition First(kept) { true -> Second(kept), _ -> false } } machine apply<const Observe: Step>(kept: bool) -> bool { Observe(kept) } machine main() -> bool { apply::<pair<left, right>>(true) }";
+    let source: @[u8] = "data Step = machine(kept: bool8) -> bool8; machine left(kept: bool8) -> bool8 { kept } machine right(kept: bool8) -> bool8 { true } machine pair<const First: Step, const Second: Step>(kept: bool8) -> bool8 { transition First(kept) { true -> Second(kept), _ -> false } } machine apply<const Observe: Step>(kept: bool8) -> bool8 { Observe(kept) } machine main() -> bool8 { apply::<pair<left, right>>(true) }";
     check(|envelope|::parse_through_lower_text(source, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
 }
 

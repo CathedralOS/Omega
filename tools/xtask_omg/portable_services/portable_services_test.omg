@@ -34,7 +34,7 @@ public trait HostSuite {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -98,7 +98,7 @@ machine insert_key(
 machine map_has(
     map: @|dyn|::StringMap,
     key: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition |dyn|::string_map_lookup(map, key) {
         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
@@ -109,7 +109,7 @@ machine map_has(
 machine sorted_facts_equal(
     facts_map: @|dyn|::StringMap,
     expected: @[@[u8]]
-) -> bool
+) -> bool8
     crashes? Trap
     crashes? Abort
     terminates?
@@ -124,7 +124,7 @@ machine sorted_facts_equal(
                     false
                 },
                 |dyn|::SortedIndicesOutcome::Ok { indices as sorted } -> {
-                    let ok: bool = compare_loop(facts_map, @sorted, expected, 0);
+                    let ok: bool8 = compare_loop(facts_map, @sorted, expected, 0);
                     |dyn|::u64_list_release(move sorted);
                     ok
                 }
@@ -136,7 +136,7 @@ machine sorted_facts_equal(
         sorted: @|dyn|::U64List,
         expected: @[@[u8]],
         position: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition position < expected.length {
@@ -213,7 +213,7 @@ public machine test_facts_read_refusals_limits_constants_and_clamps()
         "limit > 4294967295",
         "refuse InvalidInput"
     ];
-    let ok: bool = sorted_facts_equal(@got, @expected[..]);
+    let ok: bool8 = sorted_facts_equal(@got, @expected[..]);
     |dyn|::string_map_release(move got);
     require_true(ok);
 }
@@ -227,8 +227,8 @@ public machine test_guard_facts_survive_source_formatting()
     let first: |dyn|::StringMap = |facts_mod|::facts("transition rc > -2147483648 && tag == 78 {", new_map());
     let second: |dyn|::StringMap = |facts_mod|::facts("transition rc > - 2147483648\n    && tag == 78 {", new_map());
     let expected: [@[u8]; 2] = ["limit == 78", "limit > -2147483648"];
-    let ok1: bool = sorted_facts_equal(@first, @expected[..]);
-    let ok2: bool = sorted_facts_equal(@second, @expected[..]);
+    let ok1: bool8 = sorted_facts_equal(@first, @expected[..]);
+    let ok2: bool8 = sorted_facts_equal(@second, @expected[..]);
     |dyn|::string_map_release(move first);
     |dyn|::string_map_release(move second);
     require_true(ok1 && ok2);
@@ -242,7 +242,7 @@ public machine test_limits_skip_trivial_bounds_and_glued_suffixes()
     reaches |vm_api|::OsPageMemory {
     let out: |dyn|::StringMap = |facts_mod|::limits("a < 1 && b >= -1 && c < 255u8 && d == -4 && e < self.buffer.length", new_map());
     let expected: [@[u8]; 1] = ["limit == -4"];
-    let ok: bool = sorted_facts_equal(@out, @expected[..]);
+    let ok: bool8 = sorted_facts_equal(@out, @expected[..]);
     |dyn|::string_map_release(move out);
     require_true(ok);
 }
@@ -299,8 +299,8 @@ public machine test_grouped_reviews_name_every_member_and_reject_overlaps()
         },
         |portable_mod|::ParseBaselineOutcome::Ok { baseline } -> {
             let count: u64 = baseline.rows_map.count;
-            let has_read: bool = map_has(@baseline.rows_map, "Store.read | limit < 9 | linux_arm64");
-            let has_write: bool = map_has(@baseline.rows_map, "Store.write | limit < 9 | linux_arm64");
+            let has_read: bool8 = map_has(@baseline.rows_map, "Store.read | limit < 9 | linux_arm64");
+            let has_write: bool8 = map_has(@baseline.rows_map, "Store.write | limit < 9 | linux_arm64");
             |portable_mod|::release_baseline(move baseline);
             require_eq_u64(count, 2);
             require_true(has_read && has_write);
@@ -369,7 +369,7 @@ public machine test_comparison_reports_new_and_stale_rows()
     let rows_clean0: |portable_mod|::RowList = |portable_mod|::row_list_push(|portable_mod|::row_list_new(), "S", "a", "refuse Other", 16);
     let rows_clean: |portable_mod|::RowList = |portable_mod|::row_list_push(move rows_clean0, "S", "b", "refuse Other", 16);
     let clean_comp: |portable_mod|::Comparison = |portable_mod|::compare_rows_with_baseline(@rows_clean, @baseline);
-    let is_clean: bool = |portable_mod|::comparison_is_clean(@clean_comp);
+    let is_clean: bool8 = |portable_mod|::comparison_is_clean(@clean_comp);
     |portable_mod|::release_comparison(move clean_comp);
     |portable_mod|::release_row_list(move rows_clean);
     |portable_mod|::release_baseline(move baseline);
@@ -520,7 +520,7 @@ public machine test_closure_follows_calls_but_not_error_translation()
         },
         |family_mod|::MemberFactsOutcome::Ok { facts_map } -> {
             let expected: [@[u8]; 1] = ["limit < 4096"];
-            let ok: bool = sorted_facts_equal(@facts_map, @expected[..]);
+            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
             |dyn|::string_map_release(move facts_map);
             |family_mod|::family_release(move family);
             require_true(ok);
@@ -543,7 +543,7 @@ public machine test_same_named_providers_in_sibling_files_stay_distinct()
     let left_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fam2.body_texts.text.run);
     let left_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@fam2.body_texts, selected_left.body_id, left_text_view.length);
     let body_left: @[u8] = @left_text_view[left_span.start..left_span.end_offset];
-    let has_left: bool = match |byte_helpers|::find_subslice_from(body_left, "Left", 0) {
+    let has_left: bool8 = match |byte_helpers|::find_subslice_from(body_left, "Left", 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
     };
@@ -555,7 +555,7 @@ public machine test_same_named_providers_in_sibling_files_stay_distinct()
     let right_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.body_texts.text.run);
     let right_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.body_texts, selected_right.body_id, right_text_view.length);
     let body_right: @[u8] = @right_text_view[right_span.start..right_span.end_offset];
-    let has_right: bool = match |byte_helpers|::find_subslice_from(body_right, "Right", 0) {
+    let has_right: bool8 = match |byte_helpers|::find_subslice_from(body_right, "Right", 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
     };
@@ -607,7 +607,7 @@ public machine test_only_the_selected_raw_member_and_its_named_file_reach_the_po
         },
         |family_mod|::MemberFactsOutcome::Ok { facts_map } -> {
             let expected: [@[u8]; 1] = ["refuse Actual"];
-            let ok: bool = sorted_facts_equal(@facts_map, @expected[..]);
+            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
             |dyn|::string_map_release(move facts_map);
             require_true(ok);
         }
@@ -623,7 +623,7 @@ public machine test_only_the_selected_raw_member_and_its_named_file_reach_the_po
         },
         |family_mod|::MemberFactsOutcome::Ok { facts_map } -> {
             let expected: [@[u8]; 1] = ["refuse OtherProvider"];
-            let ok: bool = sorted_facts_equal(@facts_map, @expected[..]);
+            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
             |dyn|::string_map_release(move facts_map);
             require_true(ok);
         }
@@ -640,7 +640,7 @@ public machine test_only_the_selected_raw_member_and_its_named_file_reach_the_po
             |dyn|::string_map_release(move facts_map);
             let error_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
             let error_slice: @[u8] = @error_view[0..|byte_helpers|::min_u64(error_message.length, error_view.length)];
-            let has_expected: bool = match |byte_helpers|::find_subslice_from(error_slice, "calls `Raw::read` but its selected provider has no such member", 0) {
+            let has_expected: bool8 = match |byte_helpers|::find_subslice_from(error_slice, "calls `Raw::read` but its selected provider has no such member", 0) {
                 |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                 |byte_helpers|::FindOutcome::NotFound -> false
             };
@@ -681,7 +681,7 @@ public machine test_turbofish_calls_follow_generic_helpers_without_colliding_wit
         },
         |family_mod|::MemberFactsOutcome::Ok { facts_map } -> {
             let expected: [@[u8]; 1] = ["limit < 4096"];
-            let ok: bool = sorted_facts_equal(@facts_map, @expected[..]);
+            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
             |dyn|::string_map_release(move facts_map);
             |family_mod|::family_release(move family);
             require_true(ok);
@@ -746,7 +746,7 @@ machine write_fixture_file(
     root: @[u8],
     relative: @[u8],
     content: @[u8]
-) -> bool
+) -> bool8
     blocks?
     crashes? Trap
     crashes? Abort
@@ -758,12 +758,12 @@ machine write_fixture_file(
     };
     let full_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
     let path_slice: @[u8] = @full_path_view[0..|byte_helpers|::min_u64(full_path.length, full_path_view.length)];
-    let dir_ok: bool = match blocks? |byte_helpers|::ensure_parent_directory(path_slice) {
+    let dir_ok: bool8 = match blocks? |byte_helpers|::ensure_parent_directory(path_slice) {
         |byte_helpers|::WriteOutcome::Ok -> true,
         |byte_helpers|::WriteOutcome::InvalidPath -> false,
         |byte_helpers|::WriteOutcome::Failed -> false
     };
-    let wrote_ok: bool = match dir_ok {
+    let wrote_ok: bool8 = match dir_ok {
         false -> false,
         true -> blocks? |dyn|::write_entire_file(path_slice, content)
     };
@@ -851,7 +851,7 @@ machine remove_tree(
             |fs_api|::DirEntryResult::Ok { entry } -> {
                 let entry_length: u64 = |byte_helpers|::min_u64(entry.name_len, entry.name.length);
                 let name: @[u8] = @entry.name[0..entry_length];
-                let skip: bool = |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..");
+                let skip: bool8 = |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..");
                 let next_queue: |dyn|::StringList = match skip {
                     true -> move dir_queue,
                     false -> {
@@ -1055,7 +1055,7 @@ public machine test_selected_provider_loads_shared_adapters_but_not_other_platfo
     let selected_provider_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@selections.providers, selected_row, selected_prov_text_view.length);
     let selected_provider: @[u8] = @selected_prov_text_view[selected_provider_span.start..selected_provider_span.end_offset];
     let family: |family_mod|::Family = unwrap_select(move loaded_family, "Filesystem", selected_file, selected_provider);
-    let has_fs: bool = map_has(@family.file_map, "fs/fs.omg");
+    let has_fs: bool8 = map_has(@family.file_map, "fs/fs.omg");
     let loaded_count: u64 = family.file_names.count;
     |family_mod|::family_release(move family);
     |facts_mod|::release_provider_selection_table(move selections);

@@ -58,7 +58,7 @@ public data MemberFactsOutcome {
 }
 
 public data SelectedBodyOutcome [copy] {
-    found: bool;
+    found: bool8;
     body_id: u64;
 }
 
@@ -70,7 +70,7 @@ data TopLevelSpans [linear] {
 }
 
 data MemberScanOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     error_message: |byte_helpers|::DynamicBytes;
     member_starts: |dyn|::U64List;
     member_is_inline: |dyn|::U64List;
@@ -85,7 +85,7 @@ data SeenPendingPair [linear] {
 }
 
 data CallWalkOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     error_message: |byte_helpers|::DynamicBytes;
     seen: |dyn|::U64List;
     pending: |dyn|::U64List;
@@ -389,7 +389,7 @@ public machine classify_line(
                     }
                 },
                 false -> {
-                    let is_satisfies: bool = |byte_helpers|::starts_with(rest, "satisfies") && rest.length > 9 && |byte_helpers|::is_ascii_whitespace(rest[9]);
+                    let is_satisfies: bool8 = |byte_helpers|::starts_with(rest, "satisfies") && rest.length > 9 && |byte_helpers|::is_ascii_whitespace(rest[9]);
                     match is_satisfies {
                         true -> {
                             let trait_start: u64 = skip_leading_whitespace(rest, 9);
@@ -441,7 +441,7 @@ public machine classify_line(
     ) -> ClassifyResult
         ensures result.name_start == 0 && result.name_end == 0
         reaches none {
-        let matched: bool = |byte_helpers|::slice_equal(keyword, "data") || |byte_helpers|::slice_equal(keyword, "use") || |byte_helpers|::slice_equal(
+        let matched: bool8 = |byte_helpers|::slice_equal(keyword, "data") || |byte_helpers|::slice_equal(keyword, "use") || |byte_helpers|::slice_equal(
             keyword,
             "boundary"
         ) || |byte_helpers|::slice_equal(keyword, "domain") || |byte_helpers|::slice_equal(keyword, "trait") || |byte_helpers|::slice_equal(keyword, "enum")
@@ -566,13 +566,13 @@ machine generic_const_params(
 
 public machine is_translation(
     name: @[u8]
-) -> bool
+) -> bool8
     terminates?
     reaches none {
-    let has_error: bool = contains_ascii_ci(name, "error");
-    let has_errno: bool = contains_ascii_ci(name, "errno");
-    let has_kind_of: bool = contains_ascii_ci(name, "kind_of");
-    let has_reconstruct: bool = contains_ascii_ci(name, "reconstruct");
+    let has_error: bool8 = contains_ascii_ci(name, "error");
+    let has_errno: bool8 = contains_ascii_ci(name, "errno");
+    let has_kind_of: bool8 = contains_ascii_ci(name, "kind_of");
+    let has_reconstruct: bool8 = contains_ascii_ci(name, "reconstruct");
     transition has_error || has_errno || has_kind_of || has_reconstruct {
         true -> true,
         false -> has_trailing_kind_suffix(name, 0)
@@ -591,7 +591,7 @@ public machine is_translation(
     machine contains_ascii_ci(
         haystack: @[u8],
         lower_needle: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         scan_ci(haystack, lower_needle, 0)
@@ -600,7 +600,7 @@ public machine is_translation(
             haystack: @[u8],
             lower_needle: @[u8],
             offset: u64
-        ) -> bool
+        ) -> bool8
             requires offset <= haystack.length
             terminates by haystack.length - offset
             reaches none {
@@ -623,7 +623,7 @@ public machine is_translation(
             lower_needle: @[u8],
             base: u64,
             position: u64
-        ) -> bool
+        ) -> bool8
             requires lower_needle.length <= haystack.length && base <= haystack.length - lower_needle.length && position <= lower_needle.length
             terminates by lower_needle.length - position
             reaches none {
@@ -642,20 +642,20 @@ public machine is_translation(
     machine has_trailing_kind_suffix(
         name: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         let suffix: @[u8] = "_kind";
         transition name.length >= 5 && offset <= name.length - 5 {
             false -> false,
             true -> {
-                let matched: bool = to_lower_byte(name[offset]) == 95 && to_lower_byte(name[offset + 1]) == 107 && to_lower_byte(name[offset + 2]) == 105
+                let matched: bool8 = to_lower_byte(name[offset]) == 95 && to_lower_byte(name[offset + 1]) == 107 && to_lower_byte(name[offset + 2]) == 105
                     && to_lower_byte(name[offset + 3]) == 110 && to_lower_byte(name[offset + 4]) == 100;
                 match matched {
                     false -> has_trailing_kind_suffix(name, offset + 1),
                     true -> {
                         let next_position: u64 = offset + 5;
-                        let boundary_ok: bool = match next_position < name.length {
+                        let boundary_ok: bool8 = match next_position < name.length {
                             false -> true,
                             true -> !|facts_mod|::is_word(name[next_position])
                         };
@@ -682,7 +682,7 @@ public machine called_names(
 
     machine prefix_ends_with_word_colon_colon(
         prefix: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition |byte_helpers|::ends_with(prefix, "::") {
             false -> false,
@@ -695,7 +695,7 @@ public machine called_names(
 
     machine prefix_last_ws_token_is_machine(
         prefix: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let trimmed: @[u8] = trim_end_whitespace(prefix);
         transition |byte_helpers|::ends_with(trimmed, "machine") {
@@ -722,12 +722,12 @@ public machine called_names(
             true -> {
                 let word: @[u8] = @body[token.start..token.end];
                 let after: @[u8] = @body[token.end..body.length];
-                let is_upper_owner: bool = word.length > 0 && word[0] >= 65 && word[0] <= 90;
+                let is_upper_owner: bool8 = word.length > 0 && word[0] >= 65 && word[0] <= 90;
                 let next_names0: |dyn|::StringList = match is_upper_owner && |byte_helpers|::starts_with(after, "::") {
                     false -> move out_names,
                     true -> {
                         let member: @[u8] = |facts_mod|::ident(@after[2..after.length]);
-                        let member_starts_lower: bool = member.length > 0 && ((member[0] >= 97 && member[0] <= 122) || member[0] == 95);
+                        let member_starts_lower: bool8 = member.length > 0 && ((member[0] >= 97 && member[0] <= 122) || member[0] == 95);
                         let call_end: u64 = token.start +| word.length +| 2 +| member.length;
                         match member_starts_lower && token.start <= call_end && call_end <= body.length && |facts_mod|::opens_call(@after[(2 + member.length)..after.length]) {
                             false -> move out_names,
@@ -740,7 +740,7 @@ public machine called_names(
                     false -> move next_names0,
                     true -> {
                         let prefix: @[u8] = @body[0..token.start];
-                        let skipped: bool = prefix_ends_with_word_colon_colon(prefix) || prefix_last_ws_token_is_machine(prefix);
+                        let skipped: bool8 = prefix_ends_with_word_colon_colon(prefix) || prefix_last_ws_token_is_machine(prefix);
                         match skipped {
                             true -> move next_names0,
                             false -> {
@@ -895,7 +895,7 @@ machine is_full_ident_range(
     text: @[u8],
     start_position: u64,
     end_position: u64
-) -> bool
+) -> bool8
     requires start_position <= end_position && end_position <= text.length
     terminates?
     reaches none {
@@ -908,7 +908,7 @@ machine is_full_ident_range(
         text: @[u8],
         offset: u64,
         end_position: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= end_position && end_position <= text.length
         terminates by end_position - offset
         reaches none {
@@ -1300,7 +1300,7 @@ public machine family_add_source(
                                 let prov_key: |byte_helpers|::DynamicBytes = append_provider_key(file_id, decl_name);
                                 let pk0_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@prov_key.run);
                                 let safe_pk0_length: u64 = |byte_helpers|::min_u64(prov_key.length, pk0_view.length);
-                                let already_exists: bool = match |dyn|::string_map_lookup(@family.provider_head_map, @pk0_view[0..safe_pk0_length]) {
+                                let already_exists: bool8 = match |dyn|::string_map_lookup(@family.provider_head_map, @pk0_view[0..safe_pk0_length]) {
                                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                                     |dyn|::MapLookupOutcome::NotFound -> false
                                 };
@@ -1642,7 +1642,7 @@ public machine family_add_source(
         terminates?
         reaches |vm_api|::OsPageMemory {
         let line: @[u8] = @block_body[line_abs_start..line_abs_end];
-        let has_semi: bool = line.length >= 1 && |byte_helpers|::ends_with(line, ";");
+        let has_semi: bool8 = line.length >= 1 && |byte_helpers|::ends_with(line, ";");
         let semi_end: u64 = match has_semi {
             true -> line.length - 1,
             false -> line.length
@@ -1703,11 +1703,11 @@ public machine family_add_source(
                                 let req_member: @[u8] = @requirement[(colon_position + 2)..requirement.length];
                                 let req_abs_start: u64 = line_abs_start +| colon_position +| 2;
                                 let req_abs_end: u64 = line_abs_start +| eq_position;
-                                let owner_valid: bool = (owner.length > 0 && owner[0] == 124) || (owner.length > 0 && |byte_helpers|::slice_equal(
+                                let owner_valid: bool8 = (owner.length > 0 && owner[0] == 124) || (owner.length > 0 && |byte_helpers|::slice_equal(
                                     |facts_mod|::ident(owner),
                                     owner
                                 ));
-                                let member_valid: bool = req_member.length > 0 && |byte_helpers|::slice_equal(|facts_mod|::ident(req_member), req_member);
+                                let member_valid: bool8 = req_member.length > 0 && |byte_helpers|::slice_equal(|facts_mod|::ident(req_member), req_member);
                                 match owner_valid && member_valid {
                                     false ->
                                         scan_member_lines(
@@ -1837,7 +1837,7 @@ public machine family_add_source(
         line_abs_end: u64,
         req_abs_start: u64,
         req_abs_end: u64,
-        use_alias: bool,
+        use_alias: bool8,
         alias_index: u64,
         mach_abs_start: u64,
         mach_abs_end: u64,
@@ -1858,7 +1858,7 @@ public machine family_add_source(
         let safe_req_start: u64 = |byte_helpers|::min_u64(req_abs_start, safe_req_end);
         let safe_mach_end: u64 = |byte_helpers|::min_u64(mach_abs_end, block_body.length);
         let safe_mach_start: u64 = |byte_helpers|::min_u64(mach_abs_start, safe_mach_end);
-        let valid_machine_ident: bool = is_full_ident_range(block_body, safe_mach_start, safe_mach_end);
+        let valid_machine_ident: bool8 = is_full_ident_range(block_body, safe_mach_start, safe_mach_end);
         transition valid_machine_ident {
             false -> {
                 let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(
@@ -1955,7 +1955,7 @@ public machine family_add_source(
                 let pm_key: |byte_helpers|::DynamicBytes = append_provider_member_key(file_id, provider_name, member_name);
                 let pm0_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pm_key.run);
                 let safe_pm0_length: u64 = |byte_helpers|::min_u64(pm_key.length, pm0_view.length);
-                let dup: bool = match |dyn|::string_map_lookup(@family.provider_member_map, @pm0_view[0..safe_pm0_length]) {
+                let dup: bool8 = match |dyn|::string_map_lookup(@family.provider_member_map, @pm0_view[0..safe_pm0_length]) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                     |dyn|::MapLookupOutcome::NotFound -> false
                 };
@@ -2552,7 +2552,7 @@ public machine family_load(
                 let pend_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pending.text.run);
                 let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@pending, position, pend_text_view.length);
                 let file_path: @[u8] = @pend_text_view[fp_span.start..fp_span.end_offset];
-                let already_loaded: bool = match |dyn|::string_map_lookup(@family.file_map, file_path) {
+                let already_loaded: bool8 = match |dyn|::string_map_lookup(@family.file_map, file_path) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                     |dyn|::MapLookupOutcome::NotFound -> false
                 };
@@ -2635,7 +2635,7 @@ public machine family_load(
                     let ap_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@paths.text.run);
                     let path_s: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, position, ap_text_view.length);
                     let path_slice: @[u8] = @ap_text_view[path_s.start..path_s.end_offset];
-                    let skip: bool = |byte_helpers|::starts_with(path_slice, "{omega}") || |byte_helpers|::starts_with(path_slice, "{system}");
+                    let skip: bool8 = |byte_helpers|::starts_with(path_slice, "{omega}") || |byte_helpers|::starts_with(path_slice, "{system}");
                     match skip {
                         true -> push_alias_paths(paths, position + 1, move pending),
                         false ->
@@ -2750,7 +2750,7 @@ public machine family_member_facts(
         list: @|dyn|::StringList,
         needle: @[u8],
         position: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition position < list.count {
@@ -2917,8 +2917,8 @@ public machine family_member_facts(
                                     |byte_helpers|::FindOutcome::Found { index as colon_at } -> {
                                         let service: @[u8] = @call_name[0..colon_at];
                                         let member: @[u8] = @call_name[(colon_at + 2)..call_name.length];
-                                        let is_generic: bool = list_contains(gen_params, service, 0);
-                                        let has_service: bool = match is_generic {
+                                        let is_generic: bool8 = list_contains(gen_params, service, 0);
+                                        let has_service: bool8 = match is_generic {
                                             true -> false,
                                             false ->
                                                 match |dyn|::string_map_lookup(@family.selected_service_heads, service) {

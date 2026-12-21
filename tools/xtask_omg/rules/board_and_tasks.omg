@@ -37,14 +37,14 @@ public machine compiler_guide(
 
 machine is_upper_or_digit(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte >= 65 && byte <= 90) || (byte >= 48 && byte <= 57)
 }
 
 machine is_task_segment(
     seg: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition seg.length > 0 {
         false -> false,
@@ -56,7 +56,7 @@ machine is_task_segment(
         index: u64,
         remaining: u64,
         upper_count: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= seg.length && index == seg.length - remaining
         reaches none
         terminates by remaining {
@@ -81,7 +81,7 @@ machine is_task_segment(
 
 machine is_valid_task_candidate(
     candidate: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     check_segments(candidate, 0, 0)
 
@@ -89,7 +89,7 @@ machine is_valid_task_candidate(
         candidate: @[u8],
         scan_position: u64,
         seg_count: u64
-    ) -> bool
+    ) -> bool8
         requires scan_position <= candidate.length
         reaches none
         terminates by candidate.length - scan_position {
@@ -112,9 +112,9 @@ machine is_valid_task_candidate(
 machine extract_task_ids_to_map(
     text: @[u8],
     prefix_path: @[u8],
-    has_prefix: bool,
+    has_prefix: bool8,
     known_filter: @|dyn|::StringMap,
-    use_known_filter: bool,
+    use_known_filter: bool8,
     out_map: |dyn|::StringMap
 ) -> |dyn|::StringMap
     crashes? Trap
@@ -127,9 +127,9 @@ machine extract_task_ids_to_map(
         text: @[u8],
         byte_index: u64,
         prefix_path: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         known_filter: @|dyn|::StringMap,
-        use_known_filter: bool,
+        use_known_filter: bool8,
         out_map: |dyn|::StringMap
     ) -> |dyn|::StringMap
         crashes? Trap
@@ -139,7 +139,7 @@ machine extract_task_ids_to_map(
         transition byte_index < text.length {
             false -> move out_map,
             true -> {
-                let prev_invalid: bool = match byte_index > 0 {
+                let prev_invalid: bool8 = match byte_index > 0 {
                     false -> false,
                     true ->
                         |subset|::is_ident_byte(text[byte_index - 1]) || text[byte_index - 1] == 47 || text[byte_index - 1] == 46 || text[byte_index - 1] == 45
@@ -150,7 +150,7 @@ machine extract_task_ids_to_map(
                         let end: u64 = consume_task_chars(text, byte_index);
                         let candidate: @[u8] = @text[byte_index..end];
                         let end_plus_one: u64 = end +| 1;
-                        let suffix_invalid: bool = (end < text.length && (|subset|::is_ident_byte(text[end]) || text[end] == 45)) || (end < text.length
+                        let suffix_invalid: bool8 = (end < text.length && (|subset|::is_ident_byte(text[end]) || text[end] == 45)) || (end < text.length
                             && end_plus_one < text.length && text[end] == 46 && (text[end_plus_one] >= 97 && text[end_plus_one] <= 122));
                         let next_map: |dyn|::StringMap = match !suffix_invalid && is_valid_task_candidate(candidate) {
                             false -> move out_map,
@@ -184,15 +184,15 @@ machine extract_task_ids_to_map(
     machine record_candidate(
         candidate: @[u8],
         prefix_path: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         known_filter: @|dyn|::StringMap,
-        use_known_filter: bool,
+        use_known_filter: bool8,
         out_map: |dyn|::StringMap
     ) -> |dyn|::StringMap
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        let should_skip: bool = match use_known_filter {
+        let should_skip: bool8 = match use_known_filter {
             false -> false,
             true ->
                 match |dyn|::string_map_lookup(known_filter, candidate) {
@@ -323,11 +323,11 @@ public machine board_task_ids(
             |byte_helpers|::FindOutcome::NotFound -> move ids,
             |byte_helpers|::FindOutcome::Found { index as dot_end } -> {
                 let id: @[u8] = @rest[0..dot_end];
-                let has_dash: bool = match |byte_helpers|::find_byte_from(id, 45, 0) {
+                let has_dash: bool8 = match |byte_helpers|::find_byte_from(id, 45, 0) {
                     |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                     |byte_helpers|::FindOutcome::NotFound -> false
                 };
-                let valid: bool = id.length > 0 && (id[0] >= 65 && id[0] <= 90) && has_dash && all_id_chars(id, 0, id.length);
+                let valid: bool8 = id.length > 0 && (id[0] >= 65 && id[0] <= 90) && has_dash && all_id_chars(id, 0, id.length);
                 match valid {
                     false -> move ids,
                     true -> {
@@ -370,7 +370,7 @@ public machine board_task_ids(
         id: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= id.length && index == id.length - remaining
         reaches none
         terminates by remaining {
@@ -711,7 +711,7 @@ public machine citing_documents(
                         let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                         let candidate: @[u8] = @joined_view[0..safe_joined_length];
-                        let is_file: bool = blocks? |dyn|::is_regular_file_checked(candidate);
+                        let is_file: bool8 = blocks? |dyn|::is_regular_file_checked(candidate);
                         let next_p: |dyn|::StringList = match is_file {
                             false -> move paths,
                             true ->
@@ -782,7 +782,7 @@ public machine citing_documents(
                                         let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
                                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                                         let full: @[u8] = @joined_view[0..safe_joined_length];
-                                        let is_dir: bool = match entry.is_dir {
+                                        let is_dir: bool8 = match entry.is_dir {
                                             true -> true,
                                             false ->
                                                 match entry.is_file {
@@ -1097,7 +1097,7 @@ public machine dangling_task_violations(
                     true -> @pair_key[task_start..pair_key.length],
                     false -> @pair_key[0..0]
                 };
-                let in_baseline: bool = match |dyn|::string_map_lookup(baseline, pair_key) {
+                let in_baseline: bool8 = match |dyn|::string_map_lookup(baseline, pair_key) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                     |dyn|::MapLookupOutcome::NotFound -> false
                 };
@@ -1162,7 +1162,7 @@ public machine dangling_task_violations(
                 let base_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@baseline.text.run);
                 let pair_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(baseline, map_entry_index, base_text_view.length);
                 let pair_key: @[u8] = @base_text_view[pair_span.start..pair_span.end_offset];
-                let still_dangling: bool = match |dyn|::string_map_lookup(dangling, pair_key) {
+                let still_dangling: bool8 = match |dyn|::string_map_lookup(dangling, pair_key) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                     |dyn|::MapLookupOutcome::NotFound -> false
                 };
@@ -1245,7 +1245,7 @@ public machine dangling_task_violations(
 
 machine is_tasks_item_line(
     line: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition |byte_helpers|::starts_with(line, "## ") {
         true -> line.length > 3 && !|byte_helpers|::is_ascii_whitespace(line[3]),
@@ -1271,7 +1271,7 @@ machine is_tasks_item_line(
                                                 |byte_helpers|::FindOutcome::Found { index as sep } -> {
                                                     let id: @[u8] = @rest[0..sep];
                                                     let after: @[u8] = @rest[(sep + 4)..rest.length];
-                                                    let has_dash: bool = match |byte_helpers|::find_byte_from(id, 45, 0) {
+                                                    let has_dash: bool8 = match |byte_helpers|::find_byte_from(id, 45, 0) {
                                                         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                                                         |byte_helpers|::FindOutcome::NotFound -> false
                                                     };
@@ -1290,7 +1290,7 @@ machine is_tasks_item_line(
         slice: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
@@ -1310,7 +1310,7 @@ machine is_tasks_item_line(
         slice: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
@@ -1342,7 +1342,7 @@ public machine tasks_board_violations(
         text: @[u8],
         offset: u64,
         line_number: u64,
-        in_items: bool,
+        in_items: bool8,
         violations: |dyn|::StringList
     ) -> |dyn|::StringList
         crashes? Trap
@@ -1357,13 +1357,13 @@ public machine tasks_board_violations(
                     false -> move violations,
                     true -> {
                         let line: @[u8] = @text[split.line_start..split.line_end];
-                        let next_in_items: bool = in_items || |byte_helpers|::slice_equal(line, "## Priority (human-set only)");
+                        let next_in_items: bool8 = in_items || |byte_helpers|::slice_equal(line, "## Priority (human-set only)");
                         let trimmed_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(line);
                         let trimmed: @[u8] = @line[trimmed_span.start..trimmed_span.end_offset];
                         match trimmed.length == 0 {
                             true -> scan_lines(text, split.next_offset, line_number +| 1, next_in_items, move violations),
                             false -> {
-                                let starts_ws: bool = line.length > 0 && (line[0] == 32 || line[0] == 9);
+                                let starts_ws: bool8 = line.length > 0 && (line[0] == 32 || line[0] == 9);
                                 let violations_step_one: |dyn|::StringList = match starts_ws && !|byte_helpers|::starts_with(line, "  - ") && !|byte_helpers|::starts_with(
                                         line,
                                         "  Acceptance: "
@@ -1433,7 +1433,7 @@ public machine tasks_board_violations(
 
     machine starts_with_landed_ci(
         line: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition line.length < 7 {
             true -> false,

@@ -115,7 +115,7 @@ machine run_git_checked(
                 },
                 |byte_helpers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
                     let call_outcome: |dyn|::UnlimitedCommandResult = blocks? |dyn|::run_git_unlimited(repo_root, git_args, move out_b, move error_buffer);
-                    let succeeded: bool = call_outcome.succeeded;
+                    let succeeded: bool8 = call_outcome.succeeded;
                     let |dyn|::UnlimitedCommandResult {
                         succeeded as _,
                         spawn_failed as _,
@@ -188,7 +188,7 @@ public machine show_git_file(
 
 public machine pr_diff_base(
     repo_root: @[u8],
-    has_requested: bool,
+    has_requested: bool8,
     requested: @[u8]
 ) -> GitTextOutcome
     blocks?
@@ -643,7 +643,7 @@ machine write_repo_file_text(
     repo_root: @[u8],
     rel: @[u8],
     content: @[u8]
-) -> bool
+) -> bool8
     blocks?
     crashes? Trap
     crashes? Abort
@@ -660,7 +660,7 @@ machine write_repo_file_text(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as path_storage } -> {
                     let path_w_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@path_storage.run);
                     let safe_path_w_length: u64 = |byte_helpers|::min_u64(path_storage.length, path_w_view.length);
-                    let ok: bool = blocks? |dyn|::write_entire_file(@path_w_view[0..safe_path_w_length], content);
+                    let ok: bool8 = blocks? |dyn|::write_entire_file(@path_w_view[0..safe_path_w_length], content);
                     |byte_helpers|::buffer_release(move path_storage);
                     ok
                 }
@@ -682,14 +682,14 @@ public machine run_cli_from_list(
     machine parse_args_list(
         arguments: @|dyn|::StringList,
         position: u64,
-        has_base: bool,
+        has_base: bool8,
         base_index: u64,
-        has_title: bool,
+        has_title: bool8,
         title_index: u64,
-        has_body_file: bool,
+        has_body_file: bool8,
         body_file_index: u64,
         update_flags_mask: u64,
-        update_dangling: bool
+        update_dangling: bool8
     ) -> i32
         blocks?
         crashes? Trap
@@ -909,14 +909,14 @@ public machine run_cli(
 
 machine execute_check_rules(
     arguments: @|dyn|::StringList,
-    has_base: bool,
+    has_base: bool8,
     base_index: u64,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64,
     update_flags_mask: u64,
-    update_dangling: bool
+    update_dangling: bool8
 ) -> i32
     blocks?
     crashes? Trap
@@ -983,14 +983,14 @@ machine execute_check_rules(
 machine run_with_repo_root(
     repo_root: @[u8],
     arguments: @|dyn|::StringList,
-    has_base: bool,
+    has_base: bool8,
     base_index: u64,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64,
     update_flags_mask: u64,
-    update_dangling: bool
+    update_dangling: bool8
 ) -> i32
     blocks?
     crashes? Trap
@@ -1064,7 +1064,7 @@ machine apply_ratchet_updates(
                                     let formatted: |byte_helpers|::DynamicBytes = |ratchet|::format_ratchet_file(index, @counts, move out_b);
                                     let baseline_rel: @[u8] = |ratchet|::ratchet_baseline_path(index);
                                     let fmt_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@formatted.run);
-                                    let wrote: bool = blocks? write_repo_file_text(
+                                    let wrote: bool8 = blocks? write_repo_file_text(
                                         repo_root,
                                         baseline_rel,
                                         @fmt_view[0..|byte_helpers|::min_u64(formatted.length, fmt_view.length)]
@@ -1098,13 +1098,13 @@ machine run_check_or_dangling_update(
     repo_root: @[u8],
     semantic_ids: @|dyn|::StringMap,
     arguments: @|dyn|::StringList,
-    has_base: bool,
+    has_base: bool8,
     base_index: u64,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64,
-    update_dangling: bool
+    update_dangling: bool8
 ) -> i32
     blocks?
     crashes? Trap
@@ -1266,7 +1266,7 @@ machine write_dangling_baseline(
             let DanglingRowsResult { text as filled_text, written_count as count_written } = move rows_outcome;
             let ft_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@filled_text.run);
             let safe_ft_length: u64 = |byte_helpers|::min_u64(filled_text.length, ft_view.length);
-            let ok: bool = blocks? write_repo_file_text(repo_root, |board|::dangling_baseline(), @ft_view[0..safe_ft_length]);
+            let ok: bool8 = blocks? write_repo_file_text(repo_root, |board|::dangling_baseline(), @ft_view[0..safe_ft_length]);
             |byte_helpers|::buffer_release(move filled_text);
             match ok {
                 false -> {
@@ -1340,11 +1340,11 @@ machine run_full_checks(
     semantic_ids: @|dyn|::StringMap,
     dangling: @|dyn|::StringMap,
     arguments: @|dyn|::StringList,
-    has_base: bool,
+    has_base: bool8,
     base_index: u64,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64
 ) -> i32
     blocks?
@@ -1424,7 +1424,7 @@ machine run_full_checks(
                                 },
                                 FinalCheckOutcome::Ok { violations as all_violations } -> {
                                     blocks? print_all_violations(@all_violations, 0);
-                                    let is_clean: bool = all_violations.count == 0;
+                                    let is_clean: bool8 = all_violations.count == 0;
                                     |dyn|::string_list_release(move all_violations);
                                     match is_clean {
                                         true -> {
@@ -1572,9 +1572,9 @@ machine run_diff_and_metadata_checks(
     base_rev: @[u8],
     dangling_base_text: @[u8],
     arguments: @|dyn|::StringList,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64,
     violations: |dyn|::StringList
 ) -> FinalCheckOutcome
@@ -1634,9 +1634,9 @@ machine check_with_diff_info(
     renames_new: @|dyn|::StringMap,
     renames_old: @|dyn|::StringList,
     arguments: @|dyn|::StringList,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64,
     violations: |dyn|::StringList
 ) -> FinalCheckOutcome
@@ -1725,7 +1725,7 @@ machine check_ratchet_increases(
         false -> move violations,
         true -> {
             let baseline_rel: @[u8] = |ratchet|::ratchet_baseline_path(entry_slot_index);
-            let is_changed: bool = match |dyn|::string_map_lookup(changed_set, baseline_rel) {
+            let is_changed: bool8 = match |dyn|::string_map_lookup(changed_set, baseline_rel) {
                 |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                 |dyn|::MapLookupOutcome::NotFound -> false
             };
@@ -1820,7 +1820,7 @@ machine check_dangling_increase(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    let is_changed: bool = match |dyn|::string_map_lookup(changed_set, |board|::dangling_baseline()) {
+    let is_changed: bool8 = match |dyn|::string_map_lookup(changed_set, |board|::dangling_baseline()) {
         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
         |dyn|::MapLookupOutcome::NotFound -> false
     };
@@ -1915,11 +1915,11 @@ machine check_dangling_increase(
                     true -> @pair_key[task_start..pair_key.length],
                     false -> @pair_key[0..0]
                 };
-                let existed_direct: bool = match |dyn|::string_map_lookup(b_entries, pair_key) {
+                let existed_direct: bool8 = match |dyn|::string_map_lookup(b_entries, pair_key) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                     |dyn|::MapLookupOutcome::NotFound -> false
                 };
-                let existed_rename: bool = match existed_direct {
+                let existed_rename: bool8 = match existed_direct {
                     true -> true,
                     false -> check_renamed_pair(b_entries, renames_new, renames_old, path, task)
                 };
@@ -1938,7 +1938,7 @@ machine check_dangling_increase(
         renames_old: @|dyn|::StringList,
         path: @[u8],
         task: @[u8]
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
@@ -1965,7 +1965,7 @@ machine check_dangling_increase(
                         };
                         let kb2_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_b2.run);
                         let safe_kb2_length: u64 = |byte_helpers|::min_u64(key_b2.length, kb2_view.length);
-                        let found: bool = match |dyn|::string_map_lookup(b_entries, @kb2_view[0..safe_kb2_length]) {
+                        let found: bool8 = match |dyn|::string_map_lookup(b_entries, @kb2_view[0..safe_kb2_length]) {
                             |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                             |dyn|::MapLookupOutcome::NotFound -> false
                         };
@@ -2018,9 +2018,9 @@ machine check_dangling_increase(
 machine check_tasks_and_pr_metadata(
     repo_root: @[u8],
     arguments: @|dyn|::StringList,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64,
     violations: |dyn|::StringList
 ) -> FinalCheckOutcome
@@ -2059,9 +2059,9 @@ machine check_tasks_and_pr_metadata(
 machine finish_tasks_and_metadata(
     repo_root: @[u8],
     arguments: @|dyn|::StringList,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
-    has_body_file: bool,
+    has_body_file: bool8,
     body_file_index: u64,
     head_tasks: |byte_helpers|::DynamicBytes,
     violations: |dyn|::StringList
@@ -2134,7 +2134,7 @@ machine check_title_arg(
 machine check_body_file_arg(
     repo_root: @[u8],
     arguments: @|dyn|::StringList,
-    has_title: bool,
+    has_title: bool8,
     title_index: u64,
     body_file_arg: @[u8],
     violations: |dyn|::StringList

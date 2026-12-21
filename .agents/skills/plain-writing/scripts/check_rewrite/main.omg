@@ -57,30 +57,30 @@ data CheckState {
 }
 
 data ReadRes [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 data CompareOutcome [copy] {
-    failed: bool;
-    code_changed: bool;
+    failed: bool8;
+    code_changed: bool8;
     old_words: u64;
     new_words: u64;
     lost_count: u64;
 }
 
-machine is_ws(c: u8) -> bool reaches none {
+machine is_ws(c: u8) -> bool8 reaches none {
     c == 32 || c == 9 || c == 10 || c == 13
 }
 
-machine slice_eq(a: @[u8], b: @[u8]) -> bool
+machine slice_eq(a: @[u8], b: @[u8]) -> bool8
 reaches none
 terminates? {
     transition a.length == b.length {
         true -> walk(a, b, 0),
         _ -> false
     }
-    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool8
     requires a.length == b.length
     terminates? {
         transition i < a.length {
@@ -88,7 +88,7 @@ terminates? {
             _ -> true
         }
     }
-    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool8
     requires a.length == b.length && i < a.length
     terminates? {
         transition a[i] == b[i] {
@@ -98,7 +98,7 @@ terminates? {
     }
 }
 
-machine ends_with(s: @[u8], suffix: @[u8]) -> bool
+machine ends_with(s: @[u8], suffix: @[u8]) -> bool8
 reaches none
 terminates? {
     transition suffix.length <= s.length {
@@ -107,7 +107,7 @@ terminates? {
     }
 }
 
-machine copy_into(dst: @mutable [u8], off: u64, src: @[u8]) -> bool
+machine copy_into(dst: @mutable [u8], off: u64, src: @[u8]) -> bool8
 reaches none
 requires off <= dst.length
 terminates? {
@@ -115,7 +115,7 @@ terminates? {
         true -> walk(dst, off, src, 0),
         _ -> false
     }
-    machine walk(dst: @mutable [u8], off: u64, src: @[u8], i: u64) -> bool
+    machine walk(dst: @mutable [u8], off: u64, src: @[u8], i: u64) -> bool8
     requires off <= dst.length && src.length <= dst.length - off && i <= src.length
     terminates? {
         transition i < src.length {
@@ -123,7 +123,7 @@ terminates? {
             _ -> true
         }
     }
-    machine step(dst: @mutable [u8], off: u64, src: @[u8], i: u64) -> bool
+    machine step(dst: @mutable [u8], off: u64, src: @[u8], i: u64) -> bool8
     requires off <= dst.length && src.length <= dst.length - off && i < src.length
     terminates? {
         dst[off + i] = src[i];
@@ -131,7 +131,7 @@ terminates? {
     }
 }
 
-machine is_source_file(path: @[u8]) -> bool
+machine is_source_file(path: @[u8]) -> bool8
 reaches none
 terminates? {
     ends_with(path, ".rs") || ends_with(path, ".omg")
@@ -212,14 +212,14 @@ terminates? {
     }
 }
 
-machine starts_with_slashes(data: @[u8], s: u64, e: u64) -> bool
+machine starts_with_slashes(data: @[u8], s: u64, e: u64) -> bool8
 requires s <= e && e <= data.length
 reaches none {
     transition s < data.length && e - s >= 2 {
         true -> check2(data, s),
         _ -> false
     }
-    machine check2(data: @[u8], s: u64) -> bool
+    machine check2(data: @[u8], s: u64) -> bool8
     requires s < data.length {
         let s1: u64 = s + 1;
         transition s1 < data.length {
@@ -229,14 +229,14 @@ reaches none {
     }
 }
 
-machine starts_with_fence(data: @[u8], s: u64, e: u64) -> bool
+machine starts_with_fence(data: @[u8], s: u64, e: u64) -> bool8
 requires s <= e && e <= data.length
 reaches none {
     transition s < data.length && e - s >= 3 {
         true -> check3(data, s),
         _ -> false
     }
-    machine check3(data: @[u8], s: u64) -> bool
+    machine check3(data: @[u8], s: u64) -> bool8
     requires s < data.length {
         let s1: u64 = s + 1;
         transition s1 < data.length {
@@ -244,7 +244,7 @@ reaches none {
             _ -> false
         }
     }
-    machine check3b(data: @[u8], s: u64, s1: u64) -> bool
+    machine check3b(data: @[u8], s: u64, s1: u64) -> bool8
     requires s < data.length && s1 < data.length {
         let s2: u64 = s1 + 1;
         transition s2 < data.length {
@@ -258,7 +258,7 @@ machine count_words_slice(s: @[u8]) -> u64
 reaches none
 terminates? {
     walk(s, 0, false, 0)
-    machine walk(s: @[u8], i: u64, in_w: bool, acc: u64) -> u64
+    machine walk(s: @[u8], i: u64, in_w: bool8, acc: u64) -> u64
     requires i <= s.length
     terminates? {
         transition i < s.length {
@@ -266,7 +266,7 @@ terminates? {
             _ -> acc
         }
     }
-    machine step(s: @[u8], i: u64, in_w: bool, acc: u64) -> u64
+    machine step(s: @[u8], i: u64, in_w: bool8, acc: u64) -> u64
     requires i < s.length
     terminates? {
         transition is_ws(s[i]) {
@@ -305,7 +305,7 @@ terminates? {
 
 // Advance to the next non-blank, non-`//`-comment line.
 data CodeLine [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     end: u64;
     next: u64;
@@ -337,7 +337,7 @@ terminates? {
         let ts: u64 = trim_start(data, pos, le);
         let te: u64 = trim_end(data, ts, le);
         let next: u64 = match eol < data.length { true -> eol + 1, _ -> eol };
-        let skip: bool = te == ts || starts_with_slashes(data, ts, te);
+        let skip: bool8 = te == ts || starts_with_slashes(data, ts, te);
         transition skip {
             true -> walk(data, next),
             _ -> (CodeLine { found: true, start: pos, end: le, next: next })
@@ -345,11 +345,11 @@ terminates? {
     }
 }
 
-machine code_lines_equal(old_d: @[u8], new_d: @[u8]) -> bool
+machine code_lines_equal(old_d: @[u8], new_d: @[u8]) -> bool8
 reaches none
 terminates? {
     walk(old_d, 0, new_d, 0)
-    machine walk(old_d: @[u8], p1: u64, new_d: @[u8], p2: u64) -> bool
+    machine walk(old_d: @[u8], p1: u64, new_d: @[u8], p2: u64) -> bool8
     requires p1 <= old_d.length && p2 <= new_d.length
     terminates? {
         let l1: CodeLine = next_code_line(old_d, p1);
@@ -360,7 +360,7 @@ terminates? {
             _ -> false
         }
     }
-    machine cmp(old_d: @[u8], l1: CodeLine, new_d: @[u8], l2: CodeLine) -> bool
+    machine cmp(old_d: @[u8], l1: CodeLine, new_d: @[u8], l2: CodeLine) -> bool8
     requires l1.start <= l1.end && l1.end <= old_d.length && l1.next <= old_d.length
         && l2.start <= l2.end && l2.end <= new_d.length && l2.next <= new_d.length
     terminates? {
@@ -371,23 +371,23 @@ terminates? {
     }
 }
 
-machine marker_contains(ms: @MarkerSet, kind: u64, val: @[u8]) -> bool
+machine marker_contains(ms: @MarkerSet, kind: u64, val: @[u8]) -> bool8
 reaches none
 terminates? {
     walk(ms, kind, val, 0)
-    machine walk(ms: @MarkerSet, kind: u64, val: @[u8], i: u64) -> bool
+    machine walk(ms: @MarkerSet, kind: u64, val: @[u8], i: u64) -> bool8
     terminates? {
         transition i < ms.count && i < MAX_MARKERS {
             true -> chk(ms, kind, val, i),
             _ -> false
         }
     }
-    machine chk(ms: @MarkerSet, kind: u64, val: @[u8], i: u64) -> bool
+    machine chk(ms: @MarkerSet, kind: u64, val: @[u8], i: u64) -> bool8
     requires i < MAX_MARKERS
     terminates? {
         let s: u64 = ms.starts[i];
         let l: u64 = ms.lens[i];
-        let eq: bool = ms.kinds[i] == kind && s <= MARKER_POOL_CAP && l <= MARKER_POOL_CAP - s
+        let eq: bool8 = ms.kinds[i] == kind && s <= MARKER_POOL_CAP && l <= MARKER_POOL_CAP - s
             && slice_eq(@ms.pool[s..s + l], val);
         transition eq {
             true -> true,
@@ -419,8 +419,8 @@ terminates? {
     };
 }
 
-machine is_upper(c: u8) -> bool reaches none { c >= 65 && c <= 90 }
-machine is_upper_digit(c: u8) -> bool reaches none { (c >= 65 && c <= 90) || (c >= 48 && c <= 57) }
+machine is_upper(c: u8) -> bool8 reaches none { c >= 65 && c <= 90 }
+machine is_upper_digit(c: u8) -> bool8 reaches none { (c >= 65 && c <= 90) || (c >= 48 && c <= 57) }
 
 machine extract_line_markers(line: @[u8], ms: @mutable MarkerSet)
 reaches none
@@ -548,7 +548,7 @@ terminates? {
             _ -> scan_tasks(s, i2, ms)
         }
     }
-    machine walk_task(s: @[u8], start: u64, j: u64, has_dash: bool, ms: @mutable MarkerSet)
+    machine walk_task(s: @[u8], start: u64, j: u64, has_dash: bool8, ms: @mutable MarkerSet)
     requires start < j && j <= s.length
     terminates? {
         transition j < s.length {
@@ -556,7 +556,7 @@ terminates? {
             _ -> finish_task(s, start, j, has_dash, ms)
         }
     }
-    machine check_task_ch(s: @[u8], start: u64, j: u64, has_dash: bool, ms: @mutable MarkerSet)
+    machine check_task_ch(s: @[u8], start: u64, j: u64, has_dash: bool8, ms: @mutable MarkerSet)
     requires start < j && j < s.length
     terminates? {
         let c: u8 = s[j];
@@ -566,7 +566,7 @@ terminates? {
             _ -> finish_task(s, start, j, has_dash, ms)
         }
     }
-    machine finish_task(s: @[u8], start: u64, end_pos: u64, has_dash: bool, ms: @mutable MarkerSet)
+    machine finish_task(s: @[u8], start: u64, end_pos: u64, has_dash: bool8, ms: @mutable MarkerSet)
     requires start <= end_pos && end_pos <= s.length
     terminates? {
         match has_dash {
@@ -623,7 +623,7 @@ terminates? {
     ms.used = 0;
     walk(data, 0, false, ms);
 
-    machine walk(data: @[u8], pos: u64, in_fence: bool, ms: @mutable MarkerSet)
+    machine walk(data: @[u8], pos: u64, in_fence: bool8, ms: @mutable MarkerSet)
     requires pos <= data.length
     terminates? {
         transition pos < data.length {
@@ -631,7 +631,7 @@ terminates? {
             _ -> {}
         }
     }
-    machine step(data: @[u8], pos: u64, in_fence: bool, ms: @mutable MarkerSet)
+    machine step(data: @[u8], pos: u64, in_fence: bool8, ms: @mutable MarkerSet)
     requires pos < data.length
     terminates? {
         let eol: u64 = find_eol(data, pos);
@@ -689,11 +689,11 @@ terminates? {
     }
 }
 
-machine compare_docs(path: @[u8], old_d: @[u8], new_d: @[u8], old_ms: @mutable MarkerSet, new_ms: @mutable MarkerSet, quiet: bool) -> CompareOutcome
+machine compare_docs(path: @[u8], old_d: @[u8], new_d: @[u8], old_ms: @mutable MarkerSet, new_ms: @mutable MarkerSet, quiet: bool8) -> CompareOutcome
 reaches |proc_auth|::StandardOutput
 terminates? {
-    let is_src: bool = is_source_file(path);
-    mutable code_changed: bool = false;
+    let is_src: bool8 = is_source_file(path);
+    mutable code_changed: bool8 = false;
     mutable old_w: u64 = 0;
     mutable new_w: u64 = 0;
     mutable lost: u64 = 0;
@@ -720,7 +720,7 @@ terminates? {
         }
     };
 
-    let grew: bool = new_w > old_w;
+    let grew: bool8 = new_w > old_w;
     match !quiet {
         true -> {
             |console|::Console::write(path);
@@ -744,7 +744,7 @@ terminates? {
         lost_count: lost
     }
 
-    machine report_lost(path: @[u8], old_ms: @MarkerSet, new_ms: @MarkerSet, i: u64, count: u64, quiet: bool) -> u64
+    machine report_lost(path: @[u8], old_ms: @MarkerSet, new_ms: @MarkerSet, i: u64, count: u64, quiet: bool8) -> u64
     reaches |proc_auth|::StandardOutput
     terminates? {
         transition i < old_ms.count && i < MAX_MARKERS {
@@ -752,14 +752,14 @@ terminates? {
             _ -> count
         }
     }
-    machine step_lost(path: @[u8], old_ms: @MarkerSet, new_ms: @MarkerSet, i: u64, count: u64, quiet: bool) -> u64
+    machine step_lost(path: @[u8], old_ms: @MarkerSet, new_ms: @MarkerSet, i: u64, count: u64, quiet: bool8) -> u64
     requires i < MAX_MARKERS
     reaches |proc_auth|::StandardOutput
     terminates? {
         let s: u64 = old_ms.starts[i];
         let l: u64 = old_ms.lens[i];
         let k: u64 = old_ms.kinds[i];
-        let missing: bool = s <= MARKER_POOL_CAP && l <= MARKER_POOL_CAP - s
+        let missing: bool8 = s <= MARKER_POOL_CAP && l <= MARKER_POOL_CAP - s
             && !marker_contains(new_ms, k, @old_ms.pool[s..s + l]);
         match missing && !quiet && s <= MARKER_POOL_CAP && l <= MARKER_POOL_CAP - s {
             true -> {
@@ -919,7 +919,7 @@ terminates? {
     let r3: CompareOutcome = compare_docs("lib.rs", rs_old, rs_ok, @mutable st.old_markers, @mutable st.new_markers, true);
     let r4: CompareOutcome = compare_docs("lib.rs", rs_old, rs_bad, @mutable st.old_markers, @mutable st.new_markers, true);
 
-    let ok: bool = !r1.failed && r1.lost_count == 0
+    let ok: bool8 = !r1.failed && r1.lost_count == 0
         && r2.failed && r2.lost_count == 4
         && !r3.failed && !r3.code_changed
         && r4.failed && r4.code_changed;
@@ -951,7 +951,7 @@ reaches |proc_auth|::StandardOutput
         _ -> 2
     }
 
-    machine walk_files(al: @ArgList, i: u64, any_failed: bool, st: @mutable CheckState) -> i32
+    machine walk_files(al: @ArgList, i: u64, any_failed: bool8, st: @mutable CheckState) -> i32
     requires al.count >= 4
     blocks?
     terminates?
@@ -969,7 +969,7 @@ reaches |proc_auth|::StandardOutput
         }
     }
 
-    machine step_file(al: @ArgList, i: u64, any_failed: bool, st: @mutable CheckState) -> i32
+    machine step_file(al: @ArgList, i: u64, any_failed: bool8, st: @mutable CheckState) -> i32
     requires i < al.count && i < MAX_TOKENS && al.count >= 4
     blocks?
     terminates?
@@ -981,11 +981,11 @@ reaches |proc_auth|::StandardOutput
           + |fs_auth|::FilesystemMetadataMutation
           + |fs_auth|::FilesystemMetadataQuery
           + |fs_auth|::FilesystemNamespaceMutation {
-        let next_failed: bool = blocks? check_one(al, i, any_failed, st);
+        let next_failed: bool8 = blocks? check_one(al, i, any_failed, st);
         transition { _ -> blocks? walk_files(al, i + 1, next_failed, st) }
     }
 
-    machine check_one(al: @ArgList, i: u64, any_failed: bool, st: @mutable CheckState) -> bool
+    machine check_one(al: @ArgList, i: u64, any_failed: bool8, st: @mutable CheckState) -> bool8
     requires i < al.count && i < MAX_TOKENS && al.count >= 4
     blocks?
     terminates?
@@ -1007,7 +1007,7 @@ reaches |proc_auth|::StandardOutput
         }
     }
 
-    machine fetch_and_cmp(base: @[u8], path: @[u8], any_failed: bool, st: @mutable CheckState) -> bool
+    machine fetch_and_cmp(base: @[u8], path: @[u8], any_failed: bool8, st: @mutable CheckState) -> bool8
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput
@@ -1020,8 +1020,8 @@ reaches |proc_auth|::StandardOutput
           + |fs_auth|::FilesystemNamespaceMutation {
         mutable spec: [u8; 520];
         mutable slen: u64 = 0;
-        let ok1: bool = copy_into(@mutable spec[..], 0, base);
-        let ok2: bool = match ok1 && base.length < 520 {
+        let ok1: bool8 = copy_into(@mutable spec[..], 0, base);
+        let ok2: bool8 = match ok1 && base.length < 520 {
             true -> {
                 spec[base.length] = 58;
                 copy_into(@mutable spec[..], base.length + 1, path)
@@ -1033,7 +1033,7 @@ reaches |proc_auth|::StandardOutput
             true -> blocks? run_git_show(@spec[0..slen], st),
             _ -> blocks? run_git_show("", st)
         };
-        let git_ok: bool = match git_r.outcome {
+        let git_ok: bool8 = match git_r.outcome {
             |plaunch|::RunResult::Exited { status } -> status == 0 && !git_r.stdout_truncated,
             _ -> false
         };
@@ -1061,7 +1061,7 @@ reaches |proc_auth|::StandardOutput
         )
     }
 
-    machine read_new_and_cmp(path: @[u8], old_len: u64, any_failed: bool, st: @mutable CheckState) -> bool
+    machine read_new_and_cmp(path: @[u8], old_len: u64, any_failed: bool8, st: @mutable CheckState) -> bool8
     requires old_len <= FILE_CAP
     blocks?
     terminates?

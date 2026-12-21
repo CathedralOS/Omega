@@ -44,7 +44,7 @@ public trait HostSuite {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -145,7 +145,7 @@ machine list_any_contains(
     list: @|dyn|::StringList,
     needle: @[u8],
     position: u64
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     transition position < list.count {
@@ -167,7 +167,7 @@ machine list_any_contains_both(
     needle1: @[u8],
     needle2: @[u8],
     position: u64
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     transition position < list.count {
@@ -176,11 +176,11 @@ machine list_any_contains_both(
             let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@list.text.run);
             let item_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(list, position, text_view.length);
             let item: @[u8] = @text_view[item_span.start..item_span.end_offset];
-            let has1: bool = match |byte_helpers|::find_subslice_from(item, needle1, 0) {
+            let has1: bool8 = match |byte_helpers|::find_subslice_from(item, needle1, 0) {
                 |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                 |byte_helpers|::FindOutcome::NotFound -> false
             };
-            let has2: bool = match |byte_helpers|::find_subslice_from(item, needle2, 0) {
+            let has2: bool8 = match |byte_helpers|::find_subslice_from(item, needle2, 0) {
                 |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                 |byte_helpers|::FindOutcome::NotFound -> false
             };
@@ -195,7 +195,7 @@ machine list_any_contains_both(
 machine contains_subslice(
     haystack: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition |byte_helpers|::find_subslice_from(haystack, needle, 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
@@ -233,7 +233,7 @@ public machine test_clause_term_readers_count_new_names_and_multiline_return_typ
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let source: @[u8] = "\npub(crate) fn expression(\n    input: ExpressionHandle,\n) -> Checked<(ScalarTerm, ValueType)> { todo!() }\nfn another(input: ExpressionHandle) -> Option<ClauseTerm> { todo!() }\nfn consumes(input: ScalarTerm) -> bool { true }\n// fn retired() -> ScalarTerm { todo!() }\n";
+    let source: @[u8] = "\npub(crate) fn expression(\n    input: ExpressionHandle,\n) -> Checked<(ScalarTerm, ValueType)> { todo!() }\nfn another(input: ExpressionHandle) -> Option<ClauseTerm> { todo!() }\nfn consumes(input: ScalarTerm) -> bool8 { true }\n// fn retired() -> ScalarTerm { todo!() }\n";
     let count: u64 = |ratchet|::count_clause_term_readers(source);
     require_eq_u64(count, 2);
 }
@@ -244,7 +244,7 @@ public machine test_place_transport_counts_comparisons_rebasers_and_place_types(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let text: @[u8] = "pub(super) fn owner_path_overlaps(a: u8) -> bool { true }\nfn rebase_place(a: u8) {}\npub struct CapturedPlaceSegment;\nenum CheckedPath { A }\nfn unrelated() {}\nstruct Ledger;\n// fn commented_overlap() {}\n";
+    let text: @[u8] = "pub(super) fn owner_path_overlaps(a: u8) -> bool8 { true }\nfn rebase_place(a: u8) {}\npub struct CapturedPlaceSegment;\nenum CheckedPath { A }\nfn unrelated() {}\nstruct Ledger;\n// fn commented_overlap() {}\n";
     let count: u64 = |ratchet|::count_place_transport(text);
     require_eq_u64(count, 4);
 }
@@ -288,7 +288,7 @@ public machine test_retired_corpus_and_tool_script_moves()
     let bad_moves1: |dyn|::StringList = push_string_item(move bad_moves0, "atlas/build_pages.py");
     let bad_moves: |dyn|::StringList = push_string_item(move bad_moves1, "tools/atlas/new_tool.py");
     let bad_v: |dyn|::StringList = |hygiene|::diff_hygiene_violations("ADA", @bad_moves, new_list());
-    let has_new: bool = bad_v.count == 1 && list_any_contains(@bad_v, "tools/atlas/new_tool.py", 0);
+    let has_new: bool8 = bad_v.count == 1 && list_any_contains(@bad_v, "tools/atlas/new_tool.py", 0);
     |dyn|::string_list_release(move bad_v);
     |dyn|::string_list_release(move bad_moves);
     require_true(has_new);
@@ -399,7 +399,7 @@ public machine test_bootstrap_subset_source_checks()
             false -> {},
             true -> {
                 let found: |dyn|::StringList = |subset|::check_source_text("bad.omg", sources[position], new_list());
-                let ok: bool = list_any_contains_both(@found, needles[position], |subset|::subset_contract(), 0);
+                let ok: bool8 = list_any_contains_both(@found, needles[position], |subset|::subset_contract(), 0);
                 |dyn|::string_list_release(move found);
                 require_true(ok);
                 check_bad_cases(sources, needles, position + 1)
@@ -597,7 +597,7 @@ machine write_rel_file(
     root: @[u8],
     relative: @[u8],
     content: @[u8]
-) -> bool
+) -> bool8
     blocks?
     crashes? Trap
     crashes? Abort
@@ -609,12 +609,12 @@ machine write_rel_file(
     };
     let full_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
     let path_slice: @[u8] = @full_path_view[0..|byte_helpers|::min_u64(full_path.length, full_path_view.length)];
-    let dir_ok: bool = match blocks? |byte_helpers|::ensure_parent_directory(path_slice) {
+    let dir_ok: bool8 = match blocks? |byte_helpers|::ensure_parent_directory(path_slice) {
         |byte_helpers|::WriteOutcome::Ok -> true,
         |byte_helpers|::WriteOutcome::InvalidPath -> false,
         |byte_helpers|::WriteOutcome::Failed -> false
     };
-    let wrote_ok: bool = match dir_ok {
+    let wrote_ok: bool8 = match dir_ok {
         false -> false,
         true -> blocks? |dyn|::write_entire_file(path_slice, content)
     };
@@ -775,7 +775,7 @@ machine remove_tree(
             |fs_api|::DirEntryResult::Ok { entry } -> {
                 let entry_length: u64 = |byte_helpers|::min_u64(entry.name_len, entry.name.length);
                 let name: @[u8] = @entry.name[0..entry_length];
-                let skip: bool = |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..");
+                let skip: bool8 = |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..");
                 let next_queue: |dyn|::StringList = match skip {
                     true -> move dir_queue,
                     false -> {
@@ -1160,7 +1160,7 @@ machine counts_for_ratchet<'a>(
 machine string_maps_equal(
     left: @|dyn|::StringMap,
     right: @|dyn|::StringMap
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     transition left.count == right.count {
@@ -1172,7 +1172,7 @@ machine string_maps_equal(
         left: @|dyn|::StringMap,
         right: @|dyn|::StringMap,
         entry_slot: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition entry_slot < left.count {
@@ -1343,14 +1343,14 @@ public machine test_fail_open_pattern_ratchet_counts_rust_and_omega_violations()
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    let rust_sample: @[u8] = "fn check(x: Option<u32>, tag: u8) -> Result<bool, ()> {\n    let a = x.unwrap_or(true);\n    let b = match x {\n        Some(_) => false,\n        None => true,\n    };\n    let c = match tag {\n        0 => Ok(false),\n        _ => Ok(true),\n    };\n    // Commented out: None => true, _ => true, .unwrap_or(true)\n    let s = \"string literal: None => true _ => Ok(())\";\n    let safe = match tag {\n        0 => true,\n        _ => false,\n    };\n    c\n}\n#[cfg(test)]\nmod tests {\n    fn helper(x: Option<u32>) -> bool {\n        x.unwrap_or(true)\n    }\n}\n";
+    let rust_sample: @[u8] = "fn check(x: Option<u32>, tag: u8) -> Result<bool8, ()> {\n    let a = x.unwrap_or(true);\n    let b = match x {\n        Some(_) => false,\n        None => true,\n    };\n    let c = match tag {\n        0 => Ok(false),\n        _ => Ok(true),\n    };\n    // Commented out: None => true, _ => true, .unwrap_or(true)\n    let s = \"string literal: None => true _ => Ok(())\";\n    let safe = match tag {\n        0 => true,\n        _ => false,\n    };\n    c\n}\n#[cfg(test)]\nmod tests {\n    fn helper(x: Option<u32>) -> bool8 {\n        x.unwrap_or(true)\n    }\n}\n";
     require_eq_u64(|ratchet|::count_fail_open_patterns_rust(rust_sample), 3);
 
-    let omega_sample: @[u8] = "machine check(tag: u8) -> bool {\n    // comment: _ -> true\n    let s = \"_ -> true\";\n    match tag {\n        0u8 -> false,\n        _ -> true\n    }\n}\nmachine safe(tag: u8) -> bool {\n    match tag {\n        0u8 -> true,\n        _ -> false\n    }\n}\n";
+    let omega_sample: @[u8] = "machine check(tag: u8) -> bool8 {\n    // comment: _ -> true\n    let s = \"_ -> true\";\n    match tag {\n        0u8 -> false,\n        _ -> true\n    }\n}\nmachine safe(tag: u8) -> bool8 {\n    match tag {\n        0u8 -> true,\n        _ -> false\n    }\n}\n";
     require_eq_u64(|ratchet|::count_fail_open_patterns_omega(omega_sample), 1);
     require_eq_u64(|ratchet|::count_zero_defaults("_ -> 0u8, _ -> 0u80"), 1);
 
-    let rust_is_none_or: @[u8] = "fn f(a: Option<u32>) -> bool {\n    // a.is_none_or(|x| x == 0)\n    let s = \"a.is_none_or(|x| x == 0)\";\n    let _ = s;\n    a.is_none_or(|x| x == 0)\n}\n";
+    let rust_is_none_or: @[u8] = "fn f(a: Option<u32>) -> bool8 {\n    // a.is_none_or(|x| x == 0)\n    let s = \"a.is_none_or(|x| x == 0)\";\n    let _ = s;\n    a.is_none_or(|x| x == 0)\n}\n";
     require_eq_u64(|ratchet|::count_fail_open_is_none_or_rust(rust_is_none_or), 1);
 
     let omega_silent: @[u8] = "machine f(tag: u8) -> u32 {\n    // _ -> {} _ -> ERR_OK\n    match tag {\n        0u8 -> {},\n        _ -> {}\n    };\n    match tag {\n        0u8 -> ERR_BAD,\n        _ -> |tw|::PROVED\n    }\n}\n";

@@ -341,14 +341,14 @@ public machine test_query_defers_unreferenced_mathematical_terms()
     let entry: @[u8] = "use helper.omg as h; public data Request { header: |h|::Header; }";
     // An unrelated proof term cannot supply a fact in the header query.
     // The same pages must still fail when checked for execution.
-    compare(entry, "public data Header { length: u64; } let wrong(x: u64): bool = x;", Outcome::InvalidBodyType);
+    compare(entry, "public data Header { length: u64; } let wrong(x: u64): bool8 = x;", Outcome::InvalidBodyType);
     compare(
-        "use helper.omg as h; public data Request { header: |h|::Header; } let wrong(x: u64): bool = x;",
+        "use helper.omg as h; public data Request { header: |h|::Header; } let wrong(x: u64): bool8 = x;",
         "public data Header { length: u64; }",
         Outcome::InvalidBodyType
     );
-    compare(entry, "public data Header { length: u64; } let earlier(x: u64): u64 = x; let later(x: u64): bool = earlier(x);", Outcome::ReferencedTerm);
-    compare(entry, "public data Header { length: u64; } let wrong(x: Missing): bool = true;", Outcome::InvalidHeader);
+    compare(entry, "public data Header { length: u64; } let earlier(x: u64): u64 = x; let later(x: u64): bool8 = earlier(x);", Outcome::ReferencedTerm);
+    compare(entry, "public data Header { length: u64; } let wrong(x: Missing): bool8 = true;", Outcome::InvalidHeader);
 }
 
 public machine test_member_query_types_the_carrier_of_an_attached_predicate()

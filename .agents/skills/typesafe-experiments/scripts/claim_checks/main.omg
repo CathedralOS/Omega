@@ -45,26 +45,26 @@ data Task [copy] {
 data Citation [copy] {
     path: Text;
     quote: Text;
-    has_extra_field: bool;
+    has_extra_field: bool8;
 }
 
 data Claim [copy] {
     text: Text;
     citations: [Citation; 8];
     citation_count: u64;
-    has_extra_field: bool;
+    has_extra_field: bool8;
 }
 
 data Answer [copy] {
     id: Text;
     claims: [Claim; 8];
     claim_count: u64;
-    has_extra_field: bool;
+    has_extra_field: bool8;
 }
 
 data Warning [copy] {
     answer_id: Text;
-    has_claim: bool;
+    has_claim: bool8;
     claim_index: u64;
     reason: u64;
 }
@@ -76,7 +76,7 @@ data CaseItem [copy] {
 }
 
 data CasesResult {
-    ok: bool;
+    ok: bool8;
     cases: [CaseItem; 16];
     case_count: u64;
     warnings: [Warning; 16];
@@ -89,12 +89,12 @@ data Judgment [copy] {
 }
 
 data UnsupportedResult {
-    ok: bool;
+    ok: bool8;
     ids: [Text; 16];
     count: u64;
 }
 
-machine is_ws(c: u8) -> bool reaches none {
+machine is_ws(c: u8) -> bool8 reaches none {
     c == 32 || c == 9 || c == 10 || c == 13
 }
 
@@ -122,14 +122,14 @@ terminates? {
     }
 }
 
-machine text_eq(a: @Text, b: @Text) -> bool
+machine text_eq(a: @Text, b: @Text) -> bool8
 reaches none
 terminates? {
     transition a.len == b.len && a.len <= MAX_TEXT {
         true -> walk(a, b, 0),
         _ -> false
     }
-    machine walk(a: @Text, b: @Text, i: u64) -> bool
+    machine walk(a: @Text, b: @Text, i: u64) -> bool8
     requires a.len == b.len && a.len <= MAX_TEXT
     terminates? {
         transition i < a.len {
@@ -137,7 +137,7 @@ terminates? {
             _ -> true
         }
     }
-    machine step(a: @Text, b: @Text, i: u64) -> bool
+    machine step(a: @Text, b: @Text, i: u64) -> bool8
     requires a.len == b.len && a.len <= MAX_TEXT && i < a.len
     terminates? {
         transition a.bytes[i] == b.bytes[i] {
@@ -157,7 +157,7 @@ terminates? {
     walk(src, n, 0, false, @mutable out);
     out
 
-    machine walk(src: @Text, n: u64, i: u64, pending_sp: bool, out: @mutable Text)
+    machine walk(src: @Text, n: u64, i: u64, pending_sp: bool8, out: @mutable Text)
     requires n <= MAX_TEXT && i <= n
     terminates? {
         transition i < n {
@@ -165,7 +165,7 @@ terminates? {
             _ -> {}
         }
     }
-    machine step(src: @Text, n: u64, i: u64, pending_sp: bool, out: @mutable Text)
+    machine step(src: @Text, n: u64, i: u64, pending_sp: bool8, out: @mutable Text)
     requires n <= MAX_TEXT && i < n
     terminates? {
         let c: u8 = src.bytes[i];
@@ -174,7 +174,7 @@ terminates? {
             _ -> emit(src, n, i, pending_sp, c, out)
         }
     }
-    machine emit(src: @Text, n: u64, i: u64, pending_sp: bool, c: u8, out: @mutable Text)
+    machine emit(src: @Text, n: u64, i: u64, pending_sp: bool8, c: u8, out: @mutable Text)
     requires n <= MAX_TEXT && i < n
     terminates? {
         let k: u64 = out.len;
@@ -197,7 +197,7 @@ terminates? {
     }
 }
 
-machine text_contains(hay: @Text, needle: @Text) -> bool
+machine text_contains(hay: @Text, needle: @Text) -> bool8
 reaches none
 terminates? {
     let hl: u64 = match hay.len <= MAX_TEXT { true -> hay.len, _ -> MAX_TEXT };
@@ -207,7 +207,7 @@ terminates? {
         nl <= hl -> scan(hay, needle, hl, nl, 0),
         _ -> false
     }
-    machine scan(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool
+    machine scan(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool8
     requires hl <= MAX_TEXT && nl <= hl
     terminates? {
         transition i <= hl - nl {
@@ -215,10 +215,10 @@ terminates? {
             _ -> false
         }
     }
-    machine check_at(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool
+    machine check_at(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool8
     requires hl <= MAX_TEXT && nl <= hl && i <= hl - nl
     terminates? {
-        let hit: bool = match nl <= MAX_TEXT && i <= MAX_TEXT - nl {
+        let hit: bool8 = match nl <= MAX_TEXT && i <= MAX_TEXT - nl {
             true -> eq_at(hay, needle, i, nl, 0),
             _ -> false
         };
@@ -227,7 +227,7 @@ terminates? {
             _ -> next(hay, needle, hl, nl, i)
         }
     }
-    machine next(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool
+    machine next(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool8
     requires hl <= MAX_TEXT && nl <= hl && i <= hl - nl
     terminates? {
         transition i < hl - nl {
@@ -235,7 +235,7 @@ terminates? {
             _ -> false
         }
     }
-    machine eq_at(hay: @Text, needle: @Text, base: u64, nl: u64, j: u64) -> bool
+    machine eq_at(hay: @Text, needle: @Text, base: u64, nl: u64, j: u64) -> bool8
     requires nl <= MAX_TEXT && base <= MAX_TEXT && base <= MAX_TEXT - nl && j <= nl
     terminates? {
         transition j < nl {
@@ -243,7 +243,7 @@ terminates? {
             _ -> true
         }
     }
-    machine step_eq(hay: @Text, needle: @Text, base: u64, nl: u64, j: u64) -> bool
+    machine step_eq(hay: @Text, needle: @Text, base: u64, nl: u64, j: u64) -> bool8
     requires nl <= MAX_TEXT && base <= MAX_TEXT && base <= MAX_TEXT - nl && j < nl && j < MAX_TEXT
     terminates? {
         transition hay.bytes[base + j] == needle.bytes[j] {
@@ -361,17 +361,17 @@ terminates? {
         _ -> {}
     }
 
-    machine has_dup_answers(answers: @[Answer; 8], acount: u64) -> bool
+    machine has_dup_answers(answers: @[Answer; 8], acount: u64) -> bool8
     terminates? {
         outer(answers, acount, 0)
-        machine outer(answers: @[Answer; 8], acount: u64, i: u64) -> bool
+        machine outer(answers: @[Answer; 8], acount: u64, i: u64) -> bool8
         terminates? {
             transition i < acount && i < MAX_ANSWERS {
                 true -> inner(answers, acount, i, i + 1),
                 _ -> false
             }
         }
-        machine inner(answers: @[Answer; 8], acount: u64, i: u64, j: u64) -> bool
+        machine inner(answers: @[Answer; 8], acount: u64, i: u64, j: u64) -> bool8
         requires i < MAX_ANSWERS
         terminates? {
             transition j < acount && j < MAX_ANSWERS {
@@ -379,7 +379,7 @@ terminates? {
                 _ -> outer(answers, acount, i + 1)
             }
         }
-        machine cmp(answers: @[Answer; 8], acount: u64, i: u64, j: u64) -> bool
+        machine cmp(answers: @[Answer; 8], acount: u64, i: u64, j: u64) -> bool8
         requires i < MAX_ANSWERS && j < MAX_ANSWERS
         terminates? {
             transition text_eq(@answers[i].id, @answers[j].id) {
@@ -389,7 +389,7 @@ terminates? {
         }
     }
 
-    machine push_warning(out: @mutable CasesResult, aid: Text, has_claim: bool, cidx: u64, reason: u64) {
+    machine push_warning(out: @mutable CasesResult, aid: Text, has_claim: bool8, cidx: u64, reason: u64) {
         match out.warning_count < MAX_WARNINGS {
             true -> {
                 let s: u64 = out.warning_count;
@@ -451,14 +451,14 @@ terminates? {
     machine verify_citations(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, tidx: u64, ci: u64, cl: Claim, out: @mutable CasesResult)
     requires ai < MAX_ANSWERS && tidx < MAX_ANSWERS && ci < MAX_CLAIMS
     terminates? {
-        let all_struct_ok: bool = check_cit_struct(@cl, 0);
+        let all_struct_ok: bool8 = check_cit_struct(@cl, 0);
         transition all_struct_ok {
             true -> eval_cit_match(answers, acount, tasks, tcount, ai, tidx, ci, cl, out),
             _ -> {}
         }
     }
 
-    machine check_cit_struct(cl: @Claim, k: u64) -> bool
+    machine check_cit_struct(cl: @Claim, k: u64) -> bool8
     terminates? {
         transition k < cl.citation_count && k < MAX_CITATIONS {
             true -> step_struct(cl, k),
@@ -466,7 +466,7 @@ terminates? {
         }
     }
 
-    machine step_struct(cl: @Claim, k: u64) -> bool
+    machine step_struct(cl: @Claim, k: u64) -> bool8
     requires k < MAX_CITATIONS
     terminates? {
         transition !cl.citations[k].has_extra_field {
@@ -478,7 +478,7 @@ terminates? {
     machine eval_cit_match(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, tidx: u64, ci: u64, cl: Claim, out: @mutable CasesResult)
     requires ai < MAX_ANSWERS && tidx < MAX_ANSWERS && ci < MAX_CLAIMS
     terminates? {
-        let valid: bool = cl.citation_count > 0 && check_cit_literal(@tasks[tidx], @cl, 0);
+        let valid: bool8 = cl.citation_count > 0 && check_cit_literal(@tasks[tidx], @cl, 0);
         match valid {
             true -> {
                 match out.case_count < MAX_CASES {
@@ -495,7 +495,7 @@ terminates? {
         transition { _ -> walk_claims(answers, acount, tasks, tcount, ai, tidx, ci + 1, out) }
     }
 
-    machine check_cit_literal(task: @Task, cl: @Claim, k: u64) -> bool
+    machine check_cit_literal(task: @Task, cl: @Claim, k: u64) -> bool8
     terminates? {
         transition k < cl.citation_count && k < MAX_CITATIONS {
             true -> step_lit(task, cl, k),
@@ -503,12 +503,12 @@ terminates? {
         }
     }
 
-    machine step_lit(task: @Task, cl: @Claim, k: u64) -> bool
+    machine step_lit(task: @Task, cl: @Claim, k: u64) -> bool8
     requires k < MAX_CITATIONS
     terminates? {
         let didx: u64 = find_doc(task, @cl.citations[k].path);
         let q: Text = collapse_ws(@cl.citations[k].quote);
-        let hit: bool = match didx < MAX_DOCS && q.len > 0 {
+        let hit: bool8 = match didx < MAX_DOCS && q.len > 0 {
             true -> {
                 let ex: Text = collapse_ws(@task.docs[didx].excerpt);
                 text_contains(@ex, @q)
@@ -538,17 +538,17 @@ terminates? {
         _ -> {}
     }
 
-    machine has_dup_judgments(judgments: @[Judgment; 16], jcount: u64) -> bool
+    machine has_dup_judgments(judgments: @[Judgment; 16], jcount: u64) -> bool8
     terminates? {
         outer(judgments, jcount, 0)
-        machine outer(judgments: @[Judgment; 16], jcount: u64, i: u64) -> bool
+        machine outer(judgments: @[Judgment; 16], jcount: u64, i: u64) -> bool8
         terminates? {
             transition i < jcount && i < MAX_CASES {
                 true -> inner(judgments, jcount, i, i + 1),
                 _ -> false
             }
         }
-        machine inner(judgments: @[Judgment; 16], jcount: u64, i: u64, j: u64) -> bool
+        machine inner(judgments: @[Judgment; 16], jcount: u64, i: u64, j: u64) -> bool8
         requires i < MAX_CASES
         terminates? {
             transition j < jcount && j < MAX_CASES {
@@ -556,7 +556,7 @@ terminates? {
                 _ -> outer(judgments, jcount, i + 1)
             }
         }
-        machine cmp(judgments: @[Judgment; 16], jcount: u64, i: u64, j: u64) -> bool
+        machine cmp(judgments: @[Judgment; 16], jcount: u64, i: u64, j: u64) -> bool8
         requires i < MAX_CASES && j < MAX_CASES
         terminates? {
             transition text_eq(@judgments[i].case_id, @judgments[j].case_id) {
@@ -625,7 +625,7 @@ terminates? {
     }
 }
 
-machine self_check() -> bool
+machine self_check() -> bool8
 reaches none
 terminates? {
     mutable tasks: [Task; 8];
@@ -649,19 +649,19 @@ terminates? {
 
     mutable cr: CasesResult;
     claim_cases(@answers, 1, @tasks, 1, @mutable cr);
-    let ok1: bool = cr.ok && cr.case_count == 1 && cr.warning_count == 0;
+    let ok1: bool8 = cr.ok && cr.case_count == 1 && cr.warning_count == 0;
     let cid: Text = cr.cases[0].id;
 
     mutable j1: [Judgment; 16];
     j1[0] = Judgment { case_id: cid, choice: VERDICT_UNSUPPORTED };
     mutable ur1: UnsupportedResult;
     unsupported_claims(@cr.cases, cr.case_count, @j1, 1, @mutable ur1);
-    let ok2: bool = ur1.ok && ur1.count == 1 && text_eq(@ur1.ids[0], @cid);
+    let ok2: bool8 = ur1.ok && ur1.count == 1 && text_eq(@ur1.ids[0], @cid);
 
     j1[0] = Judgment { case_id: cid, choice: VERDICT_SUPPORTED };
     mutable ur2: UnsupportedResult;
     unsupported_claims(@cr.cases, cr.case_count, @j1, 1, @mutable ur2);
-    let ok3: bool = ur2.ok && ur2.count == 0;
+    let ok3: bool8 = ur2.ok && ur2.count == 0;
 
     mutable two_cases: [CaseItem; 16];
     two_cases[0] = CaseItem { id: make_text("first"), answer_index: 0, claim_index: 0 };
@@ -672,53 +672,53 @@ terminates? {
     mutable ur3: UnsupportedResult;
     unsupported_claims(@two_cases, 2, @j2, 2, @mutable ur3);
     let second_t: Text = make_text("second");
-    let ok4: bool = ur3.ok && ur3.count == 1 && text_eq(@ur3.ids[0], @second_t);
+    let ok4: bool8 = ur3.ok && ur3.count == 1 && text_eq(@ur3.ids[0], @second_t);
 
     // Warning cases: empty evidence, wrong path, invented quote.
     answers[0].claims[0].citation_count = 0;
     claim_cases(@answers, 1, @tasks, 1, @mutable cr);
-    let ok5: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
+    let ok5: bool8 = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
 
     answers[0].claims[0].citation_count = 1;
     answers[0].claims[0].citations[0].path = make_text("wrong.md");
     claim_cases(@answers, 1, @tasks, 1, @mutable cr);
-    let ok6: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
+    let ok6: bool8 = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
 
     answers[0].claims[0].citations[0].path = make_text("guide.md");
     answers[0].claims[0].citations[0].quote = make_text("Invented.");
     claim_cases(@answers, 1, @tasks, 1, @mutable cr);
-    let ok7: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
+    let ok7: bool8 = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
 
     // Abstention warning.
     answers[0].claim_count = 0;
     claim_cases(@answers, 1, @tasks, 1, @mutable cr);
-    let ok8: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_ABSTENTION;
+    let ok8: bool8 = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_ABSTENTION;
 
     // Invalid answers: extra field, empty answer list, duplicate answer.
     answers[0].claim_count = 1;
     answers[0].claims[0].citations[0].quote = make_text("The publisher publishes.");
     answers[0].has_extra_field = true;
     claim_cases(@answers, 1, @tasks, 1, @mutable cr);
-    let ok9: bool = !cr.ok;
+    let ok9: bool8 = !cr.ok;
 
     answers[0].has_extra_field = false;
     claim_cases(@answers, 0, @tasks, 1, @mutable cr);
-    let ok10: bool = !cr.ok;
+    let ok10: bool8 = !cr.ok;
 
     answers[1] = answers[0];
     claim_cases(@answers, 2, @tasks, 1, @mutable cr);
-    let ok11: bool = !cr.ok;
+    let ok11: bool8 = !cr.ok;
 
     // Invalid verdicts: missing judgment, unknown choice.
     claim_cases(@answers, 1, @tasks, 1, @mutable cr);
     mutable ur4: UnsupportedResult;
     unsupported_claims(@cr.cases, cr.case_count, @j1, 0, @mutable ur4);
-    let ok12: bool = !ur4.ok;
+    let ok12: bool8 = !ur4.ok;
 
     j1[0] = Judgment { case_id: cid, choice: VERDICT_UNKNOWN };
     mutable ur5: UnsupportedResult;
     unsupported_claims(@cr.cases, cr.case_count, @j1, 1, @mutable ur5);
-    let ok13: bool = !ur5.ok;
+    let ok13: bool8 = !ur5.ok;
 
     ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && ok11 && ok12 && ok13
 }
@@ -726,7 +726,7 @@ terminates? {
 public machine main()
 reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit
 terminates? {
-    let ok: bool = self_check();
+    let ok: bool8 = self_check();
     let code: i32 = match ok {
         true -> {
             |console|::Console::write_line("Claim boundary checks passed");

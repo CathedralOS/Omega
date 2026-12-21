@@ -11,6 +11,17 @@ use syntax_trees::types::{
 };
 use tokens::{KeywordKind, PunctuationKind};
 
+fn reject_plain_boolean(name: &Identifier, input: Input<'_, '_>) -> Result<(), crate::ParseError> {
+    if name.as_str(&input) == "bool" {
+        return Err(crate::ParseError::with_kind(
+            crate::ParseRefusalKind::RetiredSyntax,
+            "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout.",
+            name.source_span(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) const INLINE_CALLABLE_TYPE_ERROR: &str =
     "declare the callable signature with `data Name = machine(...);` and use its alias here";
 
@@ -548,6 +559,7 @@ fn parse_reference<'tokens, 'source>(
                         argument_start: pending_arguments.len(),
                     };
                 } else {
+                    reject_plain_boolean(&base_name, input)?;
                     let type_reference = syntax_trees.type_references.insert_named(base_name);
                     let (next_step, rest) = finish_named_type(type_reference, rest, position)?;
                     input = rest;
@@ -567,6 +579,7 @@ fn parse_reference<'tokens, 'source>(
                         argument_start: pending_arguments.len(),
                     };
                 } else {
+                    reject_plain_boolean(&base_name, input)?;
                     let type_reference = syntax_trees.type_references.insert_named(base_name);
                     let (next_step, rest) = finish_named_type(type_reference, input, position)?;
                     input = rest;
@@ -709,6 +722,7 @@ fn parse_reference<'tokens, 'source>(
                         Some(PunctuationKind::Comma | PunctuationKind::Greater)
                             if !input.at_punctuation(PunctuationKind::Pipe) =>
                         {
+                            reject_plain_boolean(&first, input)?;
                             if first.as_str(&after_first) == "dyn" {
                                 return Err(input.error_here(
                                     "`dyn` types are retired; use machine values and `some` packages",

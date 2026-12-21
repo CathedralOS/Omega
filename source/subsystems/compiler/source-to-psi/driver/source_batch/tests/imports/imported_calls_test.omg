@@ -49,31 +49,31 @@ machine file(
 public machine test_imported_calls_select_the_named_file()
     satisfies ImportedCallsTests::run
     crashes? Trap {
-    check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> bool { false }public machine g() -> u32 { 7u32 }", 85, true) in Result::Typed);
+    check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> bool8 { false }public machine g() -> u32 { 7u32 }", 86, true) in Result::Typed);
     check(call("use other.omg as src; machine f() -> u32 { | src | :: g() }machine g() -> u32 { 7u32 }", 59, false) in Result::Typed);
     check(call("use other.omg as src; machine f() -> u32 { |src|::g() }machine g() -> u32 { 7u32 }", 55, true) in Result::Unresolved);
     check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> u32 { 2u32 }public machine h() -> u32 { 7u32 }", 83, true) in Result::Unresolved);
-    check(call("use other.omg as src; machine f() -> u8 { | src | :: g(2u8) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 61, true) in Result::Typed);
-    check(call("use other.omg as src; machine f() -> bool { |src|::g(true) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 60, true) in Result::NoMatch);
-    check(call("use other.omg as src; machine f() -> bool { |src|::g(true) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 60, false) in Result::Typed);
+    check(call("use other.omg as src; machine f() -> u8 { | src | :: g(2u8) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }", 61, true) in Result::Typed);
+    check(call("use other.omg as src; machine f() -> bool8 { |src|::g(true) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }", 61, true) in Result::NoMatch);
+    check(call("use other.omg as src; machine f() -> bool8 { |src|::g(true) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }", 61, false) in Result::Typed);
 }
 
 public machine test_explicit_call_types_use_the_selected_machine_and_caller_scope()
     satisfies ImportedCallsTests::run
     crashes? Trap {
     check(call(
-        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        89,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(true, 4u64) } machine other() -> u64 { |src|::take::<u64, bool8>(4u64, true) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        154,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U, bool8>(v, false) }public machine take<T, U>(v: T, extra: U) -> T { v }",
         87,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(true, 4u64) } machine other() -> u64 { |src|::take::<u64, bool>(4u64, true) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        151,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U, bool>(v, false) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        86,
         true
     ) in Result::Typed);
     check(call(
@@ -82,28 +82,28 @@ public machine test_explicit_call_types_use_the_selected_machine_and_caller_scop
         true
     ) in Result::Typed);
     check(call(
-        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(true, 4u64) }machine take<T, U>(v: T, extra: U) -> T { v }",
-        87,
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(true, 4u64) }machine take<T, U>(v: T, extra: U) -> T { v }",
+        89,
         false
     ) in Result::Typed);
     check(call(
-        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(1u64, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(1u64, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        89,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
         87,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        86,
-        true
-    ) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64, bool>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        93,
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64, bool8>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        96,
         true
     ) in Result::Arity);
     check(call(
-        "use other.omg as src; machine direct() -> bool { |src|::take::<Unbound, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        90,
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<Unbound, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        91,
         true
     ) in Result::MissingType);
 }
@@ -111,49 +111,49 @@ public machine test_explicit_call_types_use_the_selected_machine_and_caller_scop
 public machine test_imported_machine_type_arguments_obey_declared_multiplicity()
     satisfies ImportedCallsTests::run
     crashes? Trap {
-    check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(true) }public machine take<T [copy]>(v: T) -> T { v }", 76, true) in Result::Typed);
-    check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(4u64) }public machine take<T [copy]>(v: T) -> T { v }", 76, true) in Result::Mismatch);
-    check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(true) }public machine take<T [linear]>(v: T) -> T { v }", 76, true) in Result::Mismatch);
+    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(true) }public machine take<T [copy]>(v: T) -> T { v }", 78, true) in Result::Typed);
+    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(4u64) }public machine take<T [copy]>(v: T) -> T { v }", 78, true) in Result::Mismatch);
+    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(true) }public machine take<T [linear]>(v: T) -> T { v }", 78, true) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        122,
+        "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        123,
         true
     ) in Result::Typed);
     check(call(
-        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        115,
+        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        116,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        124,
+        "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        125,
         true
     ) in Result::Typed);
     check(call(
-        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        115,
+        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        116,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        124,
+        "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        125,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        122,
+        "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        123,
         true
     ) in Result::Mismatch);
     check(call("use other.omg as src; machine relay<U [copy]>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }", 80, true) in Result::Typed);
     check(call("use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }", 73, true) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box { item: bool; } machine direct() -> bool { |src|::first::<bool, Box>(true) }public machine first<U, T [copy]>(v: U) -> U { v }",
-        107,
+        "use other.omg as src; data Box { item: bool8; } machine direct() -> bool8 { |src|::first::<bool8, Box>(true) }public machine first<U, T [copy]>(v: U) -> U { v }",
+        110,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T>(v: T) -> T { v }",
-        115,
+        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T>(v: T) -> T { v }",
+        116,
         true
     ) in Result::Typed);
 }
@@ -162,18 +162,18 @@ public machine test_imported_constant_uses_the_selected_file()
     satisfies ImportedCallsTests::run
     crashes? Trap {
     check(call(
-        "use other.omg as src; data A {} const A::N: bool = false; machine f() -> u64 { | src | :: A :: N }public data A {} public const A::N: u64 = 42u64;",
-        98,
+        "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} public const A::N: u64 = 42u64;",
+        99,
         true
     ) in Result::Typed);
     check(call(
-        "use other.omg as src; data A {} const A::N: bool = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
-        98,
+        "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
+        99,
         true
     ) in Result::Unresolved);
     check(call(
-        "use other.omg as src; data A {} const A::N: bool = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
-        98,
+        "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
+        99,
         false
     ) in Result::Typed);
 }
@@ -192,13 +192,13 @@ public machine test_imported_boundary_calls_apply_the_receiver_to_the_signature(
         true
     ) in Result::Typed);
     check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<bool>::read(x) }public boundary trait Reader<Role> { machine read(x: Role) -> Role reaches none; }",
-        91,
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<bool8>::read(x) }public boundary trait Reader<Role> { machine read(x: Role) -> Role reaches none; }",
+        92,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> bool { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        92,
+        "use other.omg as src; machine check<Role>(x: u64) -> bool8 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        93,
         true
     ) in Result::Mismatch);
     check(call(
@@ -212,8 +212,8 @@ public machine test_imported_boundary_calls_apply_the_receiver_to_the_signature(
         true
     ) in Result::Unresolved);
     check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role, bool>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        97,
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role, bool8>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        98,
         true
     ) in Result::InvalidApplication);
     check(call(
@@ -232,7 +232,7 @@ public machine test_imported_boundary_calls_apply_the_receiver_to_the_signature(
         true
     ) in Result::Unresolved);
     check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: bool) -> bool reaches none; machine read(x: u64) -> u64 reaches none; }",
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: bool8) -> bool8 reaches none; machine read(x: u64) -> u64 reaches none; }",
         91,
         true
     ) in Result::Unresolved);
@@ -272,7 +272,7 @@ public machine test_build_demand_keeps_only_applicable_overload_arities()
         true
     ) in Result::ImportedResolutionError);
     check(inspect(
-        "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }public machine g(x: bool) -> u32 { 0u32 } public machine g(x: u32) -> u32 { x }",
+        "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }public machine g(x: bool8) -> u32 { 0u32 } public machine g(x: u32) -> u32 { x }",
         59,
         true,
         true
@@ -331,11 +331,11 @@ public machine test_prepare_selected_imports_and_earlier_helpers()
     crashes? Trap {
     // Both overloads type check. The helper of each selected body lives
     // before its caller, so the first walk has already passed it.
-    let integer: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
+    let integer: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool8) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
     check(run_import(integer, 59, true, |sources|::DeferredBodies::Imported, 3, 1) in Result::Typed);
-    let boolean: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
+    let boolean: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool8) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
     check(run_import(boolean, 59, true, |sources|::DeferredBodies::Imported, 3, 0) in Result::Typed);
-    let both: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) +% |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
+    let both: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) +% |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool8) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
     check(run_import(both, 77, true, |sources|::DeferredBodies::Imported, 5, 0) in Result::Typed);
     check(run_import(integer, 59, true, |sources|::DeferredBodies::None, 5, 0) in Result::Typed);
 }
@@ -504,45 +504,45 @@ public machine test_inferred_imported_type_arguments_obey_declared_multiplicity(
     satisfies ImportedCallsTests::run
     crashes? Trap {
     check(call(
-        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        108,
+        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        109,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        108,
+        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        109,
         true
     ) in Result::Mismatch);
-    check(call("use other.omg as src; machine direct() -> bool { |src|::take(true) }public machine take<T [copy]>(v: T) -> T { v }", 68, true) in Result::Typed);
+    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take(true) }public machine take<T [copy]>(v: T) -> T { v }", 69, true) in Result::Typed);
     check(call(
-        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        115,
+        "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        116,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        117,
+        "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        118,
         true
     ) in Result::Typed);
-    check(call("use other.omg as src; machine direct() -> bool { |src|::take(true) }public machine take<T [linear]>(v: T) -> T { v }", 68, true) in Result::Mismatch);
+    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take(true) }public machine take<T [linear]>(v: T) -> T { v }", 69, true) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        117,
+        "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        118,
         true
     ) in Result::Mismatch);
     check(call(
-        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        115,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool>(true, 4u64) }public machine take<T [copy], U [copy]>(value: T, extra: U) -> U { extra }",
-        81,
+        "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        116,
         true
     ) in Result::Typed);
     check(call(
-        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool>(true, 4u64) }public machine take<T [copy], U [linear]>(value: T, extra: U) -> U { extra }",
-        81,
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8>(true, 4u64) }public machine take<T [copy], U [copy]>(value: T, extra: U) -> U { extra }",
+        82,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8>(true, 4u64) }public machine take<T [copy], U [linear]>(value: T, extra: U) -> U { extra }",
+        82,
         true
     ) in Result::Mismatch);
 }

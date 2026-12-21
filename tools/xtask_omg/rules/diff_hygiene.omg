@@ -32,7 +32,7 @@ data MeasurementListHolder [linear] {
 }
 
 data ScanState [linear] {
-    has_file: bool;
+    has_file: bool8;
     current_file: |byte_helpers|::DynamicBytes;
     current_line: u64;
     range_cache: |dyn|::StringMap;
@@ -50,7 +50,7 @@ data CheckAddedOutcome [linear] {
 
 machine is_test_filename(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |byte_helpers|::slice_equal(name, "test.rs") || |byte_helpers|::slice_equal(name, "tests.rs") || |byte_helpers|::slice_equal(name, "test.omg")
         || |byte_helpers|::slice_equal(name, "tests.omg") || |byte_helpers|::ends_with(name, "_test.rs") || |byte_helpers|::ends_with(name, "_tests.rs")
@@ -59,16 +59,16 @@ machine is_test_filename(
 
 public machine is_product_rel_path(
     rel: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let has_test_dir: bool = check_dirs(rel, 0);
+    let has_test_dir: bool8 = check_dirs(rel, 0);
     let name: @[u8] = last_slash_component(rel);
     !has_test_dir && !is_test_filename(name)
 
     machine check_dirs(
         path: @[u8],
         scan_position: u64
-    ) -> bool
+    ) -> bool8
         requires scan_position <= path.length
         reaches none
         terminates by path.length - scan_position {
@@ -100,14 +100,14 @@ public machine is_product_rel_path(
 
 machine is_rust_identifier_prefix_byte(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95 || byte >= 128
 }
 
 machine is_hex_digit(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102) || (byte >= 65 && byte <= 70)
 }
@@ -188,7 +188,7 @@ machine push_masked_slice(
 machine match_char_or_byte_literal_body(
     source: @[u8],
     body_start: u64,
-    is_byte_literal: bool
+    is_byte_literal: bool8
 ) -> u64
     ensures result == 0 || (result > body_start && result <= source.length)
     terminates?
@@ -228,7 +228,7 @@ machine match_char_or_byte_literal_body(
     machine match_escaped(
         source: @[u8],
         body_start: u64,
-        is_byte_literal: bool
+        is_byte_literal: bool8
     ) -> u64
         requires body_start < source.length
         ensures result == 0 || (result > body_start && result <= source.length)
@@ -249,7 +249,7 @@ machine match_char_or_byte_literal_body(
                                     false -> 0
                                 },
                             false -> {
-                                let simple_ok: bool = esc == 39 || esc == 34 || esc == 92 || esc == 110 || esc == 114 || esc == 116 || esc == 48;
+                                let simple_ok: bool8 = esc == 39 || esc == 34 || esc == 92 || esc == 110 || esc == 114 || esc == 116 || esc == 48;
                                 match simple_ok && source.length >= 3 && body_start <= source.length - 3 && source[body_start + 2] == 39 {
                                     true -> body_start + 3,
                                     false -> 0
@@ -264,7 +264,7 @@ machine match_char_or_byte_literal_body(
     machine scan_unicode_escape(
         source: @[u8],
         scan_position: u64,
-        has_hex: bool
+        has_hex: bool8
     ) -> u64
         requires scan_position <= source.length
         ensures result == 0 || (result > scan_position && result <= source.length)
@@ -289,7 +289,7 @@ machine match_char_or_byte_literal(
     ensures result == 0 || (result >= start_index && result <= source.length)
     terminates?
     reaches none {
-    let valid_prefix: bool = start_index == 0 || !is_rust_identifier_prefix_byte(source[start_index - 1]);
+    let valid_prefix: bool8 = start_index == 0 || !is_rust_identifier_prefix_byte(source[start_index - 1]);
     transition source[start_index] == 98 && valid_prefix && source.length >= 2 && start_index <= source.length - 2 && source[start_index + 1] == 39 {
         true -> match_char_or_byte_literal_body(source, start_index + 2, true),
         false ->
@@ -404,9 +404,9 @@ public machine mask_rust_comments_and_literals(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        let valid_prefix: bool = byte_index == 0 || !is_rust_identifier_prefix_byte(source[byte_index - 1]);
+        let valid_prefix: bool8 = byte_index == 0 || !is_rust_identifier_prefix_byte(source[byte_index - 1]);
         let buffer_step_zero: u8 = source[byte_index];
-        let has_raw_prefix: bool = (valid_prefix && buffer_step_zero == 114) || (valid_prefix && (buffer_step_zero == 98 || buffer_step_zero == 99)
+        let has_raw_prefix: bool8 = (valid_prefix && buffer_step_zero == 114) || (valid_prefix && (buffer_step_zero == 98 || buffer_step_zero == 99)
             && (byte_index +| 1) < source.length && source[byte_index +| 1] == 114);
         let r_index_view: u64 = match buffer_step_zero == 114 {
             true -> byte_index,
@@ -423,7 +423,7 @@ public machine mask_rust_comments_and_literals(
                 scan(source, end_view, move next_out)
             },
             false -> {
-                let has_str_prefix: bool = (buffer_step_zero == 34) || (valid_prefix && (buffer_step_zero == 98 || buffer_step_zero == 99) && (byte_index +| 1) < source.length
+                let has_str_prefix: bool8 = (buffer_step_zero == 34) || (valid_prefix && (buffer_step_zero == 98 || buffer_step_zero == 99) && (byte_index +| 1) < source.length
                     && source[byte_index +| 1] == 34);
                 let quote_index: u64 = match buffer_step_zero == 34 {
                     true -> byte_index,
@@ -513,7 +513,7 @@ public machine mask_rust_comments_and_literals(
         source: @[u8],
         scan_position: u64,
         needed: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by needed {
         transition needed > 0 {
@@ -604,9 +604,9 @@ machine match_test_module_at(
                 true -> after_cfg +| 4,
                 false -> after_cfg
             };
-            let has_test: bool = after_prefix <= text.length && |byte_helpers|::starts_with(@text[after_prefix..text.length], "test");
+            let has_test: bool8 = after_prefix <= text.length && |byte_helpers|::starts_with(@text[after_prefix..text.length], "test");
             let next_after_test: u64 = after_prefix +| 4;
-            let boundary_ok: bool = next_after_test >= text.length || !|subset|::is_ident_byte(text[next_after_test]);
+            let boundary_ok: bool8 = next_after_test >= text.length || !|subset|::is_ident_byte(text[next_after_test]);
             match has_test && boundary_ok {
                 false -> 0,
                 true ->
@@ -830,7 +830,7 @@ public machine test_module_line_ranges(
 public machine line_in_test_ranges(
     ranges: @|dyn|::U64List,
     line_no: u64
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     step(ranges, 0, line_no)
@@ -839,7 +839,7 @@ public machine line_in_test_ranges(
         ranges: @|dyn|::U64List,
         pair_index: u64,
         line_no: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         let base: u64 = pair_index *| 2;
@@ -1278,7 +1278,7 @@ public machine parse_hunk_new_start(
 }
 
 public machine diff_anticheat_violations(
-    has_root: bool,
+    has_root: bool8,
     repo_root: @[u8],
     unified_diff: @[u8],
     violations: |dyn|::StringList
@@ -1339,11 +1339,11 @@ public machine diff_anticheat_violations(
     }
 
     machine scan_diff_lines(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         diff: @[u8],
         offset: u64,
-        has_file: bool,
+        has_file: bool8,
         current_file: |byte_helpers|::DynamicBytes,
         current_line: u64,
         range_cache: |dyn|::StringMap,
@@ -1526,7 +1526,7 @@ public machine diff_anticheat_violations(
     }
 
     machine check_added_rust_line(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
         line_no: u64,
@@ -1572,7 +1572,7 @@ public machine diff_anticheat_violations(
     }
 
     machine scan_attributes_on_line(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
         line_no: u64,
@@ -1781,7 +1781,7 @@ public machine diff_anticheat_violations(
     }
 
     machine inspect_attribute_payload(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
         line_no: u64,
@@ -1856,7 +1856,7 @@ public machine diff_anticheat_violations(
     }
 
     machine check_allow_items(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
         line_no: u64,
@@ -1951,7 +1951,7 @@ public machine diff_anticheat_violations(
     }
 
     machine check_dead_code_in_prod(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
         line_no: u64,
@@ -1989,7 +1989,7 @@ public machine diff_anticheat_violations(
                     move file_spans,
                     move violations
                 );
-                let in_test: bool = check_cached_line(@loaded.range_cache, @loaded.all_ranges, @loaded.file_spans, file_path, line_no);
+                let in_test: bool8 = check_cached_line(@loaded.range_cache, @loaded.all_ranges, @loaded.file_spans, file_path, line_no);
                 let next_v: |dyn|::StringList = match in_test {
                     true -> move loaded.violations,
                     false ->
@@ -2016,7 +2016,7 @@ public machine diff_anticheat_violations(
         file_spans: @|dyn|::U64List,
         file_path: @[u8],
         line_no: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition |dyn|::string_map_lookup(range_cache, file_path) {
@@ -2033,7 +2033,7 @@ public machine diff_anticheat_violations(
             cursor: u64,
             end_u64: u64,
             line_no: u64
-        ) -> bool
+        ) -> bool8
             reaches none
             terminates? {
             transition (cursor +| 1) < end_u64 && (cursor +| 1) < all_ranges.count {

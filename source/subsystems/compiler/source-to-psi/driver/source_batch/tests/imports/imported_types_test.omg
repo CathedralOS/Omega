@@ -327,7 +327,7 @@ public machine test_call_arguments_use_the_selected_constructor_destination()
         ConstructorResult::Lifetime { slot: 2 }
     );
     constructor_fixture(
-        "use a.omg as src; machine main() { |src|::receive(true, |src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine receive<'a>(flag: bool, source: Source<'a>) {}",
+        "use a.omg as src; machine main() { |src|::receive(true, |src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine receive<'a>(flag: bool8, source: Source<'a>) {}",
         101,
         ConstructorResult::Lifetime { slot: 3 }
     );
@@ -357,8 +357,8 @@ public machine test_call_arguments_use_the_selected_constructor_destination()
         ConstructorResult::Mismatch
     );
     constructor_fixture(
-        "use a.omg as src; machine main() { |src|::receive(|src|::Optional::<bool>::None {}); }public data Optional<T> { case Some(value: T); case None; }public machine receive(option: Optional<u64>) {}",
-        86,
+        "use a.omg as src; machine main() { |src|::receive(|src|::Optional::<bool8>::None {}); }public data Optional<T> { case Some(value: T); case None; }public machine receive(option: Optional<u64>) {}",
+        87,
         ConstructorResult::Mismatch
     );
     constructor_fixture(
@@ -397,8 +397,8 @@ public machine test_nested_constructors_use_the_declared_field_type()
         ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
     );
     constructor_fixture(
-        "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::<bool>::None {} } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
-        107,
+        "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::<bool8>::None {} } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
+        108,
         ConstructorResult::Mismatch
     );
     constructor_fixture(
@@ -427,8 +427,8 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
     );
     constructor_fixture(
-        "use a.omg as src; machine read() -> |src|::Optional<bool> { |src|::Optional::None }public data Optional<T> { case Some(value: T); case None; }",
-        83,
+        "use a.omg as src; machine read() -> |src|::Optional<bool8> { |src|::Optional::None }public data Optional<T> { case Some(value: T); case None; }",
+        84,
         ConstructorResult::CaseValue { argument: |types|::TYPE_BOOL }
     );
     constructor_fixture(
@@ -447,8 +447,8 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
     );
     constructor_fixture(
-        "use a.omg as src; public data Optional<T> { case Some(value: T); case None; } machine read() -> Optional<u64> { Optional::<bool>::None {} }public data Optional<T> { case Some(value: T); case None; }",
-        139,
+        "use a.omg as src; public data Optional<T> { case Some(value: T); case None; } machine read() -> Optional<u64> { Optional::<bool8>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        140,
         ConstructorResult::Mismatch
     );
     constructor_fixture(
@@ -467,8 +467,8 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         ConstructorResult::Arity
     );
     constructor_fixture(
-        "use a.omg as src; machine read() { let x: |src|::Optional<bool> = |src|::Optional; }public data Optional<T> { case Some(value: T); case None; }",
-        84,
+        "use a.omg as src; machine read() { let x: |src|::Optional<bool8> = |src|::Optional; }public data Optional<T> { case Some(value: T); case None; }",
+        85,
         ConstructorResult::Mismatch
     );
     constructor_fixture(
@@ -477,8 +477,8 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         ConstructorResult::Mismatch
     );
     constructor_fixture(
-        "use a.omg as src; machine read(flag: bool) -> |src|::Optional<u64> { match flag { true -> |src|::Optional::None, false -> |src|::Optional::Some { value: 1 } } }public data Optional<T> { case Some(value: T); case None; }",
-        160,
+        "use a.omg as src; machine read(flag: bool8) -> |src|::Optional<u64> { match flag { true -> |src|::Optional::None, false -> |src|::Optional::Some { value: 1 } } }public data Optional<T> { case Some(value: T); case None; }",
+        161,
         ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
     );
 }
@@ -552,13 +552,13 @@ public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments(
         ConstructorResult::Payload
     );
     constructor_fixture(
-        "use a.omg as src; machine read(x: bool) -> |src|::Optional<bool> { let y: |src|::Optional<bool> = |src|::Optional::Some { value: x }; y }public data Optional<T> { case Some(value: T); case None; }",
-        137,
+        "use a.omg as src; machine read(x: bool8) -> |src|::Optional<bool8> { let y: |src|::Optional<bool8> = |src|::Optional::Some { value: x }; y }public data Optional<T> { case Some(value: T); case None; }",
+        140,
         ConstructorResult::Payload
     );
     constructor_fixture(
-        "use a.omg as src; machine read(x: bool) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
-        102,
+        "use a.omg as src; machine read(x: bool8) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        103,
         ConstructorResult::Mismatch
     );
     constructor_fixture(
@@ -567,8 +567,8 @@ public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments(
         ConstructorResult::Mismatch
     );
     constructor_fixture(
-        "use a.omg as src; machine read(x: bool) -> |src|::Optional<u64> { |src|::Optional::<bool>::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
-        110,
+        "use a.omg as src; machine read(x: bool8) -> |src|::Optional<u64> { |src|::Optional::<bool8>::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        112,
         ConstructorResult::Mismatch
     );
 }
@@ -597,13 +597,13 @@ public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments
         ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
     );
     constructor_fixture(
-        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<bool>::None {} }public data Optional<T> { case Some(value: T); case None; }",
-        93,
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<bool8>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        94,
         ConstructorResult::Mismatch
     );
     constructor_fixture(
-        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64, bool>::None {} }public data Optional<T> { case Some(value: T); case None; }",
-        98,
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64, bool8>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        99,
         ConstructorResult::InvalidApplication
     );
     constructor_fixture(
@@ -672,8 +672,8 @@ public machine test_lifetime_only_constructors_keep_their_receiving_type()
         ConstructorResult::Arity
     );
     constructor_fixture(
-        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<bool> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
-        112,
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<bool8> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        113,
         ConstructorResult::Mismatch
     );
     constructor_fixture(

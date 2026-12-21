@@ -311,3 +311,20 @@ fn unclosed_nested_argument_lists_are_refused_without_exponential_rereading() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn plain_boolean_reports_storage_choices_at_the_type() {
+    for source in [
+        "machine f(flag: bool) {}",
+        "machine f() -> bool { true }",
+        "data Flags { values: [bool; 4]; }",
+        "data Container { value: Box<bool>; }",
+        "domain bool::Active requires self;",
+    ] {
+        assert_parse_refusal(source, ParseRefusalKind::RetiredSyntax, "bool");
+        assert_eq!(
+            parse_error(source).message,
+            "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout."
+        );
+    }
+}
