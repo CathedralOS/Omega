@@ -886,16 +886,29 @@ machine compile_extracted_subject_to_alpha(
     dispatch_compilation(outcome, response_output)
 }
 
+// The authored Build publishes into the same workspace as the default
+// compiler. Only the committed prefix may reach the Alpha backend.
+public machine publication_buffer(
+    workspace: @mutable |compiler|::Workspace
+) -> @mutable [u8] {
+    @mutable workspace.artifact[..]
+}
+
 public machine emit_published(
-    artifact: @[u8],
-    backend: @mutable |compiler|::Backend,
+    written: u64,
+    workspace: @mutable |compiler|::Workspace,
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
     crashes? Trap {
-    let outcome: |compiler|::Outcome = |compiler|::emit(artifact, backend, response_output);
-    dispatch_compilation(outcome, response_output)
+    transition {
+        written == 0 || written > workspace.artifact.length -> unsupported_request(response_output),
+        _ -> {
+            let outcome: |compiler|::Outcome = |compiler|::emit(@workspace.artifact[..written], @mutable workspace.backend, response_output);
+            dispatch_compilation(outcome, response_output)
+        }
+    }
 }
 
 machine dispatch_compilation(
@@ -1013,6 +1026,7 @@ public machine missing_entry(
 public machine unsupported_request(
     response: @mutable [u8]
 ) -> StandaloneDispatchOutcome
+    ensures result.response_length <= response.length
     reaches none {
     let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
         response,

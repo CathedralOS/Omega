@@ -1,4 +1,6 @@
+use {compiler_facade}/installed_publication.omg as publication_api;
 use {compiler_facade}/build_publication.omg;
+use {application_source_to_native}/application_image.omg as image;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
@@ -8,11 +10,15 @@ use {pm_bundled_build_store}/member.omg;
 // captured-source evaluator and returned receiver as the hosted coordinator.
 // A request edge never substitutes for a registration by a running Build.
 use {alpha_entry}/alpha_entry.omg as request;
+use {alpha_entry}/suppliers.omg;
+use project_build/standalone_suppliers.omg as staged;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
-use {build_entry}/activation/returned_plan.omg as returned;
 use {build_entry}/host/bundled_leaf.omg as leaf;
-use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/package_closure.omg as packages;
+use {build_entry}/host/dependency_ceilings.omg as ceilings;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use project_build/child_selections.omg;
 use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/product/local_product.omg as product;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -27,14 +33,21 @@ use project_build/project_build.omg as project;
 public data Result [copy] {
     case Incomplete;
     case MissingEntry;
-    case Captured;
+    case Published(written: u64);
+}
+
+data Selection [copy] {
+    case Incomplete;
+    case MissingEntry;
+    case Checked;
 }
 
 public machine activate(
     bytes: @[u8],
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
-    order: @[u32]
+    order: @[u32],
+    output: @mutable [u8]
 ) -> Result
     crashes? Trap
     crashes? Abort
@@ -43,7 +56,7 @@ public machine activate(
     transition {
         subject.package_count == 0 || subject.package_count > order.length || subject.package_count > sources.owners.length -> Result::Incomplete,
         subject.member_count == 0 || subject.member_count > sources.members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
-        _ -> with_pages(bytes, subject, sources, @order[..subject.package_count], @mutable application)
+        _ -> with_pages(bytes, subject, sources, @order[..subject.package_count], output, @mutable application)
     }
 }
 
@@ -52,6 +65,7 @@ machine with_pages(
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
     order: @[u32],
+    output: @mutable [u8],
     application: @mutable |bound|::Workspace
 ) -> Result
     crashes? Trap
@@ -71,7 +85,7 @@ machine with_pages(
         typed_pages: @mutable typed_pages[..],
         prepared_pages: @mutable prepared_pages[..]
     };
-    evaluate(bytes, subject, sources, order, @mutable slabs, application)
+    evaluate(bytes, subject, sources, order, @mutable slabs, output, application)
 }
 
 machine evaluate(
@@ -80,6 +94,7 @@ machine evaluate(
     sources: @|request|::BuildSources,
     order: @[u32],
     slabs: @mutable |page_slabs|::PageSlabs,
+    output: @mutable [u8],
     application: @mutable |bound|::Workspace
 ) -> Result
     crashes? Trap
@@ -90,11 +105,21 @@ machine evaluate(
     mutable execution: |activation|::InterpreterWorkspace;
     mutable artifact: [u8; 8388608];
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
-    owners(
+    mutable returns: |staged|::Returns;
+    mutable pages: |build_sources|::Workspace;
+    mutable selections: |child_selections|::Retained;
+    |packages|::reset(@mutable pages.packages);
+    |child_selections|::reset(@mutable selections);
+    mutable candidates: |children|::Workspace;
+    let selected: Selection = owners(
         bytes,
         subject,
         sources,
         order,
+        @mutable returns,
+        @mutable pages,
+        @mutable selections,
+        @mutable candidates,
         0,
         @arguments,
         @mutable inputs,
@@ -104,7 +129,30 @@ machine evaluate(
         @mutable artifact[..],
         @mutable execution,
         application
-    )
+    );
+    transition selected {
+        Selection::Incomplete -> Result::Incomplete,
+        Selection::MissingEntry -> Result::MissingEntry,
+        Selection::Checked -> {
+            transition |project|::snapshot_reach(@pages.packages, application, |publication_api|::target_input_mut(@mutable publication.publication)) {
+                false -> Result::Incomplete,
+                true -> {
+                    let published: |frontend|::ApplicationPublication = |image|::publish_bound_application(
+                        @application.checked,
+                        application.slot,
+                        |bound|::name(application),
+                        application.machine_id,
+                        @mutable publication,
+                        output
+                    );
+                    match published.ok && published.written != 0 && published.written <= output.length {
+                        true -> Result::Published { written: published.written },
+                        false -> Result::Incomplete
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine owners(
@@ -112,6 +160,10 @@ machine owners(
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
     order: @[u32],
+    returns: @mutable |staged|::Returns,
+    pages: @mutable |build_sources|::Workspace,
+    selections: @mutable |child_selections|::Retained,
+    candidates: @mutable |children|::Workspace,
     index: u64,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
@@ -121,16 +173,17 @@ machine owners(
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
     application: @mutable |bound|::Workspace
-) -> Result
+) -> Selection
     crashes? Trap
     terminates? {
     transition {
-        index >= order.length || (order[index] as u64) >= sources.owners.length -> Result::Incomplete,
+        index >= order.length || (order[index] as u64) >= sources.owners.length -> Selection::Incomplete,
         _ -> {
             let owner: u32 = order[index];
             let range: |request|::BuildRange = sources.owners[owner as u64];
             transition {
-                range.first >= range.end || range.end > subject.member_count || range.end > sources.members.length -> Result::Incomplete,
+                (owner as u64) >= returns.owners.length || range.build.first != range.build.end -> Selection::Incomplete,
+                range.first >= range.end || range.end > subject.member_count || subject.member_count > sources.members.length -> Selection::Incomplete,
                 _ -> {
                     let result: |project|::BuildInputResult = |project|::evaluate_child(
                         range.entry,
@@ -148,25 +201,36 @@ machine owners(
                     transition result {
                         |project|::BuildInputResult::Activation { result as invocation,.. } -> {
                             transition {
+                                !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Product, returns, @execution.dependencies.host, candidates) ->
+                                    Selection::Incomplete,
                                 owner == subject.root && index + 1 == order.length ->
                                     plan(
-                                        subject,
+                                        candidates,
                                         invocation,
+                                        slabs,
                                         inputs,
                                         checked,
                                         publication,
                                         execution,
                                         bytes,
-                                        @sources.members[range.first..range.end],
+                                        range,
+                                        @sources.members[..subject.member_count],
+                                        pages,
+                                        selections,
                                         application
                                     ),
-                                owner == subject.root || !closed_supplier(invocation, execution) -> Result::Incomplete,
-                                _ ->
+                                owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, inputs, slabs, checked, candidates, @mutable pages.packages, selections, returns) ->
+                                    Selection::Incomplete,
+                                _ -> {
                                     owners(
                                         bytes,
                                         subject,
                                         sources,
                                         order,
+                                        returns,
+                                        pages,
+                                        selections,
+                                        candidates,
                                         index + 1,
                                         arguments,
                                         inputs,
@@ -177,9 +241,10 @@ machine owners(
                                         execution,
                                         application
                                     )
+                                }
                             }
                         },
-                        _ -> Result::Incomplete
+                        _ -> Selection::Incomplete
                     }
                 }
             }
@@ -187,28 +252,105 @@ machine owners(
     }
 }
 
-machine closed_supplier(
+machine issuer_depth(
+    bytes: @[u8],
+    owner: |request|::BuildRange
+) -> u64 {
+    match |suppliers|::directory(bytes, owner) {
+        |suppliers|::Directory::Workspace { path, end,.. } ->
+            match path < end && end <= bytes.length {
+                true -> |project|::directory_depth(@bytes[path..end], false),
+                false -> 0
+            },
+        _ -> 0
+    }
+}
+
+// Every supplier has returned before its issuer. Preserve its key,
+// executed imports and selections while its own syntax is still live.
+machine retain_supplier(
+    bytes: @[u8],
+    owner: |request|::BuildRange,
+    count: u64,
+    ordinal: u64,
     invocation: |receiver|::Invocation,
-    execution: @|activation|::InterpreterWorkspace
+    execution: @|activation|::InterpreterWorkspace,
+    inputs: @|build_sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
+    checked: @|frontend|::Stage06Workspace,
+    candidates: @mutable |children|::Workspace,
+    graph: @mutable |packages|::Closure,
+    selections: @mutable |child_selections|::Retained,
+    returns: @mutable |staged|::Returns
 ) -> bool8 {
-    transition invocation {
-        |receiver|::Invocation::Completed { destination,.. } ->
-            |returned|::product_kind(destination) == |planner|::PRODUCT_KIND_PACKAGE && |leaf|::closed(@execution.dependencies),
-        _ -> false
+    let length: u64 = |children|::package_length(invocation);
+    transition {
+        length == 0 || length > execution.product_text.length || !|request|::matches_supplier(bytes, owner, @execution.product_text[..length]) -> false,
+        // Publication sites can be dormant. The staged edges and the
+        // closure account for the requests the supplier actually issued.
+        execution.dependencies.query_serial != 0 -> false,
+        _ ->
+            match |suppliers|::acquire(bytes, owner) {
+                |suppliers|::Acquired::Unavailable -> false,
+                |suppliers|::Acquired::Directory { root, limit, key, bundled } -> {
+                    let member: |children|::Member = |children|::Member::Snapshot {
+                        first: owner.first,
+                        end: owner.end,
+                        root: root,
+                        limit: limit,
+                        package_key: key
+                    };
+                    let first: u64 = graph.ceilings.count;
+                    |packages|::retain_child_requests(graph, @execution.dependencies.host, bundled);
+                    transition {
+                        graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
+                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, slabs, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections) ->
+                            false,
+                        execution.dependencies.host.registrations.count == 0 -> |staged|::record(invocation, ordinal, member, returns),
+                        !(|children|::check(@execution.dependencies.host, candidates) in |children|::Result::Checked) -> false,
+                        _ ->
+                            match |ceilings|::capture(@mutable graph.ceilings, @execution.dependencies.host) {
+                                |ceilings|::Capture::Saved { batch } -> {
+                                    |packages|::retain(
+                                        graph,
+                                        @execution.product_text[..length],
+                                        |packages|::Issuer::Request { bytes: bytes, count: count, member: member },
+                                        @execution.dependencies.host,
+                                        candidates,
+                                        batch
+                                    );
+                                    graph.status in |packages|::Status::Pending && |build_sources|::capture_services(
+                                        inputs,
+                                        @checked.parsed.roots,
+                                        graph,
+                                        first
+                                    ) && |staged|::record(invocation, ordinal, member, returns)
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
     }
 }
 
 machine plan(
-    subject: |request|::BuildSubject,
+    candidates: @mutable |children|::Workspace,
     invocation: |receiver|::Invocation,
+    slabs: @mutable |page_slabs|::PageSlabs,
     inputs: @|build_sources|::Workspace,
     checked: @|frontend|::Stage06Workspace,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @|activation|::InterpreterWorkspace,
     bytes: @[u8],
-    entries_in_snapshot: @[|member|::Entry],
+    owner: |request|::BuildRange,
+    inventory: @[|member|::Entry],
+    pages: @mutable |build_sources|::Workspace,
+    selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace
-) -> Result {
+) -> Selection
+    terminates?
+    crashes? Trap {
     let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
     // Never turn an unjoined registration or an unaccounted request edge
     // into an entry diagnostic. Only the completed, closed receiver can
@@ -223,44 +365,93 @@ machine plan(
         @mutable application.selected
     );
     transition {
-        subject.product_edge_count != 0 || subject.build_edge_count != 0 || |installed|::pending(@execution.dependencies) != 0 -> Result::Incomplete,
+        execution.dependencies.native.count != 0 -> Selection::Incomplete,
         admitted in |product|::Admission::MissingBinding && |build_publication|::all_roots_returned(publication, execution.dependencies.host.roots.root_count) && |leaf|::closed(@execution.dependencies) ->
-            Result::MissingEntry,
-        !(admitted in |product|::Admission::Accepted) || inputs.source_length > inputs.pool.length -> Result::Incomplete,
+            Selection::MissingEntry,
+        !(admitted in |product|::Admission::Accepted) || inputs.source_length > inputs.pool.length -> Selection::Incomplete,
         _ -> {
             let entries: |planner|::EntryDeclarations = |project|::entered_declarations(
                 @inputs.pool[..inputs.source_length],
                 @checked.parsed,
                 inputs.entered_machine
             );
-            mutable candidates: |children|::Workspace;
+            let author: @[u8] = |bound|::author(inputs, "build.omg");
+            mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+            request.is_successor = inputs.successor_name.len != 0;
+            request.base_directory_depth = issuer_depth(bytes, owner);
             let result: |product|::PlanResult = |product|::plan(
                 entries,
-                "build.omg",
-                |planner|::default_plan_request(),
+                author,
+                request,
                 target,
                 invocation,
                 @execution.product_text[..],
                 @application.selected,
                 @checked.parsed.roots.tables.expressions,
                 @execution.dependencies.host,
-                @mutable candidates,
+                candidates,
                 @mutable application.planning
             );
-            transition result {
-                // A valid binding for another target is still a committed
-                // registration. Only planning has filtered the roots here.
-                |product|::PlanResult::InvalidCount { selected } ->
-                    match selected == 0 && execution.dependencies.host.roots.provider_count == 0 && execution.dependencies.native.count == 0 {
-                        true -> Result::MissingEntry,
-                        false -> Result::Incomplete
-                    },
-                |product|::PlanResult::Planned ->
-                    match |bound|::capture_snapshot(inputs, @checked.parsed.roots, bytes, entries_in_snapshot, application) {
-                        |bound|::Member::Captured -> Result::Captured,
-                        _ -> Result::Incomplete
-                    },
-                _ -> Result::Incomplete
+            let first: u64 = pages.packages.ceilings.count;
+            let registered: bool8 = match result in |product|::PlanResult::NeedsPackages {
+                false -> false,
+                true ->
+                    match |suppliers|::acquire(bytes, owner) {
+                        |suppliers|::Acquired::Directory { root, limit, key,.. } -> {
+                            let member: |children|::Member = |children|::Member::Snapshot {
+                                first: owner.first,
+                                end: owner.end,
+                                root: root,
+                                limit: limit,
+                                package_key: key
+                            };
+                            |packages|::finish_application(
+                                @mutable pages.packages,
+                                |packages|::Issuer::Request { bytes: bytes, count: inventory.length, member: member },
+                                @execution.dependencies.host,
+                                candidates,
+                                @mutable application.planning.validated
+                            ) in |packages|::Status::Closed && |packages|::readable(@pages.packages) && execution.dependencies.query_serial == 0
+                        },
+                        _ -> false
+                    }
+            };
+            let ready: |product|::PlanResult = match registered {
+                true -> |product|::after_packages(@pages.packages, @execution.dependencies.host, @application.planning.providers, target),
+                false -> result
+            };
+            let no_entry: bool8 = match ready {
+                |product|::PlanResult::InvalidCount { selected } -> selected == 0 && execution.dependencies.host.roots.provider_count == 0,
+                _ -> false
+            };
+            transition {
+                no_entry && pages.packages.count == 0 -> Selection::MissingEntry,
+                !(ready in |product|::PlanResult::Planned) && !(ready in |product|::PlanResult::NeedsProviders) -> Selection::Incomplete,
+                !registered && (application.planning.validated.service_count != 0 || pages.packages.count != 0) -> Selection::Incomplete,
+                registered && !|build_sources|::capture_services(inputs, @checked.parsed.roots, @mutable pages.packages, first) -> Selection::Incomplete,
+                owner.first >= owner.end || owner.end > inventory.length -> Selection::Incomplete,
+                _ -> {
+                    let root: @[|member|::Entry] = @inventory[owner.first..owner.end];
+                    match |bound|::capture_snapshot(inputs, @checked.parsed.roots, bytes, root, application) {
+                        |bound|::Member::Captured ->
+                            match |project|::check_snapshot(
+                                    inputs,
+                                    @checked.parsed.roots,
+                                    bytes,
+                                    root,
+                                    inventory,
+                                    target,
+                                    slabs,
+                                    pages,
+                                    selections,
+                                    application
+                                ) {
+                                |bound|::Preparation::Ready -> Selection::Checked,
+                                _ -> Selection::Incomplete
+                            },
+                        _ -> Selection::Incomplete
+                    }
+                }
             }
         }
     }

@@ -115,6 +115,7 @@ machine copy_into(
 // lookup or test capture on its own has no such source of package files.
 public data Access<'library> [copy] {
     case Local;
+    case Request;
     case Application(registered: bool8, library: |bundled|::View<'library>);
 }
 
@@ -206,6 +207,7 @@ machine has_packages<'stage, 'library>(
         Origin::Bound { access, frozen,.. } ->
             match access {
                 Access::Application { registered,.. } -> registered && !frozen,
+                Access::Request -> true,
                 Access::Local -> false
             },
         _ -> false
@@ -271,6 +273,46 @@ public machine retain_with_extra<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
+    transition seed(source, parsed, logical_path, origin, extras, workspace) {
+        Seed::Invalid -> |batch|::BatchResult::InvalidSource,
+        Seed::Capacity -> |batch|::BatchResult::PageCapacity,
+        Seed::Ready { private_count } -> {
+            let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, slabs, 0);
+            transition result {
+                |batch|::BatchResult::Complete { count } -> {
+                    transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
+                        false -> |batch|::BatchResult::PageCapacity,
+                        true -> {
+                            workspace.retained = count;
+                            match workspace.captured.product {
+                                true -> prepare_product(origin, logical_path, private_count, workspace, slabs, result),
+                                false -> result
+                            }
+                        }
+                    }
+                },
+                _ -> result
+            }
+        }
+    }
+}
+
+// Snapshot and hosted Products seed the same import queue, including
+// private binding pages that the selected source never imports.
+data Seed [copy] {
+    case Invalid;
+    case Capacity;
+    case Ready(private_count: u64);
+}
+
+machine seed<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    origin: Origin<'stage, 'library>,
+    extras: @ExtraMembers,
+    workspace: @mutable Workspace
+) -> Seed {
     let product: bool8 = !(origin in Origin::Build);
     workspace.child = false;
     workspace.successors.reservations = Reservations {
@@ -287,12 +329,11 @@ public machine retain_with_extra<'stage, 'library>(
     workspace.prepared = |prelude|::PreparedSources { .. };
     workspace.files[0] = |custody|::SourceFile { .. };
     transition {
-        source.length == 0 || source.length > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
-        product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> |batch|::BatchResult::InvalidSource,
-        !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> |batch|::BatchResult::PageCapacity,
-        !reserve_entries(origin, @mutable workspace.requests, @mutable workspace.prepared.roots.implementations[..]) -> |batch|::BatchResult::InvalidSource,
-        has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) ->
-            |batch|::BatchResult::InvalidSource,
+        source.length == 0 || source.length > workspace.pool.length -> Seed::Invalid,
+        product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> Seed::Invalid,
+        !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> Seed::Capacity,
+        !reserve_entries(origin, @mutable workspace.requests, @mutable workspace.prepared.roots.implementations[..]) -> Seed::Invalid,
+        has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) -> Seed::Invalid,
         _ -> {
             transition has_packages(origin) && extras.count != 0 && !reserve_extra_members(
                     extras,
@@ -300,12 +341,12 @@ public machine retain_with_extra<'stage, 'library>(
                     @mutable workspace.prepared.roots.implementations[..],
                     0
                 ) {
-                true -> |batch|::BatchResult::InvalidSource,
+                true -> Seed::Invalid,
                 false -> {
                     // Build can select a service or provider even when Product code never names it.
                     let private_count: u64 = workspace.requests.local_count;
                     transition !page_imports(source, parsed, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) {
-                        true -> |batch|::BatchResult::InvalidSource,
+                        true -> Seed::Invalid,
                         false -> {
                             copy_into(@mutable workspace.pool[..], source, 0);
                             workspace.source_length = source.length;
@@ -313,22 +354,7 @@ public machine retain_with_extra<'stage, 'library>(
                                 true -> source.length,
                                 false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
                             };
-                            let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, slabs, 0);
-                            transition result {
-                                |batch|::BatchResult::Complete { count } -> {
-                                    transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
-                                        false -> |batch|::BatchResult::PageCapacity,
-                                        true -> {
-                                            workspace.retained = count;
-                                            match product {
-                                                true -> prepare_product(origin, logical_path, private_count, workspace, slabs, result),
-                                                false -> result
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> result
-                            }
+                            Seed::Ready { private_count: private_count }
                         }
                     }
                 }
@@ -362,6 +388,42 @@ public machine retain_with_extra<'stage, 'library>(
                                 reserve_extra_members(extras, files, implementations, index + 1)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_snapshot<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    origin: Origin<'stage, 'library>,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    workspace: @mutable Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> |batch|::BatchResult
+    terminates?
+    crashes? Trap {
+    let extras: ExtraMembers = ExtraMembers { .. };
+    transition {
+        !(origin in Origin::Bound) || (has_packages(origin) && !|packages|::readable(@workspace.packages)) -> |batch|::BatchResult::InvalidSource,
+        _ -> {
+            transition seed(source, parsed, logical_path, origin, @extras, workspace) {
+                Seed::Invalid -> |batch|::BatchResult::InvalidSource,
+                Seed::Capacity -> |batch|::BatchResult::PageCapacity,
+                Seed::Ready { private_count } -> {
+                    let snapshot: Retained = match has_packages(origin) {
+                        true -> Retained::Request { bytes: bytes, entries: inventory, root: entries },
+                        false -> Retained::Bundled { bytes: bytes, entries: entries }
+                    };
+                    let result: |batch|::BatchResult = discover_retained(workspace, slabs, snapshot, origin, 0);
+                    match result {
+                        |batch|::BatchResult::Complete { .. } -> prepare_product(origin, logical_path, private_count, workspace, slabs, result),
+                        _ -> result
                     }
                 }
             }
@@ -403,6 +465,34 @@ machine discover<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
+    transition next_pages(workspace, cursor) {
+        Discovery::Stopped { result } -> result,
+        Discovery::Read { limit, first, end } -> {
+            transition {
+                cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
+                !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    let parsed: |batch|::BatchResult = admit_pages(origin, workspace, slabs, cursor, limit, first, end);
+                    transition parsed {
+                        |batch|::BatchResult::Complete { .. } -> blocks? discover(origin, prefix, inventory, workspace, slabs, limit),
+                        _ -> parsed
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Discovery [copy] {
+    case Stopped(result: |batch|::BatchResult);
+    case Read(limit: u64, first: u64, end: u64);
+}
+
+machine next_pages(
+    workspace: @Workspace,
+    cursor: u64
+) -> Discovery {
     let limit: u64 = workspace.requests.local_count;
     let base: u64 = match workspace.captured.product {
         true -> 1,
@@ -414,18 +504,10 @@ machine discover<'stage, 'library>(
     };
     let end: u64 = base +| limit;
     transition {
-        workspace.captured.used == 0 || cursor > limit -> |batch|::BatchResult::InvalidSource,
-        cursor == limit -> |batch|::BatchResult::Complete { count: first },
-        end > workspace.files.length || limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
-        !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
-            |batch|::BatchResult::InvalidSource,
-        _ -> {
-            let parsed: |batch|::BatchResult = admit_pages(origin, workspace, slabs, cursor, limit, first, end);
-            transition parsed {
-                |batch|::BatchResult::Complete { .. } -> blocks? discover(origin, prefix, inventory, workspace, slabs, limit),
-                _ -> parsed
-            }
-        }
+        workspace.captured.used == 0 || cursor > limit -> Discovery::Stopped { result: |batch|::BatchResult::InvalidSource },
+        cursor == limit -> Discovery::Stopped { result: |batch|::BatchResult::Complete { count: first } },
+        end > workspace.files.length || limit > workspace.captured.files.length -> Discovery::Stopped { result: |batch|::BatchResult::PageCapacity },
+        _ -> Discovery::Read { limit: limit, first: first, end: end }
     }
 }
 
@@ -486,6 +568,7 @@ public machine read<'stage, 'library>(
                                     match access {
                                         Access::Application { registered, library,.. } ->
                                             registered && !frozen && blocks? |local|::read_member(graph, library, owner, name, pool, captured, slot),
+                                        Access::Request -> false,
                                         Access::Local -> false
                                     }
                             },
@@ -872,6 +955,7 @@ public machine retain_child(
 public data Retained<'source, 'catalog> [copy] {
     case Local;
     case Bundled(bytes: @'source [u8], entries: @'catalog [|member|::Entry]);
+    case Request(bytes: @'source [u8], entries: @'catalog [|member|::Entry], root: @'catalog [|member|::Entry]);
 }
 
 machine store_captured(
@@ -904,7 +988,6 @@ machine parse_retained<'source, 'catalog>(
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
-    workspace.captured.product = false;
     workspace.requests = |authored|::EntryImports { .. };
     workspace.prepared = |prelude|::PreparedSources { .. };
     workspace.files[0] = |custody|::SourceFile { .. };
@@ -924,49 +1007,68 @@ machine parse_retained<'source, 'catalog>(
                         true -> length,
                         false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], length)
                     };
-                    discover_retained(workspace, slabs, origin, 0)
+                    discover_retained(workspace, slabs, origin, Origin::Build, 0)
                 }
             }
         }
     }
 }
 
-machine discover_retained<'source, 'catalog>(
+machine discover_retained<'source, 'catalog, 'stage, 'library>(
     workspace: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     origin: Retained<'source, 'catalog>,
+    stage: Origin<'stage, 'library>,
     cursor: u64
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
-    let limit: u64 = workspace.requests.local_count;
-    let first: u64 = match cursor == 0 {
-        true -> 1,
-        false -> |prelude|::LOCAL_BASE +| cursor
-    };
-    let end: u64 = |prelude|::LOCAL_BASE +| limit;
-    transition {
-        workspace.captured.used == 0 || cursor > limit -> |batch|::BatchResult::InvalidSource,
-        cursor == limit -> {
-            workspace.retained = first;
-            |batch|::BatchResult::Complete { count: first }
+    transition next_pages(workspace, cursor) {
+        Discovery::Stopped { result } -> {
+            match result {
+                |batch|::BatchResult::Complete { count } -> {
+                    workspace.retained = count;
+                },
+                _ -> {}
+            };
+            result
         },
-        end > workspace.files.length || limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
-        !load_retained(@workspace.requests, @workspace.successors, origin, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
-            |batch|::BatchResult::InvalidSource,
-        _ -> {
-            let parsed: |batch|::BatchResult = admit_pages(Origin::Build, workspace, slabs, cursor, limit, first, end);
-            transition parsed {
-                |batch|::BatchResult::Complete { .. } -> discover_retained(workspace, slabs, origin, limit),
-                _ -> parsed
+        Discovery::Read { limit, first, end } -> {
+            transition {
+                cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
+                !load_retained(@workspace.requests, @workspace.successors, @workspace.packages, origin, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    let parsed: |batch|::BatchResult = admit_pages(stage, workspace, slabs, cursor, limit, first, end);
+                    transition parsed {
+                        |batch|::BatchResult::Complete { .. } -> discover_retained(workspace, slabs, origin, stage, limit),
+                        _ -> parsed
+                    }
+                }
             }
         }
+    }
+}
+
+machine store_member(
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    path: @[u8],
+    pool: @mutable [u8],
+    captured: @mutable |local|::Captured,
+    slot: u64
+) -> bool8 {
+    match |member|::file(bytes, entries, path) {
+        |member|::FileLookup::Found { file } ->
+            file.body <= file.limit && file.limit <= bytes.length && |local|::store(path, @bytes[file.body..file.limit], pool, captured, slot) in |local|::Stored::Present,
+        _ -> false
     }
 }
 
 public machine load_retained<'source, 'catalog>(
     requests: @|authored|::EntryImports,
     frozen: @Successors,
+    graph: @|packages|::Closure,
     origin: Retained<'source, 'catalog>,
     pool: @mutable [u8],
     captured: @mutable |local|::Captured,
@@ -976,31 +1078,45 @@ public machine load_retained<'source, 'catalog>(
     terminates by requests.local_count - slot {
     transition {
         slot == requests.local_count -> true,
-        slot >= requests.local_paths.length -> false,
+        slot >= requests.local_paths.length || slot >= requests.owners.length || slot >= captured.files.length -> false,
         _ -> {
             let span: |custody|::TextSpan = requests.local_paths[slot];
             transition {
                 requests.used > requests.paths.length || span.start > requests.used || span.len > requests.used - span.start -> false,
                 _ -> {
                     let path: @[u8] = @requests.paths[span.start..span.start + span.len];
+                    let owner: u64 = requests.owners[slot];
                     let stored: bool8 = match origin {
-                        Retained::Local -> store_captured(frozen, path, pool, captured, slot),
-                        Retained::Bundled { bytes, entries } ->
-                            match |member|::file(bytes, entries, path) {
-                                |member|::FileLookup::Found { file } ->
-                                    file.body <= file.limit && file.limit <= bytes.length && |local|::store(
-                                        path,
-                                        @bytes[file.body..file.limit],
-                                        pool,
-                                        captured,
-                                        slot
-                                    ) in |local|::Stored::Present,
-                                _ -> false
+                        Retained::Local -> owner == 0 && store_captured(frozen, path, pool, captured, slot),
+                        Retained::Bundled { bytes, entries } -> owner == 0 && store_member(bytes, entries, path, pool, captured, slot),
+                        Retained::Request { bytes, entries, root } ->
+                            match owner == 0 {
+                                true -> store_member(bytes, root, path, pool, captured, slot),
+                                false ->
+                                    match |packages|::location(graph, owner).root {
+                                        |packages|::Root::Snapshot { first, end } ->
+                                            first < end && end <= entries.length && store_member(bytes, @entries[first..end], path, pool, captured, slot),
+                                        _ -> false
+                                    }
                             }
                     };
                     transition stored {
                         false -> false,
-                        true -> load_retained(requests, frozen, origin, pool, captured, slot + 1)
+                        true -> {
+                            transition origin in Retained::Request {
+                                false -> load_retained(requests, frozen, graph, origin, pool, captured, slot + 1),
+                                true -> {
+                                    transition owner <= graph.packages.length {
+                                        false -> false,
+                                        true -> {
+                                            captured.files[slot].has_package_identity = true;
+                                            captured.files[slot].package_identity = |packages|::identity(graph, owner);
+                                            load_retained(requests, frozen, graph, origin, pool, captured, slot + 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
