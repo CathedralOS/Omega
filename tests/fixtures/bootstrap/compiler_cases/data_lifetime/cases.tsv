@@ -5,6 +5,6 @@ undeclared-payload-lifetime	refuse	1	1	unbound
 too-few-field-lifetimes	refuse	1	1	|
 too-many-field-lifetimes	refuse	1	1	|
 omitted-field-lifetimes	refuse	1	1	|
-scalar-with-field-lifetimes	refuse	1	1	bool
+scalar-with-field-lifetimes	refuse	1	1	bool8
 undeclared-reference-lifetime	refuse	1	1	missing
 duplicate-data-lifetime	refuse	1	1	a>

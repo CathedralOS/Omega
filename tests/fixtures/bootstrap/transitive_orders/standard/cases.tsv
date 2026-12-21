@@ -1272,7 +1272,7 @@ slice-mut-arg-nested-mut-call-refused-pr161	refuse	1	0	machine bad_nested_mut(he
 weighted-triple-wide-u64-overflow-refused-pr161	refuse	1	0	machine bad_wide_triple(
 weighted-pair-u32-overflow-refused-pr161	refuse	1	0	machine bad_u32_pair(
 transitive-record-field-wrong-field-refused-pr161	refuse	1	0	machine bad_field_order(
-affine-record-moved-before-match-refused-pr162	refuse	2	0	public machine bad(flag: bool) -> ReadU64Result {
+affine-record-moved-before-match-refused-pr162	refuse	2	0	public machine bad(flag: bool8) -> ReadU64Result {
 const-arith-match-overflow-refused-pr162	refuse	2	0	+ 1u64 -> 1u8,
 nonconst-arith-match-pattern-refused-pr162	refuse	2	0	match raw {
 mut-field-mutated-before-sub-refused-pr162	refuse	2	0	- cursor.buffered_count
@@ -1461,7 +1461,7 @@ narrow-sum-ceiling-overflow-refused-pr190	refuse	2	0	+ span) + 1u8
 transition-guard-nonexhaustive-refused-pr190	refuse	1	0	-> 1u8,
 transition-guard-nonbool-refused-pr190	refuse	1	0	machine bad_guard_type(f: Flag, x: u64) -> u8 {
 transition-guard-no-leak-refused-pr190	refuse	2	0	@184
-affine-match-post-use-refused-pr190	refuse	2	0	machine bad_reuse(flag: bool) -> u8 {
+affine-match-post-use-refused-pr190	refuse	2	0	machine bad_reuse(flag: bool8) -> u8 {
 signed-result-field-violated-refused-pr190	refuse	2	0	ensures result.value >= 0i64
 mixed-field-eq-mutated-before-call-refused-pr191	refuse	2	0	walk_blocks(bc, @mutable f);
 mixed-field-eq-weak-guard-refused-pr191	refuse	2	0	bad_loop(block_count, block_index + 1u64, func),
@@ -1707,7 +1707,7 @@ pr214_assigned_record_field_slice_order_strict_bad	refuse	2	0	step_strict(counts
 pr214_assigned_record_field_slice_order_clobbered_bad	refuse	2	0	step_le(counts, out)
 pr214_assigned_record_field_slice_order_closed_match_bad	refuse	2	0	step_le(counts, out)
 pr214_match_expr_place_exit_mutating_arm_bad	refuse	2	0	ensures counts.int_count <= arr.length
-pr214_match_expr_place_exit_closed_clobber_bad	refuse	2	0	@590
+pr214_match_expr_place_exit_closed_clobber_bad	refuse	2	0	@591
 pr214_match_expr_place_exit_wrong_slice_bad	refuse	2	0	@566
 pr214_match_expr_place_exit_const_clobber_call_bad	refuse	2	0	ensures out.place_count <= 64u64
 pr214_match_expr_place_exit_const_bad_bound_bad	refuse	2	0	ensures out.place_count <= 64u64
@@ -2109,7 +2109,7 @@ pr360_subword_sum_wrong_bad	refuse	2	0	+ right
 pr360_slice_count_ok	exit	42
 pr360_slice_count_empty_bad	refuse	2	0	count(sub, 1u64, 0u64)
 pr360_slice_count_endpoint_bad	refuse	2	0	ensures result <= end - start
-pr360_transition_target_bad	refuse	2	0	@123
+pr360_transition_target_bad	refuse	2	0	@125
 pr360_sibling_moves_ok	exit	42
 pr360_sibling_moves_join_bad	refuse	2	0	machine choose
 pr360_difference_sum_ok	exit	42
