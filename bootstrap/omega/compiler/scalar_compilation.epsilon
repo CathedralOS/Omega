@@ -10793,8 +10793,19 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine qualified_linear_mult(offset: i32, size: i32, slot: i32) {
         transition self.parser.data_items[index].multiplicity {
             OmegaDataMultiplicity::Linear -> qualified_linear_extent(offset, size, slot, self.qualified_linear_field_extent(source, index, slot))
+            OmegaDataMultiplicity::Affine -> qualified_affine_extent(offset, size, slot, self.qualified_linear_field_extent(source, index, slot))
             _ -> unsupported()
         }
+    }
+    machine qualified_affine_extent(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition extent > 0 {
+            true -> qualified_affine_loan(offset, size, slot, extent)
+            _ -> unsupported()
+        }
+    }
+    machine qualified_affine_loan(offset: i32, size: i32, slot: i32, extent: i32) {
+        self.data_layouts[index] = OmegaDataLayoutStatus::VisitingBorrowOnly;
+        transition true { true -> sized_field(offset, size, slot, extent) }
     }
     machine qualified_linear_extent(offset: i32, size: i32, slot: i32, extent: i32) {
         transition extent > 0 {
@@ -11059,6 +11070,12 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         transition self.parser.data_items[index].multiplicity {
             OmegaDataMultiplicity::Linear -> borrow_only()
             OmegaDataMultiplicity::Unrestricted -> known(1)
+            _ -> affine_done()
+        }
+    }
+    machine affine_done() {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
             _ -> known(0)
         }
     }
