@@ -1,0 +1,19 @@
+data Slot { value: u64; }
+const CAP: u64 = 65536u64;
+machine init(first: u64, offset: u64, count: u64, slot: @mutable Slot)
+    requires offset <= count && first <= CAP && count <= CAP - first {
+    slot.value = first + count;
+}
+
+machine walk(start: u32, length: u32, slot: @mutable Slot) -> u8
+    requires (start as u64) <= CAP && (length as u64) <= CAP - (start as u64) {
+    init(start as u64, 0u64, length as u64, slot);
+    transition slot.value == 5 {
+        true -> 42,
+        _ -> 0
+    }
+}
+machine main() -> u8 {
+    mutable slot: Slot;
+    walk(2u32, 3u32, @mutable slot)
+}
