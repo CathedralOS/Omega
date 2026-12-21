@@ -462,6 +462,7 @@ fn recover_single_function_pass(
     let mut constants =
         crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch::default();
     let mut batch_spills = 0usize;
+    let mut direct_batch = true;
     let mut pending_spills: Vec<(
         VirtualRegisterId,
         crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'_>,
@@ -655,7 +656,7 @@ fn recover_single_function_pass(
         };
         let batch = if regional.is_none()
             && recorded.is_empty()
-            && pending_pressure.len() >= 8
+            && pending_pressure.len() >= BATCH_THRESHOLD
             && matches!(scope, RewriteScope::FailedDomain)
         {
             let candidates = std::iter::once(&failure)
@@ -964,6 +965,7 @@ fn recover_single_function_pass(
                             pending_pressure.pop();
                             round_had_single_failure = pending_pressure.is_empty();
                             batch_spills = 0;
+                            direct_batch = true;
                             continue;
                         }
                         Err(error) => {
@@ -1177,6 +1179,7 @@ fn recover_single_function_pass(
                         pending_spills_function = Some(function);
                         #[cfg(feature = "allocation-research")]
                         super::trace::event(format_args!("enqueue victim={}", register.0));
+                        direct_batch &= admitted.direct_frame_load && admitted.direct_frame_store;
                         pending_spills.push((register, admitted));
                         *performed_spill = true;
                         batch_spills += 1;
@@ -1264,6 +1267,7 @@ fn recover_single_function_pass(
                 PostAllocationSelectedTransformation::RuntimeSpill
             ) {
                 batch_spills += 1;
+                direct_batch = false;
             }
             recorded.push(step_transformation);
             if let Some(domain) = &domain {
@@ -1277,17 +1281,13 @@ fn recover_single_function_pass(
                 continue;
             }
         }
-        // A batch of direct frame transfers needs no separate frame address.
-        // Try allocating it before evicting more values for speculative scratch.
-        // If the new operands still cause pressure, the normal retry handles it.
-        let direct_batch = batch_spills >= 8
-            && batch_spills == pending_spills.len()
-            && pending_spills
-                .iter()
-                .all(|(_, transfer)| transfer.direct_frame_load && transfer.direct_frame_store);
+        // A rematerialization may flush several direct spill batches in one
+        // round. None of those transfers needs a scratch address. Only reserve
+        // headroom if some spill in this round could need one.
         #[cfg(feature = "allocation-research")]
-        let direct_batch =
-            direct_batch && std::env::var_os("OMEGA_RESEARCH_RESERVE_DIRECT_SCRATCH").is_none();
+        let reserve_scratch = std::env::var_os("OMEGA_RESEARCH_RESERVE_DIRECT_SCRATCH").is_some();
+        #[cfg(not(feature = "allocation-research"))]
+        let reserve_scratch = false;
         let mut rewrite = if !pending_spills.is_empty() {
             flush_pending_spills(
                 rewrite,
@@ -1299,7 +1299,7 @@ fn recover_single_function_pass(
             rewrite
         };
         if batch_spills >= 8
-            && !direct_batch
+            && (!direct_batch || reserve_scratch)
             && failed_crossing.is_none()
             && let Some(domain) = &domain
             && domain.direct_pressure_len() >= 12
@@ -1432,6 +1432,7 @@ fn recover_single_function_pass(
                 pending_pressure.pop();
                 round_had_single_failure = pending_pressure.is_empty();
                 batch_spills = 0;
+                direct_batch = true;
             }
             Err(error) => {
                 return Err(RuntimeSpillAllocationError::Homes(

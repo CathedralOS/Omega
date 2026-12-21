@@ -8362,6 +8362,15 @@ fn recover_full_pressure(
 
 #[test]
 fn direct_spill_batch_does_not_evict_extra_call_survivors() {
+    check_call_pressure(false);
+}
+
+#[test]
+fn short_lived_constants_do_not_disrupt_spilling_call_survivors() {
+    check_call_pressure(true);
+}
+
+fn check_call_pressure(with_constants: bool) {
     use selected_instructions::SelectedCallTarget;
 
     let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
@@ -8374,9 +8383,9 @@ fn direct_spill_batch_does_not_evict_extra_call_survivors() {
     let call = |machine| SelectedInstructionKind::CallScalar {
         target: SelectedCallTarget::Machine(MachineId::new(machine).unwrap()),
     };
-    let result = |id| VirtualRegister {
+    let result = |id, instruction| VirtualRegister {
         origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: SelectedInstructionId(id),
+            instruction,
             operand: 1,
         },
         ..scratch(id, class, unsigned(64))
@@ -8385,24 +8394,55 @@ fn direct_spill_batch_does_not_evict_extra_call_survivors() {
     // Copy the seed out of RAX and feed it to 24 opaque calls through RCX.
     body.push(call(2), keys.call_scalar[0], &[0]);
     body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
-    let mut registers = vec![scratch(0, class, unsigned(64)), result(1)];
+    let mut registers = vec![
+        scratch(0, class, unsigned(64)),
+        result(1, SelectedInstructionId(1)),
+    ];
     let mut held_results = Vec::new();
-    for _ in 0..24 {
+    for call_index in 0..24 {
+        let constant = registers.len() as u32;
+        if with_constants {
+            let instruction = body.push(
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(call_index + 1),
+                },
+                keys.materialize_i64,
+                &[constant],
+            );
+            registers.push(VirtualRegister {
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand: 0,
+                },
+                ..scratch(constant, class, unsigned(64))
+            });
+        }
         let argument = registers.len() as u32;
         let returned = argument + 1;
         let held = argument + 2;
-        body.push(
+        let copy_argument = body.push(
             SelectedInstructionKind::CopyI64,
             keys.copy_i64,
             &[1, argument],
         );
-        body.push(call(3), keys.call_scalar[1], &[argument, returned]);
-        body.push(
+        let invoke = body.push(call(3), keys.call_scalar[1], &[argument, returned]);
+        let copy_result = body.push(
             SelectedInstructionKind::CopyI64,
             keys.copy_i64,
             &[returned, held],
         );
-        registers.extend([result(argument), result(returned), result(held)]);
+        registers.extend([
+            result(argument, copy_argument),
+            result(returned, invoke),
+            result(held, copy_result),
+        ]);
+        if with_constants {
+            body.push(
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                &[constant],
+            );
+        }
         held_results.push(held);
     }
     for held in held_results {
@@ -8415,8 +8455,9 @@ fn direct_spill_batch_does_not_evict_extra_call_survivors() {
     let selected = program(&environment, vec![], registers, body, vec![]);
     let (failure_count, recovered) = recover_full_pressure(&environment, &selected);
     // At the last argument setup 23 earlier results and the seed compete
-    // for eight call-preserved homes. Pass all 15 pending failures to recovery.
-    assert_eq!(failure_count, 16);
+    // for eight call-preserved homes. In the second case each constant
+    // also needs a home across its call. Recover the entire backlog.
+    assert_eq!(failure_count, if with_constants { 34 } else { 16 });
     crate::allocation::verify_function_register_homes(
         &recovered.function,
         &recovered.ranges,
@@ -8425,6 +8466,7 @@ fn direct_spill_batch_does_not_evict_extra_call_survivors() {
     )
     .unwrap();
 
+    let mut constants = 0;
     let mut stores = 0;
     let mut reloads = 0;
     for row in &recovered.function.blocks[0].instructions {
@@ -8433,6 +8475,7 @@ fn direct_spill_batch_does_not_evict_extra_call_survivors() {
             reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
         )]
         match row.kind {
+            SelectedInstructionKind::MaterializeI64 { .. } => constants += 1,
             SelectedInstructionKind::Store64 {
                 slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
                 ..
@@ -8446,6 +8489,11 @@ fn direct_spill_batch_does_not_evict_extra_call_survivors() {
             } => reloads += 1,
             _ => {}
         }
+    }
+    // The 24 short-lived constants cross one call each. Rebuilding
+    // neighbors used to add 18 more copies while leaving the same spills.
+    if with_constants {
+        assert!(constants <= 26, "unnecessary constant copies: {constants}");
     }
     assert_eq!((stores, reloads), (16, 16));
 }

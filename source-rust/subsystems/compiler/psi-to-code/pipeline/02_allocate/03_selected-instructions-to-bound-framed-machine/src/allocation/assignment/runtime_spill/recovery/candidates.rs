@@ -85,6 +85,7 @@ pub(crate) fn transformations(
 pub(crate) struct BatchFunctionIndex {
     pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents, // Tied-register union-find components for this function.
     degrees: Vec<u32>, // Interference degree indexed by `VirtualRegisterId`.
+    pub(super) pressure_count: usize, // Failed homes at the start of this placement round.
     indexed_bits: Option<Vec<u64>>, // Optional focus bitset; `None` means every register has a CSR row.
     neighbor_offsets: Vec<u32>, // CSR row offsets into `neighbor_targets` (length `max_reg_id + 2`).
     neighbor_targets: Vec<VirtualRegisterId>, // Sorted interference neighbors for indexed registers.
@@ -1319,6 +1320,7 @@ impl BatchFunctionIndex {
         Self {
             components,
             degrees,
+            pressure_count: focus.map_or(0, <[_]>::len),
             indexed_bits,
             neighbor_offsets,
             neighbor_targets,
