@@ -166,6 +166,151 @@ fn whole_array_initialization_preserves_partial_vacancies_and_aliasing() {
     );
 }
 
+#[test]
+fn nested_array_field_move_requires_exact_restoration() {
+    check_partial_array_storage(
+        "data Cell [copy] { left: u64; right: u64; }
+         data Page [copy] { cells: [Cell; 256]; }
+         machine entry(pages: @mutable [Page; 1024], spare: @mutable [Page; 1024], index: u64) -> u64 requires index < 1024 {
+             pages[1].cells[255].left = 5;
+             pages[index].cells[255].right = 7;
+             pages[2].cells[255].left
+         }",
+    );
+}
+
+fn available<'a>(
+    storage: &Storage<'a>,
+    references: &mut DescriptorAnalysis<'a>,
+    tables: &MachineTables,
+    place: &Lineage,
+    point: ProgramPoint,
+) -> Checked<()> {
+    let at = storage.graph.locate(point).unwrap();
+    storage
+        .judged(
+            references,
+            tables,
+            std::slice::from_ref(place),
+            &[],
+            at,
+            Touching::Whole,
+            point,
+            Construct::Machine,
+        )
+        .unwrap()
+        .map(drop)
+}
+
+fn whole_available<'a>(
+    storage: &Storage<'a>,
+    references: &mut DescriptorAnalysis<'a>,
+    tables: &MachineTables,
+    array: &Lineage,
+    point: ProgramPoint,
+) -> bool {
+    let mut budget = storage.initialization_budget();
+    budget.initialization = Initialization::WholeArray;
+    budget.used = Some(point);
+    storage
+        .reaching(
+            references,
+            tables,
+            Asked::Contents(array),
+            storage.graph.locate(point).unwrap(),
+            &mut budget,
+            Construct::Machine,
+        )
+        .unwrap()
+        != Reached::Unestablished
+}
+
+#[test]
+fn incoming_view_call_preserves_only_initialized_elements() {
+    let input = storage_fixture(
+        "data Cell [copy] { left: u64; right: u64; }
+         data Page [copy] { cells: [Cell; 65536]; }
+         machine update(pages: @mutable [Page]) requires pages.length > 0 {
+             pages[0].cells[2].right = 7;
+         }
+         machine entry(pages: @mutable [Page]) requires pages.length > 0 {
+             update(pages);
+             update(pages);
+         }",
+    );
+    let module = &input.module;
+    let machine = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .operations()
+                .any(|operation| !operation.kind.structural_arguments().is_empty())
+        })
+        .expect("the caller");
+    let tables = input.tables.machines.get(machine.id).unwrap();
+    let graph = Graph::new(machine.id, machine, tables).unwrap();
+    let types = tables.values.map(|_, row| row.scalar_type);
+    let descriptors = reference_graph(module, machine.id).unwrap();
+    let mut references = DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &descriptors,
+    );
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let mut storage = Storage::new(
+        machine.id,
+        machine,
+        module,
+        &[],
+        &graph,
+        tables,
+        &types,
+        &type_index,
+        &mut references,
+    )
+    .unwrap();
+
+    let mut calls = storage
+        .log
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row.stored, Stored::ViewPayload));
+    let (first, _) = calls.next().expect("first view mutation");
+    let (_, call) = calls.next().expect("second view mutation");
+    let point = ProgramPoint::AfterOperation(call.operation);
+    let page = Lineage {
+        root: call.backing.place.root,
+        segments: vec![Segment::FixedIndex(0)],
+    };
+    assert!(available(&storage, &mut references, tables, &page, point).is_ok());
+    assert!(whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &page,
+        point
+    ));
+
+    // Model moving the selected page out in place of the first call.
+    // The second payload effect cannot supply the missing page.
+    let write = &mut storage.forming().log[first];
+    write.destination = page.clone();
+    write.backing = Backing::direct(page.clone());
+    write.stored = Stored::Vacated;
+    storage.index_reaching_writes();
+    assert!(!whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &page,
+        point
+    ));
+    let refused = available(&storage, &mut references, tables, &page, point).unwrap_err();
+    assert_eq!(refused.reason, RefusalReason::Unestablished);
+}
+
 fn check_partial_array_storage(source: &str) {
     let input = storage_fixture(source);
     let module = &input.module;
@@ -234,18 +379,23 @@ fn check_partial_array_storage(source: &str) {
     assert_eq!(checked_arrays.as_slice(), std::slice::from_ref(&array));
     assert!(!encountered_leaf);
 
-    // A matching leaf ends semantic queries even when the element has
-    // several fields and later array cells still have to be walked.
+    // A match ends semantic queries. The other fields in this element
+    // still have to be well formed, but later indices share its shape.
     let mut visits = 0;
+    let mut matched = false;
     let found = storage
         .any_leaf(
             &array,
             Construct::Machine,
-            &mut (),
-            |_, _| false,
-            |_, place| {
+            &mut matched,
+            |matched, _| {
+                assert!(!*matched, "queried another aggregate after the first match");
+                false
+            },
+            |matched, place| {
                 assert_eq!(visits, 0);
                 visits += 1;
+                *matched = true;
                 Ok(matches!(
                     place.segments.first(),
                     Some(Segment::FixedIndex(0))
@@ -270,28 +420,6 @@ fn check_partial_array_storage(source: &str) {
         panic!("expected both indexed stores")
     };
     let point = ProgramPoint::AfterOperation(storage.log[*second].operation);
-    fn available<'a>(
-        storage: &Storage<'a>,
-        references: &mut DescriptorAnalysis<'a>,
-        tables: &MachineTables,
-        array: &Lineage,
-        point: ProgramPoint,
-    ) -> Checked<()> {
-        let at = storage.graph.locate(point).unwrap();
-        storage
-            .judged(
-                references,
-                tables,
-                std::slice::from_ref(array),
-                &[],
-                at,
-                Touching::Whole,
-                point,
-                Construct::Machine,
-            )
-            .unwrap()
-            .map(drop)
-    }
     assert!(available(&storage, &mut references, tables, &array, point).is_ok());
 
     // Transfer an initialized cell from another lender. Its descendants
@@ -302,29 +430,13 @@ fn check_partial_array_storage(source: &str) {
         &mut storage.forming().log[*second].stored,
         Stored::Moved(source_cell),
     );
-    fn whole<'a>(
-        storage: &Storage<'a>,
-        references: &mut DescriptorAnalysis<'a>,
-        tables: &MachineTables,
-        array: &Lineage,
-        point: ProgramPoint,
-    ) -> bool {
-        let mut budget = storage.initialization_budget();
-        budget.initialization = Initialization::WholeArray;
-        budget.used = Some(point);
-        storage
-            .reaching(
-                references,
-                tables,
-                Asked::Contents(array),
-                storage.graph.locate(point).unwrap(),
-                &mut budget,
-                Construct::Machine,
-            )
-            .unwrap()
-            != Reached::Unestablished
-    }
-    assert!(whole(&storage, &mut references, tables, &array, point));
+    assert!(whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &array,
+        point
+    ));
 
     // Check the same write from the same scratch allocation on both sides
     // of a vacancy. Recycling a walk must discard its completed proofs.
@@ -354,7 +466,13 @@ fn check_partial_array_storage(source: &str) {
     storage.forming().log[*first].stored = Stored::Vacated;
     // The independent whole-array origin is insufficient after a vacancy,
     // even when a later transfer has an available source.
-    assert!(!whole(&storage, &mut references, tables, &array, point));
+    assert!(!whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &array,
+        point
+    ));
     storage.forming().log[*second].stored = Stored::Moved(moved.clone());
     assert!(
         !storage
@@ -371,10 +489,39 @@ fn check_partial_array_storage(source: &str) {
     let refused = available(&storage, &mut references, tables, &array, point).unwrap_err();
     assert_eq!(refused.reason, RefusalReason::Unestablished);
 
-    // Exact restoration can succeed via the ordinary per-element walk.
+    // Restoring the same field at a neighboring index leaves the hole open.
+    let mut neighbor = moved.clone();
+    neighbor.segments[0] = Segment::FixedIndex(2);
+    storage.forming().log[*second].backing = Backing::direct(neighbor.clone());
+    storage.forming().log[*second].destination = neighbor;
+    let refused = available(&storage, &mut references, tables, &array, point).unwrap_err();
+    assert_eq!(refused.reason, RefusalReason::Unestablished);
+
+    // Restore the exact field. Count both aggregate and leaf queries so
+    // a return to visiting every page fails even on a fast host.
     storage.forming().log[*second].backing = Backing::direct(moved.clone());
     storage.forming().log[*second].destination = moved;
     assert!(available(&storage, &mut references, tables, &array, point).is_ok());
+    let probes = std::cell::Cell::new(0);
+    assert!(
+        !storage
+            .any_leaf(
+                &array,
+                Construct::Machine,
+                &mut references,
+                |references, region| {
+                    probes.set(probes.get() + 1);
+                    whole_available(&storage, references, tables, region, point)
+                },
+                |references, leaf| {
+                    probes.set(probes.get() + 1);
+                    Ok(available(&storage, references, tables, leaf, point).is_err())
+                },
+            )
+            .unwrap()
+    );
+    let probes = probes.get();
+    assert!(probes < 128, "sparse restoration took {probes} queries");
 
     // A write through a captured reference can reach either lender. The
     // two single-root inquiries and the unresolved family must see the

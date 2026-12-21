@@ -2,19 +2,35 @@
 
 use super::super::*;
 
-/// Per-walk memoization of `inline_array_element` backed by two inline `u64`
-/// bitmasks (zero heap allocation for `<= 64` structural types, transparent
-/// growable spill for `> 64`).
-struct InlineTypeState {
+/// Keep the first match or query error while validating the remaining
+/// shape. Memoize inline storage by type, never availability by type.
+struct LeafSearch {
+    found: Checked<bool>,
     visited: InlineBitset, // Set on entry so cyclic inline types immediately observe `inline == 0` and terminate.
     inline: InlineBitset,  // Set only after every relevant field of the type proves inline.
 }
 
-impl InlineTypeState {
+impl LeafSearch {
     const fn new() -> Self {
         Self {
+            found: Ok(false),
             visited: InlineBitset::new(),
             inline: InlineBitset::new(),
+        }
+    }
+
+    fn finished(&self) -> bool {
+        !matches!(self.found, Ok(false))
+    }
+
+    fn visit<S>(
+        &mut self,
+        state: &mut S,
+        leaf: &Lineage,
+        matches: &mut impl FnMut(&mut S, &Lineage) -> Checked<bool>,
+    ) {
+        if !self.finished() {
+            self.found = matches(state, leaf);
         }
     }
 }
@@ -29,18 +45,14 @@ impl Storage<'_> {
         concerns: Construct,
         state: &mut S,
         mut established_array: impl FnMut(&mut S, &Lineage) -> bool,
-        mut matches: impl FnMut(&mut S, &Lineage) -> Checked<bool>,
+        mut visit: impl FnMut(&mut S, &Lineage) -> Checked<bool>,
     ) -> Checked<bool> {
-        let mut found = Ok(false);
-        let mut visit = |state: &mut S, leaf: &Lineage| {
-            if matches!(found, Ok(false)) {
-                found = matches(state, leaf);
-            }
-        };
         let mut at = place.clone();
-        let mut known = InlineTypeState::new();
+        let mut known = LeafSearch::new();
         match self.shape(place, concerns)? {
-            Shape::Atomic(_) | Shape::Scalar(_) | Shape::View => visit(state, &at),
+            Shape::Atomic(_) | Shape::Scalar(_) | Shape::View => {
+                known.visit(state, &at, &mut visit)
+            }
             Shape::ArrayWindow {
                 element,
                 start,
@@ -77,7 +89,7 @@ impl Storage<'_> {
                 &mut visit,
             )?,
         }
-        found
+        known.found
     }
 
     fn field_leaves<S>(
@@ -86,9 +98,9 @@ impl Storage<'_> {
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
-        known: &mut InlineTypeState,
+        known: &mut LeafSearch,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
-        visit: &mut impl FnMut(&mut S, &Lineage),
+        visit: &mut impl FnMut(&mut S, &Lineage) -> Checked<bool>,
     ) -> Checked<()> {
         for field in fields {
             // An erased field has no storage, so no leaf: it "contributes
@@ -103,7 +115,7 @@ impl Storage<'_> {
                 | StructuralFieldType::Scalar(_)
                 | StructuralFieldType::BoundedInteger(_)
                 | StructuralFieldType::RefinedScalar(_)
-                | StructuralFieldType::IeeeFloat(_) => visit(state, at),
+                | StructuralFieldType::IeeeFloat(_) => known.visit(state, at, visit),
                 StructuralFieldType::Structural(nested) => {
                     self.leaves_of(
                         *nested,
@@ -115,7 +127,7 @@ impl Storage<'_> {
                         visit,
                     )?;
                 }
-                stored if is_stored_view(stored) => visit(state, at),
+                stored if is_stored_view(stored) => known.visit(state, at, visit),
                 StructuralFieldType::ByteSequence(_)
                 | StructuralFieldType::PredicateByteSequence { .. } => {
                     return Err(self.foreign(
@@ -143,7 +155,7 @@ impl Storage<'_> {
         &self,
         element: StructuralTypeId,
         concerns: Construct,
-        known: &mut InlineTypeState,
+        known: &mut LeafSearch,
     ) -> Checked<bool> {
         let declaration = self.declaration(element, concerns)?;
         if declaration.owns_linear_claim
@@ -219,29 +231,55 @@ impl Storage<'_> {
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
-        known: &mut InlineTypeState,
+        known: &mut LeafSearch,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
-        visit: &mut impl FnMut(&mut S, &Lineage),
+        visit: &mut impl FnMut(&mut S, &Lineage) -> Checked<bool>,
     ) -> Checked<()> {
-        // A whole supply covers every inline field and tag in the selected elements.
-        if range.end - range.start > 1
-            && self.inline_array_element(element, concerns, known)?
-            && established_array(state, at)
-        {
+        let length = range.end - range.start;
+        let inline = length > 1 && self.inline_array_element(element, concerns, known)?;
+        if inline && (known.finished() || established_array(state, at)) {
             return Ok(());
         }
-        for index in range {
-            at.segments.push(Segment::FixedIndex(index));
-            self.leaves_of(
-                element,
-                at,
-                concerns,
-                state,
-                known,
-                established_array,
-                visit,
-            )?;
-            at.segments.pop();
+
+        // One vacancy defeats a whole-array proof. Try smaller contiguous
+        // regions with the same reaching-write rules. Halve a failed probe
+        // and grow again past the affected cells. Check runs shorter than
+        // eight elements directly to bound failed probes on dense writes.
+        // Pop the range before projecting any individual field.
+        let mut start = range.start;
+        let mut width = if inline { length / 2 } else { length };
+        while start < range.end {
+            let end = start + width.min(range.end - start);
+            if inline && end - start >= 8 {
+                at.segments.push(Segment::FixedRange { start, end });
+                let established = established_array(state, at);
+                at.segments.pop();
+                if !established {
+                    width = (end - start) / 2;
+                    continue;
+                }
+            } else {
+                for index in start..end {
+                    at.segments.push(Segment::FixedIndex(index));
+                    self.leaves_of(
+                        element,
+                        at,
+                        concerns,
+                        state,
+                        known,
+                        established_array,
+                        visit,
+                    )?;
+                    at.segments.pop();
+                    // Every index has the same shape. Checking the rest of
+                    // this element validates even fields after a match.
+                    if known.finished() {
+                        return Ok(());
+                    }
+                }
+            }
+            start = end;
+            width = width.saturating_mul(2);
         }
         Ok(())
     }
@@ -252,9 +290,9 @@ impl Storage<'_> {
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
-        known: &mut InlineTypeState,
+        known: &mut LeafSearch,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
-        visit: &mut impl FnMut(&mut S, &Lineage),
+        visit: &mut impl FnMut(&mut S, &Lineage) -> Checked<bool>,
     ) -> Checked<()> {
         match &self.declaration(structural_type, concerns)?.shape {
             // References and opaque values each occupy one established
@@ -265,14 +303,14 @@ impl Storage<'_> {
             | StructuralTypeShape::TypeParameter
             | StructuralTypeShape::PrimitiveScalar(_)
             | StructuralTypeShape::Reference { .. } => {
-                visit(state, at);
+                known.visit(state, at, visit);
             }
             // Availability concerns the descriptor or bounded byte buffer, not
             // ownership of hidden backing. An exclusive descriptor is readable
             // too; copying it still requires the separate unrestricted-copy
             // judgment.
             StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::ElementView { .. } => {
-                visit(state, at);
+                known.visit(state, at, visit);
             }
             // A symbolic array can be established whole without enumerating
             // N elements. Every selected read still owes its own index bound.
@@ -282,7 +320,7 @@ impl Storage<'_> {
                     | terminal_psi::ArrayExtent::Application(_),
                 ..
             } => {
-                visit(state, at);
+                known.visit(state, at, visit);
             }
             StructuralTypeShape::FixedArray {
                 element,
@@ -301,7 +339,7 @@ impl Storage<'_> {
             }
             StructuralTypeShape::Record { fields, .. } => {
                 if self.inline_array_element(structural_type, concerns, known)?
-                    && established_array(state, at)
+                    && (known.finished() || established_array(state, at))
                 {
                     return Ok(());
                 }
@@ -313,11 +351,11 @@ impl Storage<'_> {
             // it. A sum with no payload has only that one leaf.
             shape @ terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
                 if self.inline_array_element(structural_type, concerns, known)?
-                    && established_array(state, at)
+                    && (known.finished() || established_array(state, at))
                 {
                     return Ok(());
                 }
-                visit(state, at);
+                known.visit(state, at, visit);
                 if let Some(fields) = shape.direct_fields() {
                     self.field_leaves(
                         fields,
