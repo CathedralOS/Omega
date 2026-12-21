@@ -1214,6 +1214,46 @@ machine check_boundary_scope(
     }
 }
 
+public machine test_process_exit_installations_check_the_entire_catalog()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap {
+    mutable graph: |scalar_scope|::ScalarGraph;
+    mutable rows: [|access|::BoundaryMachineRow; 2];
+    mutable providers: [|scalar_scope|::ProviderBody; 2];
+    rows[0] = |access|::BoundaryMachineRow {
+        boundary_id: 3,
+        completion: |access|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        ..
+    };
+    rows[1] = |access|::BoundaryMachineRow {
+        boundary_id: 7,
+        completion: |access|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        ..
+    };
+    providers[0] = |scalar_scope|::ProviderBody {
+        boundary: 3,
+        external: |scalar_values|::ExternalCall::None,
+        is_process_exit: true,
+        ..
+    };
+    providers[1] = |scalar_scope|::ProviderBody {
+        boundary: 7,
+        external: |scalar_values|::ExternalCall::None,
+        is_process_exit: true,
+        ..
+    };
+    require_true(|scalar_scope|::check_installations(@mutable graph, @rows[..], @providers[..]));
+    require_true(graph.process_exit_boundary_count == 2 && graph.process_exit_boundaries[0] == 3 && graph.process_exit_boundaries[1] == 7);
+    providers[0].callee = 1;
+    require_true(!|scalar_scope|::check_installations(@mutable graph, @rows[..], @providers[..]));
+    providers[0].callee = 0;
+    providers[1].boundary = 3;
+    require_true(!|scalar_scope|::check_installations(@mutable graph, @rows[..], @providers[..]));
+    require_true(graph.process_exit_boundary_count == 0);
+    require_true(|scalar_scope|::check_installations(@mutable graph, @rows[..1], @providers[..1]));
+    require_true(graph.process_exit_boundary_count == 1 && graph.process_exit_boundaries[0] == 3);
+}
+
 public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
     satisfies PsiArtifactWireTests::run
     crashes? Trap {
