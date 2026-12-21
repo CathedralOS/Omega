@@ -1,3 +1,4 @@
+use {application_test_groups}/product_pages.omg;
 // The command has admitted, discovered and reported the test plan.
 // Own only the captures and the lifetime of their storage here.
 use {application_test_groups}/roster.omg;
@@ -21,9 +22,10 @@ data PsiStreams {
     stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
 }
 
-public machine execute(
+public machine execute<'a>(
     report: @mutable |outcomes|::Report,
     roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
     target: u8,
@@ -51,6 +53,7 @@ public machine execute(
                         report,
                         slots,
                         roster,
+                        input,
                         pages,
                         product,
                         target,
@@ -69,10 +72,11 @@ public machine execute(
 }
 
 // Validate the page range before passing a source view to the interpreter.
-machine execute_with_streams(
+machine execute_with_streams<'a>(
     report: @mutable |outcomes|::Report,
     slots: @mutable [PsiStreams],
     roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
     target: u8,
@@ -92,6 +96,7 @@ machine execute_with_streams(
                 report,
                 @execution.dependencies,
                 roster,
+                input,
                 @pages.pool[start..start + len],
                 @product.checked,
                 @pages.entry_binding,

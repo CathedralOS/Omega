@@ -12,11 +12,60 @@ use {application_test_groups}/preflight.omg;
 use {application_test_groups}/roster.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_groups.omg as registrations;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {application_test_groups}/product_pages.omg;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/process_authority.omg as process;
 
-public machine prepare(
+// Registration ordinals refer to captured files. Every consumer sees
+// the same retained bytes and the same checked page tables.
+public machine sources<'a>(
+    pages: @'a |build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    additional: @'a [|batch|::ParsedSource],
+    bindings: @'a [|resolver|::ResolvedPage],
+    typed_pages: @'a [|typing|::TypedPage],
+    prepared_pages: @'a [|preparation|::PreparedPage]
+) -> |product_pages|::Input<'a> {
+    |product_pages|::Input::Batch {
+        pages: |product_pages|::Pages {
+            additional: additional,
+            bindings: bindings,
+            typed_pages: typed_pages,
+            prepared_pages: prepared_pages,
+            files: @pages.files[..],
+            pool: @pages.pool[..],
+            count: product.file_count
+        }
+    }
+}
+
+machine file_indices(
+    imports: @|authored|::EntryImports,
+    indices: @mutable [u64],
+    index: u64
+) -> bool8
+    requires index <= imports.count
+    terminates by imports.count - index {
+    transition {
+        index == imports.count -> true,
+        index >= imports.edges.length || index >= indices.length -> false,
+        _ ->
+            match imports.edges[index].target {
+                |authored|::Target::Local { slot } if slot < imports.local_count -> {
+                    indices[index] = slot;
+                    file_indices(imports, indices, index + 1)
+                },
+                _ -> false
+            }
+    }
+}
+
+public machine prepare<'a>(
     plan: @mutable |roster|::Plan,
     route: |preflight|::Route,
     target: u8,
@@ -27,11 +76,16 @@ public machine prepare(
     build_workspace: @|frontend|::Stage06Workspace,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
-    typed_pages: @[|typing|::TypedPage]
+    additional: @'a [|batch|::ParsedSource],
+    bindings: @'a [|resolver|::ResolvedPage],
+    typed_pages: @'a [|typing|::TypedPage],
+    prepared_pages: @'a [|preparation|::PreparedPage]
 ) -> |test_entries|::DiscoveryOutcome
     reaches |process|::StandardError
     crashes? Trap {
-    let discovery: |test_entries|::DiscoveryOutcome = match typed_pages.length == 0 {
+    mutable indices: [u64; 512];
+    let discovery: |test_entries|::DiscoveryOutcome = match typed_pages.length == 0 || product.imports.count != execution.dependencies.groups.count
+            || !file_indices(@product.imports, @mutable indices[..], 0) {
         true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         false ->
             |test_entries|::admit_and_discover(
@@ -49,6 +103,8 @@ public machine prepare(
                 @product.checked,
                 @pages.entry_binding,
                 @typed_pages[0],
+                sources(pages, product, additional, bindings, typed_pages, prepared_pages),
+                @indices[..],
                 plan
             )
     };

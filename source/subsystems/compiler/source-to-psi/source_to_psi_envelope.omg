@@ -2328,6 +2328,63 @@ public machine publish_checked_test(
     }
 }
 
+// An additional file is not in the application name namespace. Reopen
+// its exact checked declaration and publish by the lowered identity.
+public machine publish_checked_imported_test(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve_batch|::ResolvedPage,
+    page: @|type_batch|::TypedPage,
+    facts: @|prepare_batch|::PreparedPage,
+    requirement: u32,
+    symbol: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publication: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap {
+    mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    let refused: ApplicationPublication = ApplicationPublication { .. };
+    transition {
+        target == 0 || requirement == 0 || symbol <= |rside|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || symbol as u64 > |rside|::MAX_SYMBOLS ->
+            refused,
+        _ ->
+            match |tests|::discover_imported(source, roots, binding, page, facts, workspace, @mutable entries[..]) {
+                |tests|::Discovery::Refused -> refused,
+                |tests|::Discovery::Discovered { count } -> {
+                    let root: u64 = workspace.resolved.symbol_decl_index[(symbol - 1) as u64] as u64;
+                    transition {
+                        root >= count || root >= entries.length || entries[root].root != root || !entries[root].direct || entries[root].symbol != symbol || entries[root].requirement != requirement ->
+                            refused,
+                        _ -> {
+                            let id: u32 = entries[root].machine_id;
+                            let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
+                            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_test(
+                                @workspace.resolved,
+                                @workspace.typed,
+                                @workspace.lowered,
+                                @workspace.verdict,
+                                @custody,
+                                id,
+                                symbol,
+                                requirement,
+                                @mutable publication.publication,
+                                output
+                            );
+                            ApplicationPublication {
+                                ok: published.result.ok && published.result.entry_machine_id == id as u64,
+                                written: published.result.written,
+                                entry_machine_id: published.result.entry_machine_id,
+                                fingerprint: published.fingerprint
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine application_custody(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     target: u8

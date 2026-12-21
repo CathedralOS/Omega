@@ -31,15 +31,15 @@ machine checked(
     root: u64,
     owner: u32,
     symbol: u32,
-    boundary_owner: u32
+    boundary_owner: u32,
+    module_scope: u32
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     let outer: u64 = (owner as u64) -| 1;
     transition {
         symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
-        product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || (product.symbol_decl_index[outer] as u64) != root -> false,
-        slot >= typed.sym_types.length || slot >= typed.boundary_owner.length -> false,
+        product.symbol_parent[outer] != module_scope || (product.symbol_decl_index[outer] as u64) != root -> false,
         // Stage 03 only sets boundary_owner for an executable call. A
         // checked requirement with caller obligations can still be named
         // by a native binding. A present call target must agree.
@@ -88,6 +88,24 @@ machine requirement(
     names: @[|ids|::Identifier],
     boundary: bool8
 ) -> Requirement {
+    requirement_in_scope(file, source, epoch, product, typed, root, owner, symbol, definition, signatures, names, boundary, |symbols|::ROOT_SYMBOL)
+}
+
+machine requirement_in_scope(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    epoch: u32,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    root: u64,
+    owner: u32,
+    symbol: u32,
+    definition: |machines|::TraitDefinition,
+    signatures: @|machines|::MachinePage,
+    names: @[|ids|::Identifier],
+    boundary: bool8,
+    module_scope: u32
+) -> Requirement {
     let outer: u64 = (owner as u64) -| 1;
     let slot: u64 = (symbol as u64) -| 1;
     let expected: u32 = match boundary {
@@ -98,7 +116,8 @@ machine requirement(
     let base: u64 = (first.arena_index as u64) -| 1;
     let limit: u64 = base + (definition.machines.count as u64);
     transition {
-        !checked(product, typed, root, owner, symbol, expected) || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
+        !checked(product, typed, root, owner, symbol, expected, module_scope) || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS ->
+            Requirement::Invalid,
         product.symbol_kind[outer] != |symbols|::KIND_TRAIT || product.symbol_parent[slot] != owner -> Requirement::Invalid,
         |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[slot], |symbols|::KIND_STATE) != symbol -> Requirement::Invalid,
         definition.is_boundary != (boundary == true) || product.symbol_is_boundary_trait[outer] != (boundary == true) || definition.is_public != product.symbol_is_public[outer] ->

@@ -13,17 +13,32 @@ public machine proven(
     prepared: @|preparation|::PreparedSyntaxSideTable,
     facts: |syntax|::PageHandleSpan
 ) -> bool8 {
+    proven_on(roots, @typed.pool, @typed.fact_values[..], @typed.expr_types[..], @prepared.expr_const[..], facts)
+}
+
+// The type pool is shared by the Product. The three slices must come
+// from the same page as the clause, even when that page is imported.
+public machine proven_on(
+    roots: @|parser|::ParsedRootItems,
+    pool: @|types|::TypePool,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
+    facts: |syntax|::PageHandleSpan
+) -> bool8 {
     let first: u64 = facts.start.arena_index as u64;
     transition {
         facts.count == 0 || first == 0 || roots.tables.text.count != 1 || facts.start.generation != roots.tables.text.sources[0].generation -> false,
-        _ -> visit(roots, typed, prepared, first - 1, facts.count)
+        _ -> visit(roots, pool, fact_values, expr_types, expr_const, first - 1, facts.count)
     }
 }
 
 machine visit(
     roots: @|parser|::ParsedRootItems,
-    typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
     slot: u64,
     remaining: u32
 ) -> bool8
@@ -33,11 +48,11 @@ machine visit(
         slot >= roots.clauses.fact_count as u64 || slot >= roots.clauses.facts.length -> false,
         _ -> {
             let accepted: bool8 = match roots.clauses.facts[slot] {
-                |machines|::ProofFact::Expression { value } -> proven_fact(roots, typed, prepared, slot, value),
+                |machines|::ProofFact::Expression { value } -> proven_fact(roots, pool, fact_values, expr_types, expr_const, slot, value),
                 _ -> false
             };
             transition accepted {
-                true -> visit(roots, typed, prepared, slot + 1, remaining - 1),
+                true -> visit(roots, pool, fact_values, expr_types, expr_const, slot + 1, remaining - 1),
                 false -> false
             }
         }
@@ -49,8 +64,10 @@ machine visit(
 // Boolean folded for this exact fact in the checked source page.
 machine proven_fact(
     roots: @|parser|::ParsedRootItems,
-    typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
     slot: u64,
     value: |syntax|::PageHandle
 ) -> bool8 {
@@ -62,9 +79,9 @@ machine proven_fact(
             match roots.tables.expressions.nodes[id - 1] {
                 |values|::ExpressionNode::Boolean { value as literal } -> literal,
                 _ ->
-                    slot < typed.fact_values.length && typed.fact_values[slot].arena_index == value.arena_index && typed.fact_values[slot].generation == value.generation
-                        && id <= typed.expr_types.length && |types|::is_boolean_type(@typed.pool, typed.expr_types[id - 1]) && id <= prepared.expr_const.length
-                        && prepared.expr_const[id - 1].kind == |preparation|::CONST_BOOL && prepared.expr_const[id - 1].bool_val
+                    slot < fact_values.length && fact_values[slot].arena_index == value.arena_index && fact_values[slot].generation == value.generation
+                        && id <= expr_types.length && |types|::is_boolean_type(pool, expr_types[id - 1]) && id <= expr_const.length && expr_const[id - 1].kind == |preparation|::CONST_BOOL
+                        && expr_const[id - 1].bool_val
             }
     }
 }

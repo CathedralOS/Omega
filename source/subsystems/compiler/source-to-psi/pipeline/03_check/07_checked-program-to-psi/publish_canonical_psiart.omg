@@ -219,11 +219,22 @@ public machine select_application_entry(
     entry_name: @[u8]
 ) -> u64 {
     let entry: u64 = select_entry(resolved, program, entry_name);
+    match entry != 0 && entry_name.length != 0 && direct_execution(typed, program) {
+        true -> entry,
+        false -> 0
+    }
+}
+
+// The same synchronous runner executes named applications and tests
+// selected by their checked satisfaction edge.
+machine direct_execution(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram
+) -> bool8 {
     let count: u64 = program.machine_count as u64;
-    transition {
-        entry == 0 || entry_name.length == 0 || count > program.machines.length -> 0,
-        direct(typed, program, count, false) -> entry,
-        _ -> 0
+    transition count <= program.machines.length {
+        true -> direct(typed, program, count, false),
+        false -> false
     }
 
     machine direct(
@@ -447,6 +458,52 @@ public machine publish_checked_callable(
     transition status == CANONICAL_PUB_OK {
         true -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, |typed_table|::TYPE_NONE, purpose, workspace, output),
         false -> failed_custody_result(status, 0, 0)
+    }
+}
+
+// Imported tests need not have an application-visible name. Rejoin the
+// discovered symbol, machine and requirement in this checked program.
+public machine publish_checked_test(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    machine_id: u32,
+    machine_symbol: u32,
+    requirement: u32,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
+    workspace.boundaries.requests.entry_id = 0;
+    workspace.application_target = 0;
+    let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
+    let slot: u64 = (machine_id as u64) -| 1;
+    let member: u64 = (requirement as u64) -| 1;
+    transition {
+        status != CANONICAL_PUB_OK -> failed_custody_result(status, 0, 0),
+        requirement <= |resolved_table|::ROOT_SYMBOL || requirement > resolved.symbol_count || member >= resolved.symbol_kind.length || resolved.symbol_kind[member] != |resolved_table|::KIND_STATE ->
+            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        slot >= program.machine_requirement.length || program.machine_requirement[slot] != requirement ->
+            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        slot >= program.machines.length || program.machines[slot].param_count != 0 || program.machines[slot].return_type != |typed_table|::TYPE_UNIT ->
+            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        slot >= program.residual_requires.length || slot >= program.residual_ensures.length || program.residual_requires[slot] || program.residual_ensures[slot] ->
+            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        !direct_execution(typed, program) -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        _ ->
+            publish_selected(
+                resolved,
+                typed,
+                program,
+                verdict,
+                custody,
+                machine_id as u64,
+                |typed_table|::TYPE_NONE,
+                CallablePurpose::Application,
+                workspace,
+                output
+            )
     }
 }
 

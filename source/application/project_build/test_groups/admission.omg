@@ -1,6 +1,9 @@
 // declarations.rs::admit_test_groups. A Build and a Product have separate
 // symbol tables. Only registrations from this returned activation may use
 // the author symbol from Build and the requirement symbol from Product.
+use product_pages.omg;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_entry}/host/installed_requests.omg as installed;
 use {build_entry}/product/declarations/group_declarations.omg as declarations;
@@ -98,20 +101,21 @@ machine select(
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
+    parsed: @|parser|::ParsedRootItems,
     root: u64,
     required: bool8
 ) -> u32
-    requires root <= product.parsed.roots.count
-    terminates by product.parsed.roots.count - root {
-    let count: u64 = product.parsed.roots.count;
+    requires root <= parsed.count
+    terminates by parsed.count - root {
+    let count: u64 = parsed.count;
     let imports: u64 = roots.import_count;
     let members: u64 = roots.used as u64;
-    let names: u64 = product.parsed.roots.used as u64;
+    let names: u64 = parsed.used as u64;
     transition {
-        root == count || count > product.parsed.roots.items.length || count > binding.root_syms.length -> 0,
-        imports > roots.imports.length || members > roots.members.length || names > product.parsed.roots.members.length -> 0,
+        root == count || count > parsed.items.length || count > binding.root_syms.length -> 0,
+        imports > roots.imports.length || members > roots.members.length || names > parsed.members.length -> 0,
         _ -> {
-            let item: |parser|::Root = product.parsed.roots.items[root];
+            let item: |parser|::Root = parsed.items[root];
             let projected: Projection = match item {
                 |parser|::Root::Trait { declaration as definition } ->
                     match required {
@@ -128,7 +132,7 @@ machine select(
             let result: |declarations|::Selection = match projected {
                 Projection::Skip -> |declarations|::Selection::Refused,
                 Projection::Selected { root as declaration } -> {
-                    |declarations|::select_pools(
+                    |declarations|::select_in_scope(
                         session,
                         index,
                         build,
@@ -142,12 +146,13 @@ machine select(
                         file,
                         @product.resolved,
                         @product.typed,
-                        @product.parsed.roots.tables.text,
+                        @parsed.tables.text,
                         @binding.root_syms[..count],
                         root,
                         declaration,
-                        @product.parsed.roots.signatures,
-                        @product.parsed.roots.members[..names]
+                        @parsed.signatures,
+                        @parsed.members[..names],
+                        binding.module_scope
                     )
                 }
             };
@@ -155,7 +160,7 @@ machine select(
                 |declarations|::Selection::Requirement { symbol,.. } -> symbol,
                 |declarations|::Selection::Fixture { symbol } -> symbol,
                 |declarations|::Selection::Refused ->
-                    select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, root + 1, required)
+                    select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, root + 1, required)
             }
         }
     }
@@ -239,17 +244,81 @@ public machine admit_pools(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
+    let empty: [u64; 0] = [];
+    admit_pages(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        |product_pages|::Input::Single,
+        @empty[..]
+    )
+}
+
+// Local file slots are assigned on first occurrence. They locate a
+// candidate page only. Declaration selection still verifies its alias,
+// module scope, source identity and declaration against the returned call.
+machine ordered(
+    indices: @[u64],
+    count: u64,
+    index: u64,
+    next: u64
+) -> bool8
+    requires index <= indices.length
+    terminates by indices.length - index {
+    transition {
+        index == indices.length -> next == count,
+        indices[index] > next || indices[index] >= count -> false,
+        indices[index] == next && next < count -> ordered(indices, count, index + 1, next + 1),
+        _ -> ordered(indices, count, index + 1, next)
+    }
+}
+
+public machine admit_pages<'a>(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow],
+    input: |product_pages|::Input<'a>,
+    indices: @[u64]
+) -> |policy|::DeclarationAdmission {
     mutable rows: [|policy|::AuthoredFormationRow; 512];
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     // A conditional call has an authored site even when it never runs.
     // Rejoin every returned event to its own site, in execution order.
     let n: u64 = session.groups.count;
+    let mapped: bool8 = match input {
+        |product_pages|::Input::Single -> indices.length == 0,
+        |product_pages|::Input::Batch { pages } ->
+            pages.count > 0 && pages.count <= pages.files.length && n <= indices.length && n <= session.groups.rows.length && ordered(
+                @indices[..n],
+                pages.count,
+                0,
+                0
+            )
+    };
     transition {
         n == 0 || n != session.host.roots.group_count || session.host.registrations.count != 0 -> refused(|policy|::DECL_ACTIVATION_MISSING),
         n > session.groups.rows.length || n > rows.length || n > events.length || n > output.length -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
             refused(|policy|::DECL_FORMATION_MISSING),
-        !same_entry(product_pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
+        !mapped || !same_entry(product_pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
         binding.source_id != file.source_id.index || binding.module_scope != |symbols|::ROOT_SYMBOL || binding.generation == 0 ->
             refused(|policy|::DECL_OPERAND_INVALID),
         page.source_id != binding.source_id || page.module_scope != binding.module_scope || page.generation != binding.generation ->
@@ -268,6 +337,8 @@ public machine admit_pools(
                 file,
                 product,
                 binding,
+                input,
+                indices,
                 @mutable rows[..n],
                 @mutable events[..n],
                 0
@@ -280,7 +351,72 @@ public machine admit_pools(
     }
 }
 
-machine collect(
+data Operands [copy] {
+    requirement: u32;
+    adapter: u32;
+}
+
+// Keep unpacking scratch out of the recursive event walk. The primary
+// page remains loaded and the checked Product is borrowed read-only.
+machine additional<'a>(
+    session: @|installed|::Session,
+    index: u64,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    product: @|frontend|::Stage06Workspace,
+    pages: |product_pages|::Pages<'a>,
+    slot: u64,
+    fixture: bool8
+) -> Operands {
+    mutable parsed: |source_syntax|::ParsedText;
+    mutable types: |typing|::TypedPage;
+    mutable facts: |preparation|::PreparedPage;
+    transition {
+        slot == 0 || slot > pages.bindings.length || slot >= pages.files.length -> Operands { .. },
+        !|product_pages|::read(pages, slot, @mutable parsed, @mutable types, @mutable facts) -> Operands { .. },
+        _ ->
+            operands(
+                session,
+                index,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                pages.pool,
+                @pages.files[slot],
+                product,
+                @pages.bindings[slot - 1],
+                @parsed.roots,
+                fixture
+            )
+    }
+}
+
+machine operands(
+    session: @|installed|::Session,
+    index: u64,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    parsed: @|parser|::ParsedRootItems,
+    fixture: bool8
+) -> Operands {
+    let requirement: u32 = select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, 0, true);
+    let adapter: u32 = match fixture {
+        true -> select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, 0, false),
+        false -> 0
+    };
+    Operands { requirement: requirement, adapter: adapter }
+}
+
+machine collect<'a>(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -291,6 +427,8 @@ machine collect(
     file: @|custody|::SourceFile,
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
     rows: @mutable [|policy|::AuthoredFormationRow],
     events: @mutable [|policy|::ExecutedDeclarationEvent],
     index: u64
@@ -305,15 +443,15 @@ machine collect(
             let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
             let issuer: u32 = author(build_pool, build, resolved, row.selecting_machine);
             let fixture: bool8 = row.request.provider.name != 0;
-            let requirement: u32 = select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, 0, true);
-            let adapter: u32 = match fixture {
-                true -> select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, 0, false),
-                false -> 0
+            let selected: Operands = match input {
+                |product_pages|::Input::Batch { pages } if index < indices.length && indices[index] != 0 ->
+                    additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture),
+                _ -> operands(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, @product.parsed.roots, fixture)
             };
             transition {
                 request == 0 || request > typed.selections.length -> |policy|::DECL_OCCURRENCE_MISSING,
                 issuer == 0 -> |policy|::DECL_AUTHOR_INVALID,
-                requirement == 0 || (fixture && adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
+                selected.requirement == 0 || (fixture && selected.adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
                 _ -> {
                     let original: |types|::BuildSelection = typed.selections[request - 1];
                     let occurrence: |syntax|::SyntaxSourceSpan = original.operands.source_span;
@@ -327,8 +465,8 @@ machine collect(
                         author_symbol_id: issuer as u64,
                         request_signature_id: request,
                         operand_count: original.names.count as u64,
-                        primary_symbol_id: requirement as u64,
-                        adapter_symbol_id: adapter as u64,
+                        primary_symbol_id: selected.requirement as u64,
+                        adapter_symbol_id: selected.adapter as u64,
                         operation: |policy|::OP_TEST_GROUP_REGISTRATION,
                         author_in_build_scope: resolved.module_in_build_scope[0],
                         shape_valid: |types|::valid_test_group(typed, original),
@@ -348,7 +486,7 @@ machine collect(
                         has_evaluated_configuration: index < session.host.roots.group_count,
                         ..
                     };
-                    collect(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, rows, events, index + 1)
+                    collect(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, input, indices, rows, events, index + 1)
                 }
             }
         }

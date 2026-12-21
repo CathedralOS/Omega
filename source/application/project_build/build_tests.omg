@@ -1,3 +1,5 @@
+use {application_test_groups}/registered_sources.omg;
+use {application_test_groups}/product_pages.omg;
 // Both Build modes share discovery and publication. Ordinary builds run
 // each scheduled engine. Explicit comparison requires both observations.
 // The interpreter-only run command enters through psi_tests.omg.
@@ -28,10 +30,11 @@ use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public machine execute(
+public machine execute<'a>(
     report: @mutable |outcomes|::Report,
     compare: bool8,
     roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
     directory: @|output|::Directory,
@@ -55,6 +58,7 @@ public machine execute(
                 report,
                 compare,
                 roster,
+                input,
                 @pages.pool[start..start + len],
                 @product.checked,
                 @pages.entry_binding,
@@ -76,10 +80,11 @@ data StreamBuffers {
     native_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
 }
 
-machine allocate_and_run(
+machine allocate_and_run<'a>(
     report: @mutable |outcomes|::Report,
     compare: bool8,
     roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -108,6 +113,7 @@ machine allocate_and_run(
                         report,
                         compare,
                         roster,
+                        input,
                         source,
                         product,
                         binding,
@@ -128,10 +134,11 @@ machine allocate_and_run(
     }
 }
 
-machine run_roster(
+machine run_roster<'a>(
     report: @mutable |outcomes|::Report,
     compare: bool8,
     roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -168,6 +175,7 @@ machine run_roster(
                                 compare,
                                 plan,
                                 group_index,
+                                input,
                                 source,
                                 product,
                                 binding,
@@ -191,6 +199,7 @@ machine run_roster(
                                 report,
                                 compare,
                                 roster,
+                                input,
                                 source,
                                 product,
                                 binding,
@@ -209,10 +218,11 @@ machine run_roster(
     }
 }
 
-machine run_single_entry(
+machine run_single_entry<'a>(
     compare: bool8,
     plan: |engine_plan|::Plan,
     registration: u64,
+    input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -234,7 +244,8 @@ machine run_single_entry(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
+    let published: |frontend|::ApplicationPublication = |registered_sources|::publish(
+        input,
         source,
         binding,
         requirement,

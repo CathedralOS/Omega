@@ -8,6 +8,7 @@ use product/queries/query_answers.omg as lookup;
 use product/declarations/requirement_declarations.omg as requirements;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source_imports.omg as imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -95,6 +96,54 @@ public machine select_pools(
     signatures: @|machines|::MachinePage,
     names: @[|ids|::Identifier]
 ) -> Selection {
+    select_in_scope(
+        session,
+        index,
+        build,
+        resolved,
+        scope,
+        generation,
+        items,
+        members,
+        build_pool,
+        product_pool,
+        file,
+        product,
+        typed,
+        text,
+        roots,
+        root,
+        declaration,
+        signatures,
+        names,
+        |symbols|::ROOT_SYMBOL
+    )
+}
+
+// The Build scope owns the registration. The Product scope owns its
+// declaration. Neither can be inferred from an unqualified symbol name.
+public machine select_in_scope(
+    session: @|installed|::Session,
+    index: u64,
+    build: @|custody|::SourceFile,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    build_pool: @[u8],
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    text: @|retained|::SyntaxTextOwner,
+    roots: @[u32],
+    root: u64,
+    declaration: Root,
+    signatures: @|machines|::MachinePage,
+    names: @[|ids|::Identifier],
+    module_scope: u32
+) -> Selection {
     let role: |groups|::Role = role_of(declaration);
     mutable request: |authored|::EntryImports;
     let result: |deferred|::Selection = |groups|::select(session, index, role, build, build_pool, resolved, scope, generation, items, members, @mutable request);
@@ -115,7 +164,8 @@ public machine select_pools(
         root,
         declaration,
         signatures,
-        names
+        names,
+        module_scope
     )
 }
 
@@ -125,6 +175,24 @@ machine role_of(
     match declaration {
         Root::Trait { .. } -> |groups|::Role::Requirement,
         Root::Machine { .. } -> |groups|::Role::Fixture
+    }
+}
+
+// local_alias_pools checks this path against the captured file. Also
+// require the resolver to have retained it for this same local module.
+machine local_module(
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32,
+    file: @|custody|::SourceFile,
+    path: @[u8]
+) -> bool8 {
+    let slot: u64 = (module_scope as u64) -| 1;
+    transition {
+        module_scope == 0 || module_scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || path.length == 0 -> false,
+        product.module_in_build_scope[slot] || !|provenance|::package_key_eq(product.product_package, file.package_identity) -> false,
+        module_scope != |symbols|::ROOT_SYMBOL && (product.symbol_kind[slot] != |symbols|::KIND_MODULE || product.symbol_parent[slot] != |symbols|::SYMBOL_NONE || product.symbol_name[slot] != 0) ->
+            false,
+        _ -> |symbols|::name_equals(@product.names, product.module_filename[slot], path)
     }
 }
 
@@ -147,13 +215,15 @@ machine select_imported(
     root: u64,
     declaration: Root,
     signatures: @|machines|::MachinePage,
-    names: @[|ids|::Identifier]
+    names: @[|ids|::Identifier],
+    module_scope: u32
 ) -> Selection {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     transition {
         session.host.registrations.count != 0 || index >= session.groups.rows.length -> Selection::Refused,
         !|requirements|::selected(build, file, product, typed, text) -> Selection::Refused,
+        !local_module(product, module_scope, file, |deferred|::selected_path(request)) -> Selection::Refused,
         start > product_pool.length || size > product_pool.length - start || root >= roots.length -> Selection::Refused,
         _ -> {
             let role: |groups|::Role = role_of(declaration);
@@ -167,7 +237,7 @@ machine select_imported(
                 |groups|::Role::Requirement -> |symbols|::KIND_STATE,
                 |groups|::Role::Fixture -> |symbols|::KIND_MACHINE
             };
-            let symbol: u32 = |lookup|::candidate(product, path, kind, product.symbol_count as u64, 0);
+            let symbol: u32 = |lookup|::candidate_in_scope(product, path, kind, module_scope, product.symbol_count as u64, 0);
             let slot: u64 = (symbol as u64) -| 1;
             let owner: u32 = roots[root];
             transition {
@@ -178,7 +248,7 @@ machine select_imported(
                     transition declaration {
                         Root::Machine { declaration as body } -> {
                             transition {
-                                !|requirements|::checked(product, typed, root, owner, symbol, 0) -> Selection::Refused,
+                                !|requirements|::checked(product, typed, root, owner, symbol, 0, module_scope) -> Selection::Refused,
                                 symbol != owner || body.bodyless || body.is_public != product.symbol_is_public[slot] -> Selection::Refused,
                                 product.installed_machine_header[slot] || !(product.machine_bodies[slot] in |symbols|::MachineBody::Complete) ->
                                     Selection::Refused,
@@ -187,7 +257,7 @@ machine select_imported(
                             }
                         },
                         Root::Trait { definition } -> {
-                            transition |requirements|::requirement(
+                            transition |requirements|::requirement_in_scope(
                                     file,
                                     source,
                                     epoch,
@@ -199,7 +269,8 @@ machine select_imported(
                                     definition,
                                     signatures,
                                     names,
-                                    false
+                                    false,
+                                    module_scope
                                 ) in |requirements|::Requirement::Closed {
                                 true -> Selection::Requirement { owner: owner, symbol: symbol },
                                 false -> Selection::Refused

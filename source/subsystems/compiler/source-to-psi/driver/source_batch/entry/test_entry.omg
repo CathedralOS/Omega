@@ -3,6 +3,8 @@
 // A spelling alone cannot recover the trait or pick a specialization.
 use source_to_psi_envelope.omg as frontend;
 use driver/source_batch/resolve_source_batch.omg as resolution;
+use driver/source_batch/type_source_batch.omg as typing;
+use driver/source_batch/prepare_source_batch.omg as prep;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -47,7 +49,9 @@ machine name(
 machine direct_clauses(
     roots: @|parser|::ParsedRootItems,
     typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
     first: u64,
     count: u64
 ) -> bool8
@@ -58,8 +62,8 @@ machine direct_clauses(
         _ -> {
             let clause: |machines|::OperationalClause = roots.clauses.items[first - 1];
             let allowed: bool8 = match clause.kind {
-                |machines|::ClauseKind::Requires -> |closed_contracts|::proven(roots, typed, prepared, clause.facts),
-                |machines|::ClauseKind::Ensures -> |closed_contracts|::proven(roots, typed, prepared, clause.facts),
+                |machines|::ClauseKind::Requires -> |closed_contracts|::proven_on(roots, @typed.pool, fact_values, expr_types, expr_const, clause.facts),
+                |machines|::ClauseKind::Ensures -> |closed_contracts|::proven_on(roots, @typed.pool, fact_values, expr_types, expr_const, clause.facts),
                 |machines|::ClauseKind::ReachesNone -> true,
                 |machines|::ClauseKind::TerminatesQuestion -> true,
                 |machines|::ClauseKind::TerminatesBy -> true,
@@ -70,7 +74,7 @@ machine direct_clauses(
                 _ -> false
             };
             transition allowed {
-                true -> direct_clauses(roots, typed, prepared, first + 1, count - 1),
+                true -> direct_clauses(roots, typed, fact_values, expr_types, expr_const, first + 1, count - 1),
                 false -> false
             }
         }
@@ -84,7 +88,9 @@ machine direct(
     generation: u32,
     body: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
     symbol: u32
 ) -> bool8 {
     let at: u64 = (symbol as u64) -| 1;
@@ -93,7 +99,7 @@ machine direct(
         body.boundary || body.parameters.count != 0 || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
         body.generics.type_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
         body.clauses.count != 0 && body.clauses.start.generation != generation -> false,
-        !direct_clauses(roots, typed, prepared, body.clauses.start.arena_index as u64, body.clauses.count as u64) -> false,
+        !direct_clauses(roots, typed, fact_values, expr_types, expr_const, body.clauses.start.arena_index as u64, body.clauses.count as u64) -> false,
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound -> false,
         body.suspend_modality > |semantics|::MODALITY_MAY || body.block_modality > |semantics|::MODALITY_MAY -> false,
         _ -> {
@@ -140,11 +146,22 @@ machine direct_requirement(
     signature: |machines|::Machine,
     body: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
     id: u32
 ) -> bool8 {
     (!signature.terminates_guarantee || body.terminates_guarantee) && |semantics|::modality_satisfies(body.block_modality, signature.block_modality)
-        && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && direct(roots, generation, signature, typed, prepared, id)
+        && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && direct(
+        roots,
+        generation,
+        signature,
+        typed,
+        fact_values,
+        expr_types,
+        expr_const,
+        id
+    )
 }
 
 machine requirement(
@@ -153,7 +170,9 @@ machine requirement(
     binding: @|resolution|::ResolvedPage,
     table: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
     body: |machines|::Machine
 ) -> Requirement {
     let missing: Requirement = Requirement { .. };
@@ -169,7 +188,10 @@ machine requirement(
                 edge.alias.kind != |ids|::IDENT_KIND_MISSING || edge.trait_reference.generation != binding.generation -> missing,
                 reference == 0 || reference > roots.tables.type_references.count || reference > roots.tables.type_references.nodes.length || reference > binding.type_syms.length ->
                     missing,
-                reference > table.type_syms.length || binding.type_syms[reference - 1] != table.type_syms[reference - 1] -> missing,
+                // Only the primary file has its syntax bindings loaded in the
+                // shared table. Imported references belong to their own page.
+                binding.module_scope == |symbols|::ROOT_SYMBOL && (reference > table.type_syms.length || binding.type_syms[reference - 1] != table.type_syms[reference - 1]) ->
+                    missing,
                 _ -> {
                     let owner: u32 = binding.type_syms[reference - 1];
                     let slot: u64 = (owner as u64) -| 1;
@@ -178,7 +200,7 @@ machine requirement(
                     let at: u64 = (id as u64) -| 1;
                     transition {
                         key == 0 || owner <= |symbols|::ROOT_SYMBOL || owner > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> missing,
-                        table.symbol_kind[slot] != |symbols|::KIND_TRAIT || table.symbol_parent[slot] != |symbols|::ROOT_SYMBOL || table.symbol_is_boundary_trait[slot] ->
+                        table.symbol_kind[slot] != |symbols|::KIND_TRAIT || table.symbol_parent[slot] != binding.module_scope || table.symbol_is_boundary_trait[slot] ->
                             missing,
                         trait_name(source, roots, binding, table, roots.tables.type_references.nodes[reference - 1]) != table.symbol_name[slot] -> missing,
                         table.type_parameters[slot].count != 0 || table.generic_binders[slot].lifetimes != 0 || id == 0 || id > table.symbol_count || at >= |symbols|::MAX_SYMBOLS ->
@@ -191,7 +213,17 @@ machine requirement(
                                 _ ->
                                     Requirement {
                                         symbol: id,
-                                        direct: direct_requirement(roots, binding.generation, roots.signatures.items[index], body, typed, prepared, id)
+                                        direct: direct_requirement(
+                                            roots,
+                                            binding.generation,
+                                            roots.signatures.items[index],
+                                            body,
+                                            typed,
+                                            fact_values,
+                                            expr_types,
+                                            expr_const,
+                                            id
+                                        )
                                     }
                             }
                         }
@@ -248,7 +280,7 @@ public machine application_sibling(
                 program.machines[id - 1].sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, program.machine_requirement[id - 1]) ->
                     false,
                 declaration.parameters.count != 0 -> true,
-                _ -> direct(roots, edge.generation, declaration, typed, prepared, symbol)
+                _ -> direct(roots, edge.generation, declaration, typed, @typed.fact_values[..], @typed.expr_types[..], @prepared.expr_const[..], symbol)
             }
         }
     }
@@ -265,15 +297,44 @@ public machine discover(
     verdict: @|checking|::CheckedProgramVerdict,
     output: @mutable [Entry]
 ) -> bool8 {
+    binding.module_scope == |symbols|::ROOT_SYMBOL && discover_page(
+        source,
+        roots,
+        binding,
+        table,
+        typed,
+        prepared,
+        @typed.fact_values[..],
+        @typed.expr_types[..],
+        @prepared.expr_const[..],
+        program,
+        verdict,
+        output
+    )
+}
+
+machine discover_page(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolution|::ResolvedPage,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
+    program: @|ir|::LoweredProgram,
+    verdict: @|checking|::CheckedProgramVerdict,
+    output: @mutable [Entry]
+) -> bool8 {
     transition {
         !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|ir|::is_ok(program) || !|checking|::is_admitted(verdict) ->
             false,
         verdict.checked_machine_count != program.machine_count || !table.has_file_selection || table.module_in_build_scope[0] -> false,
-        binding.module_scope != |symbols|::ROOT_SYMBOL || binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation ->
-            false,
+        binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation -> false,
         (roots.tables.text.sources[0].text_len as u64) != source.length || roots.count > output.length || roots.count > roots.items.length || roots.count > binding.root_syms.length ->
             false,
-        _ -> walk(source, roots, binding, table, typed, prepared, program, output, 0)
+        _ -> walk(source, roots, binding, table, typed, prepared, fact_values, expr_types, expr_const, program, output, 0)
     }
 }
 
@@ -284,6 +345,9 @@ machine walk(
     table: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
+    fact_values: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    expr_const: @[|preparation|::ConstValue],
     program: @|ir|::LoweredProgram,
     output: @mutable [Entry],
     index: u64
@@ -305,13 +369,13 @@ machine walk(
                         declaration.satisfies_clause.arena_index == 0 -> true,
                         symbol <= |symbols|::ROOT_SYMBOL || symbol > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
                         declaration.bodyless || table.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
-                        table.symbol_parent[slot] != |symbols|::ROOT_SYMBOL || (table.symbol_decl_index[slot] as u64) != index || table.machine_name_spans[slot].source_id != binding.source_id ->
+                        table.symbol_parent[slot] != binding.module_scope || (table.symbol_decl_index[slot] as u64) != index || table.machine_name_spans[slot].source_id != binding.source_id ->
                             false,
                         path.count != 1 || path.start.generation != binding.generation || component == 0 || component >(roots.used as u64) || component > roots.members.length ->
                             false,
                         name(source, binding, table, roots.members[component - 1]) != table.symbol_name[slot] -> false,
                         _ -> {
-                            let target: Requirement = requirement(source, roots, binding, table, typed, prepared, declaration);
+                            let target: Requirement = requirement(source, roots, binding, table, typed, fact_values, expr_types, expr_const, declaration);
                             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
                             let machine_id: u32 = |ir|::find_machine_by_spec(program, spec);
                             let body: u64 = machine_id as u64;
@@ -321,8 +385,16 @@ machine walk(
                                 body > program.machine_requirement.length || program.machine_requirement[body - 1] != target.symbol -> false,
                                 program.machines[body - 1].sym_id != symbol -> false,
                                 _ -> {
-                                    let runnable: bool8 = target.direct && direct(roots, binding.generation, declaration, typed, prepared, symbol)
-                                        && program.machines[body - 1].param_count == 0 && program.machines[body - 1].return_type == |types|::TYPE_UNIT
+                                    let runnable: bool8 = target.direct && direct(
+                                        roots,
+                                        binding.generation,
+                                        declaration,
+                                        typed,
+                                        fact_values,
+                                        expr_types,
+                                        expr_const,
+                                        symbol
+                                    ) && program.machines[body - 1].param_count == 0 && program.machines[body - 1].return_type == |types|::TYPE_UNIT
                                         && body <= program.residual_requires.length && !program.residual_requires[body - 1] && body <= program.residual_ensures.length
                                         && !program.residual_ensures[body - 1];
                                     output[index] = Entry {
@@ -342,7 +414,7 @@ machine walk(
             };
             transition accepted {
                 false -> false,
-                true -> walk(source, roots, binding, table, typed, prepared, program, output, index + 1)
+                true -> walk(source, roots, binding, table, typed, prepared, fact_values, expr_types, expr_const, program, output, index + 1)
             }
         }
     }
@@ -368,5 +440,51 @@ public machine discover_product(
     transition discover(source, @product.parsed.roots, page, @product.resolved, @product.typed, @product.prepared, @product.lowered, @product.verdict, entries) {
         false -> Discovery::Refused,
         true -> Discovery::Discovered { count: product.parsed.roots.count }
+    }
+}
+
+// A registered file in the same Product has its own source bindings and
+// predicate rows. Read them without switching the checked entry page.
+public machine discover_imported(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    facts: @|prep|::PreparedPage,
+    product: @CheckedProduct,
+    entries: @mutable [Entry]
+) -> Discovery {
+    let table: @|symbols|::ResolvedSyntaxSideTable = @product.resolved;
+    let scope: u32 = binding.module_scope;
+    let slot: u64 = (scope as u64) -| 1;
+    transition {
+        binding.source_id == 0 || binding.declarations_only || binding.headers_only || binding.member_owner != 0 || page.headers_only || page.member_owner != 0 ->
+            Discovery::Refused,
+        page.source_id != binding.source_id || facts.source_id != binding.source_id || page.generation != binding.generation || facts.generation != binding.generation ->
+            Discovery::Refused,
+        page.module_scope != scope || facts.module_scope != scope || scope <= |symbols|::ROOT_SYMBOL || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS ->
+            Discovery::Refused,
+        table.symbol_kind[slot] != |symbols|::KIND_MODULE || table.symbol_name[slot] != 0 || table.symbol_parent[slot] != |symbols|::SYMBOL_NONE ->
+            Discovery::Refused,
+        table.module_in_build_scope[slot] || table.module_filename[slot] == 0 -> Discovery::Refused,
+        _ -> {
+            transition discover_page(
+                    source,
+                    roots,
+                    binding,
+                    table,
+                    @product.typed,
+                    @product.prepared,
+                    @page.fact_values[..],
+                    @page.expr_types[..],
+                    @facts.expr_const[..],
+                    @product.lowered,
+                    @product.verdict,
+                    entries
+                ) {
+                true -> Discovery::Discovered { count: roots.count },
+                false -> Discovery::Refused
+            }
+        }
     }
 }

@@ -7,6 +7,7 @@ use native_admission.omg;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use comparison_diagnostic.omg as diagnostic;
 use admission.omg;
+use product_pages.omg;
 use entries.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -311,6 +312,7 @@ machine check_selection(
     mutable report: |outcomes|::Report;
     report.count = 1;
     mutable plan: |roster|::Plan;
+    let indices: [u64; 0] = [];
     let discovery: |entries|::DiscoveryOutcome = |entries|::admit_and_discover(
         selected,
         2,
@@ -326,6 +328,8 @@ machine check_selection(
         @product.workspace,
         @product.binding,
         @product.page[0],
+        |product_pages|::Input::Single,
+        @indices[..],
         @mutable plan
     );
     check(discovery in |entries|::DiscoveryOutcome::Ready);
@@ -336,6 +340,7 @@ machine check_selection(
         @mutable report,
         session,
         @plan,
+        |product_pages|::Input::Single,
         @pool[start..start + length],
         @product.workspace,
         @product.binding,

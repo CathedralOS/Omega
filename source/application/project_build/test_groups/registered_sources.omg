@@ -1,0 +1,154 @@
+// The roster stores Product-wide symbols. Recover each symbol's source
+// page from that same checked Product, both in preflight and at execution.
+use product_pages.omg;
+use {compiler_facade}/test_discovery.omg as tests;
+use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as prep;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {source_admission}/custody.omg;
+
+public machine discover<'a>(
+    input: |product_pages|::Input<'a>,
+    source: @[u8],
+    binding: @|resolution|::ResolvedPage,
+    product: @|frontend|::Stage06Workspace,
+    output: @mutable [|tests|::Entry]
+) -> |tests|::Discovery {
+    let entry: |tests|::Discovery = |tests|::discover(source, binding, product, output);
+    transition input {
+        |product_pages|::Input::Single -> entry,
+        |product_pages|::Input::Batch { pages } ->
+            match entry {
+                |tests|::Discovery::Discovered { count } if pages.count > 0 && pages.count <= pages.files.length -> append(pages, product, output, 1, count),
+                _ -> |tests|::Discovery::Refused
+            }
+    }
+}
+
+machine append<'a>(
+    pages: |product_pages|::Pages<'a>,
+    product: @|frontend|::Stage06Workspace,
+    output: @mutable [|tests|::Entry],
+    page: u64,
+    written: u64
+) -> |tests|::Discovery
+    requires page <= pages.count
+    terminates by pages.count - page {
+    transition {
+        written > output.length -> |tests|::Discovery::Refused,
+        page == pages.count -> |tests|::Discovery::Discovered { count: written },
+        _ ->
+            match discover_page(pages, page, product, @mutable output[written..]) {
+                |tests|::Discovery::Discovered { count } if count <= output.length - written -> append(pages, product, output, page + 1, written + count),
+                _ -> |tests|::Discovery::Refused
+            }
+    }
+}
+
+machine discover_page<'a>(
+    pages: |product_pages|::Pages<'a>,
+    page: u64,
+    product: @|frontend|::Stage06Workspace,
+    output: @mutable [|tests|::Entry]
+) -> |tests|::Discovery {
+    mutable parsed: |syntax|::ParsedText;
+    mutable types: |typing|::TypedPage;
+    mutable facts: |prep|::PreparedPage;
+    mutable entries: [|driver|::Entry; |driver|::ENTRY_CAPACITY];
+    transition {
+        page == 0 || page >= pages.files.length || page > pages.bindings.length -> |tests|::Discovery::Refused,
+        !|product_pages|::read(pages, page, @mutable parsed, @mutable types, @mutable facts) -> |tests|::Discovery::Refused,
+        _ -> {
+            let body: |custody|::TextSpan = pages.files[page].source;
+            transition {
+                body.start > pages.pool.length || body.len > pages.pool.length - body.start -> |tests|::Discovery::Refused,
+                _ -> {
+                    let result: |driver|::Discovery = |driver|::discover_imported(
+                        @pages.pool[body.start..body.start + body.len],
+                        @parsed.roots,
+                        @pages.bindings[page - 1],
+                        @types,
+                        @facts,
+                        product,
+                        @mutable entries[..]
+                    );
+                    |tests|::project_page(result, @entries[..], output)
+                }
+            }
+        }
+    }
+}
+
+public machine publish<'a>(
+    input: |product_pages|::Input<'a>,
+    source: @[u8],
+    binding: @|resolution|::ResolvedPage,
+    requirement: u32,
+    symbol: u32,
+    target: u8,
+    product: @|frontend|::Stage06Workspace,
+    workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> |frontend|::ApplicationPublication
+    crashes? Trap {
+    let id: u64 = symbol as u64;
+    let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
+    transition {
+        id == 0 || id > product.resolved.machine_name_spans.length -> refused,
+        _ -> {
+            let page: u64 = product.resolved.machine_name_spans[id - 1].source_id;
+            transition {
+                page == binding.source_id -> |frontend|::publish_checked_test(source, binding, requirement, symbol, target, product, workspace, output),
+                _ ->
+                    match input {
+                        |product_pages|::Input::Batch { pages } -> publish_imported(pages, page, requirement, symbol, target, product, workspace, output),
+                        _ -> refused
+                    }
+            }
+        }
+    }
+}
+
+machine publish_imported<'a>(
+    pages: |product_pages|::Pages<'a>,
+    page: u64,
+    requirement: u32,
+    symbol: u32,
+    target: u8,
+    product: @|frontend|::Stage06Workspace,
+    workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> |frontend|::ApplicationPublication
+    crashes? Trap {
+    mutable parsed: |syntax|::ParsedText;
+    mutable types: |typing|::TypedPage;
+    mutable facts: |prep|::PreparedPage;
+    let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
+    transition {
+        page == 0 || page >= pages.files.length || page > pages.bindings.length -> refused,
+        !|product_pages|::read(pages, page, @mutable parsed, @mutable types, @mutable facts) -> refused,
+        _ -> {
+            let body: |custody|::TextSpan = pages.files[page].source;
+            transition {
+                body.start > pages.pool.length || body.len > pages.pool.length - body.start -> refused,
+                _ ->
+                    |frontend|::publish_checked_imported_test(
+                        @pages.pool[body.start..body.start + body.len],
+                        @parsed.roots,
+                        @pages.bindings[page - 1],
+                        @types,
+                        @facts,
+                        requirement,
+                        symbol,
+                        target,
+                        product,
+                        workspace,
+                        output
+                    )
+            }
+        }
+    }
+}
