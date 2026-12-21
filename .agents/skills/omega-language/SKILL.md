@@ -104,6 +104,13 @@ Zig, Ada, or Dafny is the usual way Omega examples come out wrong.
   - Bit views: `let float_view: @f32 = @raw_bits as @f32; let value: f32 = $float_view;`.
   - Exclusive casts (`@mutable storage as @mutable Target`) require
     bidirectional validity or deferred establishment (invariant window).
+- **Exact memory sizing & zero hardcoded caps (`/perfaware`):** Never invent
+  arbitrary fixed buffer/loop/arg truncation limits or `Vec`-style growable
+  heaps. Use Omega's size-prediction contracts: `Filesystem::metadata_path` +
+  `VirtualMemoryHost` / `page_round_up_4k` for whole-file buffers,
+  `InsufficientStorage(required)` for args/env sizing, and
+  `PipeProbe::available` + cache-resident fixed streaming chunks for unbounded
+  streams.
 - **Control flow:** `transition` is always a completing (tail) statement; no
   `if` or `loop`. Factor inline branches followed by more work into nested
   `machine` helpers. Parenthesize binary expressions in arms:
