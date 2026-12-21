@@ -153,7 +153,7 @@ pub(crate) struct Admission<'source> {
     pub victim: &'source VirtualRegister,
     pub lineage: Lineage,
     pub kind: SelectedInstructionKind, // Definition instruction kind regenerated before each use.
-    pub source_register: Option<VirtualRegisterId>, // Base pointer register for 1-input `ReadOnlyPackedLoad` rematerialization.
+    pub source_register: Option<VirtualRegisterId>, // Base register for a packed load or pointer offset.
     pub provenance: SelectedInstructionProvenance,
     pub first_instruction: u32, // Starting fresh `SelectedInstructionId`.
     pub first_register: u32,    // Starting fresh `VirtualRegisterId`.
@@ -298,6 +298,8 @@ fn admit_inner<'source>(
     let is_pure_constant = defined_instruction
         .kind
         .is_pure_constant_rematerialization();
+    let is_offset =
+        super::single_lea_offset(environment.target().architecture, defined_instruction.kind);
     let row_key = match remat_class {
         RematerializationClass::MaterializeI64 => {
             let scalar_payload = match victim.scalar_type {
@@ -305,7 +307,7 @@ fn admit_inner<'source>(
                     true
                 }
                 ScalarType::Integer(integer) => {
-                    !integer.is_address() && matches!(integer.bits(), Some(1..=64))
+                    matches!(integer.bits(), Some(1..=64))
                 }
             };
             if !valid_pure_lineage()
@@ -564,6 +566,24 @@ fn admit_inner<'source>(
             };
             load_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
+        RematerializationClass::None if is_offset => {
+            if local_batch || !valid_pure_lineage() || has_memory_access() {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            let [base, _] = defined_instruction.operands.as_slice() else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
+            source_register = Some(base.virtual_register);
+            if matches!(
+                defined_instruction.kind,
+                SelectedInstructionKind::AddressOffset { .. }
+            ) {
+                keys.address_offset
+                    .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            } else {
+                keys.add_i64_immediate
+            }
+        }
         RematerializationClass::None => {
             return Err(RuntimeRematerializationError::UnsupportedValue);
         }
@@ -812,6 +832,12 @@ fn admit_inner<'source>(
                 }
             }
         }
+        // Offset copies need the very same base value. Limit them to
+        // instruction uses in this block, with the base already live through
+        // the last copy. Extending a dead base would just move the pressure.
+        if is_offset && (current_block_index != block_index || uses != previous_uses) {
+            return Err(RuntimeRematerializationError::UnsupportedUse);
+        }
         if let Some((start_idx, end_idx)) = function
             .blocks
             .block_register_instruction_span(current_block_index, register)
@@ -897,7 +923,13 @@ fn admit_inner<'source>(
     {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
-    // For 1-input rematerializations (`ReadOnlyPackedLoad`), require that
+    if is_offset
+        && let Some(base) = source_register
+        && !base_live_through_offset_uses(function, block_index, base, register)
+    {
+        return Err(RuntimeRematerializationError::UnsupportedUse);
+    }
+    // For 1-input rematerializations, require that
     // rematerializing strictly shortens `register`'s live range: if `register`
     // has only a single use immediately after its definition (e.g. a freshly
     // rematerialized load), re-rematerializing it makes zero progress.
@@ -1314,6 +1346,44 @@ fn is_provably_readonly_single_def_base(
             continue;
         }
         return false;
+    }
+    false
+}
+
+fn base_live_through_offset_uses(
+    function: &SelectedFunction,
+    block: usize,
+    base: VirtualRegisterId,
+    offset: VirtualRegisterId,
+) -> bool {
+    let Some((definition, last_use)) = function
+        .blocks
+        .block_register_instruction_span(block, offset)
+    else {
+        return false;
+    };
+    let Some((_, last_base)) = function.blocks.block_register_instruction_span(block, base) else {
+        return false;
+    };
+    if base == offset || last_base < last_use {
+        return false;
+    }
+    // A later definition alone does not establish liveness. The first
+    // reference at or beyond the last offset use must read the old base.
+    for (index, instruction) in function.blocks[block].instructions[definition..=last_base]
+        .iter()
+        .enumerate()
+    {
+        for operand in &instruction.operands {
+            if operand.virtual_register == base {
+                if operand.access != RegisterOperandAccess::Use {
+                    return false;
+                }
+                if definition + index >= last_use {
+                    return true;
+                }
+            }
+        }
     }
     false
 }
