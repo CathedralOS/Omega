@@ -605,6 +605,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         |pred|::PredicateTest { event_pos: 3u64, has_equals: false, equals_value: 0u64 }
     ];
     let lazy1: [u32; 1] = [7u32];
+    mutable event_test_slots: [u64; 5];
+    mutable test_ready: [bool8; 3];
     mutable steps: [|pred|::PredicateStep; 16];
     let res1: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
         @events1[..],
@@ -615,6 +617,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         @lazy1[..],
         1u64,
         16u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..],
         @mutable steps[..]
     );
     require_true(res1.improved && res1.step_count == 7u64 && res1.before_cost == 2u64 && res1.after_cost == 1u64);
@@ -635,6 +639,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         @lazy1[..],
         0u64,
         16u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..],
         @mutable steps[..]
     );
     require_true(!res_hole.improved);
@@ -650,6 +656,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         @dup_lazy[..],
         2u64,
         16u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..],
         @mutable steps[..]
     );
     require_true(!res_dup.improved);
@@ -664,6 +672,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         @lazy1[..],
         1u64,
         16u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..],
         @mutable steps[..]
     );
     require_true(!res_bad_op.improved);
@@ -684,6 +694,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         @lazy1[..],
         1u64,
         16u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..],
         @mutable steps[..]
     );
     require_true(!res_bad_ev.improved);
@@ -698,6 +710,8 @@ public machine test_predicate_trace_schedule_and_optimality()
         @lazy1[..],
         1u64,
         16u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..],
         @mutable steps[..]
     );
     require_true(res_ok.improved && res_ok.step_count == 7u64);
@@ -716,7 +730,9 @@ public machine test_predicate_trace_schedule_and_optimality()
         |pred|::PRED_OP_AND,
         @lazy1[..],
         1u64,
-        16u64
+        16u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..]
     );
     require_true(!check_bad_step.valid);
 }
@@ -1624,8 +1640,8 @@ public machine test_pressure_order_empty_inputs_and_budgets()
     // 4. latency + predicates + pressure_order
     let bud: |lat|::LatencyBudget = |lat|::clamp_latency_budget(10u64, 20u64, 30u64, 40u64);
     require_true(bud.remaining_visits == 10u64 && bud.remaining_commits == 40u64);
-    require_true(|pred|::trace_fits_budget(2u64, 2u64, 2u64, 16u64));
-    require_true(!|pred|::trace_fits_budget(10u64, 10u64, 10u64, 4u64));
+    require_true(|pred|::predicate_step_count(2u64, 2u64, 2u64, 6u64) == 4u64);
+    require_true(|pred|::predicate_step_count(10u64, 10u64, 10u64, 4u64) == 0u64);
     let m: |po|::ScheduleMode = |po|::mode_ready();
     require_true(m.schedule && !m.reassociate);
 }
@@ -2180,11 +2196,11 @@ public machine test_interactions_and_predicates_unbounded_slices()
     );
     require_true(!dense_over_budget.valid);
 
-    // 2. Predicate trace scheduling over 300 events (> legacy MAX_PRED_EVENTS = 256)
-    //    and 40 predicate tests (> legacy MAX_PRED_TERMS = 32).
-    require_true(!|pred|::trace_fits_budget(300u64, 40u64, 0u64, 400u64));
-    require_true(|pred|::trace_fits_budget_unbounded(300u64, 40u64, 0u64, 400u64));
-
+    // 2. Exercise exact and short budgets before building the full trace.
+    require_true(|pred|::predicate_step_count(300u64, 40u64, 0u64, 339u64) == 0u64);
+    require_true(|pred|::predicate_step_count(300u64, 40u64, 0u64, 340u64) == 340u64);
+    require_true(|pred|::predicate_step_count(300u64, 40u64, 1u64, 340u64) == 0u64);
+    require_true(|pred|::predicate_step_count(18446744073709551615u64, 2u64, 0u64, 18446744073709551615u64) == 0u64);
     mutable events300: [u8; 300];
     fill_predicate_events_300(@mutable events300[..], 0u64, 300u64);
     mutable tests40: [|pred|::PredicateTest; 40];
@@ -2194,8 +2210,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
     mutable test_ready: [bool8; 40];
     mutable out_steps: [|pred|::PredicateStep; 340];
 
-    // Legacy fixed-cap API rejects 300 events / 40 tests.
-    let legacy_sched: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+    let short: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
         @events300[..],
         300u64,
         |pred|::PRED_OP_AND,
@@ -2203,15 +2218,15 @@ public machine test_interactions_and_predicates_unbounded_slices()
         40u64,
         @empty_lazy[..],
         0u64,
-        400u64,
+        340u64,
+        @mutable event_test_slots[..299u64],
+        @mutable test_ready[..],
         @mutable out_steps[..]
     );
-    require_true(!legacy_sched.improved);
-
-    // Unbounded slice API schedules and proves optimality over 300 events and 40 tests.
+    require_true(!short.improved && short.step_count == 0u64);
     // All 40 tests arrive at events 0..40, followed by calls at events 40..60 (20 calls).
     // Before: 40 live across each of 20 calls = 800; After: 1 live across each of 20 calls = 20.
-    let slice_sched: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace_slices(
+    let scheduled: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
         @events300[..],
         300u64,
         |pred|::PRED_OP_AND,
@@ -2224,8 +2239,8 @@ public machine test_interactions_and_predicates_unbounded_slices()
         @mutable test_ready[..],
         @mutable out_steps[..]
     );
-    require_true(slice_sched.improved && slice_sched.step_count == 340u64 && slice_sched.before_cost == 800u64 && slice_sched.after_cost == 20u64);
-    let pred_chk: |pred|::PredicateCheckResult = |pred|::check_predicate_plan_slices(
+    require_true(scheduled.improved && scheduled.step_count == 340u64 && scheduled.before_cost == 800u64 && scheduled.after_cost == 20u64);
+    let pred_chk: |pred|::PredicateCheckResult = |pred|::check_predicate_plan(
         @events300[..],
         300u64,
         |pred|::PRED_OP_AND,
