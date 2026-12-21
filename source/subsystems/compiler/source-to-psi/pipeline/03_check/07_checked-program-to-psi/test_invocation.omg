@@ -1,0 +1,296 @@
+// Before publication renumbers machines, project the checked adapter's
+// synchronous call closure onto Psi's normal-return invocation analysis.
+use {control_graph}/control_graph.omg as cg;
+use {control_graph}/required_invocation.omg as solver;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+// The solver accepts at most this many direct edges, counting repeats.
+const MAX_CALLS: u64 = 1000000u64;
+
+data Graph {
+    bodies: [|solver|::DirectBodySpan; |ir|::MAX_LOWERED_MACHINES];
+    blocks: [|solver|::DirectBlockSpan; |ir|::MAX_LOWERED_BLOCKS];
+    calls: [u32; MAX_CALLS];
+    successors: [u32; |ir|::MAX_LOWERED_BLOCKS * 2u64];
+    call_count: u32;
+    successor_count: u32;
+    pending: [u32; |ir|::MAX_LOWERED_MACHINES];
+    discovered: u64;
+    occupied: [bool8; |ir|::MAX_LOWERED_BLOCKS];
+    transparent_calls: [|cg|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
+    visited: [bool8; |ir|::MAX_LOWERED_BLOCKS];
+    stack: [u32; |ir|::MAX_LOWERED_BLOCKS];
+}
+
+public machine required(
+    program: @|ir|::LoweredProgram,
+    adapter_id: u32,
+    test_id: u32
+) -> bool8 {
+    let count: u64 = program.machine_count as u64;
+    mutable graph: Graph;
+    transition {
+        !|ir|::is_ok(program) || count > program.machines.length || (program.block_count as u64) > program.blocks.length || (program.inst_count as u64) > program.insts.length ->
+            false,
+        adapter_id == test_id || !discover(program, @mutable graph, test_id) || !discover(program, @mutable graph, adapter_id) -> false,
+        !project(program, @mutable graph, 0) -> false,
+        _ -> solve(@graph, count, (adapter_id as u64) -| 1, (test_id as u64) -| 1)
+    }
+}
+
+// Machine and block IDs are one-based; the solver uses zero-based machine
+// slots, global block spans and body-local entry and successor offsets.
+machine discover(
+    program: @|ir|::LoweredProgram,
+    graph: @mutable Graph,
+    id: u32
+) -> bool8 {
+    let slot: u64 = (id as u64) -| 1;
+    let next: u64 = graph.discovered;
+    transition {
+        id == 0 || id > program.machine_count || slot >= program.machines.length || slot >= graph.bodies.length -> false,
+        graph.bodies[slot].has_body -> true,
+        next >= graph.pending.length -> false,
+        _ -> {
+            let row: |ir|::LoweredMachine = program.machines[slot];
+            let first: u64 = row.block_start as u64;
+            let end: u64 = first +| (row.block_count as u64);
+            let entry: u64 = row.entry_block as u64;
+            transition entry > first && entry <= end && end <= (program.block_count as u64) && end <= graph.blocks.length {
+                false -> false,
+                true -> {
+                    graph.bodies[slot] = |solver|::DirectBodySpan {
+                        has_body: true,
+                        block_start: row.block_start,
+                        block_end: end as u32,
+                        entry: (entry - first - 1) as u32
+                    };
+                    graph.transparent_calls[slot] = |cg|::BeforeInvocation { enters: false, returns: true };
+                    graph.pending[next] = slot as u32;
+                    graph.discovered = next + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine project(
+    program: @|ir|::LoweredProgram,
+    graph: @mutable Graph,
+    cursor: u64
+) -> bool8
+    requires cursor <= |ir|::MAX_LOWERED_MACHINES
+    terminates by |ir|::MAX_LOWERED_MACHINES - cursor {
+    transition {
+        cursor == graph.discovered -> true,
+        cursor >= graph.pending.length -> false,
+        _ -> {
+            let slot: u64 = graph.pending[cursor] as u64;
+            transition slot < graph.bodies.length {
+                false -> false,
+                true -> {
+                    let body: |solver|::DirectBodySpan = graph.bodies[slot];
+                    // The first queued body is the required test. Validate its
+                    // blocks but stop following calls at the invocation itself.
+                    transition (body.block_start as u64) <= |ir|::MAX_LOWERED_BLOCKS && project_blocks(
+                            program,
+                            graph,
+                            body,
+                            cursor == 0,
+                            body.block_start as u64
+                        ) {
+                        false -> false,
+                        true -> project(program, graph, cursor + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine project_blocks(
+    program: @|ir|::LoweredProgram,
+    graph: @mutable Graph,
+    body: |solver|::DirectBodySpan,
+    selected: bool8,
+    slot: u64
+) -> bool8
+    requires slot <= |ir|::MAX_LOWERED_BLOCKS
+    terminates by |ir|::MAX_LOWERED_BLOCKS - slot {
+    transition {
+        slot == (body.block_end as u64) -> connected(graph, body),
+        slot >= graph.blocks.length || slot >= program.blocks.length || slot >= graph.occupied.length || graph.occupied[slot] -> false,
+        _ -> {
+            let block: |ir|::LoweredBlock = program.blocks[slot];
+            let first: u64 = block.inst_start as u64;
+            let end: u64 = first +| (block.inst_count as u64);
+            let call_start: u32 = graph.call_count;
+            let succ_start: u32 = graph.successor_count;
+            transition {
+                first > end || end >(program.inst_count as u64) || end > program.insts.length -> false,
+                !selected && !record_calls(program, graph, first, end) -> false,
+                !record_exit(graph, body, block) -> false,
+                _ -> {
+                    graph.occupied[slot] = true;
+                    graph.blocks[slot] = |solver|::DirectBlockSpan {
+                        call_start: call_start,
+                        call_end: graph.call_count,
+                        succ_start: succ_start,
+                        succ_end: graph.successor_count,
+                        returns: block.terminator_kind == |ir|::TERM_RETURN
+                    };
+                    project_blocks(program, graph, body, selected, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+// Rust validates the whole body, including the selected test. Walk the
+// structural CFG first, treating each call as transparent. The later fixed
+// point accounts for callees that have no finite normal return.
+machine connected(
+    graph: @mutable Graph,
+    body: |solver|::DirectBodySpan
+) -> bool8 {
+    let count: u64 = (body.block_end as u64) -| (body.block_start as u64);
+    transition count > 0 && count <= graph.visited.length && count <= graph.stack.length && count <= 1000000 {
+        false -> false,
+        true -> {
+            _ = |solver|::eval_body_before_invocation_u32(
+                body,
+                @graph.blocks[..],
+                @graph.calls[..],
+                @graph.successors[..],
+                @graph.transparent_calls[..],
+                |ir|::MAX_LOWERED_MACHINES,
+                @mutable graph.visited[..],
+                @mutable graph.stack[..]
+            );
+            uniform(@graph.visited[..], count, true)
+        }
+    }
+}
+
+machine record_calls(
+    program: @|ir|::LoweredProgram,
+    graph: @mutable Graph,
+    slot: u64,
+    end: u64
+) -> bool8
+    requires slot <= end && end <= program.insts.length
+    terminates by end - slot {
+    transition slot < end {
+        false -> true,
+        true -> {
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            transition {
+                // Boundary exits and callback resolution need facts outside
+                // LoweredProgram. They cannot establish a direct path here.
+                inst.op == |ir|::OP_INDIRECT_CALL || inst.op == |ir|::OP_BOUNDARY_CALL || inst.op == |ir|::OP_AUTHORED_ASSEMBLY -> false,
+                inst.op == |ir|::OP_NONE || inst.op > |ir|::OP_STORAGE_ADDRESS -> false,
+                inst.op != |ir|::OP_CALL -> record_calls(program, graph, slot + 1, end),
+                _ -> {
+                    // Match publication's call_arguments::direct: arg_a is
+                    // a specialization ID, never a symbol or machine ID.
+                    let id: u32 = |ir|::find_machine_by_spec(program, inst.arg_a);
+                    let next: u64 = graph.call_count as u64;
+                    transition {
+                        inst.selection != 0 || id == 0 || next >= graph.calls.length || !discover(program, graph, id) -> false,
+                        _ -> {
+                            graph.calls[next] = id - 1;
+                            graph.call_count = (next + 1) as u32;
+                            record_calls(program, graph, slot + 1, end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_exit(
+    graph: @mutable Graph,
+    body: |solver|::DirectBodySpan,
+    block: |ir|::LoweredBlock
+) -> bool8 {
+    let kind: u8 = block.terminator_kind;
+    transition {
+        kind == |ir|::TERM_RETURN || kind == |ir|::TERM_CRASH -> true,
+        kind != |ir|::TERM_JUMP && kind != |ir|::TERM_BRANCH -> false,
+        !successor(graph, body, block.term_target_true) -> false,
+        _ -> kind == |ir|::TERM_JUMP || successor(graph, body, block.term_target_false)
+    }
+}
+
+machine successor(
+    graph: @mutable Graph,
+    body: |solver|::DirectBodySpan,
+    target: u32
+) -> bool8 {
+    let next: u64 = graph.successor_count as u64;
+    transition target > body.block_start && target <= body.block_end && next < graph.successors.length {
+        false -> false,
+        true -> {
+            graph.successors[next] = target -body.block_start - 1;
+            graph.successor_count = (next + 1) as u32;
+            true
+        }
+    }
+}
+
+machine solve(
+    graph: @Graph,
+    count: u64,
+    adapter: u64,
+    test: u64
+) -> bool8 {
+    mutable head: [u32; |ir|::MAX_LOWERED_MACHINES];
+    mutable callers: [u32; MAX_CALLS];
+    mutable links: [u32; MAX_CALLS];
+    mutable summaries: [|cg|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
+    mutable queued: [bool8; |ir|::MAX_LOWERED_MACHINES];
+    mutable machines: [u32; |ir|::MAX_LOWERED_MACHINES];
+    mutable visited: [bool8; |ir|::MAX_LOWERED_BLOCKS];
+    mutable blocks: [u32; |ir|::MAX_LOWERED_BLOCKS];
+    transition count <= |ir|::MAX_LOWERED_MACHINES && count <= 1000000 && (graph.call_count as u64) <= MAX_CALLS {
+        false -> false,
+        true -> {
+            let result: u32 = |solver|::invocation_on_return_u32(
+                @graph.bodies[..],
+                @graph.blocks[..],
+                @graph.calls[0..graph.call_count as u64],
+                @graph.successors[..],
+                count,
+                adapter,
+                test,
+                @mutable head[..],
+                @mutable callers[..],
+                @mutable links[..],
+                @mutable summaries[..],
+                @mutable queued[..],
+                @mutable machines[..],
+                @mutable visited[..],
+                @mutable blocks[..]
+            );
+            // Budget exhaustion leaves queued work. A tentative answer
+            // may still acquire a normal return bypass.
+            result == |cg|::INVOC_REQUIRED && uniform(@queued[..], count, false)
+        }
+    }
+}
+
+machine uniform(
+    flags: @[bool8],
+    remaining: u64,
+    expected: bool8
+) -> bool8
+    requires remaining <= flags.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        flags[remaining - 1] != expected -> false,
+        _ -> uniform(flags, remaining - 1, expected)
+    }
+}

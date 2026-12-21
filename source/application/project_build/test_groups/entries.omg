@@ -1,6 +1,6 @@
 use product_pages.omg;
 use registered_sources.omg;
-// admit_and_discover produces the ordered plan used by both runners.
+// collect_candidates retains symbols until the adapter pass checks all entries.
 // execute_plan consumes a prepared plan on the Psi interpreter. Only the
 // command layer owns console output and host capture storage.
 use results.omg as outcomes;
@@ -35,6 +35,7 @@ public data GroupRunResult [copy] {
 
 public data DiscoveryOutcome [copy] {
     case AdmissionRefused(status: u8);
+    case AdapterRefused;
     case DiscoveryFailed;
     case Incomplete(group: u64, reason: |preflight|::Reason);
     case Ready;
@@ -57,7 +58,7 @@ public machine admission_message(
 
 // Admit all executed registrations on the checked registration pages and
 // discover every concrete direct test entry into caller-owned buffers.
-public machine admit_and_discover<'a>(
+public machine collect_candidates<'a>(
     selected: @[bool8],
     target: u8,
     route: |preflight|::Route,
@@ -111,7 +112,7 @@ public machine admit_and_discover<'a>(
                     transition {
                         entry_count > discovered.length || accepted.count != session.groups.count -> DiscoveryOutcome::DiscoveryFailed,
                         _ ->
-                            match |preflight|::prepare(
+                            match |preflight|::prepare_candidates(
                                     roster,
                                     @session.groups.rows[..accepted.count],
                                     @rows[..accepted.count],
@@ -209,7 +210,7 @@ machine run_roster<'a>(
                 totals: totals,
                 last_failure: last_failure
             },
-        |roster|::Step::Test { requirement, symbol, engines, after } -> {
+        |roster|::Step::Test { requirement, symbol, adapter, engines, after } -> {
             let failure: |diagnostic|::Failure = match engines.psi {
                 false -> |diagnostic|::Failure::Disabled,
                 true -> {
@@ -219,6 +220,7 @@ machine run_roster<'a>(
                         binding,
                         requirement,
                         symbol,
+                        adapter,
                         target,
                         product,
                         publication,

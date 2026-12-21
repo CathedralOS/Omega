@@ -419,13 +419,13 @@ machine declaration(
     transition {
         entry < count -> Declaration::Policy { entry: entry },
         |interfaces|::policy_member(@input.interfaces, spec.id, count) -> Declaration::Helper { installed: true },
-        spec.nested -> Declaration::Helper { installed: false },
+        spec.nested || spec.callback.len != 0 -> Declaration::Helper { installed: false },
         _ -> Declaration::Scalar
     }
 }
 
-// A nested body and an installed helper both use PlannedDeclaration.
-// The former keeps its package key and the latter its file revision.
+// PlannedDeclaration uses the unqualified template leaf for its side-table
+// label. Only the nominal machine and entry paths include a static argument.
 machine intern_helper(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
@@ -439,15 +439,37 @@ machine intern_helper(
     mutable entry: [u8; 8192];
     mutable state: |identity|::Writer = |identity|::start();
     |identity|::append(@mutable entry[..], @mutable state, path);
+    let callback: |canon|::StaticCallback = input.machines[index].callback;
+    match callback.len != 0 {
+        true -> {
+            let start: u64 = callback.start;
+            match input.name_len <= input.name_pool.length && start <= input.name_len && callback.len <= input.name_len - start {
+                false -> {
+                    state.ok = false;
+                },
+                true -> {
+                    let argument: @[u8] = @input.name_pool[start..start + callback.len];
+                    |identity|::append(@mutable entry[..], @mutable state, "::<");
+                    match callback.toolchain {
+                        true -> |identity|::toolchain_nominal(@mutable entry[..], @mutable state, @callback.owner, argument),
+                        false -> |identity|::nominal(@mutable entry[..], @mutable state, @callback.owner, argument)
+                    };
+                    |identity|::append(@mutable entry[..], @mutable state, ">");
+                }
+            };
+        },
+        false -> {}
+    };
+    let machine_end: u64 = state.length;
     |identity|::append(@mutable entry[..], @mutable state, "::entry");
     transition {
-        !state.ok || state.length > entry.length || leaf >= path.length -> false,
+        !state.ok || state.length > entry.length || machine_end > state.length || leaf >= path.length -> false,
         _ -> {
             let revision: @[u8; 32] = @input.machines[index].package_key;
             mutable name: |identity|::Writer = |identity|::start();
             match installed {
-                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, path),
-                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, path)
+                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, @entry[..machine_end]),
+                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, @entry[..machine_end])
             };
             let machine_name: u32 = save(scratch, @bytes[..], name);
             name = |identity|::start();

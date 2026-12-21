@@ -88,6 +88,7 @@ public machine publish<'a>(
     binding: @|resolution|::ResolvedPage,
     requirement: u32,
     symbol: u32,
+    adapter: u32,
     target: u8,
     product: @|frontend|::Stage06Workspace,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -101,6 +102,8 @@ public machine publish<'a>(
         _ -> {
             let page: u64 = product.resolved.machine_name_spans[id - 1].source_id;
             transition {
+                adapter != 0 && page != binding.source_id -> refused,
+                adapter != 0 -> |frontend|::publish_checked_adapter(source, binding, requirement, symbol, adapter, target, product, workspace, output),
                 page == binding.source_id -> |frontend|::publish_checked_test(source, binding, requirement, symbol, target, product, workspace, output),
                 _ ->
                     match input {

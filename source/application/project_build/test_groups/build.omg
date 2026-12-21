@@ -1,5 +1,6 @@
 use results_test.omg as reports;
 use roster_test.omg as roster;
+use adapter_plan_test.omg as adapters;
 use engine_results_test.omg as verdicts;
 use stream_expectations_test.omg as streams;
 use preflight_test.omg as engines;
@@ -62,6 +63,7 @@ machine build(
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();
     _ = builder.tests.group::<|counts|::GroupCountsTests::run>();
     _ = builder.tests.group::<|roster|::RosterTests::run>();
+    _ = builder.tests.group::<|adapters|::AdapterPlanTests::run>();
     _ = builder.tests.group::<|reports|::ReportTests::run>();
     _ = builder.tests.group::<|engines|::EnginePolicyTests::run>();
     _ = builder.tests.group::<|verdicts|::EngineResultTests::run>();

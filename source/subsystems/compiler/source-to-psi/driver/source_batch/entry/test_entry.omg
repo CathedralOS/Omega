@@ -9,6 +9,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use driver/source_batch/entry/closed_contracts.omg;
+use driver/source_batch/adapter_requests.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/types/types.omg as references;
@@ -81,9 +82,9 @@ machine direct_clauses(
     }
 }
 
-// The direct runner supplies no arguments and grants no services. Declared
-// fixture inputs, open parameters and richer contracts need another proof.
-machine direct(
+// Direct execution admits no arguments. A checked adapter may instead
+// bind one static test and supply the test's runtime fixture.
+machine permitted(
     roots: @|parser|::ParsedRootItems,
     generation: u32,
     body: |machines|::Machine,
@@ -91,20 +92,22 @@ machine direct(
     fact_values: @[|syntax|::PageHandle],
     expr_types: @[u32],
     expr_const: @[|preparation|::ConstValue],
-    symbol: u32
+    symbol: u32,
+    arity: u32,
+    binders: u32
 ) -> bool8 {
     let at: u64 = (symbol as u64) -| 1;
     transition {
         symbol == 0 || at >= typed.sym_types.length || at >= typed.boundary_owner.length || typed.boundary_owner[at] != 0 -> false,
-        body.boundary || body.parameters.count != 0 || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
-        body.generics.type_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
+        body.boundary || body.parameters.count != arity || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
+        body.generics.type_parameters.count != binders || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
         body.clauses.count != 0 && body.clauses.start.generation != generation -> false,
         !direct_clauses(roots, typed, fact_values, expr_types, expr_const, body.clauses.start.arena_index as u64, body.clauses.count as u64) -> false,
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound -> false,
         body.suspend_modality > |semantics|::MODALITY_MAY || body.block_modality > |semantics|::MODALITY_MAY -> false,
         _ -> {
             let signature: u32 = typed.sym_types[at];
-            |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == 0 && |types|::type_data_c(
+            |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == arity && |types|::type_data_c(
                 @typed.pool,
                 signature
             ) == |types|::TYPE_UNIT
@@ -134,13 +137,13 @@ machine trait_name(
 
 data Requirement [copy] {
     symbol: u32;
-    direct: bool8;
+    permitted: bool8;
 }
 
 // A satisfier may promise more than its requirement. Keep the exact
 // edge even when its contract prevents direct invocation so only its
 // own registration can be refused during selection.
-machine direct_requirement(
+machine permitted_requirement(
     roots: @|parser|::ParsedRootItems,
     generation: u32,
     signature: |machines|::Machine,
@@ -152,7 +155,7 @@ machine direct_requirement(
     id: u32
 ) -> bool8 {
     (!signature.terminates_guarantee || body.terminates_guarantee) && |semantics|::modality_satisfies(body.block_modality, signature.block_modality)
-        && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && direct(
+        && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && permitted(
         roots,
         generation,
         signature,
@@ -160,7 +163,9 @@ machine direct_requirement(
         fact_values,
         expr_types,
         expr_const,
-        id
+        id,
+        body.parameters.count,
+        0
     )
 }
 
@@ -213,7 +218,7 @@ machine requirement(
                                 _ ->
                                     Requirement {
                                         symbol: id,
-                                        direct: direct_requirement(
+                                        permitted: permitted_requirement(
                                             roots,
                                             binding.generation,
                                             roots.signatures.items[index],
@@ -280,7 +285,8 @@ public machine application_sibling(
                 program.machines[id - 1].sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, program.machine_requirement[id - 1]) ->
                     false,
                 declaration.parameters.count != 0 -> true,
-                _ -> direct(roots, edge.generation, declaration, typed, @typed.fact_values[..], @typed.expr_types[..], @prepared.expr_const[..], symbol)
+                _ ->
+                    permitted(roots, edge.generation, declaration, typed, @typed.fact_values[..], @typed.expr_types[..], @prepared.expr_const[..], symbol, 0, 0)
             }
         }
     }
@@ -385,7 +391,7 @@ machine walk(
                                 body > program.machine_requirement.length || program.machine_requirement[body - 1] != target.symbol -> false,
                                 program.machines[body - 1].sym_id != symbol -> false,
                                 _ -> {
-                                    let runnable: bool8 = target.direct && direct(
+                                    let runnable: bool8 = target.permitted && permitted(
                                         roots,
                                         binding.generation,
                                         declaration,
@@ -393,7 +399,9 @@ machine walk(
                                         fact_values,
                                         expr_types,
                                         expr_const,
-                                        symbol
+                                        symbol,
+                                        0,
+                                        0
                                     ) && program.machines[body - 1].param_count == 0 && program.machines[body - 1].return_type == |types|::TYPE_UNIT
                                         && body <= program.residual_requires.length && !program.residual_requires[body - 1] && body <= program.residual_ensures.length
                                         && !program.residual_ensures[body - 1];
@@ -425,6 +433,112 @@ machine walk(
 public const ENTRY_CAPACITY: u64 = |parser|::ROOT_ITEM_CAPACITY;
 public data CheckedProduct = |frontend|::Stage06Workspace;
 public data ProductPage = |resolution|::ResolvedPage;
+
+// Rejoin a registered symbol to its declaration before reading contracts.
+// Only the entry page owns the shared expression and predicate rows.
+machine registered_body(
+    source: @[u8],
+    binding: @ProductPage,
+    product: @CheckedProduct,
+    symbol: u32,
+    required_symbol: u32
+) -> bool8 {
+    let roots: @|parser|::ParsedRootItems = @product.parsed.roots;
+    let table: @|symbols|::ResolvedSyntaxSideTable = @product.resolved;
+    let typed: @|types|::TypedSyntaxSideTable = @product.typed;
+    let index: u64 = |adapter_requests|::root(roots, binding, table, symbol);
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        index >= roots.count || index >= roots.items.length || slot >= |symbols|::MAX_SYMBOLS -> false,
+        table.symbol_parent[slot] != binding.module_scope || table.machine_attached_data[slot] != 0 || table.machine_name_spans[slot].source_id != binding.source_id ->
+            false,
+        _ -> {
+            transition roots.items[index] {
+                |parser|::Root::Machine { declaration } -> {
+                    let path: |syntax|::PageHandleSpan = declaration.path;
+                    let part: u64 = path.start.arena_index as u64;
+                    let facts: @[|syntax|::PageHandle] = @typed.fact_values[..];
+                    let expr_types: @[u32] = @typed.expr_types[..];
+                    let values: @[|preparation|::ConstValue] = @product.prepared.expr_const[..];
+                    transition {
+                        declaration.bodyless || path.count != 1 || path.start.generation != binding.generation -> false,
+                        part == 0 || part >(roots.used as u64) || part > roots.members.length || name(source, binding, table, roots.members[part - 1]) != table.symbol_name[slot] ->
+                            false,
+                        required_symbol == 0 ->
+                            declaration.satisfies_clause.arena_index == 0 && permitted(
+                                roots,
+                                binding.generation,
+                                declaration,
+                                typed,
+                                facts,
+                                expr_types,
+                                values,
+                                symbol,
+                                0,
+                                1
+                            ),
+                        declaration.parameters.count > 1 -> false,
+                        _ -> {
+                            let target: Requirement = requirement(source, roots, binding, table, typed, facts, expr_types, values, declaration);
+                            target.symbol == required_symbol && target.permitted && permitted(
+                                roots,
+                                binding.generation,
+                                declaration,
+                                typed,
+                                facts,
+                                expr_types,
+                                values,
+                                symbol,
+                                declaration.parameters.count,
+                                0
+                            )
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine lowered_id(
+    program: @|ir|::LoweredProgram,
+    spec: u32,
+    symbol: u32
+) -> u32 {
+    let id: u32 = |ir|::find_machine_by_spec(program, spec);
+    let slot: u64 = (id as u64) -| 1;
+    transition {
+        spec == 0 || id == 0 || id > program.machine_count || slot >= program.machines.length -> 0,
+        program.machines[slot].sym_id != symbol || program.machines[slot].spec_id != spec -> 0,
+        _ -> id
+    }
+}
+
+// Stage 04 authorized this exact static argument. A template symbol alone
+// cannot distinguish its separate specializations for different tests.
+// Stage 07 checks the lowered fixture and proves invocation on return.
+public machine adapter_id(
+    source: @[u8],
+    binding: @ProductPage,
+    product: @CheckedProduct,
+    machine_id: u32,
+    machine_symbol: u32,
+    required_symbol: u32,
+    adapter_symbol: u32
+) -> u32 {
+    let roots: @|parser|::ParsedRootItems = @product.parsed.roots;
+    transition {
+        machine_id == 0 || machine_symbol == adapter_symbol || required_symbol == 0 -> 0,
+        binding.module_scope != |symbols|::ROOT_SYMBOL || binding.headers_only || binding.declarations_only || binding.member_owner != 0 -> 0,
+        !product.resolved.has_file_selection || product.resolved.module_in_build_scope[0] || !|preparation|::is_ok(@product.prepared) -> 0,
+        binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
+            0,
+        !registered_body(source, binding, product, machine_symbol, required_symbol) || !registered_body(source, binding, product, adapter_symbol, 0) -> 0,
+        lowered_id(@product.lowered, |preparation|::find_monomorphic_spec(@product.prepared.specs, machine_symbol), machine_symbol) != machine_id -> 0,
+        _ -> lowered_id(@product.lowered, |adapter_requests|::specialization(@product.prepared, adapter_symbol, machine_symbol), adapter_symbol)
+    }
+}
 
 public data Discovery [copy] {
     case Refused;

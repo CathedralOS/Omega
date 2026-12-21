@@ -1,4 +1,4 @@
-// Validate direct inputs before starting any engine. Missing engines are
+// Validate registration inputs before starting any engine. Missing engines are
 // per-test outcomes. They never discard another registration's roster.
 use engine_plan.omg;
 use roster.omg;
@@ -33,6 +33,11 @@ public machine message(
     }
 }
 
+data Phase [copy] {
+    case Direct;
+    case Candidates;
+}
+
 public machine prepare(
     plan: @mutable |roster|::Plan,
     registrations: @[|returned|::Registration],
@@ -42,11 +47,38 @@ public machine prepare(
     target: u8,
     route: Route
 ) -> Result {
+    prepare_for(plan, registrations, admitted, selected, discovered, target, route, Phase::Direct)
+}
+
+// Candidate plans preserve each requested adapter for compiler validation.
+// The caller must validate all pairs before publishing or running any test.
+public machine prepare_candidates(
+    plan: @mutable |roster|::Plan,
+    registrations: @[|returned|::Registration],
+    admitted: @[|policy|::AdmittedTestGroupRow],
+    selected: @[bool8],
+    discovered: @[|tests|::Entry],
+    target: u8,
+    route: Route
+) -> Result {
+    prepare_for(plan, registrations, admitted, selected, discovered, target, route, Phase::Candidates)
+}
+
+machine prepare_for(
+    plan: @mutable |roster|::Plan,
+    registrations: @[|returned|::Registration],
+    admitted: @[|policy|::AdmittedTestGroupRow],
+    selected: @[bool8],
+    discovered: @[|tests|::Entry],
+    target: u8,
+    route: Route,
+    phase: Phase
+) -> Result {
     plan.count = 0;
     plan.group_count = 0;
     let result: Result = match {
         admitted.length != registrations.length || admitted.length > selected.length || admitted.length > plan.groups.length -> Result::Invalid,
-        _ -> visit(plan, registrations, admitted, selected, discovered, target, route, 0)
+        _ -> visit(plan, registrations, admitted, selected, discovered, target, route, phase, 0)
     };
     // Publish only a complete plan. A refused later group must never
     // leave a runnable prefix, even when reusing the same workspace.
@@ -69,6 +101,7 @@ machine visit(
     discovered: @[|tests|::Entry],
     target: u8,
     route: Route,
+    phase: Phase,
     index: u64
 ) -> Result
     requires index <= admitted.length
@@ -77,9 +110,9 @@ machine visit(
     transition {
         index == admitted.length -> Result::Ready,
         _ -> {
-            let decision: Result = for_group(plan, @registrations[index], @admitted[index], selected[index], discovered, target, route, index);
+            let decision: Result = for_group(plan, @registrations[index], @admitted[index], selected[index], discovered, target, route, phase, index);
             transition {
-                decision in Result::Ready -> visit(plan, registrations, admitted, selected, discovered, target, route, index + 1),
+                decision in Result::Ready -> visit(plan, registrations, admitted, selected, discovered, target, route, phase, index + 1),
                 _ -> decision
             }
         }
@@ -94,6 +127,7 @@ machine for_group(
     discovered: @[|tests|::Entry],
     target: u8,
     route: Route,
+    phase: Phase,
     index: u64
 ) -> Result {
     transition {
@@ -103,12 +137,13 @@ machine for_group(
             Result::Ready
         },
         _ -> {
-            let input: Result = direct_input(registration, row, index);
+            let input: Result = validate_input(registration, row, index, phase);
             let first: u64 = plan.count;
             transition {
                 !(input in Result::Ready) -> input,
+                row.adapter_symbol_id > 4294967295 -> Result::Invalid,
                 _ -> {
-                    let collected: Result = collect(plan, discovered, row.requirement_symbol_id, index, 0);
+                    let collected: Result = collect(plan, discovered, row.requirement_symbol_id, row.adapter_symbol_id as u32, index, 0);
                     transition {
                         !(collected in Result::Ready) -> collected,
                         first == plan.count -> {
@@ -130,12 +165,13 @@ machine for_group(
     }
 }
 
-// A zero symbol is a non-test root. Keep only direct satisfiers of this
-// registration and reject a partial group before starting either engine.
+// A zero symbol is a non-test root. An explicit adapter applies to all
+// satisfiers of the requirement, including directly callable ones.
 machine collect(
     plan: @mutable |roster|::Plan,
     entries: @[|tests|::Entry],
     requirement: u64,
+    adapter: u32,
     group: u64,
     index: u64
 ) -> Result
@@ -144,31 +180,41 @@ machine collect(
     let position: u64 = plan.count;
     transition {
         index == entries.length -> Result::Ready,
-        entries[index].symbol == 0 || (entries[index].requirement as u64) != requirement -> collect(plan, entries, requirement, group, index + 1),
-        !entries[index].direct -> Result::Incomplete { group: group, reason: Reason::EntryContract },
+        entries[index].symbol == 0 || (entries[index].requirement as u64) != requirement -> collect(plan, entries, requirement, adapter, group, index + 1),
+        adapter == 0 && !entries[index].direct -> Result::Incomplete { group: group, reason: Reason::EntryContract },
         position >= plan.tests.length -> Result::Invalid,
         _ -> {
             plan.tests[position] = |roster|::Test {
                 requirement: entries[index].requirement,
-                symbol: entries[index].symbol
+                symbol: entries[index].symbol,
+                adapter: adapter
             };
             plan.count = position + 1;
-            collect(plan, entries, requirement, group, index + 1)
+            collect(plan, entries, requirement, adapter, group, index + 1)
         }
     }
 }
 
-// Publication and both runners accept only a direct requirement whose
-// symbol fits the discovery table. An adapter changes the entry to invoke,
-// so its absence from that table cannot establish an empty group.
+// Callers without an adapter validation pass can only accept direct inputs.
 public machine direct_input(
     registration: @|returned|::Registration,
     row: @|policy|::AdmittedTestGroupRow,
     index: u64
 ) -> Result {
+    validate_input(registration, row, index, Phase::Direct)
+}
+
+machine validate_input(
+    registration: @|returned|::Registration,
+    row: @|policy|::AdmittedTestGroupRow,
+    index: u64,
+    phase: Phase
+) -> Result {
     transition {
         row.event_ordinal != index || row.requirement_symbol_id > 4294967295 -> Result::Invalid,
-        row.adapter_symbol_id != 0 || row.closed_requirement_symbol_id != 0 -> Result::Incomplete { group: index, reason: Reason::Adapter },
+        row.closed_requirement_symbol_id != 0 || (row.adapter_symbol_id != 0 && phase in Phase::Direct) ->
+            Result::Incomplete { group: index, reason: Reason::Adapter },
+        row.adapter_symbol_id > 4294967295 -> Result::Invalid,
         registration.private_filesystem -> Result::Incomplete { group: index, reason: Reason::PrivateFilesystem },
         _ -> Result::Ready
     }

@@ -1,0 +1,35 @@
+// The second compiler pass needs exactly one request for each adapted
+// satisfier in the selected roster, in execution order.
+use roster.omg;
+use {compiler_source_to_psi}/driver/source_batch/adapter_requests.omg;
+
+// A count greater than the output capacity invalidates the entire result.
+public machine requests(
+    plan: @|roster|::Plan,
+    output: @mutable [|adapter_requests|::Request]
+) -> u64 {
+    transition {
+        plan.count > plan.tests.length -> output.length +% 1,
+        _ -> collect(@plan.tests[..plan.count], output, 0, 0)
+    }
+}
+
+machine collect(
+    tests: @[|roster|::Test],
+    output: @mutable [|adapter_requests|::Request],
+    index: u64,
+    used: u64
+) -> u64
+    requires index <= tests.length && used <= output.length
+    terminates by tests.length - index {
+    transition {
+        index == tests.length -> used,
+        tests[index].symbol == 0 -> output.length +% 1,
+        tests[index].adapter == 0 -> collect(tests, output, index + 1, used),
+        used == output.length -> output.length +% 1,
+        _ -> {
+            output[used] = |adapter_requests|::Request { adapter: tests[index].adapter, test: tests[index].symbol };
+            collect(tests, output, index + 1, used + 1)
+        }
+    }
+}

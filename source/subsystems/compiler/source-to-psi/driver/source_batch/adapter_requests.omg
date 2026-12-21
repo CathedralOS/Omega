@@ -1,0 +1,121 @@
+// Product selection supplies symbol pairs, never source names or machine IDs.
+// The selected test is the adapter's sole static argument. Keep this key
+// through publication even when several tests use the same adapter.
+use driver/source_batch/resolve_source_batch.omg as resolution;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as preparation;
+use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04;
+
+public data Request [copy] {
+    adapter: u32;
+    test: u32;
+}
+
+public machine specialization(
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    adapter: u32,
+    test: u32
+) -> u32 {
+    let arguments: [u32; 1] = [test];
+    let hash: u64 = |stage04|::compute_specialization_key_hash(adapter, @arguments[..]);
+    |preparation|::find_parameterized_spec(@prepared.specs, @prepared.spec_hashes[..], adapter, hash, @arguments[..])
+}
+
+// Declaration indices are local to a file. Both symbols must round-trip
+// through this entry's root table before reading either declaration.
+public machine root(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolution|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u64 {
+    let id: u64 = symbol as u64;
+    transition {
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || id > |symbols|::MAX_SYMBOLS || |symbols|::body_deferred(resolved, symbol) ->
+            roots.count,
+        entry.module_scope == |symbols|::SYMBOL_NONE || resolved.symbol_parent[id - 1] != entry.module_scope || resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE ->
+            roots.count,
+        _ -> {
+            let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
+            transition index < roots.count && index < roots.items.length && index < entry.root_syms.length && entry.root_syms[index] == symbol {
+                true -> index,
+                false -> roots.count
+            }
+        }
+    }
+}
+
+machine runnable(
+    body: |machines|::Machine,
+    typed: @|types|::TypedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > typed.sym_types.length || typed.boundary_owner[id - 1] != 0 -> false,
+        body.bodyless || body.boundary || body.native_callback_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 -> false,
+        body.service_reaches.count != 0 || body.service_reach_is_installation_bound || body.invokes.count != 0 -> false,
+        _ -> {
+            let signature: u32 = typed.sym_types[id - 1];
+            |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == body.parameters.count
+                && |types|::type_data_c(@typed.pool, signature) == |types|::TYPE_UNIT
+        }
+    }
+}
+
+machine prepare_pair(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolution|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    request: Request,
+    prepared: @mutable |preparation|::PreparedSyntaxSideTable
+) -> bool8 {
+    let adapter: u64 = root(roots, entry, resolved, request.adapter);
+    let test: u64 = root(roots, entry, resolved, request.test);
+    transition {
+        adapter == test || adapter >= roots.count || test >= roots.count || roots.count > roots.items.length -> false,
+        _ -> {
+            transition roots.items[adapter] {
+                |parser|::Root::Machine { declaration as fixture } -> {
+                    transition roots.items[test] {
+                        |parser|::Root::Machine { declaration as body } ->
+                            fixture.parameters.count == 0 && fixture.satisfies_clause.arena_index == 0 && runnable(fixture, typed, request.adapter)
+                                && body.generics.type_parameters.count == 0 && body.satisfies_clause.arena_index != 0 && body.satisfies_clause.generation == entry.generation
+                                && runnable(body, typed, request.test) && |stage04|::prepare_static_callback(
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                fixture,
+                                request.adapter,
+                                request.test,
+                                prepared
+                            ),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine seed(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolution|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    requests: @[Request],
+    prepared: @mutable |preparation|::PreparedSyntaxSideTable
+)
+    terminates by requests.length {
+    transition {
+        requests.length == 0 || !|preparation|::is_ok(prepared) -> {},
+        !prepare_pair(roots, entry, resolved, typed, requests[0], prepared) ->
+            |preparation|::record_refusal(prepared, |preparation|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, requests[0].adapter),
+        _ -> seed(roots, entry, resolved, typed, @requests[1..], prepared)
+    }
+}

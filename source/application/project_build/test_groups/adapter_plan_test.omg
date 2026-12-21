@@ -1,0 +1,77 @@
+use adapter_plan.omg;
+use preflight.omg;
+use roster.omg;
+use {build_entry}/activation/returned_groups.omg as returned;
+use {compiler_driver_product_declarations}/product_declarations.omg as declarations;
+use {compiler_facade}/test_discovery.omg as tests;
+use {compiler_source_to_psi}/driver/source_batch/adapter_requests.omg;
+
+public trait AdapterPlanTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_adapter_candidates_preserve_each_satisfier()
+    satisfies AdapterPlanTests::run
+    crashes? Trap {
+    mutable plan: |roster|::Plan;
+    mutable groups: [|returned|::Registration; 2];
+    mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
+    rows[0].requirement_symbol_id = 9;
+    rows[0].adapter_symbol_id = 90;
+    rows[1].event_ordinal = 1;
+    rows[1].requirement_symbol_id = 12;
+    let selected: [bool8; 2] = [true, true];
+    mutable entries: [|tests|::Entry; 3];
+    entries[0] = |tests|::Entry { requirement: 9, symbol: 20, direct: false };
+    entries[1] = |tests|::Entry { requirement: 12, symbol: 11, direct: true };
+    entries[2] = |tests|::Entry { requirement: 9, symbol: 21, direct: true };
+    let route: |preflight|::Route = |preflight|::Route::Psi;
+    check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Incomplete);
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Ready);
+    check(plan.group_count == 2 && plan.count == 3 && plan.tests[2].adapter == 0);
+    let first: |roster|::Step = |roster|::next(@plan, |roster|::Cursor { .. });
+    check(
+        match first {
+            |roster|::Step::Test { symbol, adapter,.. } -> symbol == 20 && adapter == 90,
+            _ -> false
+        }
+    );
+    mutable pairs: [|adapter_requests|::Request; 2];
+    check(|adapter_plan|::requests(@plan, @mutable pairs[..1]) == 2);
+    check(|adapter_plan|::requests(@plan, @mutable pairs[..]) == 2);
+    check(pairs[0].adapter == 90 && pairs[0].test == 20);
+    check(pairs[1].adapter == 90 && pairs[1].test == 21);
+    plan.tests[1].symbol = 0;
+    check(|adapter_plan|::requests(@plan, @mutable pairs[..]) == 3);
+
+    groups[0].disabled = true;
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Ready);
+    check(plan.groups[0].skipped && plan.count == 1 && |adapter_plan|::requests(@plan, @mutable pairs[..]) == 0);
+    groups[0].disabled = false;
+    rows[0].adapter_symbol_id = 0;
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Incomplete);
+    rows[0].adapter_symbol_id = 90;
+    rows[1].adapter_symbol_id = 4294967296;
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Invalid);
+    check(plan.count == 0 && plan.group_count == 0);
+    rows[1].adapter_symbol_id = 91;
+    rows[1].closed_requirement_symbol_id = 12;
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Incomplete);
+    rows[1].closed_requirement_symbol_id = 0;
+    groups[1].private_filesystem = true;
+    check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Incomplete);
+    check(plan.count == 0 && plan.group_count == 0);
+}

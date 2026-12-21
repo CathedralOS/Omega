@@ -3,6 +3,9 @@ use {compiler_facade}/installed_publication.omg as publication_api;
 use {compiler_facade}/build_publication.omg;
 use {build_entry}/host/local_query_pages.omg as local_pages;
 use project_build/test_schedule.omg as registered_plan;
+use {application_test_groups}/adapter_plan.omg;
+use {compiler_source_to_psi}/driver/source_batch/adapter_requests.omg;
+use {compiler_facade}/test_discovery.omg;
 use {application_test_groups}/roster.omg;
 use {application_test_groups}/preflight.omg;
 use {application_test_groups}/counts.omg;
@@ -1958,6 +1961,18 @@ machine lower_batch(
 ) -> BatchStep
     terminates?
     crashes? Trap {
+    mutable none: [|adapter_requests|::Request; 1];
+    lower_with_adapters(inputs, slabs, frontend_workspace, @none[..0])
+}
+
+machine lower_with_adapters(
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    adapters: @[|adapter_requests|::Request]
+) -> BatchStep
+    terminates?
+    crashes? Trap {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
     let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
@@ -1970,7 +1985,7 @@ machine lower_batch(
         (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             BatchStep::Failed { reason: BuildInputResult::Capacity },
         _ -> {
-            let result: |preparation|::ModuleResult = |preparation|::prepare_with_entry(
+            let result: |preparation|::ModuleResult = |preparation|::prepare_with_adapters(
                 @frontend_workspace.parsed.roots,
                 @inputs.entry_binding,
                 |packed|::prefix(additional, count),
@@ -1979,7 +1994,8 @@ machine lower_batch(
                 @mutable frontend_workspace.resolved,
                 @mutable frontend_workspace.typed,
                 @mutable frontend_workspace.prepared,
-                prepared_pages
+                prepared_pages,
+                adapters
             );
             transition result in |preparation|::ModuleResult::Complete {
                 true -> {
@@ -5662,7 +5678,7 @@ machine prepare_test_run(
                         !blocks? prepare_registered_test_product(command, display_path, inputs, file, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
                             TestStart::Complete { result: TestGroupOutcome::Failed },
                         _ -> {
-                            let discovery: |test_entries|::DiscoveryOutcome = |registered_plan|::prepare(
+                            let discovery: |test_entries|::DiscoveryOutcome = |registered_plan|::candidates(
                                 roster,
                                 route,
                                 target,
@@ -5678,11 +5694,46 @@ machine prepare_test_run(
                                 @page_slabs.typed_pages[..],
                                 @page_slabs.prepared_pages[..]
                             );
-                            discovery_result(discovery, command, display_path, @execution.dependencies.groups, target)
+                            let ready: |test_entries|::DiscoveryOutcome = match {
+                                !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
+                                !prepare_adapters(roster, pages, page_slabs, @mutable product.checked) -> |test_entries|::DiscoveryOutcome::AdapterRefused,
+                                _ -> |registered_plan|::report(roster, route, target, execution, product)
+                            };
+                            match ready in |test_entries|::DiscoveryOutcome::Ready {
+                                true -> {},
+                                false -> {
+                                    roster.count = 0;
+                                    roster.group_count = 0;
+                                }
+                            };
+                            discovery_result(ready, command, display_path, @execution.dependencies.groups, target)
                         }
                     }
             }
         }
+    }
+}
+
+// Specialize only selected pairs. Keep the captured Product and its
+// typing pages, then rerun ordinary preparation, lowering and checking.
+machine prepare_adapters(
+    plan: @|roster|::Plan,
+    pages: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> bool8
+    terminates?
+    crashes? Trap {
+    mutable requests: [|adapter_requests|::Request; |test_discovery|::ENTRY_CAPACITY];
+    let count: u64 = |adapter_plan|::requests(plan, @mutable requests[..]);
+    let length: u64 = pages.source_length;
+    transition {
+        count == 0 -> true,
+        count > requests.length || plan.count > plan.tests.length || length > pages.pool.length -> false,
+        !(lower_with_adapters(pages, slabs, workspace, @requests[..count]) in BatchStep::Ready) -> false,
+        !(load_entry_from_slabs(@pages.entry_binding, @slabs.typed_pages[..], @slabs.prepared_pages[..], workspace) in SourceCheck::Pending) -> false,
+        !|ir|::is_ok(@workspace.lowered) || !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> false,
+        _ -> |registered_plan|::verify_adapters(@plan.tests[..plan.count], @pages.pool[..length], @pages.entry_binding, workspace, 0)
     }
 }
 
@@ -5697,6 +5748,17 @@ machine discovery_result(
     transition discovery {
         |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> {
             source_error(command, "", display_path, "", ": ", |test_entries|::admission_message(status));
+            TestStart::Complete { result: TestGroupOutcome::Failed }
+        },
+        |test_entries|::DiscoveryOutcome::AdapterRefused -> {
+            source_error(
+                command,
+                "",
+                display_path,
+                "",
+                ": ",
+                "could not verify the fixture adapter signature and invocation of the selected test on every normal return"
+            );
             TestStart::Complete { result: TestGroupOutcome::Failed }
         },
         |test_entries|::DiscoveryOutcome::DiscoveryFailed -> {

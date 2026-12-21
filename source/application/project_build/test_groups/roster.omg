@@ -9,6 +9,7 @@ use {compiler_facade}/test_discovery.omg;
 public data Test [copy] {
     requirement: u32;
     symbol: u32;
+    adapter: u32;
 }
 
 public data Group [copy] {
@@ -37,7 +38,7 @@ public data Cursor [copy] {
 public data Step [copy] {
     case Invalid;
     case Done(totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
-    case Test(requirement: u32, symbol: u32, engines: |engine_plan|::Plan, after: Cursor);
+    case Test(requirement: u32, symbol: u32, adapter: u32, engines: |engine_plan|::Plan, after: Cursor);
 }
 
 public machine next(
@@ -88,6 +89,7 @@ machine visit(
                     Step::Test {
                         requirement: plan.tests[position].requirement,
                         symbol: plan.tests[position].symbol,
+                        adapter: plan.tests[position].adapter,
                         engines: row.engines,
                         after: Cursor {
                             registration: ordinal,
