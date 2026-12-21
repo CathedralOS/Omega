@@ -317,7 +317,10 @@ machine zero_satisfies_bounds(
                             false -> group_end
                         };
                         let proved: bool8 = selected || (!starts && found_active);
-                        (index + 1 < limit || proved) && guarded(program, pool, owner, active, index + 1, end, limit, proved)
+                        transition index + 1 < limit || proved {
+                            true -> guarded(program, pool, owner, active, index + 1, end, limit, proved),
+                            false -> false
+                        }
                     }
                 }
             }
