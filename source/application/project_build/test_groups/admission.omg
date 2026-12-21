@@ -187,28 +187,6 @@ machine refused(
     |policy|::DeclarationAdmission { status: status, count: 0 }
 }
 
-// This single-entry route can check only the formations it can rejoin.
-// Keep an unexecuted registration closed until its Product operands have
-// their own checked declaration lookup.
-machine declared(
-    typed: @|types|::TypedSyntaxSideTable,
-    end: u64,
-    total: u64
-) -> u64
-    terminates by end {
-    transition {
-        end == 0 -> total,
-        end > typed.selections.length -> 0,
-        _ -> {
-            let row: |types|::BuildSelection = typed.selections[end - 1];
-            transition row.route.kind == |symbols|::CALL_PRODUCT && row.route.operation == |ops|::BUILD_OP_TEST_GROUP_REGISTRATION {
-                true -> declared(typed, end - 1, total +| 1),
-                false -> declared(typed, end - 1, total)
-            }
-        }
-    }
-}
-
 // The workspace can be reused for another Product entry with the same
 // source index and generation. Rejoin the name retained by resolution.
 machine same_entry(
@@ -263,9 +241,11 @@ public machine admit_pools(
 ) -> |policy|::DeclarationAdmission {
     mutable rows: [|policy|::AuthoredFormationRow; 512];
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
+    // A conditional call has an authored site even when it never runs.
+    // Rejoin every returned event to its own site, in execution order.
     let n: u64 = session.groups.count;
     transition {
-        n == 0 || session.host.registrations.count != 0 -> refused(|policy|::DECL_ACTIVATION_MISSING),
+        n == 0 || n != session.host.roots.group_count || session.host.registrations.count != 0 -> refused(|policy|::DECL_ACTIVATION_MISSING),
         n > session.groups.rows.length || n > rows.length || n > events.length || n > output.length -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
             refused(|policy|::DECL_FORMATION_MISSING),
@@ -294,18 +274,7 @@ public machine admit_pools(
             );
             transition status == |policy|::DECL_OK {
                 false -> refused(status),
-                true -> {
-                    let result: |policy|::DeclarationAdmission = |policy|::admit_test_groups(
-                        |tickets|::returned_to(@session.host.roots, session.groups.owner),
-                        @rows[..n],
-                        @events[..n],
-                        output
-                    );
-                    transition result.status == |policy|::DECL_OK && declared(typed, typed.selection_count, 0) != n {
-                        true -> refused(|policy|::DECL_FORMATION_MISSING),
-                        false -> result
-                    }
-                }
+                true -> |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner), @rows[..n], @events[..n], output)
             }
         }
     }
