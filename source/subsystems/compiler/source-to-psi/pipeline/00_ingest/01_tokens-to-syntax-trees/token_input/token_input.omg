@@ -273,62 +273,21 @@ public data StaticArgumentEnd [copy] {
     case Closed(closing: u64, rest: ParserCursor);
 }
 
-// token_input/cursor.rs::after_static_argument_list. Outside groups, angles
-// nest static lists. Inside a group they can be operators, and a semicolon
-// can belong to an array type.
+// Look ahead before parsing a nested application. The caller can check
+// the follower without parsing the same arguments again on a failed guess.
 public machine after_static_argument_list(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> StaticArgumentEnd {
     let limit: u64 = token_limit(stream, cursor.end);
-    transition cursor.pos < limit && stream.kinds[cursor.pos] == |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
+    let kinds: @[u8] = @stream.kinds[..limit];
+    let closing: u64 = |delimiters|::closing_angle(kinds, cursor.pos, |delimiters|::BraceRole::OperandGroup);
+    transition closing < limit {
         false -> StaticArgumentEnd::Unclosed,
         true -> {
-            let kinds: @[u8] = @stream.kinds[..limit];
-            let closing: u64 = scan(kinds, cursor.pos + 1, 1, 0);
-            transition closing < limit {
-                false -> StaticArgumentEnd::Unclosed,
-                true -> {
-                    mutable last: ParserCursor = cursor;
-                    last.pos = closing;
-                    StaticArgumentEnd::Closed { closing: closing, rest: cursor_advance(stream, last) }
-                }
-            }
-        }
-    }
-
-    machine scan(
-        kinds: @[u8],
-        index: u64,
-        angles: u64,
-        groups: u64
-    ) -> u64
-        requires index <= kinds.length
-        terminates by kinds.length - index {
-        transition index == kinds.length {
-            true -> kinds.length,
-            false -> {
-                let code: u8 = kinds[index];
-                transition {
-                    code == PUNCT_LEFT_PAREN || code == PUNCT_LEFT_BRACKET || code == PUNCT_LEFT_BRACE -> scan(kinds, index + 1, angles, groups +| 1),
-                    code == PUNCT_RIGHT_PAREN || code == PUNCT_RIGHT_BRACKET || code == PUNCT_RIGHT_BRACE -> {
-                        transition groups == 0 {
-                            true -> kinds.length,
-                            false -> scan(kinds, index + 1, angles, groups - 1)
-                        }
-                    },
-                    groups > 0 -> scan(kinds, index + 1, angles, groups),
-                    code == PUNCT_SEMICOLON -> kinds.length,
-                    code == |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS -> scan(kinds, index + 1, angles +| 1, groups),
-                    code == |cm|::PUNCT_BASE + |punctuation|::PUNCT_GREATER -> {
-                        transition angles <= 1 {
-                            true -> index,
-                            false -> scan(kinds, index + 1, angles - 1, groups)
-                        }
-                    },
-                    _ -> scan(kinds, index + 1, angles, groups)
-                }
-            }
+            mutable last: ParserCursor = cursor;
+            last.pos = closing;
+            StaticArgumentEnd::Closed { closing: closing, rest: cursor_advance(stream, last) }
         }
     }
 }

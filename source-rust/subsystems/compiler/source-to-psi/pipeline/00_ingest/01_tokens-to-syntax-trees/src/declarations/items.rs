@@ -14,12 +14,10 @@ use crate::declarations::measures::parse_measure_definition;
 use crate::declarations::traits::parse_trait_definition;
 use crate::expressions::parse::parse_proof_fact_expression_handle;
 use crate::token_input::cursor::{Input, ParseResult};
-use crate::token_input::delimiters::{
-    LEFT_BRACE, LEFT_BRACKET, LEFT_PAREN, RIGHT_BRACE, RIGHT_BRACKET, RIGHT_PAREN,
-};
+use crate::token_input::delimiters::{BraceRole, closing_angle};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{Item, MathematicalDefinition};
-use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
+use tokens::{KeywordKind, PunctuationKind};
 
 pub(crate) enum ParsedDeclaration {
     Item(Item),
@@ -68,36 +66,18 @@ pub(crate) fn starts_boundary_item(input: Input<'_, '_>) -> bool {
 // implementation. Angles and semicolons inside operand groups are ordinary
 // tokens, but a top-level brace starts a body and ends the search.
 pub(crate) fn named_implementation_prefix(input: Input<'_, '_>) -> bool {
-    const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
-    const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
-    const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
-
     if !input.at_identifier() {
         return false;
     }
     let rest = input.after_raw_prefix(1);
-    let [LESS, parameters @ ..] = rest.compact_kinds() else {
+    if !rest.at_punctuation(PunctuationKind::Less) {
         return rest.at_contextual("satisfies");
-    };
-    let mut angle_depth = 1usize;
-    let mut operand_depth = 0usize;
-    for (offset, &code) in parameters.iter().enumerate() {
-        match code {
-            LEFT_PAREN | LEFT_BRACKET => operand_depth += 1,
-            RIGHT_PAREN | RIGHT_BRACKET if operand_depth == 0 => return false,
-            RIGHT_PAREN | RIGHT_BRACKET => operand_depth -= 1,
-            _ if operand_depth != 0 => continue,
-            LESS => angle_depth += 1,
-            GREATER if angle_depth == 1 => {
-                // Include the opening angle and this closer in the raw count.
-                return rest.after_raw_prefix(offset + 2).at_contextual("satisfies");
-            }
-            GREATER => angle_depth -= 1,
-            SEMICOLON | LEFT_BRACE | RIGHT_BRACE => return false,
-            _ => {}
-        }
     }
-    false
+    let Some(closing) = closing_angle(rest.compact_kinds(), BraceRole::BodyBoundary) else {
+        return false;
+    };
+    rest.after_raw_prefix(closing + 1)
+        .at_contextual("satisfies")
 }
 
 fn has_target_machine_prefix_after(rest: Input<'_, '_>) -> bool {

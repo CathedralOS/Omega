@@ -14,6 +14,43 @@ pub(crate) const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(Punctuati
 pub(crate) const RIGHT_BRACE: u8 =
     CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
 
+pub(crate) enum BraceRole {
+    OperandGroup,
+    BodyBoundary,
+}
+
+/// Find the raw offset of the closing angle without parsing or rewinding.
+/// A group can contain comparisons, shifts and array semicolons. A brace
+/// groups a static argument but ends a declaration prefix outside operands.
+pub(crate) fn closing_angle(kinds: &[u8], braces: BraceRole) -> Option<usize> {
+    const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+    const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
+    const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
+
+    let [LESS, body @ ..] = kinds else {
+        return None;
+    };
+    let mut angle_depth = 1usize;
+    let mut group_depth = 0usize;
+    for (offset, &code) in body.iter().enumerate() {
+        match code {
+            LEFT_PAREN | LEFT_BRACKET => group_depth += 1,
+            RIGHT_PAREN | RIGHT_BRACKET => group_depth = group_depth.checked_sub(1)?,
+            LEFT_BRACE if matches!(braces, BraceRole::OperandGroup) => group_depth += 1,
+            RIGHT_BRACE if matches!(braces, BraceRole::OperandGroup) => {
+                group_depth = group_depth.checked_sub(1)?;
+            }
+            _ if group_depth != 0 => continue,
+            LESS => angle_depth += 1,
+            GREATER if angle_depth == 1 => return Some(offset + 1),
+            GREATER => angle_depth -= 1,
+            LEFT_BRACE | RIGHT_BRACE | SEMICOLON => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Returns a raw token offset from the input cursor, counting intervening trivia.
 pub(crate) fn find_top_level_punctuation(
     input: Input<'_, '_>,
@@ -100,6 +137,28 @@ mod tests {
     use crate::frontend_fixture::Lexer;
     use source_text::SourceId;
     use syntax_trees::SyntaxTrees;
+
+    #[test]
+    fn closing_angle_stays_in_range_and_respects_the_brace_role() {
+        let tokens = Lexer::new("<Outer<{ left > right; }>> next")
+            .tokenize()
+            .unwrap();
+        let kinds = tokens.kinds_raw();
+        let closing = kinds.len() - 3;
+        assert_eq!(closing_angle(kinds, BraceRole::OperandGroup), Some(closing));
+        assert_eq!(
+            closing_angle(&kinds[..closing], BraceRole::OperandGroup),
+            None
+        );
+        assert_eq!(closing_angle(kinds, BraceRole::BodyBoundary), None);
+
+        for source in ["<Item; Next>", "<Item)>", "<Item]>", "<Item}>", "Item>"] {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            for braces in [BraceRole::OperandGroup, BraceRole::BodyBoundary] {
+                assert_eq!(closing_angle(tokens.kinds_raw(), braces), None, "{source}");
+            }
+        }
+    }
 
     #[test]
     fn delimiter_offsets_are_relative_to_the_bounded_input() {

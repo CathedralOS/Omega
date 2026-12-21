@@ -11,6 +11,64 @@ public const LEFT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_B
 public const RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE;
 public const COMMA: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;
 
+public const LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+const GREATER: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+const SEMICOLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
+
+public data BraceRole [copy] {
+    case OperandGroup;
+    case BodyBoundary;
+}
+
+// token_input/delimiters.rs::closing_angle. Return the closing token's
+// raw index or kinds.length. Groups protect comparisons, shifts and array
+// semicolons. A top-level brace ends a declaration prefix.
+public machine closing_angle(
+    kinds: @[u8],
+    opening: u64,
+    braces: BraceRole
+) -> u64
+    ensures result <= kinds.length {
+    transition opening < kinds.length && kinds[opening] == LESS {
+        true -> scan(kinds, opening + 1, braces, 1, 0),
+        false -> kinds.length
+    }
+
+    machine scan(
+        kinds: @[u8],
+        index: u64,
+        braces: BraceRole,
+        angle_depth: u64,
+        group_depth: u64
+    ) -> u64
+        requires index <= kinds.length, angle_depth <= index, group_depth <= index
+        ensures result <= kinds.length
+        terminates by kinds.length - index {
+        transition index < kinds.length {
+            false -> kinds.length,
+            true -> {
+                let code: u8 = kinds[index];
+                let next: u64 = index + 1;
+                transition {
+                    code == LEFT_PAREN || code == LEFT_BRACKET || (code == LEFT_BRACE && braces in BraceRole::OperandGroup) ->
+                        scan(kinds, next, braces, angle_depth, group_depth + 1),
+                    code == RIGHT_PAREN || code == RIGHT_BRACKET || (code == RIGHT_BRACE && braces in BraceRole::OperandGroup) ->
+                        match group_depth > 0 {
+                            true -> scan(kinds, next, braces, angle_depth, group_depth - 1),
+                            false -> kinds.length
+                        },
+                    group_depth != 0 -> scan(kinds, next, braces, angle_depth, group_depth),
+                    code == LESS -> scan(kinds, next, braces, angle_depth + 1, 0),
+                    code == GREATER && angle_depth > 1 -> scan(kinds, next, braces, angle_depth - 1, 0),
+                    code == GREATER -> index,
+                    code == LEFT_BRACE || code == RIGHT_BRACE || code == SEMICOLON -> kinds.length,
+                    _ -> scan(kinds, next, braces, angle_depth, 0)
+                }
+            }
+        }
+    }
+}
+
 public data ScanScope [copy] {
     case Input;
     case LeadingGroup;

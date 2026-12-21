@@ -208,3 +208,35 @@ public machine test_wired_all_tokens_entrypoints(
     let sp: @[u8] = |tep|::tokens_spelling("alpha beta", |tokens|::TokenSpan { start: 6u32, end: 10u32 });
     require_true(sp.length == 4u64 && sp[0u64] == 98u8 && sp[3u64] == 97u8);
 }
+
+public machine test_closing_angle_stays_in_range_and_respects_the_brace_role(
+    bufs: @mutable TokensTestBufs
+)
+    satisfies TokensTests::run
+    crashes? Trap {
+    let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
+    let semicolon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON;
+    let grouped: |delim|::BraceRole = |delim|::BraceRole::OperandGroup;
+    let boundary: |delim|::BraceRole = |delim|::BraceRole::BodyBoundary;
+    // Start after a name. The last two angles close nested lists.
+    let kinds: [u8; 10] = [
+        |tokens|::KIND_IDENTIFIER,
+        |delim|::LESS,
+        |delim|::LESS,
+        |delim|::LEFT_BRACE,
+        greater,
+        semicolon,
+        |delim|::RIGHT_BRACE,
+        greater,
+        greater,
+        |tokens|::KIND_WHITESPACE
+    ];
+    require_true(|delim|::closing_angle(@kinds[..], 1, grouped) == 8);
+    require_true(|delim|::closing_angle(@kinds[..8], 1, grouped) == 8);
+    require_true(|delim|::closing_angle(@kinds[..], 1, boundary) == kinds.length);
+    require_true(|delim|::closing_angle(@kinds[..], 0, grouped) == kinds.length);
+    require_true(|delim|::closing_angle(@kinds[..], kinds.length, boundary) == kinds.length);
+    let unmatched: [u8; 3] = [|delim|::LESS, |delim|::RIGHT_BRACKET, greater];
+    require_true(|delim|::closing_angle(@unmatched[..], 0, grouped) == unmatched.length);
+    require_true(|delim|::closing_angle(@unmatched[..], 0, boundary) == unmatched.length);
+}

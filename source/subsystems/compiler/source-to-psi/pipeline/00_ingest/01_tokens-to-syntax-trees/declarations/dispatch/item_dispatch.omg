@@ -5,7 +5,6 @@ use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
-use {psi_tokens}/punctuation.omg;
 
 public const ITEM_WORD_OTHER: u32 = 0u32;
 public const ITEM_WORD_PUBLIC: u32 = 1u32;
@@ -121,10 +120,6 @@ public machine classify_boundary_item_word(
     }
 }
 
-const LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
-const GREATER: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
-const SEMICOLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
-
 // Like declarations/items.rs, look through generic parameters only at a
 // possible declaration boundary. The caller retains the original cursor.
 public machine named_implementation_prefix(
@@ -140,47 +135,16 @@ public machine named_implementation_prefix(
         false -> false,
         true -> {
             let rest: u64 = |tokens|::following(kinds, name);
-            let clause: u64 = match rest < end && kinds[rest] == LESS {
-                true -> after_parameters(kinds, rest + 1u64, 1u64, 0u64),
+            let clause: u64 = match rest < end && kinds[rest] == |delimiters|::LESS {
+                true -> {
+                    let closing: u64 = |delimiters|::closing_angle(kinds, rest, |delimiters|::BraceRole::BodyBoundary);
+                    |tokens|::following(kinds, closing)
+                },
                 false -> rest
             };
             transition |tokens|::code_at(kinds, clause) == |tokens|::KIND_IDENTIFIER {
                 false -> false,
                 true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, clause)), "satisfies")
-            }
-        }
-    }
-}
-
-// Operand groups protect comparisons and array lengths. A brace or
-// semicolon outside them ends the search before the following declaration.
-machine after_parameters(
-    kinds: @[u8],
-    index: u64,
-    angle_depth: u64,
-    operand_depth: u64
-) -> u64
-    requires index <= kinds.length && angle_depth <= index && operand_depth <= index
-    terminates by kinds.length - index {
-    transition index < kinds.length {
-        false -> kinds.length,
-        true -> {
-            let code: u8 = kinds[index];
-            let next: u64 = index + 1u64;
-            transition {
-                code == |delimiters|::LEFT_PAREN || code == |delimiters|::LEFT_BRACKET -> after_parameters(kinds, next, angle_depth, operand_depth + 1u64),
-                code == |delimiters|::RIGHT_PAREN || code == |delimiters|::RIGHT_BRACKET -> {
-                    match operand_depth > 0u64 {
-                        true -> after_parameters(kinds, next, angle_depth, operand_depth - 1u64),
-                        false -> kinds.length
-                    }
-                },
-                operand_depth != 0u64 -> after_parameters(kinds, next, angle_depth, operand_depth),
-                code == LESS -> after_parameters(kinds, next, angle_depth + 1u64, 0u64),
-                code == GREATER && angle_depth > 1u64 -> after_parameters(kinds, next, angle_depth - 1u64, 0u64),
-                code == GREATER -> |tokens|::following(kinds, index),
-                code == SEMICOLON || code == |delimiters|::LEFT_BRACE || code == |delimiters|::RIGHT_BRACE -> kinds.length,
-                _ -> after_parameters(kinds, next, angle_depth, 0u64)
             }
         }
     }
