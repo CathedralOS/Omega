@@ -5,42 +5,61 @@ use codecs/layout/native_record_places.omg as local_records;
 use {psi_declaration_encoding}/tags.omg;
 use codecs/machines/scalar_machine_body.omg as scalar;
 
+// Place IDs and flattened scalar fields have independent capacities.
+// A single record can consume more fields than there are local places.
 public machine field_layout(
     locals: @|local_records|::Locals,
-    out: @mutable |scalar|::FieldLayout,
-    index: u64
-) -> bool8
-    requires index <= |sets|::CAPACITY
-    terminates by |sets|::CAPACITY - index {
+    out: @mutable |scalar|::FieldLayout
+) -> bool8 {
     transition {
-        index >= locals.count && index >= locals.total -> {
+        locals.count > locals.slots.length || locals.total > locals.scalars.length || locals.total > out.fields.length -> false,
+        !places(locals, out, 0) -> false,
+        _ -> {
+            fields(locals, out, 0);
             out.domains = locals.domains;
             out.field_count = locals.total;
             true
-        },
-        index >= |sets|::CAPACITY || locals.total > out.fields.length -> false,
-        // An array after a full table consumes no field slots.
-        index < locals.count && locals.slots[index].first > out.fields.length -> false,
-        _ -> {
-            match index < locals.count {
-                true -> {
-                    out.first[index] = match locals.slots[index].element.tag == 0 {
-                        true -> locals.slots[index].first as u16,
-                        false -> out.fields.length as u16
-                    };
-                    out.array_elements[index] = |scalar|::admitted_type(locals.slots[index].element);
-                    out.byte_views = |sets|::set(out.byte_views, index + 1, locals.slots[index].byte_view);
-                },
-                false -> {}
-            };
-            match index < locals.total && index < out.fields.length && index < locals.scalars.length {
-                true -> {
-                    out.fields[index] = |scalar|::admitted_type(locals.scalars[index]);
-                    out.field_keys[index] = locals.keys[index];
-                },
-                false -> {}
-            };
-            field_layout(locals, out, index + 1)
+        }
+    }
+
+    machine places(
+        locals: @|local_records|::Locals,
+        out: @mutable |scalar|::FieldLayout,
+        index: u64
+    ) -> bool8
+        requires index <= locals.count && locals.count <= locals.slots.length
+        terminates by locals.count - index {
+        transition {
+            index == locals.count -> true,
+            // An array after a full table consumes no field slots.
+            locals.slots[index].first > out.fields.length -> false,
+            _ -> {
+                let place: |local_records|::Place = locals.slots[index];
+                out.first[index] = match place.element.tag == 0 {
+                    true -> place.first as u16,
+                    false -> out.fields.length as u16
+                };
+                out.array_elements[index] = |scalar|::admitted_type(place.element);
+                out.byte_views = |sets|::set(out.byte_views, index + 1, place.byte_view);
+                places(locals, out, index + 1)
+            }
+        }
+    }
+
+    machine fields(
+        locals: @|local_records|::Locals,
+        out: @mutable |scalar|::FieldLayout,
+        index: u64
+    )
+        requires index <= locals.total && locals.total <= locals.scalars.length && locals.total <= out.fields.length
+        terminates by locals.total - index {
+        transition index < locals.total {
+            true -> {
+                out.fields[index] = |scalar|::admitted_type(locals.scalars[index]);
+                out.field_keys[index] = locals.keys[index];
+                fields(locals, out, index + 1)
+            },
+            false -> {}
         }
     }
 }

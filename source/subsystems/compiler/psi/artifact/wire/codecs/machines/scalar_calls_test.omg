@@ -1,3 +1,5 @@
+use codecs/machines/scalar_field_layout.omg as field_layout;
+use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use {psi_callable_encoding}/machine_declarations.omg as decl;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
@@ -975,4 +977,28 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         exit: |body|::ScalarExit::ReturnStructural { edge: 3, source: 5 }
     };
     |fixtures|::require_true(!|call_linking|::forwards_result(wrong_source, @ops[..], ops[0], 0));
+}
+
+public machine test_flattened_fields_are_independent_of_place_count()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    mutable layout: |body|::FieldLayout;
+    locals.count = 2;
+    locals.slots[0].first = 0;
+    locals.slots[1].first = 256;
+    locals.total = 320;
+    locals.scalars[319] = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32,
+        ..
+    };
+    |fixtures|::require_true(|field_layout|::field_layout(@locals, @mutable layout));
+    |fixtures|::require_true(layout.field_count == 320 && |body|::same_type(|body|::local_field_type(@layout, 2, 63), |body|::unsigned_type(32)));
+    locals.total = 321;
+    |fixtures|::require_true(!|field_layout|::field_layout(@locals, @mutable layout));
+    locals.total = 320;
+    locals.count = 257;
+    |fixtures|::require_true(!|field_layout|::field_layout(@locals, @mutable layout));
 }

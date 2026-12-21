@@ -1320,7 +1320,7 @@ public machine read_with_records_and_exits(
         !|row_fields|::byte_is(bytes, @mutable pos, 0) || !|row_fields|::byte_is(bytes, @mutable pos, 0) || !|row_fields|::byte_is(bytes, @mutable pos, 0) || !|signatures|::record_declarations(bytes, @mutable pos, records, @mutable locals, @mutable table.records, @mutable body.layout.parameters) || !|row_fields|::empty_lists(bytes, @mutable pos, 1) ->
             body,
         !native_admission && locals.count != 0 -> body,
-        !|field_layout|::field_layout(@locals, @mutable body.layout, 0) || !|field_layout|::field_memberships(qualifications, @locals, @mutable body.layout, locals.member_count) ->
+        !|field_layout|::field_layout(@locals, @mutable body.layout) || !|field_layout|::field_memberships(qualifications, @locals, @mutable body.layout, locals.member_count) ->
             body,
         !|formations|::read_formations_with_exits(bytes, @mutable pos, sites, exit_edges, machine_id, @mutable tails, @mutable runtime, native_admission) || !|row_fields|::empty_lists(bytes, @mutable pos, 3) ->
             body,
