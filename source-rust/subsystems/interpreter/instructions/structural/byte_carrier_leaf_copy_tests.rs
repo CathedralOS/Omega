@@ -79,7 +79,7 @@ fn copy(
             ARRAY,
             StructuralTypeShape::FixedArray {
                 element: ty(BYTE),
-                length: ArrayExtent::Literal(4),
+                length: ArrayExtent::Literal(bytes.len() as u64),
             },
         ),
         declaration(
@@ -179,6 +179,41 @@ fn byte_carrier_copy_reads_fields_within_their_declared_range() {
         copy(&[9, 200, 0, 0], 0, Vec::new(), |_| {}).unwrap(),
         (byte(9), byte(200))
     );
+}
+
+#[test]
+fn byte_carrier_copy_preserves_the_high_byte_of_wide_fields() {
+    use semantic_vocabulary::{AuthoredFieldStorage, AuthoredRecordStorage};
+
+    for width in [72, 128] {
+        let integer = IntegerType::new(IntegerSign::Unsigned, width).unwrap();
+        let expected = (1u128 << (width - 1)) | 0x1234;
+        let mut bytes = [0u8; 18];
+        bytes[1] = 9;
+        bytes[2..].copy_from_slice(&expected.to_le_bytes());
+        let result = copy(&bytes, 1, Vec::new(), |module| {
+            let record = module.types.structural_types.last_mut().unwrap();
+            let StructuralTypeShape::Record { fields, storage } = &mut record.shape else {
+                unreachable!()
+            };
+            *storage = StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                byte_size: 17,
+                byte_alignment: 1,
+            });
+            for (index, field) in fields.iter_mut().enumerate() {
+                field.storage = Some(AuthoredFieldStorage::Scalar {
+                    byte_offset: index as u64,
+                    stored_scalar: None,
+                });
+            }
+            fields[1].field_type = StructuralFieldType::Scalar(ScalarType::Integer(integer));
+        });
+        let wide_field = ScalarCell::Local(TerminalScalarValue::Integer {
+            scalar_type: integer,
+            value: IntegerValue::Unsigned(expected),
+        });
+        assert_eq!(result.unwrap(), (byte(9), wide_field));
+    }
 }
 
 #[test]

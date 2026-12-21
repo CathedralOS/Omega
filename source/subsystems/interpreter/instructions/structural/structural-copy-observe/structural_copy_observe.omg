@@ -119,7 +119,7 @@ public machine decode_byte_carrier_record_slices(
     fields: @[|br|::ByteRecordLeaf],
     field_count: u64,
     require_ordered_pair: bool,
-    out_values: @mutable [u64]
+    out_values: @mutable [u128]
 ) -> |br|::DecodedByteRecordSliceOutcome {
     |br|::decode_byte_carrier_record_slices(
         bytes,
@@ -141,7 +141,7 @@ public machine decode_zeroed_byte_carrier_record_slices(
     total_size: u64,
     fields: @[|br|::ByteRecordLeaf],
     field_count: u64,
-    out_values: @mutable [u64]
+    out_values: @mutable [u128]
 ) -> |br|::DecodedByteRecordSliceOutcome {
     |br|::decode_zeroed_byte_carrier_record_slices(byte_length, start_index, is_plain_unrestricted, total_size, fields, field_count, out_values)
 }

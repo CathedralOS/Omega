@@ -5,6 +5,8 @@
 
 public const MAX_RECORD_BYTES: u64 = 16u64;
 public const MAX_RECORD_FIELDS: u64 = 4u64;
+// Matches the u128 accumulator in read_record_field in byte_record.rs.
+const MAX_FIELD_BYTES: u64 = 16u64;
 
 public const DECODE_OK: u64 = 0u64;
 public const DECODE_MALFORMED: u64 = 1u64;
@@ -17,7 +19,7 @@ public data ByteRecordLeaf [copy] {
     field_id: u64;
     offset: u64;
     byte_width: u64;
-    max_value: u64;
+    max_value: u128;
     has_field_qualifications: bool;
 }
 
@@ -31,7 +33,7 @@ public data ByteRecordLayout [copy] {
 public data DecodedByteRecord [copy] {
     status: u64;
     field_count: u64;
-    values: [u64; 4];
+    values: [u128; 4];
 }
 
 public data DecodedByteRecordSliceOutcome [copy] {
@@ -98,15 +100,14 @@ public machine decode_zeroed_byte_carrier_record(
 }
 
 // A field belongs to the record, even when the enclosing array is larger.
-// The value and maximum in this interface are both u64.
 machine field_status(
     field: ByteRecordLeaf,
     record_size: u64
 ) -> u64
-    ensures result != DECODE_OK || (field.byte_width <= 8u64 && field.offset <= record_size && field.byte_width <= record_size - field.offset) {
+    ensures result != DECODE_OK || (field.byte_width <= MAX_FIELD_BYTES && field.offset <= record_size && field.byte_width <= record_size - field.offset) {
     transition {
         field.has_field_qualifications -> DECODE_UNSUPPORTED_DOMAIN,
-        field.byte_width == 0u64 || field.byte_width > 8u64 -> DECODE_MALFORMED,
+        field.byte_width == 0u64 || field.byte_width > MAX_FIELD_BYTES -> DECODE_MALFORMED,
         layout_fits_at(field.byte_width, field.offset, record_size) -> DECODE_OK,
         _ -> DECODE_MALFORMED
     }
@@ -114,7 +115,7 @@ machine field_status(
 
 data DecodedField [copy] {
     status: u64;
-    value: u64;
+    value: u128;
 }
 
 // Input slots must contain actual bytes. Padding is never a field input.
@@ -124,24 +125,25 @@ machine read_record_field(
 ) -> DecodedField {
     let status: u64 = field_status(field, record.length);
     transition status == DECODE_OK {
-        false -> DecodedField { status: status, value: 0u64 },
-        true -> read_bytes(@record[field.offset..field.offset + field.byte_width], 0u64, 0u64)
+        false -> DecodedField { status: status, value: 0u128 },
+        true -> read_bytes(@record[field.offset..field.offset + field.byte_width], 0u64, 0u128)
     }
 
     machine read_bytes(
         bytes: @[u64],
         position: u64,
-        value: u64
+        value: u128
     ) -> DecodedField
-        requires bytes.length <= 8u64, position <= bytes.length
+        requires bytes.length <= MAX_FIELD_BYTES, position <= bytes.length
         terminates by bytes.length - position {
         transition position < bytes.length {
             false -> DecodedField { status: DECODE_OK, value: value },
             true -> {
                 let byte: u64 = bytes[position];
+                // A validated byte at position 0..15 occupies bits 0..127.
                 match byte > 255u64 {
-                    true -> DecodedField { status: DECODE_MALFORMED, value: 0u64 },
-                    false -> read_bytes(bytes, position + 1u64, value | (byte << (position * 8u64)))
+                    true -> DecodedField { status: DECODE_MALFORMED, value: 0u128 },
+                    false -> read_bytes(bytes, position + 1u64, value | ((byte as u128) <<% (position * 8u64)))
                 }
             }
         }
@@ -154,8 +156,8 @@ machine check_fields(
     fields: @[ByteRecordLeaf],
     field_index: u64,
     require_ordered_pair: bool,
-    first_value: u64,
-    second_value: u64
+    first_value: u128,
+    second_value: u128
 ) -> u64
     requires field_index <= fields.length
     terminates by fields.length - field_index {
@@ -172,11 +174,11 @@ machine check_fields(
                 decoded.status != DECODE_OK -> decoded.status,
                 decoded.value > field.max_value -> DECODE_VALUE_INVALID,
                 _ -> {
-                    let first: u64 = match field_index == 0u64 {
+                    let first: u128 = match field_index == 0u64 {
                         true -> decoded.value,
                         false -> first_value
                     };
-                    let second: u64 = match field_index == 1u64 {
+                    let second: u128 = match field_index == 1u64 {
                         true -> decoded.value,
                         false -> second_value
                     };
@@ -193,7 +195,7 @@ machine publish_fields(
     record: @[u64],
     fields: @[ByteRecordLeaf],
     field_index: u64,
-    out_values: @mutable [u64]
+    out_values: @mutable [u128]
 )
     requires fields.length <= out_values.length, field_index <= fields.length
     terminates by fields.length - field_index {
@@ -215,7 +217,7 @@ public machine decode_byte_carrier_record_slices(
     fields: @[ByteRecordLeaf],
     field_count: u64,
     require_ordered_pair: bool,
-    out_values: @mutable [u64]
+    out_values: @mutable [u128]
 ) -> DecodedByteRecordSliceOutcome {
     transition {
         !is_plain_unrestricted || byte_length > bytes.length || field_count > fields.length || field_count > out_values.length ->
@@ -224,7 +226,7 @@ public machine decode_byte_carrier_record_slices(
         _ -> {
             let record: @[u64] = @bytes[start_index..start_index + total_size];
             let active_fields: @[ByteRecordLeaf] = @fields[..field_count];
-            let status: u64 = check_fields(record, active_fields, 0u64, require_ordered_pair, 0u64, 0u64);
+            let status: u64 = check_fields(record, active_fields, 0u64, require_ordered_pair, 0u128, 0u128);
             match status == DECODE_OK {
                 false -> DecodedByteRecordSliceOutcome { status: status, field_count: 0u64 },
                 true -> {
@@ -245,7 +247,7 @@ public machine decode_zeroed_byte_carrier_record_slices(
     total_size: u64,
     fields: @[ByteRecordLeaf],
     field_count: u64,
-    out_values: @mutable [u64]
+    out_values: @mutable [u128]
 ) -> DecodedByteRecordSliceOutcome {
     transition {
         !is_plain_unrestricted || field_count > fields.length || field_count > out_values.length ->
@@ -283,7 +285,7 @@ public machine decode_zeroed_byte_carrier_record_slices(
     }
 
     machine clear_fields(
-        values: @mutable [u64],
+        values: @mutable [u128],
         field_index: u64
     )
         requires field_index <= values.length
@@ -291,7 +293,7 @@ public machine decode_zeroed_byte_carrier_record_slices(
         transition field_index < values.length {
             false -> {},
             true -> {
-                values[field_index] = 0u64;
+                values[field_index] = 0u128;
                 clear_fields(values, field_index + 1u64)
             }
         }
