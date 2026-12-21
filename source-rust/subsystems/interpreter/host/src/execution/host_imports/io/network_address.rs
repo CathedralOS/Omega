@@ -38,12 +38,36 @@ struct AddressContract {
     multiplicity: StructuralMultiplicity,
 }
 
+// Bound append-only opaque address occurrences so contained executions cannot
+// exhaust host memory by minting addresses in a loop.
+const MAXIMUM_ADDRESS_OCCURRENCES: usize = 65_536;
+
 #[derive(Default)]
 pub(in crate::execution::host_imports) struct AddressValues {
     values: Vec<Option<OwnedAddress>>, // Append-only; affine/linear consumption tombstones with `None` so stale tokens never alias.
 }
 
 impl AddressValues {
+    fn push(&mut self, owned: OwnedAddress) -> Result<u64, TerminalEffectRejection> {
+        if self.values.len() >= MAXIMUM_ADDRESS_OCCURRENCES {
+            return Err(TerminalEffectRejection::sponsor_exhausted(
+                "inet owned occurrence store exceeded its capacity",
+            ));
+        }
+        let ordinal = u64::try_from(self.values.len()).map_err(|_| {
+            TerminalEffectRejection::sponsor_exhausted(
+                "inet owned occurrence store exceeded its capacity",
+            )
+        })?;
+        self.values.try_reserve(1).map_err(|_| {
+            TerminalEffectRejection::sponsor_exhausted(
+                "host cannot reserve another inet occurrence slot",
+            )
+        })?;
+        self.values.push(Some(owned));
+        Ok(ordinal)
+    }
+
     fn argument(
         &mut self,
         ordinal: usize,
@@ -309,23 +333,22 @@ impl TerminalEffectHandler for NetworkAddressImport {
                 }
                 let network = u32::try_from(*network).map_err(|_| invalid())?;
                 let host = u32::try_from(*host).map_err(|_| invalid())?;
-                let ordinal = u64::try_from(values.values.len()).map_err(|_| invalid())?;
+                let value = HostInternetAddress::make(network, host).ok_or_else(|| {
+                    TerminalEffectRejection::new(
+                        "native inet implementation is unavailable on this host",
+                    )
+                })?;
+                let ordinal = values.push(OwnedAddress {
+                    application: self.contract.application,
+                    multiplicity: self.contract.multiplicity,
+                    value,
+                })?;
                 // Count identities down from `u64::MAX` so minted opaque tokens
                 // stay disjoint from low interpreter place IDs.
                 let identity = u64::MAX
                     .checked_sub(ordinal)
                     .filter(|value| *value != 0)
                     .ok_or_else(invalid)?;
-                let value = HostInternetAddress::make(network, host).ok_or_else(|| {
-                    TerminalEffectRejection::new(
-                        "native inet implementation is unavailable on this host",
-                    )
-                })?;
-                values.values.push(Some(OwnedAddress {
-                    application: self.contract.application,
-                    multiplicity: self.contract.multiplicity,
-                    value,
-                }));
                 Ok(TerminalEffectResult::Structural(
                     TerminalStructuralValue::minted(
                         identity,
@@ -423,5 +446,23 @@ mod tests {
                 assert_eq!(again.unwrap().host_number(), Some(66051));
             }
         }
+    }
+
+    #[test]
+    fn address_store_enforces_contained_occurrence_ceiling() {
+        let mut values = AddressValues {
+            values: (0..MAXIMUM_ADDRESS_OCCURRENCES).map(|_| None).collect(),
+        };
+        let error = values
+            .push(OwnedAddress {
+                application: [1; 32],
+                multiplicity: StructuralMultiplicity::Affine,
+                value: HostInternetAddress::make(10, 1).unwrap(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            error.exhaustion_reason(),
+            Some("inet owned occurrence store exceeded its capacity")
+        );
     }
 }
