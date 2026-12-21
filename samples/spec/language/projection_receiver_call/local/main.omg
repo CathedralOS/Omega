@@ -16,7 +16,8 @@ machine hold(
 
 machine main()
     crashes? Trap {
-    let direct: bool8 in Held = true as + Held;
+    let subject: bool8 = true;
+    let direct: bool8 in Held = subject as + Held;
     transition hold(direct as - Held) {
         true -> done(),
         _ -> bad()

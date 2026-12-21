@@ -19,7 +19,8 @@ machine hold(
 
 machine main()
     crashes? Trap {
-    let kept: bool8 in Held = true as + Held;
+    let subject: bool8 = true;
+    let kept: bool8 in Held = subject as + Held;
     transition hold(kept as - Held) {
         true -> done(),
         _ -> bad()
