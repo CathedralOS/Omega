@@ -569,10 +569,13 @@ pub(crate) struct Known<'source> {
     /// arm that read its window's length. Empty when there is none.
     pub(crate) arrival_equations: Vec<usize>,
     pub(crate) arrival_definitions: ValueRows<Option<usize>>,
+    /// Keep the equation index built by normalization for this same proof context.
+    pub(crate) transport: TransportInputs,
 }
 
 /// One context's reusable equation traversal. Queries clear only the preceding
 /// reachable family, rather than allocating and zeroing the full roster again.
+#[derive(Debug, Default)]
 pub(crate) struct TransportInputs {
     used: Vec<bool>, // Per-equation visited flags; only indices drained from `selected` are reset between queries.
     pub(crate) selected: Vec<usize>, // Sorted indices into `equations` transitively referenced by the current proposition.
@@ -1466,6 +1469,7 @@ impl<'source> Known<'source> {
             definitions: ValueRows::default(),
             arrival_equations: Vec::new(),
             arrival_definitions: ValueRows::default(),
+            transport: TransportInputs::default(),
         };
         // Identify implications that are already discharged (their conclusions
         // are already flattened into `result.facts`) or whose simple boolean
@@ -1661,7 +1665,7 @@ impl<'source> Known<'source> {
             scope.begin(assumption_count, declared_count);
             scope.inherit_declared_proofs(&mut result.facts[..declared_count]);
         }
-        result.normalize(
+        result.transport = result.normalize(
             context,
             &mut defined,
             &mut conjuncts,
@@ -2138,9 +2142,9 @@ impl<'source> Known<'source> {
         values: &dyn ProofValues,
         mut branch: Option<&mut BranchPreparation<'_>>,
         inactive_implications: &[bool],
-    ) {
+    ) -> TransportInputs {
         if self.equations.is_empty() {
-            return;
+            return TransportInputs::default();
         }
         // Work items remain original premises. Derived facts retain evidence
         // but do not start a second traversal of the same predicate. Skip any
@@ -2171,6 +2175,9 @@ impl<'source> Known<'source> {
             .enumerate()
             .filter_map(|(index, queued)| queued.then_some(index))
             .collect();
+        if pending.is_empty() {
+            return TransportInputs::default();
+        }
         let mut users = defined.like(Vec::new());
         let mut transport = TransportInputs::new(self.equations.len());
         let mut undefined_ids = Vec::new();
@@ -2341,5 +2348,6 @@ impl<'source> Known<'source> {
                 }
             }
         }
+        transport
     }
 }

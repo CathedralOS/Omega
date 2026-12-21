@@ -978,10 +978,14 @@ impl<'a> Prover<'a> {
         branch.landing_depth = self.landing_depth;
         // The parent resumes after this branch. Nested cuts are popped by
         // split on both a successful proof and a failed alternative.
+        // Widths depend only on the identical value environment. Lend the lazy
+        // index to the child while the parent is suspended, including on failure.
+        branch.width_binders = std::mem::take(&mut self.width_binders);
         branch.active_cuts = std::mem::take(&mut self.active_cuts);
         branch.initial_active_cuts = branch.active_cuts.len();
         let proof = branch.prove(goal);
         self.active_cuts = branch.active_cuts;
+        self.width_binders = branch.width_binders;
         self.remaining_case_combinations = branch.remaining_case_combinations;
         self.case_combinations_exhausted = branch.case_combinations_exhausted;
         self.subgoal_case_exhausted |= branch.subgoal_case_exhausted;

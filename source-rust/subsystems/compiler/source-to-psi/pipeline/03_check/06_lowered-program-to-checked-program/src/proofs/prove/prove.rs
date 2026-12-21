@@ -1728,6 +1728,7 @@ impl<'a> Prover<'a> {
             definitions,
             arrival_equations,
             arrival_definitions,
+            transport,
         } = crate::known::Known::prepare(
             context,
             assumptions.iter(),
@@ -1735,7 +1736,6 @@ impl<'a> Prover<'a> {
             values,
             Some(&mut branch),
         );
-        let transport = crate::known::TransportInputs::new(equations.len());
         let exact_facts = ExactFacts::new(&facts);
         #[cfg(test)]
         {

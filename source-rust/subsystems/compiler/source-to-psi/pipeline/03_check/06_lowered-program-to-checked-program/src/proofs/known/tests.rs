@@ -316,6 +316,9 @@ fn transported_branch_literals_capture_only_equations_available_before_the_conse
         PropositionContext::from_value_types(ids.iter().map(|&id| (id, ScalarType::Boolean)))
             .unwrap();
     let known = Known::new(&context, &assumptions, &axioms, &values);
+    // Normalization already indexed both input equations. Only equations
+    // derived later may need indexing when the prover asks its first goal.
+    assert!(known.transport.indexed_equations >= axioms.len());
     let index = known
         .facts
         .iter()
