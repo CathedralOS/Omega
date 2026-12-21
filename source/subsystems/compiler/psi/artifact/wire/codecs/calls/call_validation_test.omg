@@ -2,7 +2,6 @@
 
 use codecs/machines/task_activation.omg as ta;
 use codecs/providers/installed_interrupts.omg as ii;
-use wire_entrypoints.omg as wep;
 
 public data CallValidationTestBufs {
     ta_mod: |ta|::TaskActivationModule;
@@ -166,7 +165,7 @@ public machine test_task_activation_unbounded_slices()
     mutable places: [u32; 40] = zero_value::<[u32; 40]>();
 
     // Positive: full 40-demand / 40-frame / 40-state / 40-call / 40-coord / 20-crossing / 40-place module passes.
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -182,7 +181,7 @@ public machine test_task_activation_unbounded_slices()
     ) == |ta|::TA_OK);
 
     // Fail-closed on undersized scratch slices (39 < 40).
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -196,7 +195,7 @@ public machine test_task_activation_unbounded_slices()
         @mutable coords[..],
         @mutable places[..]
     ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -210,7 +209,7 @@ public machine test_task_activation_unbounded_slices()
         @mutable coords[..],
         @mutable places[..]
     ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -224,7 +223,7 @@ public machine test_task_activation_unbounded_slices()
         @mutable coords[..],
         @mutable places[..]
     ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -238,7 +237,7 @@ public machine test_task_activation_unbounded_slices()
         @mutable coords[..39u64],
         @mutable places[..]
     ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -256,7 +255,7 @@ public machine test_task_activation_unbounded_slices()
     // Negative: duplicate unresolved coord beyond index 32 is rejected by sorted lookup.
     let saved_coord: |ta|::ActivationUnresolvedCall = unresolved[38u64];
     unresolved[38u64] = unresolved[5u64];
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -274,7 +273,7 @@ public machine test_task_activation_unbounded_slices()
 
     // Negative: duplicate caller preparation beyond index 32 is rejected.
     demands[39u64].preparation = demands[10u64].preparation;
-    assert_ok(|wep|::ta_validate_module_slice(
+    assert_ok(|ta|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -572,7 +571,7 @@ public machine test_installed_interrupts_unbounded_slices()
     mutable cb_ids_buf: [u32; 58] = zero_value::<[u32; 58]>();
 
     // Positive: 48 calls + 58 callback IDs pass.
-    assert_ok(|wep|::ii_validate_installed_interrupts_slice(
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @regs[..],
@@ -583,7 +582,7 @@ public machine test_installed_interrupts_unbounded_slices()
     ) == |ii|::II_OK);
 
     // Fail-closed on undersized calls_buf, calls_matched, or callback_ids_buf.
-    assert_ok(|wep|::ii_validate_installed_interrupts_slice(
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @regs[..],
@@ -592,7 +591,7 @@ public machine test_installed_interrupts_unbounded_slices()
         @mutable calls_matched[..],
         @mutable cb_ids_buf[..]
     ) == |ii|::II_ERR_OVERFLOW);
-    assert_ok(|wep|::ii_validate_installed_interrupts_slice(
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @regs[..],
@@ -601,7 +600,7 @@ public machine test_installed_interrupts_unbounded_slices()
         @mutable calls_matched[..47u64],
         @mutable cb_ids_buf[..]
     ) == |ii|::II_ERR_OVERFLOW);
-    assert_ok(|wep|::ii_validate_installed_interrupts_slice(
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @regs[..],
@@ -612,7 +611,7 @@ public machine test_installed_interrupts_unbounded_slices()
     ) == |ii|::II_ERR_OVERFLOW);
 
     // Negative: leftover unmatched install call beyond index 32.
-    assert_ok(|wep|::ii_validate_installed_interrupts_slice(
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @regs[..47u64],
@@ -624,7 +623,7 @@ public machine test_installed_interrupts_unbounded_slices()
 
     // Negative: callback at index 45 colliding with existing callback ID is rejected.
     cbs[45u64].application_index = existing_cbs[5u64];
-    assert_ok(|wep|::ii_validate_installed_interrupts_slice(
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @regs[..],

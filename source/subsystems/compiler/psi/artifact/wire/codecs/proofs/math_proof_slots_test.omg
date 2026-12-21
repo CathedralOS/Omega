@@ -1,7 +1,6 @@
 // Unit & parity tests for `math_proof_slots.omg`.
 
 use codecs/proofs/math_proof_slots.omg as mp;
-use wire_entrypoints.omg as wep;
 
 public data MathProofSlotsTestBufs {
     actual: |mp|::MpModuleModel;
@@ -324,7 +323,7 @@ public machine test_math_proof_slots_unbounded_slices()
     mutable row_hashes: [u64; 50] = zero_value::<[u64; 50]>();
     mutable previous: [u64; 50] = zero_value::<[u64; 50]>();
     mutable buckets: [u64; 71] = zero_value::<[u64; 71]>();
-    |wep|::mp_interner_reset_slice(@mutable istate, @mutable row_offsets[..], @mutable buckets[..]);
+    |mp|::mp_interner_reset_slice(@mutable istate, @mutable row_offsets[..], @mutable buckets[..]);
     assert_ok(intern_50_rows(
         @mutable istate,
         @mutable row_bytes[..],
@@ -340,7 +339,7 @@ public machine test_math_proof_slots_unbounded_slices()
     let row0: [u8; 8] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let row49: [u8; 8] = [2u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let row50: [u8; 8] = [2u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    assert_ok(|wep|::mp_intern_term_row_slice(
+    assert_ok(|mp|::mp_intern_term_row_slice(
         @mutable istate,
         @mutable row_bytes[..],
         @mutable row_offsets[..],
@@ -349,7 +348,7 @@ public machine test_math_proof_slots_unbounded_slices()
         @mutable buckets[..],
         @row0[..]
     ) == 0u32);
-    assert_ok(|wep|::mp_intern_term_row_slice(
+    assert_ok(|mp|::mp_intern_term_row_slice(
         @mutable istate,
         @mutable row_bytes[..],
         @mutable row_offsets[..],
@@ -358,7 +357,7 @@ public machine test_math_proof_slots_unbounded_slices()
         @mutable buckets[..],
         @row49[..]
     ) == 49u32);
-    assert_ok(|wep|::mp_intern_term_row_slice(
+    assert_ok(|mp|::mp_intern_term_row_slice(
         @mutable istate,
         @mutable row_bytes[..],
         @mutable row_offsets[..],
@@ -367,7 +366,7 @@ public machine test_math_proof_slots_unbounded_slices()
         @mutable buckets[..],
         @row50[..]
     ) == |mp|::MP_NONE);
-    assert_ok(|wep|::mp_intern_term_row_slice(
+    assert_ok(|mp|::mp_intern_term_row_slice(
         @mutable istate,
         @mutable row_bytes[..],
         @mutable row_offsets[..],
@@ -381,10 +380,10 @@ public machine test_math_proof_slots_unbounded_slices()
     mutable ids48: [u64; 48] = zero_value::<[u64; 48]>();
     init_ids48(@mutable ids48[..], 1u64);
     mutable id_scratch: [u64; 47] = zero_value::<[u64; 47]>();
-    assert_ok(|wep|::mp_validate_identity_table_slice(@ids48[..], @mutable id_scratch[..]) == |mp|::MP_OK);
-    assert_ok(|wep|::mp_validate_identity_table_slice(@ids48[..], @mutable id_scratch[..46u64]) == |mp|::MP_ERR_OVERFLOW);
+    assert_ok(|mp|::mp_validate_identity_table_slice(@ids48[..], @mutable id_scratch[..]) == |mp|::MP_OK);
+    assert_ok(|mp|::mp_validate_identity_table_slice(@ids48[..], @mutable id_scratch[..46u64]) == |mp|::MP_ERR_OVERFLOW);
     ids48[45u64] = ids48[10u64];
-    assert_ok(|wep|::mp_validate_identity_table_slice(@ids48[..], @mutable id_scratch[..]) == |mp|::MP_ERR_IDENTITY_TABLE);
+    assert_ok(|mp|::mp_validate_identity_table_slice(@ids48[..], @mutable id_scratch[..]) == |mp|::MP_ERR_IDENTITY_TABLE);
     ids48[45u64] = 2000u64 - 45u64;
 
     // 3. Slot collection & binding slice API: 40 carriers (> 32), 20 machines (> 16), 40 blocks (> 32), 40 ops (> 32).
@@ -405,7 +404,7 @@ public machine test_math_proof_slots_unbounded_slices()
     mutable expected_slots: [|mp|::MpSlotRecord; 40] = zero_value::<[|mp|::MpSlotRecord; 40]>();
     mutable matched: [bool; 40] = zero_value::<[bool; 40]>();
 
-    let ok_res: |mp|::MpBindModulesResult = |wep|::mp_collect_and_bind_modules_slice(
+    let ok_res: |mp|::MpBindModulesResult = |mp|::mp_collect_and_bind_modules_slice(
         @ids48[..41u64],
         @actual_carriers[..],
         @actual_machines[..],
@@ -426,7 +425,7 @@ public machine test_math_proof_slots_unbounded_slices()
     assert_ok(ok_res.status == |mp|::MP_OK && ok_res.actual_len == 40u64 && ok_res.expected_len == 40u64);
 
     // Fail-closed on undersized scratch slices.
-    assert_ok(|wep|::mp_collect_and_bind_modules_slice(
+    assert_ok(|mp|::mp_collect_and_bind_modules_slice(
         @ids48[..41u64],
         @actual_carriers[..],
         @actual_machines[..],
@@ -444,7 +443,7 @@ public machine test_math_proof_slots_unbounded_slices()
         @mutable expected_slots[..],
         @mutable matched[..]
     ).status == |mp|::MP_ERR_OVERFLOW);
-    assert_ok(|wep|::mp_collect_and_bind_modules_slice(
+    assert_ok(|mp|::mp_collect_and_bind_modules_slice(
         @ids48[..41u64],
         @actual_carriers[..],
         @actual_machines[..],
@@ -462,7 +461,7 @@ public machine test_math_proof_slots_unbounded_slices()
         @mutable expected_slots[..],
         @mutable matched[..]
     ).status == |mp|::MP_ERR_OVERFLOW);
-    assert_ok(|wep|::mp_collect_and_bind_modules_slice(
+    assert_ok(|mp|::mp_collect_and_bind_modules_slice(
         @ids48[..41u64],
         @actual_carriers[..],
         @actual_machines[..],
@@ -483,7 +482,7 @@ public machine test_math_proof_slots_unbounded_slices()
 
     // Negative: slot mismatch beyond index 32 -> MP_ERR_SOURCE_CARRIER.
     expected_ops[39u64].callee_decl_hash = 999999u64;
-    assert_ok(|wep|::mp_collect_and_bind_modules_slice(
+    assert_ok(|mp|::mp_collect_and_bind_modules_slice(
         @ids48[..41u64],
         @actual_carriers[..],
         @actual_machines[..],
@@ -517,7 +516,7 @@ public machine test_math_proof_slots_unbounded_slices()
             true -> true,
             false -> {
                 let row: [u8; 8] = [2u8, idx as u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-                let got: u32 = |wep|::mp_intern_term_row_slice(state, row_bytes, row_offsets, row_hashes, previous, buckets, @row[..]);
+                let got: u32 = |mp|::mp_intern_term_row_slice(state, row_bytes, row_offsets, row_hashes, previous, buckets, @row[..]);
                 match got == idx as u32 {
                     true -> intern_50_rows(state, row_bytes, row_offsets, row_hashes, previous, buckets, idx + 1u64),
                     false -> false
