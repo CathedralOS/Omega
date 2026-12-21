@@ -2891,3 +2891,313 @@ public machine test_multi_parameter_loop_header_cleanup_and_alias_checks()
     require_true(!|ft|::loop_header_siblings_disjoint(@aliases_copy[..], 0u64, 10u64, 20u64, true, 30u64));
     require_true(!|ft|::loop_header_siblings_disjoint(@disjoint_args[..], 2u64, 10u64, 20u64, true, 30u64));
 }
+
+public machine test_fact_transport_entry_widening_and_loop_header_hardening()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap {
+    // 1. loop_header_cleanup_matches rejects parameter_count == 0 (even with sibling or empty actions).
+    let sibling_only: [|ft|::LoopHeaderCleanupAction; 1] = [|ft|::LoopHeaderCleanupAction { kind: |ft|::CLEANUP_RETIRE_HOME, place_id: 40u64 }];
+    let empty_actions: [|ft|::LoopHeaderCleanupAction; 0] = [];
+    require_true(!|ft|::loop_header_cleanup_matches(@sibling_only[..], 10u64, 20u64, false, 0u64, 0u64));
+    require_true(!|ft|::loop_header_cleanup_matches(@empty_actions[..], 10u64, 20u64, false, 0u64, 0u64));
+    require_true(|ft|::loop_header_cleanup_matches(@empty_actions[..], 10u64, 20u64, false, 0u64, 1u64));
+
+    // 2. verify_eliminated_slice_parameter requires header_block_id to appear exactly once in blocks.
+    let entry_blk: |ft|::EliminatedDescriptorBlock = |ft|::EliminatedDescriptorBlock {
+        block_id: 1u64,
+        lowered_params_empty: false,
+        lowered_params_equal_original: true,
+        ops_output_tracks_descriptor: false,
+        ops_have_unsupported_descriptor_use: false,
+        orig_incoming_to_header: true,
+        lowered_incoming_to_header: true,
+        non_incoming_term_uses_descriptor: false,
+        orig_is_jump: true,
+        lowered_is_jump: true,
+        orig_cleanup_empty: true,
+        lowered_cleanup_empty: true,
+        edges_match: true,
+        lowered_structural_bindings_empty: true,
+        orig_structural_arg_count: 1u8,
+        orig_arg_place_id: 10u64,
+        orig_arg_path_empty: true,
+        orig_arg_access: 1u8
+    };
+    let header_blk: |ft|::EliminatedDescriptorBlock = |ft|::EliminatedDescriptorBlock {
+        block_id: 2u64,
+        lowered_params_empty: true,
+        lowered_params_equal_original: false,
+        ops_output_tracks_descriptor: false,
+        ops_have_unsupported_descriptor_use: false,
+        orig_incoming_to_header: false,
+        lowered_incoming_to_header: false,
+        non_incoming_term_uses_descriptor: false,
+        orig_is_jump: false,
+        lowered_is_jump: false,
+        orig_cleanup_empty: true,
+        lowered_cleanup_empty: true,
+        edges_match: true,
+        lowered_structural_bindings_empty: true,
+        orig_structural_arg_count: 0u8,
+        orig_arg_place_id: 0u64,
+        orig_arg_path_empty: true,
+        orig_arg_access: 0u8
+    };
+    let missing_header: [|ft|::EliminatedDescriptorBlock; 1] = [entry_blk];
+    let dup_header: [|ft|::EliminatedDescriptorBlock; 3] = [entry_blk, header_blk, header_blk];
+    let ok_blocks: [|ft|::EliminatedDescriptorBlock; 2] = [entry_blk, header_blk];
+    require_true(!|ft|::verify_eliminated_slice_parameter(1u64, 2u64, 10u64, 20u64, true, 1u8, true, @missing_header[..], 1u64));
+    require_true(!|ft|::verify_eliminated_slice_parameter(1u64, 2u64, 10u64, 20u64, true, 1u8, true, @dup_header[..], 3u64));
+    require_true(|ft|::verify_eliminated_slice_parameter(1u64, 2u64, 10u64, 20u64, true, 1u8, true, @ok_blocks[..], 2u64));
+
+    // 3. checked_exact_definition and audit_selected_word reject all-zero accepted_fact digests.
+    mutable zero_fact: [u8; 32];
+    let zero_defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: zero_fact, operator_kind: |ft|::EXACT_DIVIDE, value_id: 3u64, scalar_type_id: 32u32, is_fixed_integer: true, is_signed: false, bit_width: 32u16 }];
+    require_true(|ft|::checked_exact_definition(@zero_defs[..], 1u64, 1u64, 2u64, @zero_fact, |ft|::SELECTED_EXACT_DIVIDE_U64).status == |ft|::EXACT_DEF_ERR_INVALID_KIND);
+    mutable z_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable z_viols: [|ft|::FactTransportViolationRecord; 2];
+    mutable z_viol_n: u64 = 0u64;
+    require_true(!|ft|::audit_selected_word(
+        @zero_defs[..],
+        1u64,
+        1u64,
+        2u64,
+        @zero_fact,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_U64,
+        @mutable z_report,
+        @mutable z_viols[..],
+        @mutable z_viol_n
+    ));
+    require_true(z_viol_n == 1u64 && z_report.silent_substitution_violations == 1u64);
+
+    // 4. collect_repeated_field_reads never emits a self-forwarding pair on duplicate result_value_id.
+    let dup_val_reads: [|ft|::FieldReadInstruction; 2] = [
+        |ft|::FieldReadInstruction {
+            is_primitive_scalar_read: true,
+            has_ownership_events: false,
+            source_place_id: 1u64,
+            path_len: 1u8,
+            path_all_fields: true,
+            path_digest: 55u64,
+            indices_empty: true,
+            has_result: true,
+            result_value_id: 99u64,
+            result_scalar_type: 7u32,
+            storage_scalar_type: 7u32
+        },
+        |ft|::FieldReadInstruction {
+            is_primitive_scalar_read: true,
+            has_ownership_events: false,
+            source_place_id: 1u64,
+            path_len: 1u8,
+            path_all_fields: true,
+            path_digest: 55u64,
+            indices_empty: true,
+            has_result: true,
+            result_value_id: 99u64,
+            result_scalar_type: 7u32,
+            storage_scalar_type: 7u32
+        }
+    ];
+    mutable fwd_out: [|ft|::ForwardedValuePair; 2];
+    require_true(|ft|::collect_repeated_field_reads(1u64, @dup_val_reads[..], 2u64, @mutable fwd_out[..]) == 0u64);
+
+    // 5. check_hoisted_length rejects duplicate vreg rows and duplicate load_id redefinitions.
+    let load_inst: |ftew|::SelectedEntryInst = |ftew|::SelectedEntryInst {
+        inst_id: 10u64,
+        is_load64: true,
+        byte_offset: 8u64,
+        use_count: 1u8,
+        use0: 1u64,
+        use1: 0u64,
+        def_count: 1u8,
+        def0: 2u64,
+        def1: 0u64
+    };
+    let entry_insts: [|ftew|::SelectedEntryInst; 1] = [load_inst];
+    let dup_load_all: [|ftew|::SelectedEntryInst; 2] = [load_inst, load_inst];
+    let base_vreg: |ftew|::SelectedVregInfo = |ftew|::SelectedVregInfo {
+        vreg_id: 1u64,
+        origin_kind: |ftew|::VREG_ORIGIN_STRUCTURAL_PARAM,
+        origin_place: 5u64,
+        origin_param_index: 0u64,
+        origin_inst: 0u64,
+        origin_operand: 0u64,
+        origin_source_value: 0u64,
+        has_def_site: false,
+        def_site_id: 0u64,
+        scalar_kind: |ftew|::SCALAR_KIND_OTHER,
+        scalar_signed: false,
+        scalar_bits: 0u16,
+        scalar_is_address: true
+    };
+    let res_vreg: |ftew|::SelectedVregInfo = |ftew|::SelectedVregInfo {
+        vreg_id: 2u64,
+        origin_kind: |ftew|::VREG_ORIGIN_INST_SCRATCH,
+        origin_place: 0u64,
+        origin_param_index: 0u64,
+        origin_inst: 10u64,
+        origin_operand: 1u64,
+        origin_source_value: 0u64,
+        has_def_site: false,
+        def_site_id: 0u64,
+        scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+        scalar_signed: false,
+        scalar_bits: 64u16,
+        scalar_is_address: false
+    };
+    let ok_vregs: [|ftew|::SelectedVregInfo; 2] = [base_vreg, res_vreg];
+    let dup_vregs: [|ftew|::SelectedVregInfo; 3] = [base_vreg, res_vreg, res_vreg];
+    let mems: [|ftew|::MemoryAccessRow; 1] = [|ftew|::MemoryAccessRow { inst_id: 10u64, place: 5u64, byte_offset: 8u64, byte_count: 8u64, role: |ftew|::MEM_ROLE_READ_PLACE, origin_kind: |ftew|::MEM_ORIGIN_BLOCK, origin_block: 1u64 }];
+    let contracts: [|ftew|::StructuralParamContract; 1] = [|ftew|::StructuralParamContract { place: 5u64, decl_is_parameter: true, decl_position: 0u64, semantic_position: 0u64, semantic_structural_type: 1u64, semantic_access: |ftew|::ACCESS_SHARED_BORROW, semantic_multiplicity: 1u64, target_place: 5u64, target_structural_type: 1u64, target_access: |ftew|::ACCESS_SHARED_BORROW, target_multiplicity: 1u64, module_type_matches_contract: true, is_canonical_view_descriptor: true, is_view_descriptor_parameter: true, shape_kind: |ftew|::SHAPE_BORROWED_BYTE_VIEW_SHARED }];
+    require_true(|ftew|::check_hoisted_length(1u64, @entry_insts[..], 0u64, @entry_insts[..], @ok_vregs[..], @mems[..], @contracts[..]).has);
+    require_true(!|ftew|::check_hoisted_length(1u64, @entry_insts[..], 0u64, @entry_insts[..], @dup_vregs[..], @mems[..], @contracts[..]).has);
+    require_true(!|ftew|::check_hoisted_length(1u64, @entry_insts[..], 0u64, @dup_load_all[..], @ok_vregs[..], @mems[..], @contracts[..]).has);
+
+    // 6. collect_widening_and_exact_cast_aliases rejects 0-bit/address exact casts and ambiguous single_edges.
+    let u32_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 32u16,
+        is_address: false
+    };
+    let u64_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 64u16,
+        is_address: false
+    };
+    let addr_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 64u16,
+        is_address: true
+    };
+    let zero_bit_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 0u16,
+        is_address: false
+    };
+    let cast_fact: [u8; 32] = key32(42u8);
+
+    let bad_casts: [|ftew|::WideningInstRow; 3] = [
+        // Address exact cast must be refused.
+        |ftew|::WideningInstRow {
+            kind: |ftew|::CONV_KIND_INTEGER_EXACT_CAST,
+            operation_id: 1u64,
+            operand: 10u64,
+            source_type: addr_ty,
+            obligation_id: 1u64,
+            accepted_fact: cast_fact,
+            ownership_len: 0u64,
+            has_result: true,
+            result_value: 11u64,
+            result_type: u64_ty
+        },
+        // 0-bit exact cast must be refused.
+        |ftew|::WideningInstRow {
+            kind: |ftew|::CONV_KIND_INTEGER_EXACT_CAST,
+            operation_id: 2u64,
+            operand: 12u64,
+            source_type: zero_bit_ty,
+            obligation_id: 2u64,
+            accepted_fact: cast_fact,
+            ownership_len: 0u64,
+            has_result: true,
+            result_value: 13u64,
+            result_type: u64_ty
+        },
+        // Widening whose operand has TWO conflicting single_edges entries must NOT forward through single_edges.
+        |ftew|::WideningInstRow {
+            kind: |ftew|::CONV_KIND_INTEGER_WIDEN,
+            operation_id: 3u64,
+            operand: 20u64,
+            source_type: u32_ty,
+            obligation_id: 0u64,
+            accepted_fact: zero_fact,
+            ownership_len: 0u64,
+            has_result: true,
+            result_value: 21u64,
+            result_type: u64_ty
+        }
+    ];
+    let defs: [|ftew|::LegalizedDefRow; 7] = [
+        |ftew|::LegalizedDefRow { value_id: 10u64, scalar_type: addr_ty, def_site_id: 1u64 },
+        |ftew|::LegalizedDefRow { value_id: 11u64, scalar_type: u64_ty, def_site_id: 2u64 },
+        |ftew|::LegalizedDefRow { value_id: 12u64, scalar_type: zero_bit_ty, def_site_id: 3u64 },
+        |ftew|::LegalizedDefRow { value_id: 13u64, scalar_type: u64_ty, def_site_id: 4u64 },
+        |ftew|::LegalizedDefRow { value_id: 20u64, scalar_type: u32_ty, def_site_id: 5u64 },
+        |ftew|::LegalizedDefRow { value_id: 22u64, scalar_type: u32_ty, def_site_id: 6u64 },
+        |ftew|::LegalizedDefRow { value_id: 23u64, scalar_type: u32_ty, def_site_id: 7u64 }
+    ];
+    let exact_uses: [|ftew|::ExactOperandUse; 4] = [
+        |ftew|::ExactOperandUse {
+            source_value: 11u64,
+            has_carrier: true,
+            carrier_type: u64_ty,
+            carrier_def_site: 2u64
+        },
+        |ftew|::ExactOperandUse {
+            source_value: 13u64,
+            has_carrier: true,
+            carrier_type: u64_ty,
+            carrier_def_site: 4u64
+        },
+        |ftew|::ExactOperandUse {
+            source_value: 22u64,
+            has_carrier: true,
+            carrier_type: u32_ty,
+            carrier_def_site: 6u64
+        },
+        |ftew|::ExactOperandUse {
+            source_value: 23u64,
+            has_carrier: true,
+            carrier_type: u32_ty,
+            carrier_def_site: 7u64
+        }
+    ];
+    let dup_single_edges: [|ftew|::SingleEdgeBinding; 2] = [
+        |ftew|::SingleEdgeBinding { param_value: 20u64, arg_value: 22u64 },
+        |ftew|::SingleEdgeBinding { param_value: 20u64, arg_value: 23u64 }
+    ];
+    let cast_ev: [|ftew|::VerifiedCastEvidence; 2] = [
+        |ftew|::VerifiedCastEvidence {
+            machine_id: 1u64,
+            operation_id: 1u64,
+            obligation_id: 1u64,
+            accepted_fact: cast_fact
+        },
+        |ftew|::VerifiedCastEvidence {
+            machine_id: 1u64,
+            operation_id: 2u64,
+            obligation_id: 2u64,
+            accepted_fact: cast_fact
+        }
+    ];
+    mutable alias_out: [|ftew|::WideningAliasRow; 4];
+    require_true(|ftew|::collect_widening_and_exact_cast_aliases(
+        1u64,
+        false,
+        @bad_casts[..],
+        @defs[..],
+        @exact_uses[..],
+        @dup_single_edges[..],
+        @cast_ev[..],
+        @mutable alias_out[..]
+    ) == 0u64);
+
+    // Unique single_edges binding still forwards cleanly.
+    let unique_single_edge: [|ftew|::SingleEdgeBinding; 1] = [|ftew|::SingleEdgeBinding { param_value: 20u64, arg_value: 22u64 }];
+    require_true(|ftew|::collect_widening_and_exact_cast_aliases(
+        1u64,
+        false,
+        @bad_casts[..],
+        @defs[..],
+        @exact_uses[..],
+        @unique_single_edge[..],
+        @cast_ev[..],
+        @mutable alias_out[..]
+    ) == 1u64 && alias_out[0u64].alias_from == 21u64 && alias_out[0u64].alias_to == 22u64);
+}
