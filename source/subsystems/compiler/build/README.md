@@ -1,9 +1,11 @@
 # Project builds
 
-Start at the [project driver](project-build/project_build.omg) or the
-[hosted CLI caller](../../../application/project_build/project_build.omg).
-[compiler_build.omg](compiler_build.omg) exposes admission, planning and
-source-selection operations. [build.omg](build.omg) declares this package.
+Start at the [hosted project runner](../../../application/project_build/project_build.omg).
+It [loads the Build sources](../../../application/project_build/build_sources.omg)
+and passes the selected stage to [prepare_build_sources](compiler_build.omg).
+This operation installs the prelude and imports in the same selection used
+by the compiler. The [root test](compiler_build_test.omg) covers admission
+and the resulting selection.
 
 1. [Manifest planning](manifest-planner/manifest_planner.omg) selects a build. [Admission](model/admission.omg) and [contracts](model/contracts.omg) describe what it can request.
 2. [Inputs](inputs) keep [source snapshots](inputs/source), [package selection](inputs/source) and [execution state](inputs/build_execution) separate. [Handoffs](inputs/build_handoffs.omg) check the owner of a captured result.

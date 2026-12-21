@@ -1,6 +1,6 @@
 # Package review
 
-[Build](../../compiler_build.omg) selects a package and its providers.
+The [project build](../../README.md) selects a package and its providers.
 Start with [policy and preparations](policy_and_preparations.omg) to see
 which checks it requests.
 

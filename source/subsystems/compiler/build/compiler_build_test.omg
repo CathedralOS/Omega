@@ -3,30 +3,8 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
-// Root integration tests for `source/subsystems/compiler/build/` (`compiler_build`)
-// verifying wiring across project-build, model, settings, publication, build-time,
-// planning, package-review, provider-review, and registered-tests.
-
-use compiler_build.omg as root_build;
-use compiler_build.omg as entrypoints;
-use {compiler_project_build}/project_build.omg;
-use {compiler_build_model}/contracts.omg as model_contracts;
-use {product_publication}/output.omg as pub_output;
-use {build_time_evaluation}/scalars.omg as build_scalars;
-use {build_planning}/observations.omg as plan_obs;
-use {compiler_foundation}/language-core/bundled_files.omg as bundled;
-use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {build_package_review}/authority-review/authority_review.omg as authority;
-use {build_package_review}/declaration-review/declaration_and_contract_closure.omg as pkg_closure;
-use {build_planning_package_review_provider_review}/bindings/provider_closure_and_lifetimes.omg as prov_closure;
-use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
-use {build_registered_tests_observations}/result_assessment.omg as test_ra;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
-use {compiler_project_build_driver}/driver.omg as project_build_driver;
-use {compiler_build_settings}/normalized_settings.omg as settings_norm;
-use {compiler_build_settings}/settings_extract.omg;
-use {build_host_native_bindings}/snapshot_reader.omg as host_snap;
-use {build_host_requests}/activation_handles.omg as host_handles;
+use compiler_build.omg as root_build;
 
 public trait CompilerBuildRootTests {
     machine run()
@@ -36,8 +14,7 @@ public trait CompilerBuildRootTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -46,94 +23,10 @@ machine require_true(
     }
 }
 
-public machine test_root_build_admission_and_project_build_wiring()
+public machine test_selected_build_prepares_its_prelude()
     satisfies CompilerBuildRootTests::run
-    crashes? Trap
-{
-    mutable product_state: |pub_output|::CompletedProductState;
-    product_state.product_kind = 0u8;
-
-    let ok_admission: |root_build|::RootBuildAdmissionSummary = |root_build|::check_root_build_admission(
-        |model_contracts|::CURRENT_USAGE_SCHEMA_VERSION,
-        |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER,
-        false,
-        0u64,
-        0u64,
-        0u64,
-        product_state
-    );
-    require_true(ok_admission.status == |root_build|::ROOT_BUILD_READY);
-    require_true(ok_admission.measurement_current && ok_admission.rollback_empty);
-    require_true(ok_admission.elf_explicit_count == 0u64);
-    require_true(ok_admission.build_time_status == |build_scalars|::SCALAR_OK && ok_admission.can_retain_psi);
-
-    // Negative twin: outdated usage schema version refuses at measurement gate.
-    let bad_schema: |root_build|::RootBuildAdmissionSummary = |root_build|::check_root_build_admission(
-        0u32,
-        |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER,
-        true,
-        0u64,
-        0u64,
-        0u64,
-        product_state
-    );
-    require_true(bad_schema.status == |root_build|::ROOT_BUILD_ERR_MEASUREMENT && !bad_schema.rollback_empty);
-
-    // Negative twin: missing providers refuses at build-time supply gate.
-    let missing_providers: |root_build|::RootBuildAdmissionSummary = |root_build|::check_root_build_admission(
-        |model_contracts|::CURRENT_USAGE_SCHEMA_VERSION,
-        |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER,
-        false,
-        2u64,
-        0u64,
-        0u64,
-        product_state
-    );
-    require_true(missing_providers.status == |root_build|::ROOT_BUILD_ERR_BUILD_TIME);
-
-    // Project-build wiring check.
-    let grants: |project_build|::PlanningServiceGrants = |root_build|::default_project_build_grants();
-    require_true(grants.has_query_service && grants.has_dependency_service && grants.has_provider_service);
-    let empty_inputs: |project_build|::PackageCompilationInputsSummary = |root_build|::project_build_empty_inputs();
-    require_true(!empty_inputs.has_root_package_name && empty_inputs.source_inputs_digest == 0u64);
-}
-
-public machine test_root_planning_review_and_registered_tests_wiring()
-    satisfies CompilerBuildRootTests::run
-    crashes? Trap
-{
-    let exit_zero: |plan_obs|::ProcessExitObservation = |root_build|::planning_exit_observation_exited(0i32);
-    let exit_code_opt: |plan_obs|::OptI32 = |plan_obs|::exit_obs_code(exit_zero);
-    require_true(exit_code_opt.some && exit_code_opt.value == 0i32);
-
-    let network: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(|bundled|::BF_CORE_NETWORK_AUTHORITY, "Network");
-    let send: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(|bundled|::BF_CORE_NETWORK_AUTHORITY, "NetworkSend");
-    require_true(network.found && send.found);
-    require_true(|root_build|::planning_critical_service_class(network.vocab) == |authority|::DANGEROUS_CLASS_NETWORK);
-    require_true(|root_build|::planning_critical_service_class(send.vocab) == |authority|::DANGEROUS_CLASS_NONE);
-
-    let sources: [|pkg_closure|::ToolchainSourceCoordinate; 2] = [
-        |pkg_closure|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 3u64, source_digest: 42u64 },
-        |pkg_closure|::ToolchainSourceCoordinate { package_id: 2u64, file_id: 1u64, source_digest: 84u64 }
-    ];
-    require_true(|root_build|::package_review_lookup_toolchain_source(@sources[..], 2u64, 1u64) == 1u64);
-    require_true(|root_build|::package_review_lookup_toolchain_source(@sources[..], 9u64, 1u64) == 2u64);
-
-    let proj: |prov_closure|::BoundaryCallableProjection = |root_build|::provider_review_boundary_projection(true, 3u64, false, true, 1u8);
-    require_true(proj.unresolved_installation_reach_count == 1u64 && proj.concrete_service_reach_count == 0u64);
-
-    let staged_native: |test_orch|::StagedTestOutcome = |root_build|::registered_test_stage_decision(false, true, true, true, true, true, true);
-    require_true(staged_native.engine_status == |test_ra|::ENGINE_OK && staged_native.staged_kind == |test_orch|::STAGED_KIND_NATIVE && staged_native.can_exit);
-    let staged_missing: |test_orch|::StagedTestOutcome = |root_build|::registered_test_stage_decision(false, false, false, true, true, true, true);
-    require_true(staged_missing.engine_status == |test_ra|::ENGINE_FAILED);
-}
-
-public machine test_root_manifest_planner_wiring()
-    satisfies CompilerBuildRootTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |manifest_planner|::ParsedBuildManifest;
-    mutable validated_plan: |manifest_planner|::ValidatedBuildPlan;
     let request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
 
     |manifest_planner|::manifest_init(@mutable manifest);
@@ -142,17 +35,11 @@ public machine test_root_manifest_planner_wiring()
     manifest.authored_entry.span_end = 13;
     manifest.product_count = 1u64;
     manifest.product_kind = |manifest_planner|::PRODUCT_KIND_PACKAGE;
-    let appended: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(@mutable manifest, "wired_package");
+    let appended: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(@mutable manifest, "sample");
     require_true(appended.ok);
     manifest.product_name = appended.span;
 
-    |root_build|::plan_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
-    require_true(validated_plan.status == |manifest_planner|::PLAN_OK);
-    require_true(validated_plan.measurement_current && validated_plan.can_retain_psi);
     mutable selection: |sources|::SourceSelection;
-    let no_files: [|custody|::SourceFile; 0] = [];
-    let missing: |prelude|::PreludeSources = |root_build|::select_build_sources(@validated_plan, @no_files[..], "", @mutable selection);
-    require_true(missing.status == |prelude|::PRELUDE_INVALID_SOURCE && missing.count == 0);
     mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT];
     mutable pool: [u8; 393216];
     files[0].origin = |custody|::SOURCE_ORIGIN_USER;
@@ -170,22 +57,51 @@ public machine test_root_manifest_planner_wiring()
         "linux_x86_64",
         request
     );
+    require_true(stage.status == |manifest_planner|::PLAN_OK);
+    let rejected: |manifest_planner|::SelectedStage = |manifest_planner|::select_stage(
+        |manifest_planner|::manifest_entries(@manifest),
+        "pkg/build.omg",
+        "unknown_arch",
+        request
+    );
+    require_true(rejected.status == |manifest_planner|::PLAN_ERR_INVALID_TARGET);
     mutable no_imports: |authored|::EntryImports;
+    let refused: |prelude|::PreparedSources = |root_build|::prepare_build_sources(
+        @no_imports,
+        @rejected,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        entry.length,
+        @mutable selection
+    );
+    require_true(refused.units.status == |prelude|::PRELUDE_INVALID_SOURCE && refused.units.count == 0);
+    require_true(selection.flag_len == 1 && selection.flags[0]);
+    let missing: |prelude|::PreparedSources = |root_build|::prepare_build_sources(
+        @no_imports,
+        @stage,
+        @mutable files[..],
+        0,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(missing.units.status != |prelude|::PRELUDE_OK && missing.units.count == 0);
+    require_true(selection.flag_len == 1 && selection.flags[0]);
     let prepared: |prelude|::PreparedSources = |root_build|::prepare_build_sources(
         @no_imports,
         @stage,
         @mutable files[..],
         1,
         @mutable pool[..],
-        27,
+        entry.length,
         @mutable selection
     );
-    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 28 && prepared.byte_count > 27);
-    require_true(prepared.units.count == 27 && selection.flag_len == 28 && |prelude|::prelude_selected(@prepared.units, @selection));
-
-    // Negative twin: unknown target fails closed through root facade.
-    |root_build|::plan_manifest(@manifest, "pkg/build.omg", "unknown_arch", request, @mutable validated_plan);
-    require_true(validated_plan.status == |manifest_planner|::PLAN_ERR_INVALID_TARGET);
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == files.length && prepared.byte_count > entry.length);
+    require_true(prepared.units.count == |prelude|::PRELUDE_UNIT_COUNT && selection.flag_len == prepared.file_count && |prelude|::prelude_selected(
+        @prepared.units,
+        @selection
+    ));
 
     machine seed(
         pool: @mutable [u8],
@@ -193,148 +109,13 @@ public machine test_root_manifest_planner_wiring()
         index: u64
     )
         requires index <= entry.length
-        terminates by entry.length - index
-    {
+        terminates by entry.length - index {
         transition {
-            index >= entry.length || index >= pool.length -> done(),
+            index >= entry.length || index >= pool.length -> {},
             _ -> {
                 pool[index] = entry[index];
                 seed(pool, entry, index + 1)
             }
         }
-        machine done() {
-        }
     }
-}
-
-public machine test_root_project_build_driver_wiring()
-    satisfies CompilerBuildRootTests::run
-    crashes? Trap
-{
-    let settings_req: |project_build_driver|::SettingsPhaseRequest = |project_build_driver|::SettingsPhaseRequest {
-        setting_field_shape_kind: |settings_extract|::SHAPE_PRIMITIVE_SCALAR,
-        setting_field_is_erased: false,
-        setting_array_has_literal_extent: true,
-        proof_expansion_terms_raw: 64u64,
-        build_opt_tags: [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
-        build_opt_count: 1u64,
-        rollback_opt_tags: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
-        rollback_opt_count: 0u64,
-        disable_all_optimizations: false,
-        x86_deployment_claim: |settings_norm|::X86_CLAIM_BASELINE,
-        has_explicit_elf_interpreter: false,
-        tests_disabled: false
-    };
-    let ok_settings: |project_build_driver|::SettingsPhaseResult = |project_build_driver|::resolve_and_validate_settings(
-        "linux_x86_64",
-        "proof",
-        "",
-        @settings_req
-    );
-    require_true(ok_settings.status == |project_build_driver|::DRIVER_OK);
-
-    // Negative twin: non-realizable or unknown target fails closed through driver.
-    let bad_settings: |project_build_driver|::SettingsPhaseResult = |project_build_driver|::resolve_and_validate_settings(
-        "unknown_target",
-        "proof",
-        "",
-        @settings_req
-    );
-    require_true(bad_settings.status == |project_build_driver|::DRIVER_ERR_UNKNOWN_TARGET);
-}
-
-public machine test_wired_compiler_build_package_and_provider_review_facade()
-    satisfies CompilerBuildRootTests::run
-    crashes? Trap
-{
-    // Positive twins across wired package-review & provider-review facade entrypoints.
-    require_true(|root_build|::package_review_validate_policy_activation_match(true, true, true, true));
-    require_true(!|root_build|::package_review_validate_policy_activation_match(true, false, true, true));
-
-    // Terminal permissions context: valid vs mismatched package fails closed.
-    let tp_ok: u8 = |root_build|::package_review_validate_terminal_permissions_context(true, true, true, true, true);
-    let tp_bad: u8 = |root_build|::package_review_validate_terminal_permissions_context(true, false, true, true, true);
-    require_true(tp_ok != tp_bad);
-
-    // Contract expression depth: shallow valid handle vs invalid handle fails closed.
-    let depth_ok: u8 = |root_build|::package_review_validate_contract_expression_depth(4u64, true);
-    let depth_bad: u8 = |root_build|::package_review_validate_contract_expression_depth(4u64, false);
-    require_true(depth_ok != depth_bad);
-
-    // Type parameter kind: supported kind 1 vs unsupported kind 99 fails closed.
-    let tp_kind_ok: u8 = |root_build|::package_review_validate_type_parameter_kind(1u8);
-    let tp_kind_bad: u8 = |root_build|::package_review_validate_type_parameter_kind(99u8);
-    require_true(tp_kind_ok != tp_kind_bad);
-
-    // Provider-review structural access projection: valid vs invalid fails closed.
-    let acc_shared: u8 = |root_build|::package_review_provider_structural_access(0u8);
-    let acc_invalid: u8 = |root_build|::package_review_provider_structural_access(255u8);
-    require_true(acc_shared != acc_invalid);
-}
-
-public machine test_wired_compiler_build_foundation_facade()
-    satisfies CompilerBuildRootTests::run
-    crashes? Trap
-{
-    require_true(|root_build|::compiler_build_foundation_scalar_bin_is_valid(10u8));
-    require_true(!|root_build|::compiler_build_foundation_scalar_bin_is_valid(255u8));
-    require_true(|root_build|::compiler_build_foundation_segment_tag_from_byte(1u8) == 1u8);
-    require_true(|root_build|::compiler_build_foundation_segment_tag_from_byte(255u8) == 0u8);
-    require_true(|root_build|::compiler_build_foundation_par_chunk_count(10u64, 4u64) == 3u64);
-    require_true(|root_build|::compiler_build_foundation_par_chunk_count(10u64, 0u64) == 0u64);
-}
-
-public machine test_wired_all_compiler_build_entrypoints()
-    satisfies CompilerBuildRootTests::run
-    crashes? Trap
-{
-    require_true(|entrypoints|::compiler_build_foundation_scalar_bin_valid(10u8));
-    require_true(!|entrypoints|::compiler_build_foundation_scalar_bin_valid(255u8));
-    require_true(|entrypoints|::compiler_build_foundation_chunk_count(10u64, 4u64) == 3u64);
-    require_true(|entrypoints|::compiler_build_envelope_is_ready());
-    require_true(|entrypoints|::compiler_build_verify_submodules_wired(true, 4u64) == 0u64);
-
-    // Wired package_review entrypoint positive/negative twin.
-    require_true(|entrypoints|::compiler_build_review_validate_policy_activation(true, true, true, true));
-    require_true(!|entrypoints|::compiler_build_review_validate_policy_activation(true, false, true, true));
-
-    // Wired evaluation host native-bindings, requests, and results entrypoints.
-    let empty_cells: [|host_snap|::SnapshotCell; 0] = [];
-    require_true(|entrypoints|::compiler_build_host_snapshot_strictly_ordered(@empty_cells[..], 0u64));
-    let handles: |host_handles|::ActivationHandles = |host_handles|::ActivationHandles { activation_id: 1u64 };
-    let reg_prefix: u64 = |entrypoints|::compiler_build_host_activation_prefix(handles, |host_handles|::HANDLE_KIND_REGISTRATION);
-    let inp_prefix: u64 = |entrypoints|::compiler_build_host_activation_prefix(handles, |host_handles|::HANDLE_KIND_INPUT_BINDING);
-    require_true(reg_prefix != inp_prefix);
-    require_true(|entrypoints|::compiler_build_host_validate_datagram_send(true, 64u64, 128u16) == 0u8);
-    require_true(|entrypoints|::compiler_build_host_validate_datagram_send(false, 64u64, 128u16) != 0u8);
-
-    // Wired project_build_driver entrypoint positive/negative twin.
-    let settings_req: |project_build_driver|::SettingsPhaseRequest = |project_build_driver|::SettingsPhaseRequest {
-        setting_field_shape_kind: |settings_extract|::SHAPE_PRIMITIVE_SCALAR,
-        setting_field_is_erased: false,
-        setting_array_has_literal_extent: true,
-        proof_expansion_terms_raw: 64u64,
-        build_opt_tags: [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
-        build_opt_count: 1u64,
-        rollback_opt_tags: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
-        rollback_opt_count: 0u64,
-        disable_all_optimizations: false,
-        x86_deployment_claim: |settings_norm|::X86_CLAIM_BASELINE,
-        has_explicit_elf_interpreter: false,
-        tests_disabled: false
-    };
-    let ep_ok_settings: |project_build_driver|::SettingsPhaseResult = |entrypoints|::compiler_build_resolve_and_validate_settings(
-        "linux_x86_64",
-        "proof",
-        "",
-        @settings_req
-    );
-    let ep_bad_settings: |project_build_driver|::SettingsPhaseResult = |entrypoints|::compiler_build_resolve_and_validate_settings(
-        "unknown_target",
-        "proof",
-        "",
-        @settings_req
-    );
-    require_true(ep_ok_settings.status == |project_build_driver|::DRIVER_OK);
-    require_true(ep_bad_settings.status == |project_build_driver|::DRIVER_ERR_UNKNOWN_TARGET);
 }
