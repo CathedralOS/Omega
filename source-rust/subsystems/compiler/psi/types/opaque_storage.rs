@@ -72,6 +72,22 @@ fn find_structural_type_sorted(
         .map(|offset| 1 + offset)
 }
 
+fn find_unique_structural_type(
+    types: &[crate::StructuralTypeDeclaration],
+    id: semantic_vocabulary::StructuralTypeId,
+    strictly_sorted: bool,
+) -> Option<usize> {
+    if strictly_sorted {
+        return find_structural_type_sorted(types, id);
+    }
+    let mut matches = types
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| (row.id == id).then_some(index));
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
 impl Psi {
     /// The wire retains physical storage on both members of a selected pair.
     /// The guest may transport the opaque member, but only the carrier's own
@@ -79,14 +95,23 @@ impl Psi {
     /// checking guest code so every constructor, projection and proof sees
     /// the nominal declaration, including through nested aggregates.
     pub fn take_opaque_storage_shapes(&mut self) -> Result<OpaqueStorageShapes, &'static str> {
+        let strictly_sorted = self
+            .types
+            .structural_types
+            .windows(2)
+            .all(|pair| pair[0].id < pair[1].id);
         let mut shapes = Vec::with_capacity(self.types.opaque_representations.len());
         for relation in &self.types.opaque_representations {
-            let index = find_structural_type_sorted(&self.types.structural_types, relation.opaque)
-                .ok_or("opaque representation lost its storage declaration")?;
+            let index = find_unique_structural_type(
+                &self.types.structural_types,
+                relation.opaque,
+                strictly_sorted,
+            )
+            .ok_or("opaque representation lost its unique storage declaration")?;
             let row = &self.types.structural_types[index];
             if shapes
                 .last()
-                .is_some_and(|previous: &OpaqueStorageShape| previous.index >= index)
+                .is_some_and(|previous: &OpaqueStorageShape| previous.id >= row.id)
             {
                 return Err("opaque representations repeat or reorder a storage declaration");
             }
@@ -109,5 +134,103 @@ impl Psi {
             saved.restriction = row.scalar_restriction.take();
         }
         Ok(OpaqueStorageShapes(shapes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::StructuralTypeId;
+
+    fn record_type(raw: u64) -> crate::StructuralTypeDeclaration {
+        crate::StructuralTypeDeclaration {
+            id: StructuralTypeId::new(raw).unwrap(),
+            identity: crate::TerminalIdentityIndex::ABSENT,
+            declaration_identity: crate::TerminalIdentityIndex::ABSENT,
+            shape: crate::StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: crate::StructuralRecordStorage::Packed,
+            },
+            multiplicity: crate::StructuralMultiplicity::Unrestricted,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn opaque_row(
+        opaque: StructuralTypeId,
+        carrier: StructuralTypeId,
+    ) -> crate::TerminalOpaqueRepresentation {
+        crate::TerminalOpaqueRepresentation {
+            opaque,
+            carrier,
+            opaque_storage_identity: crate::TerminalIdentityIndex::ABSENT,
+            carrier_storage_identity: crate::TerminalIdentityIndex::ABSENT,
+            application: application_identity::opaque_representations::SelectedOpaqueApplication {
+                opaque_identity: "pkg::Opaque".into(),
+                carrier_identity: "pkg::Carrier".into(),
+                conformance_identity: "pkg::Conf".into(),
+                application_report_fingerprint: 1,
+                conformance_application_commitment: [1u8; 32],
+                identity_encoding: vec![1],
+                schema_version: 1,
+                origin: application_identity::opaque_representations::OpaqueRepresentationApplicationOrigin::NamedConformance,
+                lifecycle: application_identity::opaque_representations::OpaqueRepresentationLifecycleDisposition::Inert,
+                copy_disposition: application_identity::opaque_representations::OpaqueRepresentationCopyDisposition::PlacementOnly,
+                selected_application_commitment: [1u8; 32],
+            },
+        }
+    }
+
+    #[test]
+    fn duplicate_opaque_storage_declaration_is_rejected_without_mutating_module() {
+        let mut module = Psi::declarations();
+        let opaque_id = StructuralTypeId::new(1).unwrap();
+        let carrier_id = StructuralTypeId::new(2).unwrap();
+        module.types.structural_types = vec![record_type(1), record_type(1), record_type(2)];
+        module
+            .types
+            .opaque_representations
+            .push(opaque_row(opaque_id, carrier_id));
+        assert_eq!(
+            module.take_opaque_storage_shapes().err(),
+            Some("opaque representation lost its unique storage declaration")
+        );
+        assert!(matches!(
+            module.types.structural_types[0].shape,
+            crate::StructuralTypeShape::Record { .. }
+        ));
+        assert!(matches!(
+            module.types.structural_types[1].shape,
+            crate::StructuralTypeShape::Record { .. }
+        ));
+    }
+
+    #[test]
+    fn unsorted_unique_structural_types_hide_and_restore_cleanly() {
+        let mut module = Psi::declarations();
+        let opaque_id = StructuralTypeId::new(1).unwrap();
+        let carrier_id = StructuralTypeId::new(2).unwrap();
+        module.types.structural_types = vec![record_type(2), record_type(1)];
+        module
+            .types
+            .opaque_representations
+            .push(opaque_row(opaque_id, carrier_id));
+        let saved = module.take_opaque_storage_shapes().unwrap();
+        assert_eq!(
+            module.types.structural_types[1].shape,
+            crate::StructuralTypeShape::Opaque
+        );
+        saved.restore(&mut module).unwrap();
+        assert!(matches!(
+            module.types.structural_types[1].shape,
+            crate::StructuralTypeShape::Record { .. }
+        ));
     }
 }

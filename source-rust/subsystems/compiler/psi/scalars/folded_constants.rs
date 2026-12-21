@@ -30,15 +30,20 @@ impl FoldedConstantClosure {
         target: &str,
         inputs: &[Vec<u8>],
     ) -> Result<(), &'static str> {
-        if self.target.as_deref() != Some(target) {
+        if target.is_empty() || self.target.as_deref() != Some(target) {
             return Err("folded constant closure belongs to another target");
         }
-        let mut expected: Vec<[u8; 32]> = self
+        let mut expected = Vec::new();
+        for dependency in self
             .dependencies
             .iter()
             .filter(|dependency| dependency.target == target)
-            .map(|dependency| dependency.plan)
-            .collect();
+        {
+            if dependency.plan == [0; 32] {
+                return Err("folded constant dependency has incomplete realization identity");
+            }
+            expected.push(dependency.plan);
+        }
         if expected.len() > 1 {
             if !expected.is_sorted() {
                 expected.sort_unstable();
@@ -143,5 +148,52 @@ impl FoldedConstantClosure {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_plan_inputs_rejects_empty_target_and_zero_plan_digest() {
+        let preimage = b"normalized-plan".to_vec();
+        let digest = crate::digest_encoder::content_identity(&preimage);
+        let valid = FoldedConstantClosure {
+            target: Some("linux_x86_64".into()),
+            dependencies: vec![FoldedConstantDependency {
+                target: "linux_x86_64".into(),
+                requirement: TerminalIdentityIndex::ABSENT,
+                plan: digest,
+                candidate: None,
+            }],
+        };
+        assert_eq!(
+            valid.validate_plan_inputs("linux_x86_64", std::slice::from_ref(&preimage)),
+            Ok(())
+        );
+
+        let empty_target = FoldedConstantClosure {
+            target: Some(String::new()),
+            dependencies: Vec::new(),
+        };
+        assert_eq!(
+            empty_target.validate_plan_inputs("", &[]),
+            Err("folded constant closure belongs to another target")
+        );
+
+        let zero_plan = FoldedConstantClosure {
+            target: Some("linux_x86_64".into()),
+            dependencies: vec![FoldedConstantDependency {
+                target: "linux_x86_64".into(),
+                requirement: TerminalIdentityIndex::ABSENT,
+                plan: [0; 32],
+                candidate: None,
+            }],
+        };
+        assert_eq!(
+            zero_plan.validate_plan_inputs("linux_x86_64", std::slice::from_ref(&preimage)),
+            Err("folded constant dependency has incomplete realization identity")
+        );
     }
 }
