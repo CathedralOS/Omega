@@ -1,3 +1,4 @@
+use {physical_recipes}/hosted_entry.omg as recipe;
 use entry_encoders.omg as ee;
 
 public trait EntryEncodersTests {
@@ -68,18 +69,18 @@ public machine test_hosted_entry_and_stack_switch_encoders()
     crashes? Trap {
     mutable buf: [u8; 64];
     // Hosted x86_64 RIP-relative address into r8 (code=8 -> 0x4c 0x8d 0x05 0 0 0 0).
-    let hr: |ee|::EncodeResult = |ee|::encode_hosted_x86_reference(|ee|::HOSTED_REF_ADDRESS, 8u8, @mutable buf[..], 0u64);
+    let hr: |ee|::EncodeResult = |ee|::encode_hosted_x86_reference(|recipe|::X86_REF_ADDRESS, 8u8, @mutable buf[..], 0u64);
     assert_true(hr.ok && hr.next_pos == 7u64 && buf[0u64] == 0x4cu8 && buf[1u64] == 0x8du8 && buf[2u64] == 0x05u8);
-    assert_true(!|ee|::encode_hosted_x86_reference(|ee|::HOSTED_REF_ADDRESS, 15u8, @mutable buf[..], 0u64).ok);
+    assert_true(!|ee|::encode_hosted_x86_reference(|recipe|::X86_REF_ADDRESS, 15u8, @mutable buf[..], 0u64).ok);
 
     // Hosted x86_64 failure branch forward patch (+10 bytes from end of branch).
-    let fb_x86: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_X86_64, |ee|::FAIL_ZERO, @mutable buf[..], 0u64);
+    let fb_x86: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_X86_64, |recipe|::FAIL_ZERO, @mutable buf[..], 0u64);
     assert_true(fb_x86.ok && fb_x86.patch_offset == 2u64 && fb_x86.next_pos == 6u64 && buf[0u64] == 0x0fu8 && buf[1u64] == 0x84u8);
     assert_true(|ee|::patch_hosted_failure_branch(|ee|::ARCH_X86_64, @mutable buf[..], fb_x86.patch_offset, 16u64));
     assert_true(buf[2u64] == 10u8 && buf[3u64] == 0u8);
 
     // Hosted AArch64 failure branch forward patch (+3 words from branch word at offset 4 -> target 16).
-    let fb_arm: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_AARCH64, |ee|::FAIL_NOT_EQUAL, @mutable buf[..], 0u64);
+    let fb_arm: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_AARCH64, |recipe|::FAIL_NOT_EQUAL, @mutable buf[..], 0u64);
     assert_true(fb_arm.ok && fb_arm.patch_offset == 4u64 && fb_arm.next_pos == 8u64 && buf[0u64] == 0x40u8 && buf[3u64] == 0x54u8);
     assert_true(|ee|::patch_hosted_failure_branch(|ee|::ARCH_AARCH64, @mutable buf[..], fb_arm.patch_offset, 16u64));
     assert_true(buf[4u64] == 3u8 && buf[7u64] == 0x14u8);
@@ -112,40 +113,40 @@ public machine test_hosted_x86_and_a64_templates()
     mutable buf: [u8; 320];
 
     // x86-64 LinuxArgumentViews (128 bytes).
-    let lx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
+    let lx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
     assert_true(lx.ok && lx.next_pos == 128u64);
     assert_true(buf[0u64] == 0x48u8 && buf[1u64] == 0x8bu8 && buf[2u64] == 0x34u8 && buf[3u64] == 0x24u8);
     assert_true(buf[121u64] == 0x0fu8 && buf[122u64] == 0x0bu8); // ud2
     assert_true(buf[125u64] == 0x48u8 && buf[126u64] == 0x89u8 && buf[127u64] == 0xe7u8); // mov rdi, rsp
 
     // x86-64 Windows EnvironmentArgument: 31 * 5 + 16 = 171 bytes.
-    let ex: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_ENVIRONMENT_ARGUMENT, @mutable buf[..], 0u64);
+    let ex: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_ENVIRONMENT_ARGUMENT, @mutable buf[..], 0u64);
     assert_true(ex.ok && ex.next_pos == 171u64);
     assert_true(buf[0u64] == 0xc6u8 && buf[3u64] == 64u8 && buf[4u64] == 79u8); // 'O' at [rsp+64]
     assert_true(buf[150u64] == 0xc6u8 && buf[153u64] == 94u8 && buf[154u64] == 0u8); // '\0' at [rsp+94]
     assert_true(buf[165u64] == 0x41u8 && buf[166u64] == 0xb8u8 && buf[167u64] == 128u8); // mov r8d, 128
 
     // x86-64 LinuxExitZero & LinuxUnitExitZero (11 bytes: xor edi, edi; mov eax, 231; syscall; ud2).
-    let ez: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_LINUX_EXIT_ZERO, @mutable buf[..], 0u64);
+    let ez: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_EXIT_ZERO, @mutable buf[..], 0u64);
     assert_true(ez.ok && ez.next_pos == 11u64 && buf[0u64] == 0x31u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0xb8u8 && buf[3u64] == 0xe7u8 && buf[9u64] == 0x0fu8
         && buf[10u64] == 0x0bu8);
-    let uz: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_LINUX_UNIT_EXIT_ZERO, @mutable buf[..], 0u64);
+    let uz: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO, @mutable buf[..], 0u64);
     assert_true(uz.ok && uz.next_pos == 11u64 && buf[0u64] == 0x31u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0xb8u8 && buf[3u64] == 0xe7u8 && buf[9u64] == 0x0fu8
         && buf[10u64] == 0x0bu8);
 
     // x86-64 ObserverFailure & invalid template.
-    let fx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_OBSERVER_FAILURE, @mutable buf[..], 0u64);
+    let fx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_OBSERVER_FAILURE, @mutable buf[..], 0u64);
     assert_true(fx.ok && fx.next_pos == 5u64 && buf[0u64] == 0xb8u8 && buf[1u64] == 200u8);
     assert_true(!|ee|::encode_hosted_x86_template(99u8, @mutable buf[..], 0u64).ok);
 
     // AArch64 LinuxArgumentViews (32 words = 128 bytes).
-    let la: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|ee|::A64_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
+    let la: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
     assert_true(la.ok && la.next_pos == 128u64);
     assert_true(buf[0u64] == 0xe1u8 && buf[1u64] == 0x03u8 && buf[2u64] == 0x40u8 && buf[3u64] == 0xf9u8);
     assert_true(buf[124u64] == 0xe0u8 && buf[125u64] == 0x03u8 && buf[126u64] == 0x00u8 && buf[127u64] == 0x91u8);
 
     // AArch64 WindowsEnvironmentArguments: 31 * 8 + 12 = 260 bytes.
-    let ea: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|ee|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS, @mutable buf[..], 0u64);
+    let ea: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS, @mutable buf[..], 0u64);
     assert_true(ea.ok && ea.next_pos == 260u64);
     // First word: 0x5280000a | (79 << 5) = 0x528009ea -> [0xea, 0x09, 0x80, 0x52].
     assert_true(buf[0u64] == 0xeau8 && buf[1u64] == 0x09u8 && buf[2u64] == 0x80u8 && buf[3u64] == 0x52u8);
@@ -153,7 +154,7 @@ public machine test_hosted_x86_and_a64_templates()
     assert_true(buf[256u64] == 0x02u8 && buf[257u64] == 0x10u8 && buf[258u64] == 0x80u8 && buf[259u64] == 0x52u8);
 
     // AArch64 WindowsOpenFileArguments (7 words = 28 bytes) & invalid template.
-    let oa: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|ee|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS, @mutable buf[..], 0u64);
+    let oa: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS, @mutable buf[..], 0u64);
     assert_true(oa.ok && oa.next_pos == 28u64 && buf[0u64] == 0xe0u8 && buf[3u64] == 0x91u8);
     assert_true(!|ee|::encode_hosted_a64_template(99u8, @mutable buf[..], 0u64).ok);
 }
@@ -220,95 +221,26 @@ public machine test_encode_hosted_entry_programs()
     satisfies EntryEncodersTests::run
     crashes? Trap {
     let init_pool: [u8; 3] = [72u8, 105u8, 65u8]; // "Hi" (0..2), "A" (2..3).
-    let x86_ops: [|ee|::HostedEntryOp; 8] = [
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_X86_FIXED,
-            code: |ee|::X86_TMPL_ALIGN_STACK,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
+    let x86_ops: [|recipe|::HostedEntryOperation; 8] = [
+        |recipe|::HostedEntryOperation::X86Fixed { template: |recipe|::X86_TMPL_ALIGN_STACK },
+        |recipe|::HostedEntryOperation::X86Reference {
+            reference: |recipe|::X86_REF_STORE_RSP,
+            reg: 0,
+            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 1u64 },
+            addend: 0i64
         },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_X86_REFERENCE,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 1u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
+        |recipe|::HostedEntryOperation::X86Initialize {
+            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 2u64 },
+            start: 0u64,
+            length: 2u64
         },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_X86_INITIALIZE,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 2u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 2u64
+        |recipe|::HostedEntryOperation::Call {
+            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 3u64 }
         },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_CALL,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 3u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_FAILURE,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_X86_FIXED,
-            code: |ee|::X86_TMPL_OBSERVER_SUCCESS,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_X86_FIXED,
-            code: |ee|::X86_TMPL_OBSERVER_FAILURE,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        }
+        |recipe|::HostedEntryOperation::Failure { condition: 0u8 },
+        |recipe|::HostedEntryOperation::X86Fixed { template: |recipe|::X86_TMPL_OBSERVER_SUCCESS },
+        |recipe|::HostedEntryOperation::FailureLabel,
+        |recipe|::HostedEntryOperation::X86Fixed { template: |recipe|::X86_TMPL_OBSERVER_FAILURE }
     ];
     mutable out: [u8; 128];
     mutable fixups: [|ee|::EntryFixup; 8];
@@ -323,92 +255,34 @@ public machine test_encode_hosted_entry_programs()
         @mutable failures[..]
     );
     assert_true(rx.status == |ee|::HOSTED_ENCODE_OK && rx.bytes_written == 45u64 && rx.fixup_count == 4u64);
-    assert_true(fixups[0u64].offset == 7u64 && fixups[0u64].destination == 1u32 && fixups[0u64].kind == |ee|::ENTRY_FIXUP_X86_REL32);
-    assert_true(fixups[1u64].offset == 13u64 && fixups[1u64].destination == 2u32 && fixups[1u64].addend == -1i64 && out[17u64] == 72u8);
-    assert_true(fixups[2u64].offset == 20u64 && fixups[2u64].destination == 2u32 && fixups[2u64].addend == 0i64 && out[24u64] == 105u8);
-    assert_true(fixups[3u64].offset == 26u64 && fixups[3u64].destination == 3u32 && out[25u64] == 0xe8u8);
+    assert_true(fixups[0u64].offset == 7u64 && fixups[0u64].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[0u64].destination.index == 1
+        && fixups[0u64].kind == |ee|::ENTRY_FIXUP_X86_REL32);
+    assert_true(fixups[1u64].offset == 13u64 && fixups[1u64].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[1u64].destination.index == 2
+        && fixups[1u64].addend == -1i64 && out[17u64] == 72u8);
+    assert_true(fixups[2u64].offset == 20u64 && fixups[2u64].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[2u64].destination.index == 2
+        && fixups[2u64].addend == 0i64 && out[24u64] == 105u8);
+    assert_true(fixups[3u64].offset == 26u64 && fixups[3u64].destination.kind == |recipe|::SYM_IMPORT && fixups[3u64].destination.index == 3 && out[25u64] == 0xe8u8);
     // Failure branch at 30..36 (`0f 84 rel32`), target label at 40 => delta = 40 - 36 = 4.
     assert_true(out[30u64] == 0x0fu8 && out[31u64] == 0x84u8 && out[32u64] == 4u8 && out[33u64] == 0u8);
 
     // AArch64 program.
-    let a64_ops: [|ee|::HostedEntryOp; 7] = [
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_A64_ADDRESS,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 5u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
+    let a64_ops: [|recipe|::HostedEntryOperation; 7] = [
+        |recipe|::HostedEntryOperation::A64Address {
+            reg: 0u64,
+            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 5u64 }
         },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_A64_INITIALIZE,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 6u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 2u64,
-            init_len: 1u64
+        |recipe|::HostedEntryOperation::A64Initialize {
+            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 6u64 },
+            start: 2u64,
+            length: 1u64
         },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_CALL,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 7u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
+        |recipe|::HostedEntryOperation::Call {
+            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 7u64 }
         },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_FAILURE,
-            code: 1u8,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_A64_FIXED,
-            code: |ee|::A64_TMPL_WINDOWS_OBSERVER_SUCCESS,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_A64_FIXED,
-            code: |ee|::A64_TMPL_WINDOWS_OBSERVER_FAILURE,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        }
+        |recipe|::HostedEntryOperation::Failure { condition: 1u8 },
+        |recipe|::HostedEntryOperation::A64Fixed { template: |recipe|::A64_TMPL_WINDOWS_OBSERVER_SUCCESS },
+        |recipe|::HostedEntryOperation::FailureLabel,
+        |recipe|::HostedEntryOperation::A64Fixed { template: |recipe|::A64_TMPL_WINDOWS_OBSERVER_FAILURE }
     ];
     let ra: |ee|::HostedEntryEncodeResult = |ee|::encode_hosted_entry(
         |ee|::ARCH_AARCH64,
@@ -420,38 +294,18 @@ public machine test_encode_hosted_entry_programs()
     );
     assert_true(ra.status == |ee|::HOSTED_ENCODE_OK && ra.bytes_written == 52u64 && ra.fixup_count == 5u64);
     assert_true(fixups[0u64].offset == 0u64 && fixups[0u64].kind == |ee|::ENTRY_FIXUP_A64_PAGE21 && fixups[1u64].offset == 4u64 && fixups[1u64].kind == |ee|::ENTRY_FIXUP_A64_PAGEOFF12);
-    assert_true(fixups[4u64].offset == 28u64 && fixups[4u64].destination == 7u32 && fixups[4u64].kind == |ee|::ENTRY_FIXUP_A64_BRANCH26);
+    assert_true(fixups[4u64].offset == 28u64 && fixups[4u64].destination.kind == |recipe|::SYM_IMPORT && fixups[4u64].destination.index == 7 && fixups[4u64].kind == |ee|::ENTRY_FIXUP_A64_BRANCH26);
     // Failure branch patch at 36 -> label at 48 => +3 words => 0x14000003.
     assert_true(out[36u64] == 3u8 && out[37u64] == 0u8 && out[38u64] == 0u8 && out[39u64] == 0x14u8);
 
     // Negative twins: unsupported arch, duplicate failure label, missing failure label.
     assert_true(|ee|::encode_hosted_entry(99u64, @x86_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_ARCH);
-    let dup_label_ops: [|ee|::HostedEntryOp; 2] = [
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        },
-        |ee|::HostedEntryOp {
-            kind: |ee|::HOSTED_OP_FAILURE_LABEL,
-            code: 0u8,
-            reg: 0u8,
-            flag: false,
-            destination: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            init_offset: 0u64,
-            init_len: 0u64
-        }
+    let dup_label_ops: [|recipe|::HostedEntryOperation; 2] = [
+        |recipe|::HostedEntryOperation::FailureLabel,
+        |recipe|::HostedEntryOperation::FailureLabel
     ];
     assert_true(|ee|::encode_hosted_entry(|ee|::ARCH_X86_64, @dup_label_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL);
-    let missing_label_ops: [|ee|::HostedEntryOp; 1] = [|ee|::HostedEntryOp { kind: |ee|::HOSTED_OP_FAILURE, code: 0u8, reg: 0u8, flag: false, destination: 0u32, imm32: 0u32, addend: 0i64, init_offset: 0u64, init_len: 0u64 }];
+    let missing_label_ops: [|recipe|::HostedEntryOperation; 1] = [|recipe|::HostedEntryOperation::Failure { condition: 0u8 }];
     assert_true(|ee|::encode_hosted_entry(
         |ee|::ARCH_X86_64,
         @missing_label_ops[..],

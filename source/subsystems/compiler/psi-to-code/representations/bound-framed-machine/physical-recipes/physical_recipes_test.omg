@@ -200,39 +200,11 @@ public machine test_stack_switch_validation_and_frame_recipes()
     require_true(!|fi|::find_frame_function_effects(@dup_fns[0u64..2u64], 10u64).found);
 
     let hops: [|he|::HostedEntryOperation; 3] = [
-        |he|::HostedEntryOperation {
-            kind: |he|::HOP_X86_FIXED,
-            sub_kind: |he|::X86_TMPL_ALIGN_STACK,
-            reg_or_bytes: 0u8,
-            flag: false,
-            destination_symbol: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            contents_start: 0u64,
-            contents_end: 0u64
+        |he|::HostedEntryOperation::X86Fixed { template: |he|::X86_TMPL_ALIGN_STACK },
+        |he|::HostedEntryOperation::Call {
+            destination: |he|::EntrySymbol { kind: |he|::SYM_IMPORT, index: 1 }
         },
-        |he|::HostedEntryOperation {
-            kind: |he|::HOP_CALL,
-            sub_kind: 0u8,
-            reg_or_bytes: 0u8,
-            flag: false,
-            destination_symbol: 1u32,
-            imm32: 0u32,
-            addend: 0i64,
-            contents_start: 0u64,
-            contents_end: 0u64
-        },
-        |he|::HostedEntryOperation {
-            kind: |he|::HOP_FAILURE_LABEL,
-            sub_kind: 0u8,
-            reg_or_bytes: 0u8,
-            flag: false,
-            destination_symbol: 0u32,
-            imm32: 0u32,
-            addend: 0i64,
-            contents_start: 0u64,
-            contents_end: 0u64
-        }
+        |he|::HostedEntryOperation::FailureLabel
     ];
     require_true(|he|::count_calls(@hops[0u64..3u64]) == 1u64 && |he|::count_failure_labels(@hops[0u64..3u64]) == 1u64);
 

@@ -66,32 +66,36 @@ public const A64_TMPL_WINDOWS_OBSERVER_FAILURE: u8 = 27u8;
 public const A64_TMPL_WINDOWS_RESTORE_AND_RETURN: u8 = 28u8;
 public const A64_TMPL_WINDOWS_EXIT_STATUS_ZERO: u8 = 29u8;
 
-// Hosted entry Operation kind tags (14 variants).
-public const HOP_X86_FIXED: u8 = 0u8;
-public const HOP_X86_REFERENCE: u8 = 1u8;
-public const HOP_X86_INITIALIZE: u8 = 2u8;
-public const HOP_X86_STACK: u8 = 3u8;
-public const HOP_X86_STACK_CONSTANT: u8 = 4u8;
-public const HOP_X86_WRITE_LENGTH: u8 = 5u8;
-public const HOP_X86_COMPARE_LENGTH: u8 = 6u8;
-public const HOP_FAILURE: u8 = 7u8;
-public const HOP_FAILURE_LABEL: u8 = 8u8;
-public const HOP_A64_FIXED: u8 = 9u8;
-public const HOP_A64_ADDRESS: u8 = 10u8;
-public const HOP_A64_INITIALIZE: u8 = 11u8;
-public const HOP_A64_COUNT: u8 = 12u8;
-public const HOP_CALL: u8 = 13u8;
+public const SYM_BODY: u64 = 0u64;
+public const SYM_SCRATCH: u64 = 1u64;
+public const SYM_STACK_TOP: u64 = 2u64;
+public const SYM_PRIVATE_RAM: u64 = 3u64;
+public const SYM_OBSERVATION_HEADER: u64 = 4u64;
+public const SYM_IMPORT: u64 = 5u64;
 
+public data EntrySymbol [copy] {
+    kind: u64;
+    index: u64;
+}
+
+// Initializers are spans in the immutable entry data pool. Destinations keep
+// their symbol kind and index through fixup emission.
 public data HostedEntryOperation [copy] {
-    kind: u8;
-    sub_kind: u8;
-    reg_or_bytes: u8;
-    flag: bool8;
-    destination_symbol: u32;
-    imm32: u32;
-    addend: i64;
-    contents_start: u64;
-    contents_end: u64;
+    case X86Fixed(template: u8);
+    case X86Reference(reference: u8, reg: u64, destination: EntrySymbol, addend: i64);
+    case X86Initialize(destination: EntrySymbol, start: u64, length: u64);
+    case X86Stack(bytes: u32, release: bool8);
+    case X86StackConstant(offset: u64, value: u32);
+    case X86WriteLength(bytes: u32, windows: bool8);
+    case X86CompareLength(bytes: u32, windows: bool8);
+    case Failure(condition: u8);
+    case FailureLabel;
+    case A64Fixed(template: u8);
+    case A64Address(reg: u64, destination: EntrySymbol);
+    case A64Initialize(destination: EntrySymbol, start: u64, length: u64);
+    case A64Count(reg: u64, value: u32);
+    case Call(destination: EntrySymbol);
+    case MapLinuxStack(mapping_bytes: u64);
 }
 
 public data HostedEntryContract [copy] {
@@ -120,8 +124,8 @@ machine count_failure_labels_loop(
     match i < ops.length {
         false -> acc,
         _ ->
-            match ops[i].kind == HOP_FAILURE_LABEL {
-                true -> count_failure_labels_loop(ops, i + 1u64, acc + 1u64),
+            match ops[i] {
+                HostedEntryOperation::FailureLabel -> count_failure_labels_loop(ops, i + 1u64, acc + 1u64),
                 _ -> count_failure_labels_loop(ops, i + 1u64, acc)
             }
     }
@@ -143,8 +147,8 @@ machine count_calls_loop(
     match i < ops.length {
         false -> acc,
         _ ->
-            match ops[i].kind == HOP_CALL {
-                true -> count_calls_loop(ops, i + 1u64, acc + 1u64),
+            match ops[i] {
+                HostedEntryOperation::Call { destination } -> count_calls_loop(ops, i + 1u64, acc + 1u64),
                 _ -> count_calls_loop(ops, i + 1u64, acc)
             }
     }
