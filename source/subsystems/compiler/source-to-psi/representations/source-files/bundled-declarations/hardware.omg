@@ -2,10 +2,10 @@
 // bundled source authentication. Keep these identical to source/library/core/hardware.
 public machine x86_64_bytes(
 ) -> @[u8] {
-    "// Closed CPU features for the x86_64 instruction catalog.\npublic data Feature [copy] {\n    case Sse2;\n    case Sse3;\n    case Ssse3;\n    case Sse4_1;\n    case Sse4_2;\n    case Avx;\n    case Avx2;\n    case Fma;\n    case Pclmulqdq;\n    case Avx512f;\n    case Avx512bw;\n    case Avx512dq;\n    case Avx512vl;\n    case F16c;\n    case AvxVnni;\n    case AesNi;\n    case ShaNi;\n    case CompareExchange16Bytes;\n    case Avx512Vnni;\n    case Bmi2;\n    case Bmi1;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool\n    reaches none;\n"
+    "// Closed CPU features for the x86_64 instruction catalog.\npublic data Feature [copy] {\n    case Sse2;\n    case Sse3;\n    case Ssse3;\n    case Sse4_1;\n    case Sse4_2;\n    case Avx;\n    case Avx2;\n    case Fma;\n    case Pclmulqdq;\n    case Avx512f;\n    case Avx512bw;\n    case Avx512dq;\n    case Avx512vl;\n    case F16c;\n    case AvxVnni;\n    case AesNi;\n    case ShaNi;\n    case CompareExchange16Bytes;\n    case Avx512Vnni;\n    case Bmi2;\n    case Bmi1;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n"
 }
 
 public machine aarch64_bytes(
 ) -> @[u8] {
-    "// Closed CPU features for the aarch64 instruction catalog.\npublic data Feature [copy] {\n    case Neon;\n    case DotProd;\n    case Pmull;\n    case Sha3;\n    case Sve;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool\n    reaches none;\n"
+    "// Closed CPU features for the aarch64 instruction catalog.\npublic data Feature [copy] {\n    case Neon;\n    case DotProd;\n    case Pmull;\n    case Sha3;\n    case Sve;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n"
 }

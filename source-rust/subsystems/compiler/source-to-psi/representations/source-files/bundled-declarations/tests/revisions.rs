@@ -161,3 +161,60 @@ fn installed_numeric_sources_match_the_authenticated_library() {
         );
     }
 }
+
+#[test]
+fn foundation_import_digests_match_the_authenticated_library() {
+    let foundation = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/source-to-psi/driver/source_batch/imports/foundation_import.omg"
+    ));
+    for (variant, file) in [
+        ("BF_CORE_LAYOUT", BundledFile::CoreLayout),
+        ("BF_CORE_UNSAFE", BundledFile::CoreUnsafe),
+        ("BF_CORE_REFLECT", BundledFile::CoreReflect),
+        ("BF_CORE_EXTERNAL_BINDING", BundledFile::CoreExternalBinding),
+        ("BF_CORE_MEASURE", BundledFile::CoreMeasure),
+        ("BF_CORE_NAT", BundledFile::CoreNat),
+        ("BF_CORE_INTEGER", BundledFile::CoreInteger),
+        ("BF_CORE_NUMERIC_POLICY", BundledFile::CoreNumericPolicy),
+    ] {
+        let marker = format!("|core_files|::{variant} -> {{");
+        let (_, section) = foundation
+            .split_once(&marker)
+            .unwrap_or_else(|| panic!("missing {variant} in foundation_import.omg"));
+        let (_, after_digest) = section
+            .split_once("let digest: [u8; 32] = [")
+            .unwrap_or_else(|| panic!("missing digest array for {variant}"));
+        let (digest_body, after_array) = after_digest
+            .split_once("];")
+            .unwrap_or_else(|| panic!("unterminated digest array for {variant}"));
+        let parsed_digest: Vec<u8> = digest_body
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                entry
+                    .strip_suffix("u8")
+                    .unwrap_or_else(|| panic!("expected u8 suffix for {variant}: {entry}"))
+                    .parse::<u8>()
+                    .unwrap_or_else(|error| panic!("bad digest byte for {variant}: {error}"))
+            })
+            .collect();
+        let (_, after_call) = after_array
+            .split_once("recognize_core_file_by_digest(@mutable enc, relative, source, ")
+            .unwrap_or_else(|| panic!("missing recognize_core_file_by_digest call for {variant}"));
+        let (len_text, _) = after_call
+            .split_once(',')
+            .unwrap_or_else(|| panic!("missing length argument for {variant}"));
+        let expected_len: usize = len_text.trim().parse().expect("valid byte length");
+
+        let library = bytes(file);
+        let expected_digest = source_provenance::source_content_digest(library);
+        assert_eq!(expected_len, library.len(), "{variant} byte length drifted");
+        assert_eq!(
+            parsed_digest.as_slice(),
+            expected_digest.as_slice(),
+            "{variant} source_content_digest drifted"
+        );
+    }
+}
