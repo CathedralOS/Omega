@@ -297,6 +297,28 @@ fn cleanup_targets_the_resolved_machine_and_rejects_unknown_owners() {
     assert!(check_additive_pipeline(&wrong_owner).is_err());
 }
 
+#[test]
+fn exact_integer_field_cast_to_float_without_core_imports() {
+    let source = r#"
+        data Format { rate: u32; }
+        machine convert(format: Format) -> f64 { format.rate as f64 }
+        machine main() -> f64 { convert(Format { rate: 16777217 }) }
+    "#;
+    let artifact =
+        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(artifact.semantic_bytes().starts_with(b"PSITERM\0"));
+
+    // 2^24 + 1 requires rounding to f32. A carrier cast must preserve the value.
+    let errors = publish_additive_portable(&source.replace("f64", "f32"), false)
+        .expect_err("an inexact field cast must fail its proof");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("exactly representable in f32")),
+        "{errors:?}"
+    );
+}
+
 fn publish_additive_portable(
     source_text: &str,
     include_core: bool,
