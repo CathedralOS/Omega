@@ -102,7 +102,10 @@ machine accepts_subject(
                     transition {
                         parameters.count != 2 || parameters.start.generation != tables.text.sources[0].generation -> false,
                         first == 0 || first >= tables.generics.types.length || first >= tables.generics.type_count as u64 -> false,
-                        _ -> resolved.symbol_decl_index[id - 1] as u64 == first && tables.generics.types[first - 1].kind in |decl|::TypeParameterKind::Type
+                        resolved.symbol_decl_index[id - 1] as u64 == first -> tables.generics.types[first - 1].kind in |decl|::TypeParameterKind::Type,
+                        resolved.symbol_kind[slot] == |symbols|::KIND_TYPE_ALIAS && resolved.symbol_decl_index[id - 1] as u64 == first - 1 ->
+                            tables.generics.types[first].kind in |decl|::TypeParameterKind::Type,
+                        _ -> false
                     }
                 }
             }
@@ -213,7 +216,8 @@ public machine argument(
     let index: u64 = reference.arena_index as u64;
     transition {
         owner == 0 || owner > |symbols|::MAX_SYMBOLS -> false,
-        resolved.symbol_kind[owner - 1] != |symbols|::KIND_DATA && resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT -> false,
+        resolved.symbol_kind[owner - 1] != |symbols|::KIND_DATA && resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT && resolved.symbol_kind[owner - 1] != |symbols|::KIND_TYPE_ALIAS ->
+            false,
         reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > resolved.type_syms.length ->
             false,
         _ -> {

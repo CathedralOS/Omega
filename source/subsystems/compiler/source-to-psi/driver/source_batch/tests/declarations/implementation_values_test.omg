@@ -72,11 +72,17 @@ machine check_value(
     }
 }
 
+data ApplicationResult [copy] {
+    case Stored;
+    case Projected;
+    case Mismatch;
+}
+
 machine application(
     entry: @[u8],
     policy: @[u8],
     imported: bool8,
-    valid: bool8
+    expected: ApplicationResult
 )
     crashes? Trap {
     mutable storage: [u8; 512];
@@ -124,7 +130,6 @@ machine application(
             );
             match result {
                 |type_batch|::ModuleResult::Complete -> {
-                    check(valid);
                     let alias: u32 = match imported {
                         true -> first.root_syms[1],
                         false -> first.root_syms[2]
@@ -133,10 +138,20 @@ machine application(
                         true -> bindings[0].root_syms[2],
                         false -> first.root_syms[1]
                     };
-                    check_value(@symbols, @typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]);
+                    match expected {
+                        ApplicationResult::Stored -> check_value(@symbols, @typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]),
+                        ApplicationResult::Projected -> {
+                            check_provider(@typed, provider, bindings[0].root_syms[0], |types|::TYPE_U8, false);
+                            check(symbol_type(@typed, alias) == |types|::TYPE_U8);
+                            check_targets(@typed, alias, 0, 0);
+                        },
+                        ApplicationResult::Mismatch -> {
+                            crash Trap;
+                        }
+                    }
                 },
                 |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                    check(!valid && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+                    check(expected in ApplicationResult::Mismatch && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
                 },
                 _ -> {
                     crash Trap;
@@ -151,11 +166,47 @@ public machine test_data_implementation_values_match_the_applied_trait()
     crashes? Trap {
     let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>;";
     let supplied: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>; public Local satisfies Layout<u8> {}";
-    application("use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;", policy, false, true);
-    application("use policy.omg as p; public Local satisfies |p|::Layout<i8> {} public data View = |p|::Storage<u8, Local>;", policy, false, false);
-    application("use policy.omg as p; public Local<T> satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;", policy, false, false);
-    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local>;", supplied, true, true);
-    application("use policy.omg as p; public data View = |p|::Storage<i8, |p|::Local>;", supplied, true, false);
+    application(
+        "use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;",
+        policy,
+        false,
+        ApplicationResult::Stored
+    );
+    application(
+        "use policy.omg as p; public Local satisfies |p|::Layout<i8> {} public data View = |p|::Storage<u8, Local>;",
+        policy,
+        false,
+        ApplicationResult::Mismatch
+    );
+    application(
+        "use policy.omg as p; public Local<T> satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;",
+        policy,
+        false,
+        ApplicationResult::Mismatch
+    );
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local>;", supplied, true, ApplicationResult::Stored);
+    application("use policy.omg as p; public data View = |p|::Storage<i8, |p|::Local>;", supplied, true, ApplicationResult::Mismatch);
+}
+
+public machine test_alias_implementation_bound_survives_projection()
+    satisfies ImplementationValueTests::run
+    crashes? Trap {
+    let policy: @[u8] = "public trait Layout<T> {} public data Projection<T, const P: Layout<T>> = T;";
+    let supplied: @[u8] = "public trait Layout<T> {} public data Projection<const P: Layout<T>, T> = T; public Local satisfies Layout<u8> {}";
+    application(
+        "use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Projection<u8, Local>;",
+        policy,
+        false,
+        ApplicationResult::Projected
+    );
+    application(
+        "use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Projection<i8, Local>;",
+        policy,
+        false,
+        ApplicationResult::Mismatch
+    );
+    application("use policy.omg as p; public data View = |p|::Projection<|p|::Local, u8>;", supplied, true, ApplicationResult::Projected);
+    application("use policy.omg as p; public data View = |p|::Projection<|p|::Local, i8>;", supplied, true, ApplicationResult::Mismatch);
 }
 
 data AliasResult [copy] {
