@@ -1,6 +1,7 @@
 // Unit tests for interpreter/structural-copy-observe: byte-carrier record
 // decoding, range-scoped leaf-copy referent checks, and structural observations.
 
+use {psi_semantics_structural_projections}/static_path.omg as sp;
 use byte_record.omg as br;
 use byte_region_projection.omg as brp;
 use leaf_copy.omg as lc;
@@ -248,43 +249,6 @@ public machine test_leaf_copy_and_range_referents()
 public machine test_structural_observations_and_byte_seq_read()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {
-    let empty_row: |obs|::OwnerStorageRow = |obs|::OwnerStorageRow {
-        present: false,
-        opaque_identity: 0u64,
-        depth: 0u64,
-        stored_type: 0u64,
-        remapped_field: 0u64,
-        ambiguous: false
-    };
-    let owner_row: |obs|::OwnerStorageRow = |obs|::OwnerStorageRow {
-        present: true,
-        opaque_identity: 7u64,
-        depth: 1u64,
-        stored_type: 99u64,
-        remapped_field: 42u64,
-        ambiguous: false
-    };
-    let stale_row: |obs|::OwnerStorageRow = |obs|::OwnerStorageRow {
-        present: true,
-        opaque_identity: 7u64,
-        depth: 2u64,
-        stored_type: 88u64,
-        remapped_field: 77u64,
-        ambiguous: false
-    };
-    let owners: [|obs|::OwnerStorageRow; 4] = [owner_row, stale_row, empty_row, empty_row];
-
-    // Fast path when owner_count == 0 returns public_field directly.
-    let fast: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 0u64, 7u64, 2u64, 10u64, 5u64);
-    assert_true(fast.status == |obs|::OBS_OK && fast.field_id == 5u64);
-
-    // Only the first row is live. Ignore the stale exact match at depth 2.
-    let remapped: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 1u64, 7u64, 2u64, 10u64, 5u64);
-    assert_true(remapped.status == |obs|::OBS_OK && remapped.field_id == 42u64);
-
-    // Owner count beyond the supplied rows fails malformed.
-    assert_true(|obs|::resolve_package_owner_member(@owners[..], 5u64, 7u64, 2u64, 10u64, 5u64).status == |obs|::OBS_MALFORMED);
-
     // Empty referent/backing tables route directly to scalar field storage.
     assert_true(|obs|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
     assert_true(|obs|::select_observation_route(false, false, true, false) == |obs|::ROUTE_BYTE_REGION);
@@ -317,54 +281,136 @@ public machine test_structural_observations_and_byte_seq_read()
     assert_true(r_oob.status == |obs|::OBS_MALFORMED);
 }
 
+machine runtime_place(
+    identity: u64,
+    start: u64,
+    length: u64
+) -> |obs|::RuntimePlace {
+    |obs|::RuntimePlace {
+        opaque_identity: identity,
+        path: |sp|::PathSpan { start: start, len: length }
+    }
+}
+
 public machine test_sparse_owners_select_nearest_live_ancestor()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {
-    let maximum_depth: u64 = 18446744073709551615u64;
-    mutable owners: [|obs|::OwnerStorageRow; 4];
-    owners[0u64] = |obs|::OwnerStorageRow {
-        opaque_identity: 7u64,
-        depth: 12u64,
-        stored_type: 99u64,
-        remapped_field: 42u64,
-        present: true,
-        ambiguous: false
-    };
-    owners[1u64] = |obs|::OwnerStorageRow {
-        opaque_identity: 7u64,
-        depth: 2u64,
-        stored_type: 88u64,
-        remapped_field: 73u64,
-        present: true,
-        ambiguous: true
-    };
-    owners[2u64] = |obs|::OwnerStorageRow {
-        opaque_identity: 8u64,
-        depth: maximum_depth,
-        stored_type: 99u64,
-        remapped_field: 17u64,
-        present: true,
-        ambiguous: false
-    };
-    owners[3u64] = |obs|::OwnerStorageRow {
-        opaque_identity: 7u64,
-        depth: 12u64,
-        stored_type: 99u64,
-        remapped_field: 77u64,
-        present: true,
-        ambiguous: true
-    };
+    let types: [|sp|::StructuralTypeRow; 3] = [
+        |sp|::StructuralTypeRow {
+            type_id: 10,
+            declaration_identity: 15,
+            shape: |sp|::SP_SHAPE_RECORD,
+            fields_len: 1,
+            ..
+        },
+        |sp|::StructuralTypeRow {
+            type_id: 20,
+            declaration_identity: 15,
+            shape: |sp|::SP_SHAPE_RECORD,
+            fields_start: 1,
+            fields_len: 1,
+            ..
+        },
+        |sp|::StructuralTypeRow {
+            type_id: 30,
+            shape: |sp|::SP_SHAPE_RECORD,
+            fields_start: 2,
+            fields_len: 1,
+            ..
+        }
+    ];
+    let fields: [|sp|::StructuralFieldRow; 3] = [
+        |sp|::StructuralFieldRow {
+            field_id: 5,
+            declaration_identity: 31,
+            identity: 1,
+            child_type: 2,
+            ..
+        },
+        |sp|::StructuralFieldRow {
+            field_id: 42,
+            declaration_identity: 31,
+            identity: 1,
+            child_type: 2,
+            ..
+        },
+        |sp|::StructuralFieldRow { field_id: 77, identity: 4, child_type: 20, .. }
+    ];
+    let cases: [|sp|::StructuralCaseRow; 0] = [];
+    mutable steps: [|sp|::PathSegment; 4] = [
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 2, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 4, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 2, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 4, .. }
+    ];
+    let parent: |obs|::RuntimePlace = runtime_place(7, 0, 2);
+    mutable owners: [|obs|::OwnerStorageRow; 4] = [
+        |obs|::OwnerStorageRow { place: runtime_place(7, 2, 2), stored_type: 10 },
+        |obs|::OwnerStorageRow { place: runtime_place(8, 0, 2), stored_type: 10 },
+        |obs|::OwnerStorageRow { place: runtime_place(7, 0, 0), stored_type: 99 },
+        |obs|::OwnerStorageRow { place: runtime_place(7, 0, 1), stored_type: 30 }
+    ];
+    // A different selector kind at equal depth and a sibling root both miss.
+    assert_true(|obs|::resolve_package_owner_member(@owners[..2], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 5);
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 42);
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 20, 42, @types[..], @fields[..], @cases[..]) == 42);
+    // Runtime paths select field identity 4, even though its structural ID is 77.
+    steps[1].a = 77;
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 0);
+    steps[1].a = 4;
+    steps[2].kind = |sp|::SP_SEG_FIXED_INDEX;
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 5);
+    // Ambiguity is a property of the nearest key, independent of row order.
+    owners[0].place = runtime_place(7, 0, 0);
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 42);
+    owners[0].place = runtime_place(7, 0, 1);
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 0);
+    owners[0].place = runtime_place(7, 1, 18446744073709551615);
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 0);
+    assert_true(|obs|::resolve_package_owner_member(
+        @owners[..0],
+        @steps[..],
+        runtime_place(7, 18446744073709551615, 1),
+        10,
+        5,
+        @types[..],
+        @fields[..],
+        @cases[..]
+    ) == 0);
+}
 
-    let nearest: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, maximum_depth, 10u64, 5u64);
-    assert_true(nearest.status == |obs|::OBS_OK && nearest.field_id == 42u64);
+public machine test_resolve_owner_beyond_eight_rows_and_steps()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap {
+    mutable owners: [|obs|::OwnerStorageRow; 16];
+    mutable steps: [|sp|::PathSegment; 16];
+    populate(@mutable owners[..], @mutable steps[..], 0);
+    let types: [|sp|::StructuralTypeRow; 1] = [|sp|::StructuralTypeRow { type_id: 25, shape: |sp|::SP_SHAPE_RECORD,.. }];
+    let fields: [|sp|::StructuralFieldRow; 0] = [];
+    let cases: [|sp|::StructuralCaseRow; 0] = [];
+    let parent: |obs|::RuntimePlace = runtime_place(500, 0, 16);
+    assert_true(|obs|::resolve_package_owner_member(@owners[..], @steps[..], parent, 25, 42, @types[..], @fields[..], @cases[..]) == 42);
+    assert_true(|obs|::resolve_package_owner_member(@owners[..15], @steps[..], parent, 25, 42, @types[..], @fields[..], @cases[..]) == 0);
 
-    let ambiguous: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, 3u64, 10u64, 5u64);
-    assert_true(ambiguous.status == |obs|::OBS_MALFORMED);
-    let same_type: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, 2u64, 88u64, 5u64);
-    assert_true(same_type.status == |obs|::OBS_OK && same_type.field_id == 5u64);
-    owners[1u64].present = false;
-    let missing: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners[..], 4u64, 7u64, 3u64, 10u64, 5u64);
-    assert_true(missing.status == |obs|::OBS_OK && missing.field_id == 5u64);
+    machine populate(
+        owners: @mutable [|obs|::OwnerStorageRow],
+        steps: @mutable [|sp|::PathSegment],
+        index: u64
+    )
+        requires index <= owners.length && owners.length == steps.length && owners.length == 16
+        terminates by owners.length - index {
+        transition {
+            index == owners.length -> {},
+            _ -> {
+                steps[index] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: index, .. };
+                owners[index] = |obs|::OwnerStorageRow {
+                    place: runtime_place(500, 0, index + 1),
+                    stored_type: 10 + index
+                };
+                populate(owners, steps, index + 1)
+            }
+        }
+    }
 }
 
 public machine test_byte_reads_validate_only_the_requested_window()
@@ -606,31 +652,6 @@ machine populate_sorted_referents(
     }
 }
 
-machine populate_ten_owners(
-    owners: @mutable [|obs|::OwnerStorageRow],
-    row_index: u64,
-    row_count: u64
-)
-    requires row_index <= row_count
-    requires row_count == 10u64
-    requires owners.length >= 10u64
-    terminates by row_count - row_index {
-    transition row_index < row_count {
-        false -> {},
-        true -> {
-            owners[row_index] = |obs|::OwnerStorageRow {
-                opaque_identity: 500u64,
-                depth: row_index,
-                stored_type: 900u64 + row_index,
-                remapped_field: 70u64 + row_index,
-                present: true,
-                ambiguous: row_index == 9u64
-            };
-            populate_ten_owners(owners, row_index + 1u64, row_count)
-        }
-    }
-}
-
 public machine test_structural_copy_observe_unbounded_slices()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {
@@ -674,14 +695,7 @@ public machine test_structural_copy_observe_unbounded_slices()
     assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_OTHER), home(107, 0, 0), @step[..], @rows[..], @empty[..]).status == |lc|::COPY_REFERENT_NOT_SHARED);
     assert_true(|lc|::plan_leaf_copy(copy_types(|lc|::CARRIER_REFERENCE), home(108, 0, 0), @step[..], @rows[..], @empty[..]).status == |lc|::COPY_MALFORMED);
 
-    // 3. Structural observations: 10 package owners and 32-byte sequence read.
-    mutable owners_10: [|obs|::OwnerStorageRow; 10];
-    populate_ten_owners(@mutable owners_10[..], 0u64, 10u64);
-    let remap_ok: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners_10[..], 10u64, 500u64, 8u64, 1u64, 42u64);
-    assert_true(remap_ok.status == |obs|::OBS_OK && remap_ok.field_id == 78u64);
-    let remap_ambig: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(@owners_10[..], 10u64, 500u64, 9u64, 1u64, 42u64);
-    assert_true(remap_ambig.status == |obs|::OBS_MALFORMED);
-
+    // 3. Read the last eight bytes of a 32-byte sequence.
     mutable seq_32: [u64; 32];
     seq_32[24u64] = 0x78u64;
     seq_32[25u64] = 0x56u64;

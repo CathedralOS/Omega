@@ -44,8 +44,8 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         imported.is_none_or(|name| file.strip_prefix(owner) == Some(consumer) && name == module)
     };
 
-    // Structural copy reads the live descriptor map and discharges the same
-    // decoded field requirements as Psi. Neither input grants a package tree.
+    // Copies read live descriptors and Psi field requirements. Only the
+    // observer and its tests resolve nominal owners through Psi projections.
     if owner == "source/subsystems/interpreter/instructions/structural/structural-copy-observe" {
         return match provider {
             "source/subsystems/interpreter/memory/memory-references" => reads(&[
@@ -53,6 +53,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
                 "views/reference_returns.omg",
                 "views/origin_backings.omg",
             ]),
+            "source/subsystems/compiler/psi/semantics/structural/projections" => {
+                reads_from("/structural_observations.omg", "static_path.omg")
+                    || reads_from("/structural_copy_observe_test.omg", "static_path.omg")
+            }
             "source/subsystems/compiler/psi/semantics/structural/shared-mutation" => {
                 reads(&["decoded_record.omg"])
             }
@@ -1102,6 +1106,32 @@ mod tests {
             &auth,
             "driver.omg",
             api
+        ));
+    }
+
+    #[test]
+    fn only_observations_read_structural_projection_rows() {
+        let copy = "source/subsystems/interpreter/instructions/structural/structural-copy-observe";
+        let projections = "source/subsystems/compiler/psi/semantics/structural/projections";
+        assert!(permits(copy, projections, "build.omg", None));
+        for file in [
+            "structural_observations.omg",
+            "structural_copy_observe_test.omg",
+        ] {
+            let reader = format!("{copy}/{file}");
+            assert!(permits(copy, projections, &reader, Some("static_path.omg")));
+            assert!(!permits(
+                copy,
+                projections,
+                &reader,
+                Some("primitive_place.omg")
+            ));
+        }
+        assert!(!permits(
+            copy,
+            projections,
+            &format!("{copy}/leaf_copy.omg"),
+            Some("static_path.omg")
         ));
     }
 
