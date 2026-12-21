@@ -1,6 +1,6 @@
-// Backward CFG dataflow liveness fixpoint solver with edge substitutions and operand constraint checks.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/liveness/{liveness.rs,compute/{control.rs,flow.rs,compute.rs},edge_values/edge_values.rs}` 1:1.
-
+// compute_liveness_flow solves backward liveness for virtual registers
+// and architectural units. reject_unsupported_constraints validates
+// operand ties using the same selected-instruction identities.
 use dataflow/tied_registers.omg as tr;
 
 public const LIVE_OK: u32 = 0u32;
@@ -10,9 +10,6 @@ public const LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER: u32 = 3u32;
 public const LIVE_ERR_FUNCTION_MISMATCH: u32 = 4u32;
 public const LIVE_ERR_SHORT_SCRATCH: u32 = 5u32;
 
-public const MAX_LIVENESS_BLOCKS: u64 = 65536u64;
-public const MAX_TRACKED_VREG_BITS: u32 = 64u32;
-
 public const OP_ACCESS_USE: u8 = 0u8;
 public const OP_ACCESS_DEF: u8 = 1u8;
 public const OP_ACCESS_USE_DEF: u8 = 2u8;
@@ -20,27 +17,6 @@ public const OP_ACCESS_USE_DEF: u8 = 2u8;
 public data EdgeSubPair [copy] {
     parameter: u32;
     argument: u32;
-}
-
-public data LivenessEdge [copy] {
-    source_block: u64;
-    target_block: u64;
-    sub_start: u64;
-    sub_count: u64;
-}
-
-public data BlockTransferSummary [copy] {
-    virtual_uses_mask: u64;
-    virtual_kills_mask: u64;
-    unit_uses_mask: u64;
-    unit_kills_mask: u64;
-}
-
-public data BlockLiveState [copy] {
-    virtual_entry: u64;
-    virtual_exit: u64;
-    unit_entry: u64;
-    unit_exit: u64;
 }
 
 public data ConstraintOperand [copy] {
@@ -54,411 +30,25 @@ public data ConstraintOperand [copy] {
     early_clobber: bool8;
 }
 
-machine bit_for_vreg(
-    reg: u32
-) -> u64 {
-    transition (reg >= MAX_TRACKED_VREG_BITS) {
-        true -> 0u64,
-        false -> {
-            1u64 << (reg as u64)
-        }
-    }
-}
-
-machine validate_edge_subs_loop(
-    subs: @[EdgeSubPair],
-    sub_base: u64,
-    sub_count: u64,
-    sub_offset: u64
-) -> bool8
-    requires sub_base <= subs.length && sub_count <= subs.length - sub_base && sub_offset <= sub_count
-    terminates by sub_count - sub_offset {
-    transition (sub_offset >= sub_count) {
-        true -> true,
-        false -> {
-            let pair: EdgeSubPair = subs[sub_base + sub_offset];
-            transition (pair.parameter >= MAX_TRACKED_VREG_BITS || pair.argument >= MAX_TRACKED_VREG_BITS) {
-                true -> false,
-                false -> validate_edge_subs_loop(subs, sub_base, sub_count, sub_offset + 1u64)
-            }
-        }
-    }
-}
-
-machine validate_liveness_edges_loop(
-    block_count: u64,
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    subs: @[EdgeSubPair],
-    edge_index: u64
-) -> bool8
-    requires edge_count <= edges.length && edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition (edge_index >= edge_count) {
-        true -> true,
-        false -> {
-            let edge: LivenessEdge = edges[edge_index];
-            let block_bounds_ok: bool8 = edge.source_block < block_count && edge.target_block < block_count;
-            let sub_bounds_ok: bool8 = edge.sub_start <= subs.length && edge.sub_count <= subs.length - edge.sub_start;
-            transition (!block_bounds_ok || !sub_bounds_ok) {
-                true -> false,
-                false -> {
-                    transition (!validate_edge_subs_loop(subs, edge.sub_start, edge.sub_count, 0u64)) {
-                        true -> false,
-                        false -> validate_liveness_edges_loop(block_count, edges, edge_count, subs, edge_index + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine apply_edge_subs_loop(
-    subs: @[EdgeSubPair],
-    sub_base: u64,
-    sub_count: u64,
-    offset: u64,
-    target_entry: u64,
-    param_mask: u64,
-    arg_mask: u64
-) -> u64
-    requires sub_base <= subs.length && sub_count <= subs.length - sub_base && offset <= sub_count
-    terminates by sub_count - offset {
-    transition (offset >= sub_count) {
-        true -> {
-            (target_entry & (~param_mask)) | arg_mask
-        },
-        false -> {
-            let pair: EdgeSubPair = subs[sub_base + offset];
-            let p_bit: u64 = bit_for_vreg(pair.parameter);
-            let a_bit: u64 = bit_for_vreg(pair.argument);
-            let next_arg: u64 = match (target_entry & p_bit) != 0u64 {
-                true -> arg_mask | a_bit,
-                false -> arg_mask
-            };
-            apply_edge_subs_loop(subs, sub_base, sub_count, offset + 1u64, target_entry, param_mask | p_bit, next_arg)
-        }
-    }
-}
-
-machine accumulate_block_exits_loop(
-    block_idx: u64,
-    block_count: u64,
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    subs: @[EdgeSubPair],
-    states: @[BlockLiveState],
-    edge_idx: u64,
-    v_exit: u64,
-    u_exit: u64
-) -> BlockLiveState
-    requires block_count <= states.length && edge_count <= edges.length && edge_idx <= edge_count
-    terminates by edge_count - edge_idx {
-    transition (edge_idx >= edge_count) {
-        true -> BlockLiveState {
-                virtual_entry: 0u64,
-                virtual_exit: v_exit,
-                unit_entry: 0u64,
-                unit_exit: u_exit
-            },
-        false -> {
-            let e: LivenessEdge = edges[edge_idx];
-            transition (e.source_block != block_idx || e.target_block >= block_count) {
-                true -> accumulate_block_exits_loop(block_idx, block_count, edges, edge_count, subs, states, edge_idx + 1u64, v_exit, u_exit),
-                false -> {
-                    let target_state: BlockLiveState = states[e.target_block];
-                    let contrib: u64 = match e.sub_count == 0u64 || e.sub_start > subs.length || e.sub_count > subs.length - e.sub_start {
-                        true -> target_state.virtual_entry,
-                        false -> apply_edge_subs_loop(subs, e.sub_start, e.sub_count, 0u64, target_state.virtual_entry, 0u64, 0u64)
-                    };
-                    accumulate_block_exits_loop(
-                        block_idx,
-                        block_count,
-                        edges,
-                        edge_count,
-                        subs,
-                        states,
-                        edge_idx + 1u64,
-                        v_exit | contrib,
-                        u_exit | target_state.unit_entry
-                    )
-                }
-            }
-        }
-    }
-}
-
-// Allocation appends edges in source order. Verify that once, then consume
-// each block's suffix in reverse block order without rescanning other edges.
-machine source_ordered(
-    edges: @[LivenessEdge],
-    end: u64
-) -> bool8
-    requires end <= edges.length
-    terminates by end {
-    transition end >= 2 {
-        false -> true,
-        true ->
-            match edges[end - 2].source_block <= edges[end - 1].source_block {
-                true -> source_ordered(edges, end - 1),
-                false -> false
-            }
-    }
-}
-
-machine edge_start(
-    edges: @[LivenessEdge],
-    end: u64,
-    block: u64
-) -> u64
-    requires end <= edges.length
-    ensures result <= end
-    terminates by end {
-    transition end > 0 && edges[end - 1].source_block == block {
-        true -> edge_start(edges, end - 1, block),
-        false -> end
-    }
-}
-
-machine fixpoint_sweep_blocks_loop(
-    transfers: @[BlockTransferSummary],
-    block_count: u64,
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    subs: @[EdgeSubPair],
-    idx: u64,
-    changed: bool8,
-    ordered: bool8,
-    states: @mutable [BlockLiveState]
-) -> bool8
-    requires block_count <= transfers.length && block_count <= states.length && edge_count <= edges.length && idx <= block_count
-    terminates by idx {
-    transition (idx == 0u64) {
-        true -> changed,
-        false -> {
-            let b: u64 = idx - 1u64;
-            let first: u64 = match ordered {
-                true -> edge_start(edges, edge_count, b),
-                false -> 0
-            };
-            let remaining: u64 = match ordered {
-                true -> first,
-                false -> edge_count
-            };
-            let exits: BlockLiveState = accumulate_block_exits_loop(b, block_count, edges, edge_count, subs, states, first, 0u64, 0u64);
-            let tr_b: BlockTransferSummary = transfers[b];
-            let new_v_in: u64 = (exits.virtual_exit & (~tr_b.virtual_kills_mask)) | tr_b.virtual_uses_mask;
-            let new_u_in: u64 = (exits.unit_exit & (~tr_b.unit_kills_mask)) | tr_b.unit_uses_mask;
-            let prev: BlockLiveState = states[b];
-            let diff: bool8 = prev.virtual_entry != new_v_in || prev.virtual_exit != exits.virtual_exit || prev.unit_entry != new_u_in || prev.unit_exit != exits.unit_exit;
-            states[b] = BlockLiveState {
-                virtual_entry: new_v_in,
-                virtual_exit: exits.virtual_exit,
-                unit_entry: new_u_in,
-                unit_exit: exits.unit_exit
-            };
-            fixpoint_sweep_blocks_loop(transfers, block_count, edges, remaining, subs, b, changed || diff, ordered, states)
-        }
-    }
-}
-
-machine unset_bits_u64(
-    mask: u64
-) -> u64
-    ensures result <= 64u64 {
-    let inverted: u64 = ~mask;
-    let x1: u64 = inverted -% ((inverted >> 1u64) & 6148914691236517205u64);
-    let x2: u64 = (x1 & 3689348814741910323u64) +% ((x1 >> 2u64) & 3689348814741910323u64);
-    let x3: u64 = (x2 +% (x2 >> 4u64)) & 1085102592571150095u64;
-    let x4: u64 = (x3 *% 72340172838076673u64) >> 56u64;
-    transition x4 <= 64u64 {
-        true -> x4,
-        false -> 64u64
-    }
-}
-
-machine total_unset_bits_loop(
-    states: @[BlockLiveState],
-    block_count: u64,
-    idx: u64,
-    acc: u64
-) -> u64
-    requires block_count <= states.length && block_count <= MAX_LIVENESS_BLOCKS && idx <= block_count && acc <= idx * 256u64
-    terminates by block_count - idx {
-    transition (idx >= block_count) {
-        true -> acc,
-        false -> {
-            let st: BlockLiveState = states[idx];
-            let block_unset: u64 = unset_bits_u64(st.virtual_entry) + unset_bits_u64(st.virtual_exit) + unset_bits_u64(st.unit_entry) + unset_bits_u64(st.unit_exit);
-            total_unset_bits_loop(states, block_count, idx + 1u64, acc + block_unset)
-        }
-    }
-}
-
-machine run_fixpoint_loop(
-    transfers: @[BlockTransferSummary],
-    block_count: u64,
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    subs: @[EdgeSubPair],
-    ordered: bool8,
-    rem_unset_bits: u64,
-    states: @mutable [BlockLiveState]
-) -> bool8
-    requires block_count <= transfers.length && block_count <= states.length && block_count <= MAX_LIVENESS_BLOCKS && edge_count <= edges.length
-    terminates by rem_unset_bits {
-    let changed: bool8 = fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, block_count, false, ordered, states);
-    transition (!changed) {
-        true -> true,
-        false -> {
-            let next_unset: u64 = total_unset_bits_loop(@states[..], block_count, 0u64, 0u64);
-            transition (next_unset < rem_unset_bits) {
-                true -> run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, ordered, next_unset, states),
-                false -> false
-            }
-        }
-    }
-}
-
-machine init_live_states_loop(
-    states: @mutable [BlockLiveState],
-    block_count: u64,
-    idx: u64
-)
-    requires block_count <= states.length && idx <= block_count
-    terminates by block_count - idx {
-    transition (idx >= block_count) {
-        true -> {},
-        false -> {
-            states[idx] = BlockLiveState {
-                virtual_entry: 0u64,
-                virtual_exit: 0u64,
-                unit_entry: 0u64,
-                unit_exit: 0u64
-            };
-            init_live_states_loop(states, block_count, idx + 1u64)
-        }
-    }
-}
-
-// Only blocks with predecessors constrain live-in registers. Visiting edge
-// targets directly also leaves isolated entries unconstrained.
-machine validate_live_in_registers_loop(
-    states: @[BlockLiveState],
-    block_count: u64,
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    valid_register_mask: u64,
-    idx: u64
-) -> u32
-    requires block_count <= states.length && edge_count <= edges.length && idx <= edge_count
-    terminates by edge_count - idx {
-    transition idx < edge_count {
-        false -> LIVE_OK,
-        true -> {
-            let target: u64 = edges[idx].target_block;
-            transition target < block_count && target < states.length && (states[target].virtual_entry & (~valid_register_mask)) == 0 {
-                false -> LIVE_ERR_FUNCTION_MISMATCH,
-                true -> validate_live_in_registers_loop(states, block_count, edges, edge_count, valid_register_mask, idx + 1)
-            }
-        }
-    }
-}
-
-public machine compute_liveness_flow(
-    transfers: @[BlockTransferSummary],
-    block_count: u64,
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    subs: @[EdgeSubPair],
-    valid_register_mask: u64,
-    out_states: @mutable [BlockLiveState]
-) -> u32
-    requires block_count <= transfers.length && block_count <= out_states.length && edge_count <= edges.length {
-    transition (block_count > MAX_LIVENESS_BLOCKS) {
-        true -> LIVE_ERR_FUNCTION_MISMATCH,
-        false -> {
-            transition (!validate_liveness_edges_loop(block_count, edges, edge_count, subs, 0u64)) {
-                true -> LIVE_ERR_FUNCTION_MISMATCH,
-                false -> {
-                    init_live_states_loop(out_states, block_count, 0u64);
-                    let init_unset: u64 = total_unset_bits_loop(@out_states[..], block_count, 0u64, 0u64);
-                    let converged: bool8 = run_fixpoint_loop(
-                        transfers,
-                        block_count,
-                        edges,
-                        edge_count,
-                        subs,
-                        source_ordered(edges, edge_count),
-                        init_unset,
-                        out_states
-                    );
-                    transition (!converged) {
-                        true -> LIVE_ERR_FUNCTION_MISMATCH,
-                        false -> {
-                            transition (edge_count == 0u64) {
-                                true -> LIVE_OK,
-                                false -> validate_live_in_registers_loop(out_states, block_count, edges, edge_count, valid_register_mask, 0u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
+// Edge substitutions are stored contiguously. A caller can query either
+// a single edge's span or all substitutions in the function.
 public machine has_edge_use(
-    edges: @[LivenessEdge],
-    edge_count: u64,
     subs: @[EdgeSubPair],
     register: u32
-) -> bool8
-    requires edge_count <= edges.length {
-    has_edge_use_loop(edges, edge_count, subs, register, 0u64)
-}
+) -> bool8 {
+    search(subs, register, 0)
 
-machine edge_subs_uses_reg_loop(
-    subs: @[EdgeSubPair],
-    base: u64,
-    count: u64,
-    offset: u64,
-    register: u32
-) -> bool8
-    requires base <= subs.length && count <= subs.length - base && offset <= count
-    terminates by count - offset {
-    transition (offset >= count) {
-        true -> false,
-        false -> {
-            transition (subs[base + offset].argument == register) {
-                true -> true,
-                false -> edge_subs_uses_reg_loop(subs, base, count, offset + 1u64, register)
-            }
-        }
-    }
-}
-
-machine has_edge_use_loop(
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    subs: @[EdgeSubPair],
-    register: u32,
-    idx: u64
-) -> bool8
-    requires edge_count <= edges.length && idx <= edge_count
-    terminates by edge_count - idx {
-    transition (idx >= edge_count) {
-        true -> false,
-        false -> {
-            let e: LivenessEdge = edges[idx];
-            let found: bool8 = match e.sub_start <= subs.length && e.sub_count <= subs.length - e.sub_start {
-                true -> edge_subs_uses_reg_loop(subs, e.sub_start, e.sub_count, 0u64, register),
-                false -> false
-            };
-            transition (found) {
-                true -> true,
-                false -> has_edge_use_loop(edges, edge_count, subs, register, idx + 1u64)
-            }
+    machine search(
+        pairs: @[EdgeSubPair],
+        target: u32,
+        index: u64
+    ) -> bool8
+        requires index <= pairs.length
+        terminates by pairs.length - index {
+        transition {
+            index == pairs.length -> false,
+            pairs[index].argument == target -> true,
+            _ -> search(pairs, target, index + 1)
         }
     }
 }
@@ -719,97 +309,111 @@ public machine unit_in_filter_bitmask_or_sorted(
     }
 }
 
-/// Unbounded 1:1 Omega port of Rust `FunctionFlow::compute_domains`'s multi-word
-/// bitset + flat-CSR predecessor worklist backward liveness solver.
-/// Supports arbitrary `word_count` (removing the 64-vreg cap) and O(V+E)
-/// worklist convergence over CSR edges (`edge_offsets`, `edge_targets`,
-/// `edge_sub_offsets`, `edge_subs`).
-public machine compute_liveness_flow_words(
-    block_count: u64,
-    word_count: u64,
-    edge_count: u64,
+// Block and edge positions are u32. A row can represent every u32
+// virtual register followed by every u16 architectural unit. Only the
+// virtual prefix participates in edge substitution.
+const POSITION_LIMIT: u64 = 4294967295u64;
+const REGISTER_WORDS: u64 = 67108864u64;
+const UNIT_WORDS: u64 = 1024u64;
+const MAX_WORDS: u64 = REGISTER_WORDS + UNIT_WORDS;
+const MAX_BASE: u64 = POSITION_LIMIT * MAX_WORDS;
+
+public data FlowShape [copy] {
+    blocks: u64;
+    edges: u64;
+    virtual_words: u64;
+    unit_words: u64;
+}
+
+// All word arrays use the same block-major layout. Each edge belongs to
+// its source block's offset range. A second offset table indexes that
+// edge's parameter substitutions. Both entry and exit sets are retained.
+public machine compute_liveness_flow(
+    shape: FlowShape,
     use_words: @[u64],
     kill_words: @[u64],
     edge_offsets: @[u32],
     edge_targets: @[u32],
     edge_sub_offsets: @[u32],
     edge_subs: @[EdgeSubPair],
-    valid_register_words: @[u64],
+    valid_words: @[u64],
     pred_offsets: @mutable [u32],
     pred_cursors: @mutable [u32],
     pred_entries: @mutable [u32],
     pending: @mutable [bool8],
     work_stack: @mutable [u32],
-    scratch_exit_words: @mutable [u64],
+    exit_words_out: @mutable [u64],
     scratch_param_words: @mutable [u64],
     entry_words_out: @mutable [u64]
-) -> u32
-    requires block_count <= 4096u64
-    requires word_count >= 1u64 && word_count <= 256u64
-    requires edge_count <= 16384u64
-    requires block_count * word_count <= use_words.length
-    requires block_count * word_count <= kill_words.length
-    requires block_count * word_count <= entry_words_out.length
-    requires block_count + 1u64 <= edge_offsets.length
-    requires edge_count <= edge_targets.length
-    requires edge_count + 1u64 <= edge_sub_offsets.length
-    requires word_count <= valid_register_words.length
-    requires block_count + 1u64 <= pred_offsets.length
-    requires block_count <= pred_cursors.length
-    requires edge_count <= pred_entries.length
-    requires block_count <= pending.length
-    requires block_count <= work_stack.length
-    requires word_count <= scratch_exit_words.length
-    requires word_count <= scratch_param_words.length {
-    let total_bits: u64 = word_count * 64u64;
-    let total_words: u64 = block_count * word_count;
-    let offsets_ok: bool8 = edge_offsets[0u64] == 0u32 && (edge_offsets[block_count] as u64) == edge_count && check_csr_u32_monotone(
-        edge_offsets,
-        block_count,
-        0u64
-    ) && edge_sub_offsets[0u64] == 0u32 && (edge_sub_offsets[edge_count] as u64) <= edge_subs.length && check_csr_u32_monotone(
-        edge_sub_offsets,
-        edge_count,
-        0u64
-    );
-    let edges_ok: bool8 = offsets_ok && validate_csr_edges(block_count, total_bits, edge_count, edge_targets, edge_sub_offsets, edge_subs, 0u64);
-    transition !edges_ok {
-        true -> LIVE_ERR_FUNCTION_MISMATCH,
-        false -> {
-            zero_u64_slice(entry_words_out, total_words, 0u64);
-            zero_u64_slice(scratch_exit_words, word_count, 0u64);
-            zero_u64_slice(scratch_param_words, word_count, 0u64);
-            // Build flat CSR predecessor table via 2-pass counting sort.
-            zero_u32_slice(pred_offsets, block_count + 1u64, 0u64);
-            count_preds_loop(edge_targets, edge_count, block_count, pred_offsets, 0u64);
-            prefix_preds_loop(pred_offsets, pred_cursors, block_count, edge_count, 0u64);
-            scatter_preds_blocks(edge_offsets, edge_targets, block_count, edge_count, pred_cursors, pred_entries, 0u64);
-            // Seed worklist in reverse block order (exact match with Rust `work`).
-            seed_worklist_loop(block_count, pending, work_stack, 0u64);
-            let max_steps: u64 = block_count * total_bits + block_count + 1u64;
-            let converged: bool8 = worklist_drain_loop(
-                block_count,
-                word_count,
-                edge_count,
-                use_words,
-                kill_words,
-                edge_offsets,
-                edge_targets,
-                edge_sub_offsets,
-                edge_subs,
-                pred_offsets,
-                pred_entries,
-                pending,
-                work_stack,
-                block_count,
-                scratch_exit_words,
-                scratch_param_words,
-                entry_words_out,
-                max_steps
-            );
-            transition !converged {
-                true -> LIVE_ERR_FUNCTION_MISMATCH,
-                false -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words_out, valid_register_words, 0u64)
+) -> u32 {
+    let block_count: u64 = shape.blocks;
+    let edge_count: u64 = shape.edges;
+    let word_count: u64 = shape.virtual_words +| shape.unit_words;
+    transition block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT && word_count >= 1 && word_count <= MAX_WORDS && shape.virtual_words <= REGISTER_WORDS
+            && shape.unit_words <= UNIT_WORDS {
+        false -> LIVE_ERR_FUNCTION_MISMATCH,
+        true -> {
+            let total_words: u64 = block_count * word_count;
+            transition {
+                total_words > use_words.length || total_words > kill_words.length || word_count > valid_words.length || block_count >= edge_offsets.length || edge_count > edge_targets.length || edge_count >= edge_sub_offsets.length ->
+                    LIVE_ERR_FUNCTION_MISMATCH,
+                total_words > entry_words_out.length || total_words > exit_words_out.length || word_count > scratch_param_words.length || block_count >= pred_offsets.length || block_count > pred_cursors.length || edge_count > pred_entries.length || block_count > pending.length || block_count > work_stack.length ->
+                    LIVE_ERR_SHORT_SCRATCH,
+                _ -> {
+                    let total_bits: u64 = shape.virtual_words * 64;
+                    let offsets_ok: bool8 = edge_offsets[0u64] == 0u32 && (edge_offsets[block_count] as u64) == edge_count && check_csr_u32_monotone(
+                        edge_offsets,
+                        block_count,
+                        0u64
+                    ) && edge_sub_offsets[0u64] == 0u32 && (edge_sub_offsets[edge_count] as u64) <= edge_subs.length && check_csr_u32_monotone(
+                        edge_sub_offsets,
+                        edge_count,
+                        0u64
+                    );
+                    let edges_ok: bool8 = offsets_ok && validate_csr_edges(block_count, total_bits, edge_count, edge_targets, edge_sub_offsets, edge_subs, 0u64);
+                    transition !edges_ok {
+                        true -> LIVE_ERR_FUNCTION_MISMATCH,
+                        false -> {
+                            zero_u64_slice(entry_words_out, total_words, 0u64);
+                            zero_u64_slice(exit_words_out, total_words, 0u64);
+                            zero_u64_slice(scratch_param_words, word_count, 0u64);
+                            // Build flat CSR predecessor table via 2-pass counting sort.
+                            zero_u32_slice(pred_offsets, block_count + 1u64, 0u64);
+                            count_preds_loop(edge_targets, edge_count, block_count, pred_offsets, 0u64);
+                            prefix_preds_loop(pred_offsets, pred_cursors, block_count, edge_count, 0u64);
+                            scatter_preds_blocks(edge_offsets, edge_targets, block_count, edge_count, pred_cursors, pred_entries, 0u64);
+                            // Seed worklist in reverse block order (exact match with Rust `work`).
+                            seed_worklist_loop(block_count, pending, work_stack, 0u64);
+                            // Seed each block once. Each bit added at a target can wake
+                            // each incoming edge at most once.
+                            let max_steps: u64 = block_count +| (edge_count *| (word_count * 64));
+                            let converged: bool8 = worklist_drain_loop(
+                                block_count,
+                                word_count,
+                                edge_count,
+                                use_words,
+                                kill_words,
+                                edge_offsets,
+                                edge_targets,
+                                edge_sub_offsets,
+                                edge_subs,
+                                pred_offsets,
+                                pred_entries,
+                                pending,
+                                work_stack,
+                                block_count,
+                                exit_words_out,
+                                scratch_param_words,
+                                entry_words_out,
+                                max_steps
+                            );
+                            transition !converged {
+                                true -> LIVE_ERR_FUNCTION_MISMATCH,
+                                false -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words_out, valid_words, 0u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -819,7 +423,7 @@ public machine compute_liveness_flow_words(
         limit: u64,
         idx: u64
     ) -> bool8
-        requires limit <= 16384u64 && limit + 1u64 <= offsets.length && idx <= limit
+        requires limit <= POSITION_LIMIT && limit + 1u64 <= offsets.length && idx <= limit
         terminates by limit - idx {
         transition idx < limit {
             false -> true,
@@ -860,7 +464,7 @@ public machine compute_liveness_flow_words(
         edge_subs: @[EdgeSubPair],
         idx: u64
     ) -> bool8
-        requires edge_count <= 16384u64
+        requires edge_count <= POSITION_LIMIT
         requires edge_count <= edge_targets.length
         requires edge_count + 1u64 <= edge_sub_offsets.length
         requires idx <= edge_count
@@ -922,7 +526,7 @@ public machine compute_liveness_flow_words(
         pred_offsets: @mutable [u32],
         idx: u64
     )
-        requires block_count <= 4096u64 && edge_count <= 16384u64
+        requires block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT
         requires edge_count <= edge_targets.length
         requires block_count + 1u64 <= pred_offsets.length
         requires idx <= edge_count
@@ -934,7 +538,7 @@ public machine compute_liveness_flow_words(
                 match target < block_count && target + 1u64 < pred_offsets.length {
                     true -> {
                         let cur: u32 = pred_offsets[target + 1u64];
-                        match cur < 16384u32 {
+                        match cur < 4294967295u32 {
                             true -> {
                                 pred_offsets[target + 1u64] = cur + 1u32;
                             },
@@ -955,7 +559,7 @@ public machine compute_liveness_flow_words(
         edge_count: u64,
         idx: u64
     )
-        requires block_count <= 4096u64 && edge_count <= 16384u64
+        requires block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT
         requires block_count + 1u64 <= pred_offsets.length
         requires block_count <= pred_cursors.length
         requires idx <= block_count
@@ -969,7 +573,7 @@ public machine compute_liveness_flow_words(
                 match base <= edge_count && deg <= edge_count - base {
                     true -> {
                         let sum: u64 = base + deg;
-                        match sum <= 16384u64 {
+                        match sum <= POSITION_LIMIT {
                             true -> {
                                 pred_offsets[idx + 1u64] = sum as u32;
                             },
@@ -997,7 +601,7 @@ public machine compute_liveness_flow_words(
         pred_cursors: @mutable [u32],
         pred_entries: @mutable [u32]
     )
-        requires source_block < block_count && block_count <= 4096u64 && edge_count <= 16384u64
+        requires source_block < block_count && block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT
         requires cursor <= end_cursor && end_cursor <= edge_targets.length
         requires block_count <= pred_cursors.length && edge_count <= pred_entries.length
         terminates by end_cursor - cursor {
@@ -1032,7 +636,7 @@ public machine compute_liveness_flow_words(
         pred_entries: @mutable [u32],
         block: u64
     )
-        requires block_count <= 4096u64 && edge_count <= 16384u64
+        requires block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT
         requires block_count + 1u64 <= edge_offsets.length
         requires edge_count <= edge_targets.length
         requires block_count <= pred_cursors.length
@@ -1061,7 +665,7 @@ public machine compute_liveness_flow_words(
         work_stack: @mutable [u32],
         idx: u64
     )
-        requires block_count <= 4096u64
+        requires block_count <= POSITION_LIMIT
         requires block_count <= pending.length
         requires block_count <= work_stack.length
         requires idx <= block_count
@@ -1083,7 +687,7 @@ public machine compute_liveness_flow_words(
         end_cursor: u64,
         param_words: @mutable [u64]
     )
-        requires word_count <= 256u64 && word_count <= param_words.length
+        requires word_count <= MAX_WORDS && word_count <= param_words.length
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor {
         transition cursor < end_cursor {
@@ -1110,7 +714,7 @@ public machine compute_liveness_flow_words(
         end_cursor: u64,
         param_words: @mutable [u64]
     )
-        requires word_count <= 256u64 && word_count <= param_words.length
+        requires word_count <= MAX_WORDS && word_count <= param_words.length
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor {
         transition cursor < end_cursor {
@@ -1135,8 +739,8 @@ public machine compute_liveness_flow_words(
         exit_words: @mutable [u64],
         w: u64
     )
-        requires word_count <= 256u64 && word_count <= exit_words.length
-        requires target_base <= 1048576u64 && target_base + word_count <= entry_words.length
+        requires word_count <= MAX_WORDS && word_count <= exit_words.length
+        requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
         requires w <= word_count
         terminates by word_count - w {
         transition w < word_count {
@@ -1156,8 +760,8 @@ public machine compute_liveness_flow_words(
         exit_words: @mutable [u64],
         w: u64
     )
-        requires word_count <= 256u64 && word_count <= param_words.length && word_count <= exit_words.length
-        requires target_base <= 1048576u64 && target_base + word_count <= entry_words.length
+        requires word_count <= MAX_WORDS && word_count <= param_words.length && word_count <= exit_words.length
+        requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
         requires w <= word_count
         terminates by word_count - w {
         transition w < word_count {
@@ -1178,8 +782,8 @@ public machine compute_liveness_flow_words(
         end_cursor: u64,
         exit_words: @mutable [u64]
     )
-        requires word_count <= 256u64 && word_count <= exit_words.length
-        requires target_base <= 1048576u64 && target_base + word_count <= entry_words.length
+        requires word_count <= MAX_WORDS && word_count <= exit_words.length
+        requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor {
         transition cursor < end_cursor {
@@ -1219,9 +823,9 @@ public machine compute_liveness_flow_words(
         exit_words: @mutable [u64],
         param_words: @mutable [u64]
     )
-        requires block_count <= 4096u64 && word_count <= 256u64
+        requires block_count <= POSITION_LIMIT && word_count <= MAX_WORDS
         requires block_count * word_count <= entry_words.length
-        requires cursor <= end_cursor && end_cursor <= 16384u64 && end_cursor <= edge_targets.length && end_cursor + 1u64 <= edge_sub_offsets.length
+        requires cursor <= end_cursor && end_cursor <= POSITION_LIMIT && end_cursor <= edge_targets.length && end_cursor + 1u64 <= edge_sub_offsets.length
         requires word_count <= exit_words.length && word_count <= param_words.length
         terminates by end_cursor - cursor {
         transition cursor < end_cursor {
@@ -1233,7 +837,7 @@ public machine compute_liveness_flow_words(
                 match target < block_count {
                     true -> {
                         let t_base: u64 = target * word_count;
-                        match t_base <= 1048576u64 && t_base + word_count <= entry_words.length {
+                        match t_base <= MAX_BASE && t_base + word_count <= entry_words.length {
                             true -> {
                                 match s_start == s_end {
                                     true -> {
@@ -1278,13 +882,13 @@ public machine compute_liveness_flow_words(
         word_count: u64,
         use_words: @[u64],
         kill_words: @[u64],
-        exit_words: @mutable [u64],
+        exit_words: @[u64],
         entry_words_out: @mutable [u64],
         w: u64,
         diff: u64
     ) -> u64
-        requires word_count <= 256u64 && word_count <= exit_words.length
-        requires b_base <= 1048576u64
+        requires word_count <= MAX_WORDS && word_count <= exit_words.length
+        requires b_base <= MAX_BASE
         requires b_base + word_count <= use_words.length
         requires b_base + word_count <= kill_words.length
         requires b_base + word_count <= entry_words_out.length
@@ -1295,7 +899,7 @@ public machine compute_liveness_flow_words(
             true -> {
                 let idx: u64 = b_base + w;
                 let ex: u64 = exit_words[w];
-                exit_words[w] = 0u64;
+
                 let next_w: u64 = (ex & (~kill_words[idx])) | use_words[idx];
                 let old_w: u64 = entry_words_out[idx];
                 entry_words_out[idx] = next_w;
@@ -1313,7 +917,7 @@ public machine compute_liveness_flow_words(
         work_stack: @mutable [u32],
         stack_len: u64
     ) -> u64
-        requires block_count <= 4096u64
+        requires block_count <= POSITION_LIMIT
         requires cursor <= end_cursor && end_cursor <= pred_entries.length
         requires block_count <= pending.length && block_count <= work_stack.length
         requires stack_len <= block_count
@@ -1350,14 +954,14 @@ public machine compute_liveness_flow_words(
         pending: @mutable [bool8],
         work_stack: @mutable [u32],
         stack_len: u64,
-        scratch_exit_words: @mutable [u64],
+        exit_words_out: @mutable [u64],
         scratch_param_words: @mutable [u64],
         entry_words_out: @mutable [u64],
         steps: u64
     ) -> bool8
-        requires block_count <= 4096u64
-        requires word_count >= 1u64 && word_count <= 256u64
-        requires edge_count <= 16384u64
+        requires block_count <= POSITION_LIMIT
+        requires word_count >= 1u64 && word_count <= MAX_WORDS
+        requires edge_count <= POSITION_LIMIT
         requires block_count * word_count <= use_words.length
         requires block_count * word_count <= kill_words.length
         requires block_count * word_count <= entry_words_out.length
@@ -1369,7 +973,7 @@ public machine compute_liveness_flow_words(
         requires block_count <= pending.length
         requires block_count <= work_stack.length
         requires stack_len <= block_count
-        requires word_count <= scratch_exit_words.length
+        requires block_count * word_count <= exit_words_out.length
         requires word_count <= scratch_param_words.length
         terminates by steps {
         transition stack_len == 0u64 || steps == 0u64 {
@@ -1378,33 +982,22 @@ public machine compute_liveness_flow_words(
                 let popped_len: u64 = stack_len - 1u64;
                 let blk: u64 = work_stack[popped_len] as u64;
                 transition blk < block_count {
-                    false ->
-                        worklist_drain_loop(
-                            block_count,
-                            word_count,
-                            edge_count,
-                            use_words,
-                            kill_words,
-                            edge_offsets,
-                            edge_targets,
-                            edge_sub_offsets,
-                            edge_subs,
-                            pred_offsets,
-                            pred_entries,
-                            pending,
-                            work_stack,
-                            popped_len,
-                            scratch_exit_words,
-                            scratch_param_words,
-                            entry_words_out,
-                            steps - 1u64
-                        ),
+                    false -> false,
                     true -> {
                         pending[blk] = false;
                         let e_start: u64 = edge_offsets[blk] as u64;
                         let e_end: u64 = edge_offsets[blk + 1u64] as u64;
-                        match e_start <= e_end && e_end <= 16384u64 && e_end <= edge_count && e_end <= edge_targets.length && e_end + 1u64 <= edge_sub_offsets.length {
-                            true -> {
+                        let b_base: u64 = blk * word_count;
+                        let p_start: u64 = pred_offsets[blk] as u64;
+                        let p_end: u64 = pred_offsets[blk + 1] as u64;
+                        transition {
+                            p_start > p_end || p_end > edge_count -> false,
+                            e_start > e_end || e_end > edge_count || e_end >= edge_sub_offsets.length || e_end > edge_targets.length -> false,
+                            b_base > MAX_BASE || b_base + word_count > exit_words_out.length || b_base + word_count > use_words.length || b_base + word_count > kill_words.length || b_base + word_count > entry_words_out.length ->
+                                false,
+                            _ -> {
+                                // Transfers only gain bits. Revisit the retained exit
+                                // in place and wake predecessors on entry growth.
                                 accumulate_edges_words(
                                     block_count,
                                     word_count,
@@ -1414,49 +1007,45 @@ public machine compute_liveness_flow_words(
                                     entry_words_out,
                                     e_start,
                                     e_end,
-                                    scratch_exit_words,
+                                    @mutable exit_words_out[b_base..b_base + word_count],
                                     scratch_param_words
                                 );
-                            },
-                            false -> {}
-                        };
-                        let b_base: u64 = blk * word_count;
-                        let diff: u64 = match b_base <= 1048576u64 && b_base + word_count <= use_words.length && b_base + word_count <= kill_words.length
-                                && b_base + word_count <= entry_words_out.length {
-                            true -> apply_block_transfer_words(b_base, word_count, use_words, kill_words, scratch_exit_words, entry_words_out, 0u64, 0u64),
-                            false -> 0u64
-                        };
-                        let next_len: u64 = match diff != 0u64 {
-                            false -> popped_len,
-                            true -> {
-                                let p_start: u64 = pred_offsets[blk] as u64;
-                                let p_end: u64 = pred_offsets[blk + 1u64] as u64;
-                                match p_start <= p_end && p_end <= edge_count {
+                                let diff: u64 = apply_block_transfer_words(
+                                    b_base,
+                                    word_count,
+                                    use_words,
+                                    kill_words,
+                                    @exit_words_out[b_base..b_base + word_count],
+                                    entry_words_out,
+                                    0,
+                                    0
+                                );
+                                let next_len: u64 = match diff != 0 {
                                     true -> schedule_preds_loop(pred_entries, block_count, p_start, p_end, pending, work_stack, popped_len),
                                     false -> popped_len
-                                }
+                                };
+                                worklist_drain_loop(
+                                    block_count,
+                                    word_count,
+                                    edge_count,
+                                    use_words,
+                                    kill_words,
+                                    edge_offsets,
+                                    edge_targets,
+                                    edge_sub_offsets,
+                                    edge_subs,
+                                    pred_offsets,
+                                    pred_entries,
+                                    pending,
+                                    work_stack,
+                                    next_len,
+                                    exit_words_out,
+                                    scratch_param_words,
+                                    entry_words_out,
+                                    steps - 1u64
+                                )
                             }
-                        };
-                        worklist_drain_loop(
-                            block_count,
-                            word_count,
-                            edge_count,
-                            use_words,
-                            kill_words,
-                            edge_offsets,
-                            edge_targets,
-                            edge_sub_offsets,
-                            edge_subs,
-                            pred_offsets,
-                            pred_entries,
-                            pending,
-                            work_stack,
-                            next_len,
-                            scratch_exit_words,
-                            scratch_param_words,
-                            entry_words_out,
-                            steps - 1u64
-                        )
+                        }
                     }
                 }
             }
@@ -1470,8 +1059,8 @@ public machine compute_liveness_flow_words(
         word_count: u64,
         w: u64
     ) -> bool8
-        requires word_count <= 256u64 && word_count <= valid_words.length
-        requires b_base <= 1048576u64 && b_base + word_count <= entry_words.length
+        requires word_count <= MAX_WORDS && word_count <= valid_words.length
+        requires b_base <= MAX_BASE && b_base + word_count <= entry_words.length
         requires w <= word_count
         terminates by word_count - w {
         transition w < word_count {
@@ -1492,7 +1081,7 @@ public machine compute_liveness_flow_words(
         valid_words: @[u64],
         blk: u64
     ) -> u32
-        requires block_count <= 4096u64 && word_count <= 256u64
+        requires block_count <= POSITION_LIMIT && word_count <= MAX_WORDS
         requires block_count + 1u64 <= pred_offsets.length
         requires block_count * word_count <= entry_words.length
         requires word_count <= valid_words.length
@@ -1505,7 +1094,7 @@ public machine compute_liveness_flow_words(
                     true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64),
                     false -> {
                         let b_base: u64 = blk * word_count;
-                        transition b_base <= 1048576u64 && b_base + word_count <= entry_words.length {
+                        transition b_base <= MAX_BASE && b_base + word_count <= entry_words.length {
                             false -> LIVE_ERR_FUNCTION_MISMATCH,
                             true ->
                                 match check_block_valid_words(entry_words, valid_words, b_base, word_count, 0u64) {
