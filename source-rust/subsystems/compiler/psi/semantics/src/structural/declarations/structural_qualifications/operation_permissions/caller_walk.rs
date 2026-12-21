@@ -20,7 +20,8 @@ pub(super) struct UnrestrictedBranches {
 impl UnrestrictedBranches {
     pub(super) fn new(machine_count: usize) -> Self {
         // Bound scratch by module size, independently of the number of
-        // paths. A full shard falls back to the ordinary walk.
+        // paths. Recycle each shard independently so early, cold branches
+        // cannot permanently displace later shared caller components.
         const SHARDS: usize = 256;
         Self {
             shards: (0..SHARDS).map(|_| Mutex::default()).collect(),
@@ -149,9 +150,12 @@ impl<'a> CallerWalk<'a> {
             if unrestricted && member != 0 {
                 let key = (subject.clone(), self.check);
                 let mut shard = self.branches.shard(&key);
-                if shard.rows.len() < self.branches.shard_limit {
-                    shard.insert(key, ());
+                if shard.rows.len() == self.branches.shard_limit {
+                    // Forgetting a completed proof only causes a fresh walk.
+                    // Active components and barriers stay local to this DFS.
+                    shard.clear();
                 }
+                shard.insert(key, ());
             }
             if member == root {
                 break;
@@ -259,6 +263,59 @@ mod tests {
                 assert_eq!(reaches(&branches, check, position), governed);
             }
         }
+    }
+
+    // Fill the bounded table with unrelated completed branches, then have
+    // many accesses share a new chain. Every walk must reach the chain's
+    // governed sibling, even if all its unrestricted nodes are reusable.
+    #[test]
+    fn shared_chain_after_branch_pressure() {
+        let check = Check::Outside(false);
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let branches = UnrestrictedBranches::new(0);
+            let mut fill = CallerWalk::new(&branches, check, subject(0));
+            descend(&mut fill, false, false, &(1..80_001).collect::<Vec<_>>());
+            for _ in 1..80_001 {
+                descend(&mut fill, false, false, &[]);
+            }
+            assert!(fill.next().unwrap().is_none());
+            drop(fill);
+
+            let start = std::time::Instant::now();
+            let mut visits = 0;
+            let mut governed = 0;
+            for access in 0..128 {
+                let mut walk = CallerWalk::new(&branches, check, subject(90_000 + access));
+                descend(&mut walk, false, false, &[81_000, 80_001]);
+                while let Some(current) = walk.next().unwrap() {
+                    let position = current.position.1;
+                    walk.enter(&current, false);
+                    let mut callers = SubjectCallers::default();
+                    if position == 81_000 {
+                        governed += 1;
+                    } else {
+                        visits += 1;
+                        if position < 80_512 {
+                            callers.subjects.push(subject(position + 1));
+                        }
+                    }
+                    walk.follow(position == 81_000, callers);
+                }
+            }
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(std::hint::black_box(governed), 128);
+            // The first walk must check every link. A collision during the
+            // fill may evict a link, but cannot disable reuse permanently.
+            assert!((512..=1024).contains(&std::hint::black_box(visits)));
+        }
+        samples.sort_by(f64::total_cmp);
+        eprintln!(
+            "shared chain ms min={:.3} avg={:.3} max={:.3}",
+            samples[0],
+            samples.iter().sum::<f64>() / samples.len() as f64,
+            samples.last().unwrap()
+        );
     }
 
     #[test]
