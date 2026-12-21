@@ -845,10 +845,19 @@ data DomainSet {
 // Selection has already materialized the edge moves.
 data ControlFlow {
     dense: bool8;
-    edges: [|flow|::LivenessEdge; MAX_FLOW_EDGES];
+    targets: [u32; MAX_FLOW_EDGES];
+    offsets: [u32; |selected_ir|::MAX_SELECTED_BLOCKS + 1];
+    substitution_offsets: [u32; MAX_FLOW_EDGES + 1];
     edge_count: u64;
-    transfers: [|flow|::BlockTransferSummary; |selected_ir|::MAX_SELECTED_BLOCKS];
-    live: [|flow|::BlockLiveState; |selected_ir|::MAX_SELECTED_BLOCKS];
+    uses: [u64; |selected_ir|::MAX_SELECTED_BLOCKS];
+    kills: [u64; |selected_ir|::MAX_SELECTED_BLOCKS];
+    entries: [u64; |selected_ir|::MAX_SELECTED_BLOCKS];
+    exits: [u64; |selected_ir|::MAX_SELECTED_BLOCKS];
+    predecessors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS + 1];
+    cursors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
+    sources: [u32; MAX_FLOW_EDGES];
+    pending: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
+    stack: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
     conflicts: [DomainSet; MAX_DOMAINS];
     crossing: DomainSet;
     parameters: DomainSet;
@@ -908,12 +917,25 @@ machine scan_block(
     }
 }
 
+machine store_edge_offset(
+    graph: @mutable ControlFlow,
+    block: u64
+) -> bool8 {
+    let edge: u64 = graph.edge_count;
+    transition block < graph.offsets.length && edge <= MAX_FLOW_EDGES {
+        false -> false,
+        true -> {
+            graph.offsets[block] = edge as u32;
+            true
+        }
+    }
+}
+
 machine add_successor(
     program: @|selected_ir|::SelectedInstructionProgram,
     graph: @mutable ControlFlow,
     start: u64,
     count: u64,
-    source: u64,
     target: u64
 ) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
@@ -922,12 +944,7 @@ machine add_successor(
     transition successor < count && edge < MAX_FLOW_EDGES {
         false -> false,
         true -> {
-            graph.edges[edge] = |flow|::LivenessEdge {
-                source_block: source,
-                target_block: successor,
-                sub_start: 0u64,
-                sub_count: 0u64
-            };
+            graph.targets[edge] = successor as u32;
             graph.edge_count = edge + 1u64;
             true
         }
@@ -942,21 +959,21 @@ machine add_terminator(
     source: u64
 ) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count {
+    // Blocks arrive in source order, including blocks without successors.
     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + source];
     let kind: u8 = term.terminator_kind;
-    transition graph.dense || scan_block(program, start, count, program.blocks[start + source].block_id, 0u64) == source {
+    transition store_edge_offset(graph, source) && (graph.dense || scan_block(program, start, count, program.blocks[start + source].block_id, 0u64) == source) {
         false -> false,
         true ->
             match {
                 kind == |selected_ir|::SEL_TERM_RETURN_UNIT || kind == |selected_ir|::SEL_TERM_RETURN_VALUE || kind == |selected_ir|::SEL_TERM_CRASH -> true,
-                kind == |selected_ir|::SEL_TERM_JUMP -> add_successor(program, graph, start, count, source, term.taken_target_block),
+                kind == |selected_ir|::SEL_TERM_JUMP -> add_successor(program, graph, start, count, term.taken_target_block),
                 kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH ->
-                    add_successor(program, graph, start, count, source, term.taken_target_block) && add_successor(
+                    add_successor(program, graph, start, count, term.taken_target_block) && add_successor(
                         program,
                         graph,
                         start,
                         count,
-                        source,
                         term.fallthrough_target_block
                     ),
                 _ -> false
@@ -1018,12 +1035,8 @@ machine scan_reverse(
         false -> {
             match !emit {
                 true -> {
-                    state.graph.transfers[block] = |flow|::BlockTransferSummary {
-                        virtual_uses_mask: live,
-                        virtual_kills_mask: kills,
-                        unit_uses_mask: 0u64,
-                        unit_kills_mask: 0u64
-                    };
+                    state.graph.uses[block] = live;
+                    state.graph.kills[block] = kills;
                 },
                 false -> {}
             };
@@ -1187,7 +1200,7 @@ machine scan_blocks(
                 false -> domain_bit(state, term.condition_vreg, word) | domain_bit(state, term.high_result_vreg, word)
             };
             let exit_mask: u64 = match emit {
-                true -> state.graph.live[block].virtual_exit,
+                true -> state.graph.exits[block],
                 false -> 0u64
             };
             let first: u64 = row.instructions_start;
@@ -1230,7 +1243,7 @@ machine solve_word(
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < DOMAIN_WORDS {
     let edges: u64 = state.graph.edge_count;
     let entry: u64 = state.graph.entry;
-    transition edges <= MAX_FLOW_EDGES && entry < count && entry < |selected_ir|::MAX_SELECTED_BLOCKS && scan_blocks(
+    transition store_edge_offset(@mutable state.graph, count) && entry < count && entry < |selected_ir|::MAX_SELECTED_BLOCKS && scan_blocks(
             program,
             state,
             start,
@@ -1242,16 +1255,29 @@ machine solve_word(
         false -> false,
         true -> {
             let substitutions: [|flow|::EdgeSubPair; 1] = [|flow|::EdgeSubPair { parameter: 0u32, argument: 0u32 }];
+            // There are no edge substitutions in this graph. The zeroed
+            // substitution offsets remain empty across all words and functions.
+            let valid: [u64; 1] = [18446744073709551615u64];
+            mutable parameters: [u64; 1];
             let status: u32 = |flow|::compute_liveness_flow(
-                @state.graph.transfers[..],
-                count,
-                @state.graph.edges[..],
-                edges,
-                @substitutions[0u64..0u64],
-                18446744073709551615u64,
-                @mutable state.graph.live[..]
+                |flow|::FlowShape { blocks: count, edges: edges, virtual_words: 1, unit_words: 0 },
+                @state.graph.uses[..],
+                @state.graph.kills[..],
+                @state.graph.offsets[..],
+                @state.graph.targets[..],
+                @state.graph.substitution_offsets[..],
+                @substitutions[..0],
+                @valid[..],
+                @mutable state.graph.predecessors[..],
+                @mutable state.graph.cursors[..],
+                @mutable state.graph.sources[..],
+                @mutable state.graph.pending[..],
+                @mutable state.graph.stack[..],
+                @mutable state.graph.exits[..],
+                @mutable parameters[..],
+                @mutable state.graph.entries[..]
             );
-            status == |flow|::LIVE_OK && (state.graph.live[entry].virtual_entry & (~state.graph.parameters.words[word])) == 0u64 && scan_blocks(
+            status == |flow|::LIVE_OK && (state.graph.entries[entry] & (~state.graph.parameters.words[word])) == 0u64 && scan_blocks(
                 program,
                 state,
                 start,
