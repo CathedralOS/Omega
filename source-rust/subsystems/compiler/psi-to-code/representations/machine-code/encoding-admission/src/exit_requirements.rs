@@ -810,16 +810,188 @@ fn validate_non_return_effects(
     if effects.stack != MachineEncodedStackEffect::UnchangedV1 && !temporary_stack {
         return Err(NonReturnStackEffect(instruction));
     }
-    let memory_matches = match (kind, effects.memory, address) {
+    crate::admit_address(kind, address.map(|address| address.symbolic))
+        .map_err(|_| NonReturnMemoryEffect(instruction))?;
+    let memory_matches = match address {
+        Some(address) => address_effects_match(address, effects),
+        None => unaddressed_effects_match(architecture, kind, effects, temporary_stack),
+    };
+    if !memory_matches {
+        return Err(NonReturnMemoryEffect(instruction));
+    }
+    if effects.control != expected_control {
+        return Err(NonReturnControlEffect(instruction));
+    }
+    Ok(())
+}
+
+/// The symbolic operation has already been matched against selection. Check
+/// what the decoder actually observed, independently of that projection.
+fn address_effects_match(
+    address: machine_code::ResolvedPhysicalAddress,
+    effects: &MachineEncodedEffects,
+) -> bool {
+    use MachineEncodedMemoryEffect as Memory;
+    use MachineEncodedTrapBehavior as Trap;
+    use post_allocation_machine::PhysicalAddressOperation as Op;
+    use selected_instructions::LocalStorageSlotId;
+    let memory = effects.memory;
+    let displacement = address.displacement;
+    let read = |pointer_operand, width: u8| {
+        memory
+            == Memory::ReadPointerV1 {
+                pointer_operand,
+                byte_count: u16::from(width),
+            }
+    };
+    let write = |pointer_operand| memory == Memory::WritePointerV1 { pointer_operand };
+    match address.symbolic {
+        Op::SaveFloatingControl { slot } => {
+            matches!(slot, LocalStorageSlotId::Boundary { .. })
+                && matches!(
+                    memory,
+                    Memory::WriteFrameStorageV1 {
+                        byte_count: 4 | 8,
+                        ..
+                    }
+                )
+                && effects.trap == Trap::MayArchitecturalFaultV1
+        }
+        Op::RestoreFloatingControl { slot } => {
+            matches!(slot, LocalStorageSlotId::Boundary { .. })
+                && matches!(
+                    memory,
+                    Memory::ReadFrameStorageV1 {
+                        byte_count: 4 | 8,
+                        ..
+                    }
+                )
+                && effects.trap == Trap::MayArchitecturalFaultV1
+        }
+        Op::HostedWriteByteI32 { slot } => {
+            matches!(slot, LocalStorageSlotId::Boundary { .. })
+                && matches!(memory, Memory::HostedWriteByteV1 { .. })
+                && effects.trap == Trap::HostedWriteFailureV1
+        }
+        Op::LoadFrame { byte_size, .. } => {
+            matches!(memory, Memory::ReadFrameStorageV1 {byte_count, ..} if byte_count == u16::from(byte_size))
+        }
+        Op::StoreFrame { byte_size, .. } => {
+            matches!(memory, Memory::WriteFrameStorageV1 {byte_count, ..} if byte_count == u16::from(byte_size))
+        }
+        Op::Store64 { .. } => matches!(memory, Memory::WriteFrameStorageV1 { byte_count: 8, .. }),
+        Op::FrameAddress { .. } => memory == Memory::NoneV1,
+        Op::AddressOffset { byte_offset, .. } => {
+            displacement == i64::from(byte_offset) && memory == Memory::NoneV1
+        }
+        Op::LoadIndexed {
+            base_operand,
+            index_operand,
+            byte_offset,
+            byte_size,
+            ..
+        } => {
+            displacement == i64::from(byte_offset)
+                && memory
+                    == Memory::ReadIndexedPointerV1 {
+                        pointer_operand: base_operand,
+                        index_operand,
+                        byte_count: u16::from(byte_size),
+                    }
+        }
+        Op::StoreIndexed {
+            base_operand,
+            index_operand,
+            byte_offset,
+            ..
+        } => {
+            displacement == i64::from(byte_offset)
+                && memory
+                    == Memory::WriteIndexedPointerV1 {
+                        pointer_operand: base_operand,
+                        index_operand,
+                    }
+        }
+        Op::LoadPacked {
+            base_operand,
+            byte_offset,
+            width,
+        } => displacement == i64::from(byte_offset) && read(base_operand, width.byte_size()),
+        Op::StorePacked {
+            base_operand,
+            byte_offset,
+            ..
+        }
+        | Op::Store {
+            base_operand,
+            byte_offset,
+            ..
+        } => displacement == i64::from(byte_offset) && write(base_operand),
+        Op::CompareMemI64 {
+            base_operand,
+            byte_offset,
+            ..
+        }
+        | Op::AddMemI64 {
+            base_operand,
+            byte_offset,
+        } => displacement == i64::from(byte_offset) && read(base_operand, 8),
+        Op::CompareMemI64Immediate {
+            base_operand,
+            byte_offset,
+            byte_size,
+        } => displacement == i64::from(byte_offset) && read(base_operand, byte_size),
+        Op::Load8 {
+            base_operand,
+            byte_offset,
+        } => displacement == i64::from(byte_offset) && read(base_operand, 1),
+        Op::Load16 {
+            base_operand,
+            byte_offset,
+        } => displacement == i64::from(byte_offset) && read(base_operand, 2),
+        Op::Load32 {
+            base_operand,
+            byte_offset,
+        } => displacement == i64::from(byte_offset) && read(base_operand, 4),
+        Op::Load64 {
+            base_operand,
+            byte_offset,
+        } => displacement == i64::from(byte_offset) && read(base_operand, 8),
+        Op::AccessorScalarAccess {
+            base_operand,
+            byte_offset,
+            form,
+            ..
+        } => {
+            displacement == i64::from(byte_offset)
+                && effects.trap == Trap::MayArchitecturalFaultV1
+                && if form.write {
+                    write(base_operand)
+                        && effects.external_operand_reads == [0, 1]
+                        && effects.external_operand_writes.is_empty()
+                } else {
+                    read(base_operand, form.bytes)
+                        && effects.external_operand_reads == [0]
+                        && effects.external_operand_writes == [1]
+                }
+        }
+    }
+}
+
+fn unaddressed_effects_match(
+    architecture: Architecture,
+    kind: SelectedInstructionKind,
+    effects: &MachineEncodedEffects,
+    temporary_stack: bool,
+) -> bool {
+    match (kind, effects.memory) {
         (
             SelectedInstructionKind::InstalledInterruptCpuCheck { .. },
             MachineEncodedMemoryEffect::InstalledInterruptCpuCheckV1 { .. },
-            None,
         )
         | (
             SelectedInstructionKind::InstalledInterruptTaskCommit { .. },
             MachineEncodedMemoryEffect::InstalledInterruptTaskCommitV1 { .. },
-            None,
         ) => temporary_stack,
         (
             SelectedInstructionKind::InstalledInterruptTablePublication { .. },
@@ -827,7 +999,6 @@ fn validate_non_return_effects(
                 table_pointer_operand: 0,
                 scratch_pointer_operand: 1,
             },
-            None,
         ) => {
             architecture == Architecture::X86_64
                 && effects.external_operand_reads == [0, 1]
@@ -839,14 +1010,12 @@ fn validate_non_return_effects(
                 operation: selected_instructions::RegisterOperation::SegmentReload(_),
             },
             MachineEncodedMemoryEffect::SegmentDescriptorReloadV1 { .. },
-            None,
         ) => temporary_stack,
         (
             SelectedInstructionKind::RegisterAccess {
                 operation: selected_instructions::RegisterOperation::TaskRegisterActivate,
             },
             MachineEncodedMemoryEffect::TaskRegisterActivationV1 { .. },
-            None,
         ) => temporary_stack,
         (
             SelectedInstructionKind::RegisterAccess {
@@ -854,7 +1023,6 @@ fn validate_non_return_effects(
                     selected_instructions::RegisterOperation::GlobalDescriptorTable(operation),
             },
             memory,
-            None,
         ) => {
             let expected = match operation {
                 selected_instructions::GlobalDescriptorTableOperation::Store => {
@@ -880,7 +1048,6 @@ fn validate_non_return_effects(
                 operation: selected_instructions::RegisterOperation::FxState(operation),
             },
             memory,
-            None,
         ) => {
             let expected = match operation {
                 selected_instructions::FxStateOperation::Save => {
@@ -910,7 +1077,6 @@ fn validate_non_return_effects(
                     ),
             },
             memory,
-            None,
         ) => {
             let (pointer_operand, expected_reads): (u16, &[u16]) = match kind {
                 selected_instructions::PrivilegeExitKind::InterruptReturnFullContext => {
@@ -936,16 +1102,14 @@ fn validate_non_return_effects(
                 operation: selected_instructions::RegisterOperation::MemoryFence(_),
             },
             MachineEncodedMemoryEffect::CatalogFenceV1,
-            None,
         ) => effects == &selected_instructions::MachineEncodedEffects::catalog_fence_v1(),
-        (SelectedInstructionKind::AtomicFence, MachineEncodedMemoryEffect::AtomicFenceV1, None) => {
+        (SelectedInstructionKind::AtomicFence, MachineEncodedMemoryEffect::AtomicFenceV1) => {
             effects == &selected_instructions::MachineEncodedEffects::atomic_fence_v1()
         }
-        (_, MachineEncodedMemoryEffect::TemporaryStackStorageV1 { .. }, None) => temporary_stack,
+        (_, MachineEncodedMemoryEffect::TemporaryStackStorageV1 { .. }) => temporary_stack,
         (
             SelectedInstructionKind::FloatResultPolicy { form },
             MachineEncodedMemoryEffect::NoneV1,
-            None,
         ) => {
             let inputs = form.operand_count() as u16;
             let expected_trap = if form.can_trap() {
@@ -963,7 +1127,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 form: encoded_form,
             },
-            None,
         ) => {
             form == encoded_form
                 && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
@@ -979,36 +1142,6 @@ fn validate_non_return_effects(
                     .eq(form.output_operands())
         }
         (
-            SelectedInstructionKind::SaveFloatingControl { slot },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                byte_count: 4 | 8, ..
-            },
-            Some(address),
-        ) => {
-            matches!(
-                slot,
-                selected_instructions::LocalStorageSlotId::Boundary { .. }
-            ) && address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::SaveFloatingControl { slot }
-                && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
-        }
-        (
-            SelectedInstructionKind::RestoreFloatingControl { slot },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 {
-                byte_count: 4 | 8, ..
-            },
-            Some(address),
-        ) => {
-            matches!(
-                slot,
-                selected_instructions::LocalStorageSlotId::Boundary { .. }
-            ) && address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::RestoreFloatingControl {
-                    slot,
-                }
-                && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
-        }
-        (
             SelectedInstructionKind::CopyBytes
             | SelectedInstructionKind::VectorCopyBytes
             | SelectedInstructionKind::StreamingCopy,
@@ -1017,7 +1150,6 @@ fn validate_non_return_effects(
                 destination_pointer_operand: 1,
                 count_operand: 2,
             },
-            None,
         ) => true,
         (
             SelectedInstructionKind::PackedAddI16x8
@@ -1115,7 +1247,6 @@ fn validate_non_return_effects(
                 right_pointer_operand: 1,
                 destination_pointer_operand: 2,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2]
@@ -1136,7 +1267,6 @@ fn validate_non_return_effects(
                 c_pointer_operand: 2,
                 destination_pointer_operand: 3,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2, 3]
@@ -1149,7 +1279,6 @@ fn validate_non_return_effects(
                 right_pointer_operand: 1,
                 destination_pointer_operand: 2,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2]
@@ -1187,7 +1316,6 @@ fn validate_non_return_effects(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedWidenU8x8ToI16x8
@@ -1197,7 +1325,6 @@ fn validate_non_return_effects(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
@@ -1206,7 +1333,6 @@ fn validate_non_return_effects(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedWidenU8x4ToI16x8
@@ -1215,7 +1341,6 @@ fn validate_non_return_effects(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating,
@@ -1223,7 +1348,6 @@ fn validate_non_return_effects(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
@@ -1237,7 +1361,6 @@ fn validate_non_return_effects(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
@@ -1249,7 +1372,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 64,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedLoad256 { .. },
@@ -1257,7 +1379,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedLoad128 { .. },
@@ -1265,7 +1386,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
@@ -1274,7 +1394,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 8,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedBroadcastLoad128To256 { .. },
@@ -1282,7 +1401,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedLoad32ZeroExtend { .. },
@@ -1290,7 +1408,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 4,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0]
@@ -1303,7 +1420,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 4,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. },
@@ -1311,7 +1427,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 8,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedLoad256Indexed { .. },
@@ -1319,7 +1434,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedLoad128Indexed { .. },
@@ -1327,7 +1441,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
@@ -1339,7 +1452,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            None,
         )
         | (
             SelectedInstructionKind::Load64Pair { .. },
@@ -1347,7 +1459,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0]
@@ -1359,7 +1470,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 64,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedStore256 { .. },
@@ -1367,7 +1477,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedStore128 { .. },
@@ -1375,7 +1484,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedStore64 { .. },
@@ -1383,7 +1491,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 8,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedStore32 { .. },
@@ -1391,7 +1498,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 4,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
@@ -1403,7 +1509,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 4,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedStore128Indexed { .. },
@@ -1411,7 +1516,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedStore64Indexed { .. },
@@ -1419,7 +1523,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 8,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedStore128Pair { .. }
@@ -1428,12 +1531,10 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            None,
         )
         | (
             SelectedInstructionKind::Store64Pair { .. },
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2]
@@ -1445,7 +1546,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 48,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0]
@@ -1457,7 +1557,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 64,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0]
@@ -1469,7 +1568,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 48,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2, 3]
@@ -1481,7 +1579,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 64,
             },
-            None,
         )
         | (
             SelectedInstructionKind::PackedInterleave4U8x8RegsToMem,
@@ -1489,7 +1586,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2, 3, 4]
@@ -1501,7 +1597,6 @@ fn validate_non_return_effects(
                 destination_pointer_operand: 0,
                 count_operand: 1,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
@@ -1513,7 +1608,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 codec_operand: 1,
             },
-            None,
         ) => {
             effects.external_operand_reads == [0, 1]
                 && effects.external_operand_writes == [2, 3, 4, 5]
@@ -1525,7 +1619,6 @@ fn validate_non_return_effects(
                 pointer_operand: 0,
                 codec_operand: 1,
             },
-            None,
         ) => {
             effects.external_operand_reads == [0, 1, 2]
                 && effects.external_operand_writes == [3, 4, 5]
@@ -1537,7 +1630,6 @@ fn validate_non_return_effects(
                 base_pointer_operand: 0,
                 count_operand: 1,
             },
-            None,
         ) => true,
         (
             SelectedInstructionKind::CompareByteSequences,
@@ -1547,488 +1639,12 @@ fn validate_non_return_effects(
                 right_base_operand: 2,
                 right_count_operand: 3,
             },
-            None,
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2, 3]
                 && effects.external_operand_writes == [4, 5, 6, 7]
         }
-        (
-            SelectedInstructionKind::LoadPacked { byte_offset, width },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 0,
-                byte_count,
-            },
-            Some(address),
-        ) => {
-            byte_count == u16::from(width.byte_size())
-                && address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::LoadPacked {
-                        base_operand: 0,
-                        byte_offset,
-                        width,
-                    }
-        }
-        (
-            SelectedInstructionKind::StorePacked { byte_offset, width },
-            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::StorePacked {
-                        base_operand: 0,
-                        byte_offset,
-                        width,
-                    }
-        }
-        (
-            SelectedInstructionKind::HostedWriteByteI32 { slot },
-            MachineEncodedMemoryEffect::HostedWriteByteV1 { .. },
-            Some(address),
-        ) => {
-            matches!(
-                slot,
-                selected_instructions::LocalStorageSlotId::Boundary { .. }
-            ) && address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::HostedWriteByteI32 { slot }
-                && effects.trap == MachineEncodedTrapBehavior::HostedWriteFailureV1
-        }
-        (
-            SelectedInstructionKind::Store {
-                byte_offset,
-                byte_size,
-            },
-            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
-            Some(address),
-        ) => {
-            matches!(byte_size, 1 | 2 | 4 | 8)
-                && address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::Store {
-                        base_operand: 0,
-                        byte_offset,
-                        byte_size,
-                    }
-        }
-        (
-            SelectedInstructionKind::AddressOffset { byte_offset },
-            MachineEncodedMemoryEffect::NoneV1,
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::AddressOffset {
-                        base_operand: 0,
-                        byte_offset,
-                    }
-        }
-        (
-            kind @ (SelectedInstructionKind::Load8Indexed
-            | SelectedInstructionKind::Load16Indexed
-            | SelectedInstructionKind::Load32Indexed
-            | SelectedInstructionKind::Load64Indexed
-            | SelectedInstructionKind::LoadIndexed { .. }),
-            MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
-                pointer_operand: 0,
-                index_operand: 1,
-                byte_count,
-            },
-            Some(address),
-        ) => {
-            use post_allocation_machine::PhysicalAddressOperation as Address;
-            matches!(
-                Address::indexed_memory(kind),
-                Some(expected @ Address::LoadIndexed { byte_size, byte_offset, .. })
-                    if address.symbolic == expected
-                        && address.displacement == i64::from(byte_offset)
-                        && byte_count == u16::from(byte_size)
-            )
-        }
-        (
-            kind @ SelectedInstructionKind::StoreIndexed { byte_offset, .. },
-            MachineEncodedMemoryEffect::WriteIndexedPointerV1 {
-                pointer_operand: 0,
-                index_operand: 1,
-            },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && post_allocation_machine::PhysicalAddressOperation::indexed_memory(kind)
-                    == Some(address.symbolic)
-        }
-        (
-            SelectedInstructionKind::CompareMemI64 {
-                byte_offset,
-                mem_on_left,
-            },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 1,
-                byte_count: 8,
-            },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::CompareMemI64 {
-                        base_operand: 1,
-                        byte_offset,
-                        mem_on_left,
-                    }
-        }
-        (
-            SelectedInstructionKind::CompareMemI64Immediate {
-                byte_offset,
-                byte_size,
-                ..
-            },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 0,
-                byte_count,
-            },
-            Some(address),
-        ) => {
-            matches!(byte_size, 1 | 8)
-                && byte_count == u16::from(byte_size)
-                && address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::CompareMemI64Immediate {
-                        base_operand: 0,
-                        byte_offset,
-                        byte_size,
-                    }
-        }
-        (
-            SelectedInstructionKind::AddMemI64 { byte_offset },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 1,
-                byte_count: 8,
-            },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::AddMemI64 {
-                        base_operand: 1,
-                        byte_offset,
-                    }
-        }
-        (
-            SelectedInstructionKind::Load64 { byte_offset },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 0,
-                byte_count: 8,
-            },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::Load64 {
-                        base_operand: 0,
-                        byte_offset,
-                    }
-        }
-        (
-            SelectedInstructionKind::Load8 { byte_offset },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 0,
-                byte_count: 1,
-            },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::Load8 {
-                        base_operand: 0,
-                        byte_offset,
-                    }
-        }
-        (
-            SelectedInstructionKind::Load16 { byte_offset },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 0,
-                byte_count: 2,
-            },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::Load16 {
-                        base_operand: 0,
-                        byte_offset,
-                    }
-        }
-        (
-            SelectedInstructionKind::AccessorScalarAccess {
-                form,
-                contract,
-                byte_offset,
-            },
-            memory,
-            Some(address),
-        ) => {
-            let expected_memory = if form.write {
-                MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 }
-            } else {
-                MachineEncodedMemoryEffect::ReadPointerV1 {
-                    pointer_operand: 0,
-                    byte_count: u16::from(form.bytes),
-                }
-            };
-            memory == expected_memory
-                && form.ordinary_semantic().is_some()
-                && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
-                && effects.external_operand_reads == if form.write { vec![0, 1] } else { vec![0] }
-                && effects.external_operand_writes == if form.write { vec![] } else { vec![1] }
-                && address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::AccessorScalarAccess {
-                        base_operand: 0,
-                        byte_offset,
-                        form,
-                        contract,
-                    }
-        }
-        (
-            SelectedInstructionKind::Load32 { byte_offset },
-            MachineEncodedMemoryEffect::ReadPointerV1 {
-                pointer_operand: 0,
-                byte_count: 4,
-            },
-            Some(address),
-        ) => {
-            address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::Load32 {
-                        base_operand: 0,
-                        byte_offset,
-                    }
-        }
-        (
-            SelectedInstructionKind::Store64 { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 8, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::Store64 { slot, byte_offset }
-        }
-        (
-            SelectedInstructionKind::Load8Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 1, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 1,
-                }
-        }
-        (
-            SelectedInstructionKind::Load16Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 2, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 2,
-                }
-        }
-        (
-            SelectedInstructionKind::Load32Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 4, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 4,
-                }
-        }
-        (
-            SelectedInstructionKind::Load64Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 8, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 8,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedLoad256Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 32, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 32,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedLoad512Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 64, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 64,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 16, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 16,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedLoad128FramePair { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 32, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 32,
-                }
-        }
-        (
-            SelectedInstructionKind::LoadFloat64Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 8, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 8,
-                }
-        }
-        (
-            SelectedInstructionKind::Store8Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 1, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 1,
-                }
-        }
-        (
-            SelectedInstructionKind::Store16Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 2, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 2,
-                }
-        }
-        (
-            SelectedInstructionKind::Store32Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 4, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 4,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedStore256Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 32, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 32,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedStore512Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 64, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 64,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedStore128Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 16, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 16,
-                }
-        }
-        (
-            SelectedInstructionKind::PackedStore128FramePair { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 32, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 32,
-                }
-        }
-        (
-            SelectedInstructionKind::StoreFloat64Frame { slot, byte_offset },
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 8, .. },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
-                    slot,
-                    byte_offset,
-                    byte_size: 8,
-                }
-        }
-        (
-            SelectedInstructionKind::FrameAddress { slot, byte_offset },
-            MachineEncodedMemoryEffect::NoneV1,
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::FrameAddress {
-                    slot,
-                    byte_offset,
-                }
-        }
-        (_, MachineEncodedMemoryEffect::NoneV1, None) => !matches!(
+        (_, MachineEncodedMemoryEffect::NoneV1) => !matches!(
             kind,
             SelectedInstructionKind::InstalledInterruptCpuCheck { .. }
                 | SelectedInstructionKind::InstalledInterruptTaskCommit { .. }
@@ -2078,46 +1694,6 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::FloatResultPolicy { .. }
                 | SelectedInstructionKind::AtomicFence
                 | SelectedInstructionKind::AtomicAccess { .. }
-                | SelectedInstructionKind::SaveFloatingControl { .. }
-                | SelectedInstructionKind::RestoreFloatingControl { .. }
-                | SelectedInstructionKind::LoadPacked { .. }
-                | SelectedInstructionKind::StorePacked { .. }
-                | SelectedInstructionKind::HostedWriteByteI32 { .. }
-                | SelectedInstructionKind::Store { .. }
-                | SelectedInstructionKind::AddressOffset { .. }
-                | SelectedInstructionKind::FrameAddress { .. }
-                | SelectedInstructionKind::Load8Indexed
-                | SelectedInstructionKind::Load16Indexed
-                | SelectedInstructionKind::Load32Indexed
-                | SelectedInstructionKind::Load64Indexed
-                | SelectedInstructionKind::LoadIndexed { .. }
-                | SelectedInstructionKind::StoreIndexed { .. }
-                | SelectedInstructionKind::CompareMemI64 { .. }
-                | SelectedInstructionKind::CompareMemI64Immediate { .. }
-                | SelectedInstructionKind::AddMemI64 { .. }
-                | SelectedInstructionKind::Load64 { .. }
-                | SelectedInstructionKind::Load8 { .. }
-                | SelectedInstructionKind::Load16 { .. }
-                | SelectedInstructionKind::Load32 { .. }
-                | SelectedInstructionKind::AccessorScalarAccess { .. }
-                | SelectedInstructionKind::Store64 { .. }
-                | SelectedInstructionKind::Load8Frame { .. }
-                | SelectedInstructionKind::Load16Frame { .. }
-                | SelectedInstructionKind::Load32Frame { .. }
-                | SelectedInstructionKind::Load64Frame { .. }
-                | SelectedInstructionKind::PackedLoad256Frame { .. }
-                | SelectedInstructionKind::PackedLoad512Frame { .. }
-                | SelectedInstructionKind::PackedLoad128Frame { .. }
-                | SelectedInstructionKind::PackedLoad128FramePair { .. }
-                | SelectedInstructionKind::LoadFloat64Frame { .. }
-                | SelectedInstructionKind::Store8Frame { .. }
-                | SelectedInstructionKind::Store16Frame { .. }
-                | SelectedInstructionKind::Store32Frame { .. }
-                | SelectedInstructionKind::PackedStore256Frame { .. }
-                | SelectedInstructionKind::PackedStore512Frame { .. }
-                | SelectedInstructionKind::PackedStore128Frame { .. }
-                | SelectedInstructionKind::PackedStore128FramePair { .. }
-                | SelectedInstructionKind::StoreFloat64Frame { .. }
                 | SelectedInstructionKind::PackedLoad512 { .. } | SelectedInstructionKind::PackedLoadInteger512 { .. }
                 | SelectedInstructionKind::PackedLoad256 { .. }
                 | SelectedInstructionKind::PackedLoad128 { .. }
@@ -2287,14 +1863,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
         ),
         _ => false,
-    };
-    if !memory_matches {
-        return Err(NonReturnMemoryEffect(instruction));
     }
-    if effects.control != expected_control {
-        return Err(NonReturnControlEffect(instruction));
-    }
-    Ok(())
 }
 
 #[test]
@@ -2474,6 +2043,75 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
             ),
             mismatch,
             "{forbidden_none:?} must not admit NoneV1 memory effects"
+        );
+    }
+    // A paired 128-bit access and a 256-bit access share a footprint.
+    // The decoder still has to report the correct byte count and direction.
+    for (kind, byte_size) in [
+        (
+            Kind::PackedLoad128FramePair {
+                slot: slot_a,
+                byte_offset: 12,
+            },
+            32,
+        ),
+        (
+            Kind::PackedLoad256Frame {
+                slot: slot_a,
+                byte_offset: 12,
+            },
+            32,
+        ),
+        (
+            Kind::PackedLoad512Frame {
+                slot: slot_a,
+                byte_offset: 12,
+            },
+            64,
+        ),
+    ] {
+        let address = ResolvedPhysicalAddress {
+            symbolic: Operation::LoadFrame {
+                slot: slot_a,
+                byte_offset: 12,
+                byte_size,
+            },
+            ..frame_addr_a
+        };
+        let stack_pointer = x86_stack_pointer_view();
+        let check = |memory| {
+            validate_non_return_effects(
+                Architecture::X86_64,
+                instruction,
+                kind,
+                &MachineEncodedEffects {
+                    memory,
+                    ..none_effects.clone()
+                },
+                Some(address),
+            )
+        };
+        let byte_count = u16::from(byte_size);
+        assert_eq!(
+            check(MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            check(MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: byte_count / 2
+            }),
+            mismatch
+        );
+        assert_eq!(
+            check(MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count
+            }),
+            mismatch
         );
     }
     let load64_effects = MachineEncodedEffects {

@@ -8,7 +8,6 @@ pub(super) fn encode_address_routed(
     target: NativeTarget,
     instruction: SelectedInstructionId,
     kind: SelectedInstructionKind,
-    channel: HostedChannel,
     alternative: MachineAlternativeKey,
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
@@ -17,49 +16,27 @@ pub(super) fn encode_address_routed(
 ) -> Result<EncodedRowOutcome, Error> {
     let views = operand_views(machine);
     let views = views.as_slice();
+    use post_allocation_machine::instructions::AddressForm;
     let displacement = address.displacement;
     match target.architecture {
         Architecture::X86_64 => {
-            let encoded = match channel {
-                HostedChannel::None
-                    if matches!(
-                        kind,
-                        SelectedInstructionKind::FrameAddress { .. }
-                            | SelectedInstructionKind::Store64 { .. }
-                            | SelectedInstructionKind::Load8Frame { .. }
-                            | SelectedInstructionKind::Load16Frame { .. }
-                            | SelectedInstructionKind::Load32Frame { .. }
-                            | SelectedInstructionKind::Load64Frame { .. }
-                            | SelectedInstructionKind::Store8Frame { .. }
-                            | SelectedInstructionKind::Store16Frame { .. }
-                            | SelectedInstructionKind::Store32Frame { .. }
-                            | SelectedInstructionKind::PackedLoad256Frame { .. }
-                            | SelectedInstructionKind::PackedLoad512Frame { .. }
-                            | SelectedInstructionKind::PackedLoad128Frame { .. }
-                            | SelectedInstructionKind::PackedStore256Frame { .. }
-                            | SelectedInstructionKind::PackedStore512Frame { .. }
-                            | SelectedInstructionKind::PackedStore128Frame { .. }
-                            | SelectedInstructionKind::LoadFloat64Frame { .. }
-                            | SelectedInstructionKind::StoreFloat64Frame { .. }
-                    ) =>
-                {
-                    encode_x86_64_selected_frame_form(
-                        physical,
-                        kind,
-                        alternative,
-                        views,
-                        displacement,
-                        address.frame_alignment_bytes,
-                    )
-                }
-                HostedChannel::None => encode_x86_64_selected_memory_form(
+            let encoded = match address.symbolic.form() {
+                AddressForm::Frame => encode_x86_64_selected_frame_form(
+                    physical,
+                    kind,
+                    alternative,
+                    views,
+                    displacement,
+                    address.frame_alignment_bytes,
+                ),
+                AddressForm::Memory => encode_x86_64_selected_memory_form(
                     physical,
                     kind,
                     alternative,
                     views,
                     displacement,
                 ),
-                HostedChannel::WriteByteI32 => encode_x86_64_selected_hosted_write_byte_form(
+                AddressForm::HostedWrite => encode_x86_64_selected_hosted_write_byte_form(
                     target,
                     physical,
                     kind,
@@ -67,9 +44,6 @@ pub(super) fn encode_address_routed(
                     views,
                     displacement,
                 ),
-                HostedChannel::ExitProcessI32 => {
-                    return Err(Error::ArtifactMismatch);
-                }
             }
             .map_err(Error::X86_64)?;
             intern_encoded_form!(
@@ -81,44 +55,23 @@ pub(super) fn encode_address_routed(
             )
         }
         Architecture::Aarch64 => {
-            let encoded = match channel {
-                HostedChannel::None
-                    if matches!(
-                        kind,
-                        SelectedInstructionKind::FrameAddress { .. }
-                            | SelectedInstructionKind::Store64 { .. }
-                            | SelectedInstructionKind::Load8Frame { .. }
-                            | SelectedInstructionKind::Load16Frame { .. }
-                            | SelectedInstructionKind::Load32Frame { .. }
-                            | SelectedInstructionKind::Load64Frame { .. }
-                            | SelectedInstructionKind::Store8Frame { .. }
-                            | SelectedInstructionKind::Store16Frame { .. }
-                            | SelectedInstructionKind::Store32Frame { .. }
-                            | SelectedInstructionKind::PackedLoad128Frame { .. }
-                            | SelectedInstructionKind::PackedStore128Frame { .. }
-                            | SelectedInstructionKind::PackedLoad128FramePair { .. }
-                            | SelectedInstructionKind::PackedStore128FramePair { .. }
-                            | SelectedInstructionKind::LoadFloat64Frame { .. }
-                            | SelectedInstructionKind::StoreFloat64Frame { .. }
-                    ) =>
-                {
-                    encode_aarch64_selected_frame_form(
-                        physical,
-                        kind,
-                        alternative,
-                        views,
-                        u32::try_from(displacement).map_err(|_| Error::ArtifactMismatch)?,
-                        address.frame_alignment_bytes,
-                    )
-                }
-                HostedChannel::None => encode_aarch64_selected_memory_form(
+            let encoded = match address.symbolic.form() {
+                AddressForm::Frame => encode_aarch64_selected_frame_form(
+                    physical,
+                    kind,
+                    alternative,
+                    views,
+                    u32::try_from(displacement).map_err(|_| Error::ArtifactMismatch)?,
+                    address.frame_alignment_bytes,
+                ),
+                AddressForm::Memory => encode_aarch64_selected_memory_form(
                     physical,
                     kind,
                     alternative,
                     views,
                     displacement,
                 ),
-                HostedChannel::WriteByteI32 => encode_aarch64_selected_hosted_write_byte_form(
+                AddressForm::HostedWrite => encode_aarch64_selected_hosted_write_byte_form(
                     target,
                     physical,
                     kind,
@@ -126,9 +79,6 @@ pub(super) fn encode_address_routed(
                     views,
                     displacement,
                 ),
-                HostedChannel::ExitProcessI32 => {
-                    return Err(Error::ArtifactMismatch);
-                }
             }
             .map_err(Error::Aarch64)?;
             intern_encoded_form!(
@@ -172,9 +122,6 @@ pub(super) fn encode_scalar(
                 HostedChannel::None => {
                     encode_x86_64_selected_form(physical, kind, alternative, views)
                 }
-                HostedChannel::WriteByteI32 => {
-                    return Err(Error::ArtifactMismatch);
-                }
             }
             .map_err(Error::X86_64)?;
             intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
@@ -200,9 +147,6 @@ pub(super) fn encode_scalar(
                 }
                 HostedChannel::None => {
                     encode_aarch64_selected_form(physical, kind, alternative, views)
-                }
-                HostedChannel::WriteByteI32 => {
-                    return Err(Error::ArtifactMismatch);
                 }
             }
             .map_err(Error::Aarch64)?;

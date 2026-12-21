@@ -161,7 +161,169 @@ pub enum PhysicalAddressOperation {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidAddress;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressForm {
+    Frame,
+    Memory,
+    HostedWrite,
+}
+
 impl PhysicalAddressOperation {
+    /// Bind symbolic operands before layout. Only a selection without an
+    /// address may yield Ok(None). Malformed operands must never take that route.
+    pub fn resolve(
+        kind: selected_instructions::SelectedInstructionKind,
+    ) -> Result<Option<Self>, InvalidAddress> {
+        use selected_instructions::{
+            FrameSlotAccess, FrameSlotAccessKind, SelectedInstructionKind as Kind,
+        };
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "Frame operations share the exhaustive selected slot query, other operations carry no symbolic address"
+        )]
+        let operation = match kind {
+            Kind::AccessorScalarAccess {
+                form,
+                contract,
+                byte_offset,
+            } if form.ordinary_semantic().is_some() => Self::AccessorScalarAccess {
+                base_operand: 0,
+                byte_offset,
+                form,
+                contract,
+            },
+            Kind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8) => {
+                return Err(InvalidAddress);
+            }
+            Kind::CompareMemI64Immediate { byte_size, .. } if !matches!(byte_size, 1 | 8) => {
+                return Err(InvalidAddress);
+            }
+            Kind::AccessorScalarAccess { .. } => return Err(InvalidAddress),
+            Kind::Store {
+                byte_offset,
+                byte_size,
+            } => Self::Store {
+                base_operand: 0,
+                byte_offset,
+                byte_size,
+            },
+            Kind::AddressOffset { byte_offset } => Self::AddressOffset {
+                base_operand: 0,
+                byte_offset,
+            },
+            Kind::Load64 { byte_offset } => Self::Load64 {
+                base_operand: 0,
+                byte_offset,
+            },
+            Kind::LoadPacked { byte_offset, width } => Self::LoadPacked {
+                base_operand: 0,
+                byte_offset,
+                width,
+            },
+            Kind::StorePacked { byte_offset, width } => Self::StorePacked {
+                base_operand: 0,
+                byte_offset,
+                width,
+            },
+            Kind::Load8 { byte_offset } => Self::Load8 {
+                base_operand: 0,
+                byte_offset,
+            },
+            Kind::Load16 { byte_offset } => Self::Load16 {
+                base_operand: 0,
+                byte_offset,
+            },
+            Kind::Load32 { byte_offset } => Self::Load32 {
+                base_operand: 0,
+                byte_offset,
+            },
+            kind @ (Kind::Load8Indexed
+            | Kind::Load16Indexed
+            | Kind::Load32Indexed
+            | Kind::Load64Indexed
+            | Kind::LoadIndexed { .. }
+            | Kind::StoreIndexed { .. }) => Self::indexed_memory(kind).ok_or(InvalidAddress)?,
+            Kind::CompareMemI64 {
+                byte_offset,
+                mem_on_left,
+            } => Self::CompareMemI64 {
+                base_operand: 1,
+                byte_offset,
+                mem_on_left,
+            },
+            Kind::CompareMemI64Immediate {
+                byte_offset,
+                byte_size,
+                ..
+            } => Self::CompareMemI64Immediate {
+                base_operand: 0,
+                byte_offset,
+                byte_size,
+            },
+            Kind::AddMemI64 { byte_offset } => Self::AddMemI64 {
+                base_operand: 1,
+                byte_offset,
+            },
+            Kind::HostedWriteByteI32 { slot } => Self::HostedWriteByteI32 { slot },
+            Kind::SaveFloatingControl { slot } => Self::SaveFloatingControl { slot },
+            Kind::RestoreFloatingControl { slot } => Self::RestoreFloatingControl { slot },
+            Kind::Store64 { slot, byte_offset } => Self::Store64 { slot, byte_offset },
+            _ => {
+                let Some(FrameSlotAccess {
+                    slot,
+                    byte_offset,
+                    access,
+                }) = kind.frame_slot_access()
+                else {
+                    return Ok(None);
+                };
+                match access {
+                    FrameSlotAccessKind::Load { byte_width } => Self::LoadFrame {
+                        slot,
+                        byte_offset,
+                        byte_size: byte_width,
+                    },
+                    FrameSlotAccessKind::Store { byte_width } => Self::StoreFrame {
+                        slot,
+                        byte_offset,
+                        byte_size: byte_width,
+                    },
+                    FrameSlotAccessKind::Address => Self::FrameAddress { slot, byte_offset },
+                }
+            }
+        };
+        Ok(Some(operation))
+    }
+
+    pub fn form(self) -> AddressForm {
+        match self {
+            Self::HostedWriteByteI32 { .. } => AddressForm::HostedWrite,
+            Self::FrameAddress { .. }
+            | Self::Store64 { .. }
+            | Self::LoadFrame { .. }
+            | Self::StoreFrame { .. } => AddressForm::Frame,
+            Self::AccessorScalarAccess { .. }
+            | Self::SaveFloatingControl { .. }
+            | Self::RestoreFloatingControl { .. }
+            | Self::LoadPacked { .. }
+            | Self::StorePacked { .. }
+            | Self::Store { .. }
+            | Self::AddressOffset { .. }
+            | Self::LoadIndexed { .. }
+            | Self::StoreIndexed { .. }
+            | Self::CompareMemI64 { .. }
+            | Self::CompareMemI64Immediate { .. }
+            | Self::AddMemI64 { .. }
+            | Self::Load64 { .. }
+            | Self::Load8 { .. }
+            | Self::Load16 { .. }
+            | Self::Load32 { .. } => AddressForm::Memory,
+        }
+    }
+
     pub fn indexed_memory(kind: selected_instructions::SelectedInstructionKind) -> Option<Self> {
         let access = kind.indexed_memory()?;
         let selected_instructions::instructions::IndexedMemory {
@@ -194,6 +356,30 @@ impl PhysicalAddressOperation {
 mod tests {
     use super::PhysicalAddressOperation as Address;
     use selected_instructions::SelectedInstructionKind as Kind;
+
+    #[test]
+    fn only_instructions_without_an_address_may_omit_it() {
+        assert_eq!(Address::resolve(Kind::Jump), Ok(None));
+        for kind in [
+            Kind::Store {
+                byte_offset: 7,
+                byte_size: 3,
+            },
+            Kind::StoreIndexed {
+                byte_offset: -7,
+                byte_size: 4,
+                scale: 3,
+            },
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 8,
+                scale: 1,
+                signed: true,
+            },
+        ] {
+            assert_eq!(Address::resolve(kind), Err(super::InvalidAddress));
+        }
+    }
 
     #[test]
     fn indexed_load_preserves_access_width_independently_of_scale() {

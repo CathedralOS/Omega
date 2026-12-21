@@ -42,7 +42,7 @@ use selected_instructions::{
 };
 use std::sync::Arc;
 use target::NativeTarget;
-pub use validation::{admits_address_operation, validate_row, validate_size};
+pub use validation::{admit_address, validate_row, validate_size};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptimizedSelectedFormEncodingError {
