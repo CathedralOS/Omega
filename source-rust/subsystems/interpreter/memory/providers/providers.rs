@@ -108,6 +108,27 @@ pub(crate) enum ProviderStorageSlot {
         profile: AdmittedResourceProfile,
         _lease: Option<EvaluationStorageLease>,
     },
+    CoreBacking {
+        bytes: ProviderBytes,
+    },
+}
+
+impl ProviderStorageSlot {
+    pub(crate) fn bytes(&self) -> Option<&ProviderBytes> {
+        match self {
+            Self::Live { allocation, .. } => Some(allocation.bytes()),
+            Self::CoreBacking { bytes } => Some(bytes),
+            Self::Empty => None,
+        }
+    }
+
+    pub(crate) fn bytes_mut(&mut self) -> Option<&mut ProviderBytes> {
+        match self {
+            Self::Live { allocation, .. } => Some(allocation.bytes_mut()),
+            Self::CoreBacking { bytes } => Some(bytes),
+            Self::Empty => None,
+        }
+    }
 }
 
 pub(crate) struct RuntimeProviderStorage {

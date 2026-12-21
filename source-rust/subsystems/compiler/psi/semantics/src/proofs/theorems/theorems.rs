@@ -939,7 +939,8 @@ fn weaken_closed_proof(
             }
             R::ConjunctionIntroduction(parts)
             | R::IeeeFloatOrderChain(parts)
-            | R::FloatMeaningNormalization(parts) => {
+            | R::FloatMeaningNormalization(parts)
+            | R::IntegerMathRemainderZero(parts) => {
                 pending.extend(parts.iter_mut().map(std::sync::Arc::make_mut));
             }
             R::ConjunctionElimination { conjunction, .. } => {

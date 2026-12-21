@@ -146,6 +146,31 @@ struct SharedAggregateArray {
 }
 
 impl ElementView {
+    pub(crate) fn representation_element_byte_region(
+        &self,
+        element_index: usize,
+        descriptor: TerminalStructuralValue,
+    ) -> Result<Option<crate::storage::reference::ReferenceByteRegion>, TerminalInterpretError>
+    {
+        let ElementViewBacking::Representation(representation) = &self.backing else {
+            return Ok(None);
+        };
+        let absolute_index = self
+            .window
+            .start
+            .checked_add(element_index)
+            .ok_or(malformed())?;
+        if absolute_index >= self.window.end {
+            return Err(malformed());
+        }
+        representation.element_byte_region(
+            absolute_index,
+            descriptor,
+            self.access,
+            self.diagnostic_source,
+        )
+    }
+
     pub(crate) fn retain_storage(
         &self,
         retained: &mut crate::storage::structural_storage::RetainedStorage,

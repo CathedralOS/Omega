@@ -2,9 +2,10 @@
 
 use super::{AcceptedProofRule, ProofRuleFoundation};
 
-const ALL: [AcceptedProofRule; 39] = [
+const ALL: [AcceptedProofRule; 40] = [
     AcceptedProofRule::IeeeFloatOrderChain,
     AcceptedProofRule::FloatMeaningNormalization,
+    AcceptedProofRule::IntegerMathRemainderZero,
     AcceptedProofRule::FloatIntegerConversion,
     AcceptedProofRule::IntegerFloatExact,
     AcceptedProofRule::Primitive,

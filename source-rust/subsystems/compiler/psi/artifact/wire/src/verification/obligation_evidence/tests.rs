@@ -306,6 +306,7 @@ fn rule_tag(rule: &ProofRule) -> u8 {
         ProofRule::IntegerFloatExact => 32,
         ProofRule::StructuralCaseExhaustion => 33,
         ProofRule::IntegerMultiplyOrder { .. } => 34,
+        ProofRule::IntegerMathRemainderZero(_) => 35,
     }
 }
 
@@ -324,7 +325,7 @@ fn assert_every_rule_and_judgment_is_listed(rules: &[ProofRule]) {
     let mut tags = rules.iter().map(rule_tag).collect::<Vec<_>>();
     tags.sort_unstable();
     tags.dedup();
-    assert_eq!(tags, (0..=34).collect::<Vec<u8>>(), "a rule is missing");
+    assert_eq!(tags, (0..=35).collect::<Vec<u8>>(), "a rule is missing");
     let mut judgments = rules
         .iter()
         .filter_map(|rule| {
@@ -500,6 +501,7 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
             nonnegative: child(),
             relation: child(),
         },
+        ProofRule::IntegerMathRemainderZero(vec![child(), child()]),
     ];
     assert_every_rule_and_judgment_is_listed(&rules);
     for rule in rules {

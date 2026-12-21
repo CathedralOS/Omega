@@ -233,6 +233,8 @@ impl BoundaryNamespace {
                                 | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
                                 | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
                                 | language_core::sealed_intrinsics::CoreResidentOperation::StackBackingOpen
+                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
+                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
                         )
                         | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                         | CheckedBoundaryExecution::CoreEach(

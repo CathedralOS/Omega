@@ -51,7 +51,8 @@ impl AcceptedProofRule {
             | Self::IntegerExactSubtractDefinitionBound
             | Self::IntegerCastBound
             | Self::IntegerCorrelatedForbiddenRoots
-            | Self::IntegerPowerOfTwoOrder => ProofRuleFoundation::ConstructiveDecidable,
+            | Self::IntegerPowerOfTwoOrder
+            | Self::IntegerMathRemainderZero => ProofRuleFoundation::ConstructiveDecidable,
         }
     }
 

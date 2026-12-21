@@ -278,6 +278,7 @@ fn validate_core_resident_access(
     call_source: crate::SourceOrigin,
     machine_decl: &syntax_trees::item::Machine,
     type_args: &[u32],
+    param_name: &str,
 ) -> Checked<()> {
     let type_params = context
         .syntax
@@ -285,47 +286,47 @@ fn validate_core_resident_access(
         .type_parameters(machine_decl.type_parameters);
     let Some(access_idx) = type_params
         .iter()
-        .position(|param| param.name.as_str(context.syntax) == "Access")
+        .position(|param| param.name.as_str(context.syntax) == param_name)
     else {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "borrow_resident declaration lost its Access type parameter",
+            "core memory resident operation lost its Access type parameter",
         ));
     };
     let Some(access_type_id) = type_args.get(access_idx).copied().and_then(TypeId::new) else {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "borrow_resident requires a closed Access type argument",
+            "core memory resident operation requires a closed Access type argument",
         ));
     };
     let Some(row) = context.typed.type_pool.row(access_type_id) else {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "borrow_resident Access type argument has no concrete type row",
+            "core memory resident Access type argument has no concrete type row",
         ));
     };
     if row.kind != typed_trees::side_table::TypeKind::Data {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "borrow_resident requires ReadOnly or ReadWrite access",
+            "core memory resident operation requires ReadOnly or ReadWrite access",
         ));
     }
     let Some(item_handle) = context.item_for_symbol(row.data_first) else {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "borrow_resident Access type argument has no declaration",
+            "core memory resident Access type argument has no declaration",
         ));
     };
     let Item::Data(data_def) = context.syntax.items.item(item_handle) else {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "borrow_resident requires ReadOnly or ReadWrite access",
+            "core memory resident operation requires ReadOnly or ReadWrite access",
         ));
     };
     let is_core_region = context
@@ -337,7 +338,180 @@ fn validate_core_resident_access(
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
-            "borrow_resident requires ReadOnly or ReadWrite access; Unmapped or foreign access cannot be dereferenced",
+            "core memory resident operation requires ReadOnly or ReadWrite access; Unmapped or foreign access cannot be dereferenced",
+        ));
+    }
+    Ok(())
+}
+
+fn value_type_is_zero_valid(
+    context: &SideTableContext<'_>,
+    value_type: &crate::body::ValueType,
+    visiting: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+) -> bool {
+    match value_type {
+        crate::body::ValueType::Scalar(scalar, qual) => {
+            if !qual.domains.is_empty() {
+                return false;
+            }
+            match scalar {
+                semantic_vocabulary::ScalarType::Integer(int) => {
+                    int.bits().is_some() && !int.is_address()
+                }
+                semantic_vocabulary::ScalarType::BooleanBits(_)
+                | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
+                semantic_vocabulary::ScalarType::Callable(_) => false,
+            }
+        }
+        crate::body::ValueType::Record(record_id, qual, _) => {
+            if !qual.domains.is_empty() {
+                return false;
+            }
+            record_is_zero_valid(context, *record_id, visiting)
+        }
+        crate::body::ValueType::Rigid(_) => false,
+    }
+}
+
+fn record_is_zero_valid(
+    context: &SideTableContext<'_>,
+    record_id: semantic_vocabulary::StructuralTypeId,
+    visiting: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+) -> bool {
+    if visiting.contains(&record_id) {
+        return false;
+    }
+    let Some(record) = context.records.get(record_id) else {
+        return false;
+    };
+    if record.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+        || record.cleanup.is_some()
+        || record.has_erased_lifetimes
+        || !record.requires.is_empty()
+        || !record.erased.is_empty()
+    {
+        return false;
+    }
+    visiting.push(record_id);
+    let ok = match &record.shape {
+        crate::body::StorageShape::Record(fields) => fields.iter().all(|field| {
+            field.byte_predicates.is_empty()
+                && value_type_is_zero_valid(context, &field.value_type, visiting)
+        }),
+        crate::body::StorageShape::FixedArray {
+            element,
+            qualification,
+            ..
+        } => qualification.domains.is_empty() && record_is_zero_valid(context, *element, visiting),
+        crate::body::StorageShape::PrimitiveScalar {
+            scalar_type,
+            qualification,
+        } => {
+            qualification.domains.is_empty()
+                && match scalar_type {
+                    semantic_vocabulary::ScalarType::Integer(int) => {
+                        int.bits().is_some() && !int.is_address()
+                    }
+                    semantic_vocabulary::ScalarType::BooleanBits(_)
+                    | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
+                    semantic_vocabulary::ScalarType::Callable(_) => false,
+                }
+        }
+        crate::body::StorageShape::Opaque
+        | crate::body::StorageShape::BorrowingOpaque { .. }
+        | crate::body::StorageShape::TypeParameter(_)
+        | crate::body::StorageShape::Reference { .. }
+        | crate::body::StorageShape::ByteSequence(_)
+        | crate::body::StorageShape::ElementView { .. }
+        | crate::body::StorageShape::Sum(_)
+        | crate::body::StorageShape::AtomicCell(_, _) => false,
+    };
+    visiting.pop();
+    ok
+}
+
+fn validate_core_resident_zero_valid_value(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    call_source: crate::SourceOrigin,
+    machine_decl: &syntax_trees::item::Machine,
+    type_args: &[u32],
+) -> Checked<()> {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters);
+    let Some(value_idx) = type_params
+        .iter()
+        .position(|param| param.name.as_str(context.syntax) == "Value")
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "core memory zero-initialization lost its Value type parameter",
+        ));
+    };
+    let Some(value_type_id) = type_args.get(value_idx).copied().and_then(TypeId::new) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "core memory zero-initialization requires a closed Value type argument",
+        ));
+    };
+    let Some(lowered_value) = context.lower_type(bootstrap_machine, value_type_id, type_args)?
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "core memory zero-initialization requires a concrete Value type",
+        ));
+    };
+    if !value_type_is_zero_valid(context, &lowered_value, &mut Vec::new()) {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "core memory zero-initialization requires a plain zero-valid Value type without domains, addresses, erased fields, linearity, cleanup, or requires clauses",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_core_resident_plain_value(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    call_source: crate::SourceOrigin,
+    machine_decl: &syntax_trees::item::Machine,
+    type_args: &[u32],
+) -> Checked<()> {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters);
+    let Some(value_idx) = type_params
+        .iter()
+        .position(|param| param.name.as_str(context.syntax) == "Value")
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "retire_plain lost its Value type parameter",
+        ));
+    };
+    let Some(value_type_id) = type_args.get(value_idx).copied().and_then(TypeId::new) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "retire_plain requires a closed Value type argument",
+        ));
+    };
+    if let Some(crate::body::ValueType::Record(element_id, _, _)) =
+        context.lower_type(bootstrap_machine, value_type_id, type_args)?
+        && record_requires_explicit_disposal(context, element_id, &mut Vec::new())
+    {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "retire_plain cannot retire a linear or cleanup-bearing Value type without explicit extraction or teardown",
         ));
     }
     Ok(())
@@ -1392,13 +1566,68 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 let mut zeroed_element: Option<semantic_vocabulary::StructuralTypeId> = None;
                 if let Some(intrinsic_kind) = intrinsic {
                     match intrinsic_kind {
-                        Intrinsic::CoreResidentBorrowShared => {
+                        Intrinsic::CoreResidentBorrowShared
+                        | Intrinsic::CoreResidentBorrowSlice => {
                             validate_core_resident_access(
                                 context,
                                 bootstrap_machine,
                                 call_source,
                                 &machine_decl,
                                 &type_args,
+                                "Access",
+                            )?;
+                        }
+                        Intrinsic::CoreResidentAdoptZeroed => {
+                            validate_core_resident_access(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                                "Access",
+                            )?;
+                            validate_core_resident_zero_valid_value(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                            )?;
+                        }
+                        Intrinsic::CoreResidentZeroInitialize => {
+                            validate_core_resident_zero_valid_value(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                            )?;
+                        }
+                        Intrinsic::CoreResidentRetirePlain => {
+                            validate_core_resident_access(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                                "Access",
+                            )?;
+                            validate_core_resident_plain_value(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                            )?;
+                        }
+                        Intrinsic::CoreResidentRelocate => {
+                            validate_core_resident_access(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                                "SrcAccess",
                             )?;
                         }
                         Intrinsic::CoreResidentDestroyTake => {

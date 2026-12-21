@@ -45,7 +45,7 @@ public data Region<AddressSpace, Access, Fill, base: address, length: u64> [line
 // Proof predicate ensuring `base + length` does not wrap past `address::Bound`.
 public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed requires no_wrap(base, length) access |layout|::IssuedByAny<10, [
+public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed requires no_wrap(base, length) access |layout|::IssuedByAny<13, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(|backing|::VirtualMapping::activate),
@@ -55,7 +55,10 @@ public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<Add
     |reflect|::callable(|resident|::move_out_in),
     |reflect|::callable(|resident|::destroy_take_raw),
     |reflect|::callable(|resident|::destroy_take_in_raw),
-    |reflect|::callable(|resident|::stack_backing_open)
+    |reflect|::callable(|resident|::stack_backing_open),
+    |reflect|::callable(|resident|::retire_plain),
+    |reflect|::callable(|resident|::relocate),
+    |reflect|::callable(|resident|::relocate_in)
 ]>;
 
 public machine Backed::measure<AddressSpace, Access, Fill, base: address, length: u64>(
@@ -67,7 +70,7 @@ public machine Backed::measure<AddressSpace, Access, Fill, base: address, length
     }
 }
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Vacant access |layout|::IssuedByAny<9, [
+public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Vacant access |layout|::IssuedByAny<12, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(attenuate_read_only),
@@ -76,7 +79,10 @@ public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<Add
     |reflect|::callable(|resident|::move_out_in),
     |reflect|::callable(|resident|::destroy_take_raw),
     |reflect|::callable(|resident|::destroy_take_in_raw),
-    |reflect|::callable(|resident|::stack_backing_open)
+    |reflect|::callable(|resident|::stack_backing_open),
+    |reflect|::callable(|resident|::retire_plain),
+    |reflect|::callable(|resident|::relocate),
+    |reflect|::callable(|resident|::relocate_in)
 ]>;
 
 public machine Vacant::measure<AddressSpace, Access, Fill, base: address, length: u64>(

@@ -1718,6 +1718,8 @@ impl<'a> Storage<'a> {
                             | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
                             | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
                             | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
                     ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                     | terminal_psi::CheckedBoundaryExecution::CoreEach(
                         language_core::sealed_intrinsics::CoreEachOperation::BorrowOne

@@ -399,7 +399,9 @@ impl<'p> PartialNode<'p> {
             FloatIntegerConversion { premise, computed } => {
                 Children::fixed([Some(premise), computed.as_deref(), None])
             }
-            IeeeFloatOrderChain(cs) | FloatMeaningNormalization(cs) => Children::slice(cs),
+            IeeeFloatOrderChain(cs)
+            | FloatMeaningNormalization(cs)
+            | IntegerMathRemainderZero(cs) => Children::slice(cs),
             ConjunctionElimination { conjunction: a, .. } => Children::fixed([Some(a), None, None]),
             EqualitySymmetry { equality: a }
             | PredicateDenotation { premise: a }
@@ -877,7 +879,8 @@ impl<'a> Elaboration<'a> {
                                 | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
                                 | ProofRule::IntegerPowerOfTwoOrder { .. }
                                 | ProofRule::IeeeFloatOrderChain(_)
-                                | ProofRule::FloatMeaningNormalization(_) => {
+                                | ProofRule::FloatMeaningNormalization(_)
+                                | ProofRule::IntegerMathRemainderZero(_) => {
                                     let mut node = PartialNode::new(p)?;
                                     if let Some(c) = node.next_child() {
                                         pending.push(P::Children(node));
@@ -1170,6 +1173,21 @@ impl<'a> Elaboration<'a> {
                     .denotation
                     .ieee_float_order_chain_evidence(&proof.conclusion, &pairs)?;
                 self.rules.insert(AcceptedProofRule::IeeeFloatOrderChain);
+                Ok(term)
+            }
+            ProofRule::IntegerMathRemainderZero(ps) => {
+                crate::proof::math_remainder_zero::check(
+                    &proof.conclusion,
+                    ps.iter().map(|p| &p.conclusion),
+                )
+                .map_err(BoundedDenotationError::ProofEvidence)?;
+                let pairs: Vec<(&Proposition, TermHandle)> =
+                    ps.iter().map(|p| (&p.conclusion, ops.take(p))).collect();
+                let term = self
+                    .denotation
+                    .math_remainder_zero_evidence(&proof.conclusion, &pairs)?;
+                self.rules
+                    .insert(AcceptedProofRule::IntegerMathRemainderZero);
                 Ok(term)
             }
             ProofRule::Primitive(j) => {

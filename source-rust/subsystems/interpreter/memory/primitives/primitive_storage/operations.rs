@@ -689,7 +689,15 @@ impl TerminalExecution<'_> {
                 self.stored_byte_array_write(&array, index, byte)?;
             }
             PrimitiveStorageEndpoint::RepresentationByte(byte) => {
-                self.write_representation_element(&byte.view, byte.index, &[], scalar)?;
+                let TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(value),
+                    ..
+                } = scalar
+                else {
+                    return Err(malformed());
+                };
+                let raw_byte = u8::try_from(value).map_err(|_| malformed())?;
+                self.write_representation_byte(&byte.view, byte.index, raw_byte)?;
             }
             PrimitiveStorageEndpoint::ViewByte { .. }
             | PrimitiveStorageEndpoint::CaseTagByte { .. }

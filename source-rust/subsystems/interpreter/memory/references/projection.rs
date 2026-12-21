@@ -168,7 +168,10 @@ impl TerminalExecution<'_> {
         } else {
             None
         };
-        let byte_region = self.reference_byte_region(&value)?;
+        let byte_region = match projected.byte_region {
+            Some(region) => Some(region),
+            None => self.reference_byte_region(&value)?,
+        };
         if byte_region.is_some() && argument.access == StructuralAccess::Owned {
             return Err(malformed());
         }
@@ -568,6 +571,7 @@ impl TerminalExecution<'_> {
         let mut array_loan = start.array;
         let mut placed = start.placed;
         let mut staged_capture = start.capture;
+        let mut byte_region: Option<(TerminalStructuralValue, super::ReferenceByteRegion)> = None;
         loop {
             if aggregate_view.is_none()
                 && placed.is_none()
@@ -756,10 +760,42 @@ impl TerminalExecution<'_> {
                 self.project_access_presentation(captured, prefix, &value)?;
             }
             if let Some(boundary) = boundary {
-                if matches!(remaining[boundary], StructuralPathSegment::FixedIndex(_)) {
+                if let StructuralPathSegment::FixedIndex(raw_index) = remaining[boundary] {
                     let view = self.element_view_at_resolved_home(&value)?;
                     if access.is_some_and(|required| !access_covers(view.access(), required)) {
                         return Err(malformed());
+                    }
+                    let element_index = usize::try_from(raw_index).map_err(|_| malformed())?;
+                    let mut element_value = view
+                        .descriptor_home()
+                        .cloned()
+                        .unwrap_or_else(|| value.clone());
+                    element_value
+                        .path
+                        .push(StructuralPathSegment::FixedIndex(raw_index));
+                    if let StructuralTypeShape::ElementView { element, .. } =
+                        types.declaration(&value.structural_type)?.shape
+                    {
+                        element_value.structural_type = element;
+                        (
+                            element_value.qualifications,
+                            element_value.projected_qualifications,
+                        ) = terminal_psi::StructuralPathQualification::select(
+                            &value.qualifications,
+                            &value.projected_qualifications,
+                            &remaining[boundary..boundary + 1],
+                        );
+                        if let Some(region) = view.representation_element_byte_region(
+                            element_index,
+                            element_value.clone(),
+                        )? {
+                            byte_region = Some((element_value.clone(), region));
+                            value = element_value;
+                            aggregate_view = None;
+                            collection_home = Some((view, &remaining[boundary..boundary + 1]));
+                            remaining = &remaining[boundary + 1..];
+                            continue;
+                        }
                     }
                     let (collection, selected) = view.structural_projection(
                         &types,
@@ -926,6 +962,61 @@ impl TerminalExecution<'_> {
                     }
                     value.qualifications.dedup();
                 }
+                let final_byte_region = if let Some((anchor, region)) = byte_region {
+                    if prefix.is_empty() {
+                        if primitive_storage.is_none()
+                            && matches!(
+                                types.declaration(&value.structural_type)?.shape,
+                                StructuralTypeShape::PrimitiveScalar(_)
+                            )
+                        {
+                            let (storage, _) =
+                                self.captured_byte_region_access(&anchor, &region, &[])?;
+                            primitive_storage = Some(storage);
+                            None
+                        } else {
+                            Some(region)
+                        }
+                    } else if let Some(geometry) = terminal_semantics::reference_storage_region(
+                        types,
+                        anchor.structural_type,
+                        prefix,
+                    ) {
+                        let offset =
+                            usize::try_from(geometry.byte_offset).map_err(|_| malformed())?;
+                        let length =
+                            usize::try_from(geometry.byte_length).map_err(|_| malformed())?;
+                        let end = offset.checked_add(length).ok_or(malformed())?;
+                        if end > region.byte_length {
+                            return Err(malformed());
+                        }
+                        if primitive_storage.is_none()
+                            && matches!(
+                                types.declaration(&value.structural_type)?.shape,
+                                StructuralTypeShape::PrimitiveScalar(_)
+                            )
+                        {
+                            let (storage, _) =
+                                self.captured_byte_region_access(&anchor, &region, prefix)?;
+                            primitive_storage = Some(storage);
+                            None
+                        } else {
+                            Some(super::ReferenceByteRegion {
+                                endpoint:
+                                    crate::storage::primitive_storage::shifted_byte_region_endpoint(
+                                        &region.endpoint,
+                                        offset,
+                                        length,
+                                    )?,
+                                byte_length: length,
+                            })
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 if primitive_storage.is_none()
                     && endpoint_field.is_none()
                     && matches!(
@@ -985,6 +1076,7 @@ impl TerminalExecution<'_> {
                     endpoint_field,
                     primitive_storage,
                     collection_home,
+                    byte_region: final_byte_region,
                     value,
                 }));
             }

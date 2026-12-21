@@ -59,7 +59,7 @@ pub use host_cohorts::{filesystem_host_permission_rows, time_host_permission_row
 // @Volatile: bump TERMINAL_AUTHORITY_POLICY_VERSION whenever the closed
 // intrinsic inventory, parameterized family encodings, or wire layout change so
 // cached review receipts cannot conflate two different policy meanings.
-pub(crate) const TERMINAL_AUTHORITY_POLICY_VERSION: u32 = 17;
+pub(crate) const TERMINAL_AUTHORITY_POLICY_VERSION: u32 = 18;
 const POLICY_COMMITMENT_DOMAIN: &[u8] = b"omega.terminal-authority.policy.v3\0";
 const PARAMETERIZED_POLICY_FAMILY_COUNT: u32 = 3;
 const ACCESS_CALLER_RAM_POLICY_V2: &[u8] = b"omega.compiler-policy.placed-caller-ram.v2\0";

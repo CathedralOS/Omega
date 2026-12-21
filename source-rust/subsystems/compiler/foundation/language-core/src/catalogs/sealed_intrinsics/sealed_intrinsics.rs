@@ -274,6 +274,12 @@ pub enum CoreResidentOperation {
     PinnedAsRef,
     StackBackingOpen,
     StackBackingClose,
+    BorrowSlice,
+    BorrowSliceMut,
+    AdoptZeroed,
+    ZeroInitialize,
+    RetirePlain,
+    Relocate,
 }
 
 /// Indexed erased linear custody primitives in `core/memory/each.omg`.
@@ -1287,6 +1293,86 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreResident,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
             CoreResidentOperation::StackBackingClose,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_slice",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowSlice,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_slice_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowSlice,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_slice_mut",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowSliceMut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_slice_mut_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowSliceMut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "adopt_zeroed",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::AdoptZeroed,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "zero_initialize",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::ZeroInitialize,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "zero_initialize_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::ZeroInitialize,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "retire_plain",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::RetirePlain,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "relocate",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::Relocate,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "relocate_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::Relocate,
         )),
     ),
     row(

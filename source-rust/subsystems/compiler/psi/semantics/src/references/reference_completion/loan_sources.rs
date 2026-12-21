@@ -524,6 +524,8 @@ pub(crate) fn provider_loan_access_indexed(
                             language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
                                 | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
                                 | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
+                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
                         )
                         | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                         | terminal_psi::CheckedBoundaryExecution::CoreEach(

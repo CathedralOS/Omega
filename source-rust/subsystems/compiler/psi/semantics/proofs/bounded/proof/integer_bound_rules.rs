@@ -302,7 +302,8 @@ pub(super) fn check_integer_exact_definition_bound(
         | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
         | ProofRule::IntegerPowerOfTwoOrder { .. }
         | ProofRule::IeeeFloatOrderChain(_)
-        | ProofRule::FloatMeaningNormalization(_) => {
+        | ProofRule::FloatMeaningNormalization(_)
+        | ProofRule::IntegerMathRemainderZero(_) => {
             unreachable!("dispatched check_integer_exact_definition_bound")
         }
     };
@@ -430,7 +431,8 @@ pub(super) fn check_integer_cited_bound(
         | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
         | ProofRule::IntegerPowerOfTwoOrder { .. }
         | ProofRule::IeeeFloatOrderChain(_)
-        | ProofRule::FloatMeaningNormalization(_) => {
+        | ProofRule::FloatMeaningNormalization(_)
+        | ProofRule::IntegerMathRemainderZero(_) => {
             unreachable!("dispatched check_integer_cited_bound")
         }
     };

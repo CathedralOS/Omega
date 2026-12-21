@@ -89,6 +89,7 @@ impl TermEncoding for ProofEvidenceTable {
             }
             ProofRule::IeeeFloatOrderChain(children)
             | ProofRule::FloatMeaningNormalization(children)
+            | ProofRule::IntegerMathRemainderZero(children)
             | ProofRule::ConjunctionIntroduction(children) => {
                 premises.extend(children.iter().map(std::sync::Arc::as_ref));
             }
@@ -231,7 +232,7 @@ impl TermEncoding for ProofEvidenceTable {
     }
 }
 
-// @Volatile: rule tags 0..=34 and PrimitiveJudgment tags 0..=5 must stay in
+// @Volatile: rule tags 0..=35 and PrimitiveJudgment tags 0..=5 must stay in
 // lockstep with read_proof_row and wire/encoding.md. The match is exhaustive
 // so adding a new ProofRule forces an explicit wire-tag decision.
 fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecError> {
@@ -239,6 +240,10 @@ fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecErr
         ProofRule::IntegerFloatExact => writer.u8(32),
         ProofRule::StructuralCaseExhaustion => writer.u8(33),
         ProofRule::IntegerMultiplyOrder { .. } => writer.u8(34),
+        ProofRule::IntegerMathRemainderZero(premises) => {
+            writer.u8(35);
+            writer.len("proof evidence children", premises.len())?;
+        }
         ProofRule::FloatIntegerConversion { computed, .. } => {
             writer.u8(31);
             writer.u8(u8::from(computed.is_some()));
@@ -743,6 +748,12 @@ fn read_proof_row(
                 relation,
             }
         }),
+        35 => {
+            let count = crate::wire::bounded_count(reader, 4)?;
+            read_node(reader, children, count, |children| {
+                R::IntegerMathRemainderZero(children.into_iter().map(std::sync::Arc::new).collect())
+            })
+        }
         _ => Err(CodecError::NonCanonicalEncoding),
     }
 }

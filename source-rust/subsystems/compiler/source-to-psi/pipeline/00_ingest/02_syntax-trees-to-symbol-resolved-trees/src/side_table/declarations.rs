@@ -1145,6 +1145,12 @@ fn sealed_boundary_intrinsic(
                 Op::PinnedAsRef => SealedBoundaryIntrinsic::CoreResidentPinnedAsRef,
                 Op::StackBackingOpen => SealedBoundaryIntrinsic::CoreResidentStackBackingOpen,
                 Op::StackBackingClose => SealedBoundaryIntrinsic::CoreResidentStackBackingClose,
+                Op::BorrowSlice => SealedBoundaryIntrinsic::CoreResidentBorrowSlice,
+                Op::BorrowSliceMut => SealedBoundaryIntrinsic::CoreResidentBorrowSliceMut,
+                Op::AdoptZeroed => SealedBoundaryIntrinsic::CoreResidentAdoptZeroed,
+                Op::ZeroInitialize => SealedBoundaryIntrinsic::CoreResidentZeroInitialize,
+                Op::RetirePlain => SealedBoundaryIntrinsic::CoreResidentRetirePlain,
+                Op::Relocate => SealedBoundaryIntrinsic::CoreResidentRelocate,
             }
         }
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResidentPinnedFieldMut) => {

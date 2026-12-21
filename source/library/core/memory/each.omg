@@ -1,4 +1,5 @@
 use memory/layout.omg;
+use memory/resident.omg;
 use types/reflect.omg;
 
 // Indexed erased linear custody (`Each`, `EachAt`, `SparseEach`, `SparseEachAt`,
@@ -150,14 +151,19 @@ public boundary machine borrow_one_mut<'view, Space, BaseObligation, ElementObli
 
 public data EachAt<Space, Obligation, base: address, stride: u64, start: u64, end: u64> [linear, erased] {}
 
-public domain<Space, Obligation, base: address, stride: u64, start: u64, end: u64> EachAt<Space, Obligation, base, stride, start, end>::Custody requires start <= end access |layout|::IssuedByAny<7, [
+public domain<Space, Obligation, base: address, stride: u64, start: u64, end: u64> EachAt<Space, Obligation, base, stride, start, end>::Custody requires start <= end access |layout|::IssuedByAny<12, [
     |reflect|::callable(empty_at),
     |reflect|::callable(from_one_at),
     |reflect|::callable(split_at),
     |reflect|::callable(merge_at),
     |reflect|::callable(shift_left_at),
     |reflect|::callable(shift_right_at),
-    |reflect|::callable(sparse_into_range_at)
+    |reflect|::callable(sparse_into_range_at),
+    |reflect|::callable(|resident|::adopt_zeroed),
+    |reflect|::callable(|resident|::zero_initialize),
+    |reflect|::callable(|resident|::zero_initialize_in),
+    |reflect|::callable(|resident|::relocate),
+    |reflect|::callable(|resident|::relocate_in)
 ]>;
 
 public data EachAtParts<Space, Obligation, base: address, stride: u64, start: u64, cut: u64, end: u64> [linear, erased] {

@@ -662,11 +662,22 @@ pub enum CoreResidentValueSource {
         byte_offset: u32,
         byte_size: u32,
     },
+    ZeroBytes {
+        byte_length: semantic_vocabulary::ValueId,
+    },
+    CopyBytes {
+        source_address: semantic_vocabulary::ValueId,
+        byte_length: semantic_vocabulary::ValueId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreResidentAddressSource {
     ScalarAddress(semantic_vocabulary::ValueId),
+    Slice {
+        base: semantic_vocabulary::ValueId,
+        count: semantic_vocabulary::ValueId,
+    },
     PinnedField {
         source: terminal_psi::StructuralArgument,
         pointer_offsets: Vec<u32>,

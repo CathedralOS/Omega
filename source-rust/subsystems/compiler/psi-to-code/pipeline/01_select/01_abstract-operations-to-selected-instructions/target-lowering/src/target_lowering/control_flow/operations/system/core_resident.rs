@@ -289,6 +289,172 @@ pub(crate) fn lower(
             site.provenance.operations.push(*psi_operation);
             Ok(())
         }
+        CoreResidentOperation::BorrowSlice | CoreResidentOperation::BorrowSliceMut => {
+            let AbstractBoundaryResult::Structural(result) = result else {
+                return Err(invalid(
+                    "core resident borrow_slice requires a slice view result",
+                ));
+            };
+            let [base_value, count_value, _, _, _] = arguments.as_slice() else {
+                return Err(invalid(
+                    "core resident borrow_slice requires (runtime_base, runtime_count, base, stride, count)",
+                ));
+            };
+            validate_address_operand(*base_value, site, invalid)?;
+            validate_u64_operand(*count_value, site, invalid)?;
+            let expected_access = if resident_op == CoreResidentOperation::BorrowSlice {
+                StructuralAccess::SharedBorrow
+            } else {
+                StructuralAccess::MutableBorrow
+            };
+            let Some(result_decl) = site.types.get(result.structural_type) else {
+                return Err(invalid("core resident borrow_slice result type is absent"));
+            };
+            let valid_slice_shape = match &result_decl.shape {
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { access },
+                ) => match expected_access {
+                    StructuralAccess::SharedBorrow => {
+                        access.is_none() || *access == Some(StructuralAccess::SharedBorrow)
+                    }
+                    StructuralAccess::MutableBorrow => {
+                        *access == Some(StructuralAccess::MutableBorrow)
+                    }
+                    StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => false,
+                },
+                StructuralTypeShape::ElementView { access, .. } => match expected_access {
+                    StructuralAccess::SharedBorrow => {
+                        access.is_none() || *access == Some(StructuralAccess::SharedBorrow)
+                    }
+                    StructuralAccess::MutableBorrow => {
+                        *access == Some(StructuralAccess::MutableBorrow)
+                    }
+                    StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => false,
+                },
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => false,
+            };
+            if !valid_slice_shape {
+                return Err(invalid(
+                    "core resident borrow_slice result must be a matching slice view",
+                ));
+            }
+            let result_home = site.establish_home(*psi_operation, result)?;
+            site.operations
+                .push(TargetUnitOperation::CoreResidentProject {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    address_source: CoreResidentAddressSource::Slice {
+                        base: *base_value,
+                        count: *count_value,
+                    },
+                    scalar_codec: None,
+                });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        CoreResidentOperation::AdoptZeroed | CoreResidentOperation::RetirePlain => {
+            let AbstractBoundaryResult::Structural(result) = result else {
+                return Err(invalid(
+                    "core resident proof transition requires a structural custody result",
+                ));
+            };
+            let result_home = site.establish_home(*psi_operation, result)?;
+            if result_home.layout.shape().byte_size != 0 {
+                return Err(invalid(
+                    "core resident proof transition result must occupy zero runtime bytes",
+                ));
+            }
+            site.operations.push(TargetUnitOperation::EstablishRecord {
+                psi_operation: *psi_operation,
+                result_home,
+                instantiated: Default::default(),
+                fields: Vec::new(),
+            });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        CoreResidentOperation::ZeroInitialize => {
+            let AbstractBoundaryResult::Structural(result) = result else {
+                return Err(invalid(
+                    "core resident zero_initialize requires an EachAt custody result",
+                ));
+            };
+            let [base_value, byte_length_value, _, _, _, _] = arguments.as_slice() else {
+                return Err(invalid(
+                    "core resident zero_initialize requires (runtime_base, runtime_byte_length, base, stride, count, byte_length)",
+                ));
+            };
+            validate_address_operand(*base_value, site, invalid)?;
+            validate_u64_operand(*byte_length_value, site, invalid)?;
+            let result_shape = structural_shape(result.structural_type, site.types)?;
+            if result_shape.byte_size != 0 {
+                return Err(invalid(
+                    "core resident zero_initialize result must occupy zero runtime bytes",
+                ));
+            }
+            let result_home = site.establish_home(*psi_operation, result)?;
+            site.operations
+                .push(TargetUnitOperation::CoreResidentStore {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    address: *base_value,
+                    value: CoreResidentValueSource::ZeroBytes {
+                        byte_length: *byte_length_value,
+                    },
+                    result_byte_size: result_shape.byte_size,
+                    result_alignment: u32::from(result_shape.alignment),
+                });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        CoreResidentOperation::Relocate => {
+            let AbstractBoundaryResult::Structural(result) = result else {
+                return Err(invalid(
+                    "core resident relocate requires a Relocated custody result",
+                ));
+            };
+            let [src_value, dst_value, byte_length_value, _, _, _, _, _] = arguments.as_slice()
+            else {
+                return Err(invalid(
+                    "core resident relocate requires (runtime_src, runtime_dst, runtime_byte_length, src, dst, stride, count, byte_length)",
+                ));
+            };
+            validate_address_operand(*src_value, site, invalid)?;
+            validate_address_operand(*dst_value, site, invalid)?;
+            validate_u64_operand(*byte_length_value, site, invalid)?;
+            let result_shape = structural_shape(result.structural_type, site.types)?;
+            if result_shape.byte_size != 0 {
+                return Err(invalid(
+                    "core resident relocate result must occupy zero runtime bytes",
+                ));
+            }
+            let result_home = site.establish_home(*psi_operation, result)?;
+            site.operations
+                .push(TargetUnitOperation::CoreResidentStore {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    address: *dst_value,
+                    value: CoreResidentValueSource::CopyBytes {
+                        source_address: *src_value,
+                        byte_length: *byte_length_value,
+                    },
+                    result_byte_size: result_shape.byte_size,
+                    result_alignment: u32::from(result_shape.alignment),
+                });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
     }
 }
 
@@ -375,6 +541,23 @@ fn validate_address_operand(
         return Err(invalid(
             "core resident operation requires an address operand",
         ));
+    }
+    Ok(())
+}
+
+fn validate_u64_operand(
+    count_value: ValueId,
+    site: &RowSite<'_>,
+    invalid: impl Fn(&'static str) -> LoweringError,
+) -> Result<(), LoweringError> {
+    let scalar =
+        super::scalar_sources::source(count_value, site.function, site.live)?.scalar_type();
+    let expected = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .map_err(|_| invalid("u64 integer type unavailable"))?,
+    );
+    if scalar != expected {
+        return Err(invalid("core resident operation requires a u64 operand"));
     }
     Ok(())
 }

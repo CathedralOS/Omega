@@ -133,6 +133,34 @@ pub(crate) fn emit(
                         )?;
                     }
                 }
+                CoreResidentValueSource::ZeroBytes { byte_length } => {
+                    let (_, byte_len_reg, _, _) =
+                        builder.resolve(*byte_length).ok_or_else(invalid)?;
+                    let cursor = transport_register(builder, result.place, 0)?;
+                    builder.emit(
+                        selected_instructions::SelectedInstructionKind::ZeroBytes,
+                        builder.constraints.zero_bytes.ok_or_else(invalid)?,
+                        &[addr_reg, byte_len_reg, cursor],
+                        provenance(row),
+                    )?;
+                }
+                CoreResidentValueSource::CopyBytes {
+                    source_address,
+                    byte_length,
+                } => {
+                    let (_, src_reg, _, _) =
+                        builder.resolve(*source_address).ok_or_else(invalid)?;
+                    let (_, byte_len_reg, _, _) =
+                        builder.resolve(*byte_length).ok_or_else(invalid)?;
+                    let cursor = transport_register(builder, result.place, 0)?;
+                    let byte = transport_register(builder, result.place, 0)?;
+                    builder.emit(
+                        selected_instructions::SelectedInstructionKind::CopyBytes,
+                        builder.constraints.copy_bytes.ok_or_else(invalid)?,
+                        &[src_reg, addr_reg, byte_len_reg, cursor, byte],
+                        provenance(row),
+                    )?;
+                }
             }
             let slot_size = (*result_byte_size).max(1);
             let slot_align = u16::try_from((*result_alignment).max(1)).map_err(|_| invalid())?;
@@ -194,10 +222,15 @@ pub(crate) fn emit(
             address_source,
             scalar_codec,
         } => {
-            let projected_addr = match address_source {
+            let (projected_addr, slice_count) = match address_source {
                 CoreResidentAddressSource::ScalarAddress(address) => {
                     let (_, addr_reg, _, _) = builder.resolve(*address).ok_or_else(invalid)?;
-                    addr_reg
+                    (addr_reg, None)
+                }
+                CoreResidentAddressSource::Slice { base, count } => {
+                    let (_, base_reg, _, _) = builder.resolve(*base).ok_or_else(invalid)?;
+                    let (_, count_reg, _, _) = builder.resolve(*count).ok_or_else(invalid)?;
+                    (base_reg, Some(count_reg))
                 }
                 CoreResidentAddressSource::PinnedField {
                     source,
@@ -208,7 +241,7 @@ pub(crate) fn emit(
                     let pinned_ptr =
                         follow_pointer_offsets(builder, row, source.place, pointer_offsets)?;
                     let base_addr = load_u64(builder, row, source.place, pinned_ptr, *addr_offset)?;
-                    if *field_byte_offset != 0 {
+                    let projected = if *field_byte_offset != 0 {
                         let out = transport_register(builder, result.place, *field_byte_offset)?;
                         builder.emit_address_offset(
                             *field_byte_offset,
@@ -219,7 +252,8 @@ pub(crate) fn emit(
                         out
                     } else {
                         base_addr
-                    }
+                    };
+                    (projected, None)
                 }
                 CoreResidentAddressSource::PlaceAddress {
                     source,
@@ -228,7 +262,7 @@ pub(crate) fn emit(
                 } => {
                     let base_ptr =
                         follow_pointer_offsets(builder, row, source.place, pointer_offsets)?;
-                    if *byte_offset != 0 {
+                    let projected = if *byte_offset != 0 {
                         let out = transport_register(builder, result.place, *byte_offset)?;
                         builder.emit_address_offset(
                             *byte_offset,
@@ -239,11 +273,13 @@ pub(crate) fn emit(
                         out
                     } else {
                         base_ptr
-                    }
+                    };
+                    (projected, None)
                 }
             };
-            let second_word = match scalar_codec {
-                Some(bits) => {
+            let second_word = match (slice_count, scalar_codec) {
+                (Some(count_reg), None) => Some(count_reg),
+                (None, Some(bits)) => {
                     let codec_reg = transport_register(builder, result.place, 8)?;
                     builder.emit_materialize_i64(
                         IntegerValue::Unsigned(u128::from(*bits)),
@@ -252,7 +288,8 @@ pub(crate) fn emit(
                     )?;
                     Some(codec_reg)
                 }
-                None => None,
+                (None, None) => None,
+                (Some(_), Some(_)) => return Err(invalid()),
             };
             reference::write_descriptor(builder, row, result, projected_addr, second_word)
         }

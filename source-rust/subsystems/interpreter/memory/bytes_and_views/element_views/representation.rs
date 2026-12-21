@@ -3,13 +3,15 @@
 use super::{ElementView, ElementViewBacking};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage;
-use crate::boundary::values::{StructuralRuntimePlace, TerminalScalarValue};
+use crate::boundary::values::{
+    StructuralRuntimePlace, TerminalScalarValue, TerminalStructuralValue,
+};
 use crate::engine::custody::resolve_single_structural_argument;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
 use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::{
-    ClosedScalarType, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, ScalarType,
+    ClosedScalarType, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType,
     StructuralTypeId,
 };
 use terminal_psi::{
@@ -447,13 +449,13 @@ impl TerminalExecution<'_> {
                 length,
             } => {
                 let slice_bounds = provider_byte_slice_bounds(*offset, *length, position, width)?;
-                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
-                    self.provider_storage.allocations.get(*allocation)
-                else {
-                    return Err(malformed());
-                };
-                let bytes = allocation
+                let provider_bytes = self
+                    .provider_storage
+                    .allocations
+                    .get(*allocation)
                     .bytes()
+                    .ok_or(malformed())?;
+                let bytes = provider_bytes
                     .read()
                     .map_err(TerminalInterpretError::ResidentStorage)?;
                 let slice = bytes.get(slice_bounds).ok_or(malformed())?;
@@ -496,13 +498,13 @@ impl TerminalExecution<'_> {
                 if index >= *length {
                     return Err(malformed());
                 }
-                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
-                    self.provider_storage.allocations.get(*allocation)
-                else {
-                    return Err(malformed());
-                };
-                let bytes = allocation
+                let provider_bytes = self
+                    .provider_storage
+                    .allocations
+                    .get(*allocation)
                     .bytes()
+                    .ok_or(malformed())?;
+                let bytes = provider_bytes
                     .read()
                     .map_err(TerminalInterpretError::ResidentStorage)?;
                 bytes
@@ -587,13 +589,13 @@ impl TerminalExecution<'_> {
             } => {
                 let slice_bounds = provider_byte_slice_bounds(*offset, *length, position, width)?;
                 let bits = encode_scalar(scalar, closed)?;
-                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
-                    self.provider_storage.allocations.get_mut(*allocation)
-                else {
-                    return Err(malformed());
-                };
-                let mut guard = allocation
+                let provider_bytes = self
+                    .provider_storage
+                    .allocations
+                    .get_mut(*allocation)
                     .bytes_mut()
+                    .ok_or(malformed())?;
+                let mut guard = provider_bytes
                     .write()
                     .map_err(TerminalInterpretError::ResidentStorage)?;
                 let target = guard.get_mut(slice_bounds).ok_or(malformed())?;
@@ -622,6 +624,136 @@ impl TerminalExecution<'_> {
                 Err(malformed())
             }
         }
+    }
+
+    pub(crate) fn write_representation_byte(
+        &mut self,
+        view: &ElementView,
+        index: usize,
+        byte: u8,
+    ) -> Result<(), TerminalInterpretError> {
+        if view.access != StructuralAccess::MutableBorrow || index >= view.len() {
+            return Err(malformed());
+        }
+        let ElementViewBacking::Representation(representation) = &view.backing else {
+            return Err(malformed());
+        };
+        if !is_single_unsigned_byte_layout(&representation.layout) {
+            return Err(malformed());
+        }
+        let position = representation.start.checked_add(index).ok_or(malformed())?;
+        match &representation.storage {
+            ByteStorage::Provider {
+                allocation,
+                offset,
+                length,
+            } => {
+                let slice_bounds = provider_byte_slice_bounds(*offset, *length, position, 1)?;
+                let provider_bytes = self
+                    .provider_storage
+                    .allocations
+                    .get_mut(*allocation)
+                    .bytes_mut()
+                    .ok_or(malformed())?;
+                let mut guard = provider_bytes
+                    .write()
+                    .map_err(TerminalInterpretError::ResidentStorage)?;
+                let target = guard.get_mut(slice_bounds).ok_or(malformed())?;
+                target[0] = byte;
+                Ok(())
+            }
+            ByteStorage::Array { storage, offset } => {
+                let position = offset.checked_add(position).ok_or(malformed())?;
+                let extent = self.stored_byte_array_length(storage)?;
+                if position >= extent {
+                    return Err(malformed());
+                }
+                self.stored_byte_array_write(storage, position, byte)
+            }
+            ByteStorage::Empty | ByteStorage::Immutable(_) | ByteStorage::Typed { .. } => {
+                Err(malformed())
+            }
+        }
+    }
+
+    pub(crate) fn read_raw_representation_byte(
+        &self,
+        view: &ElementView,
+        index: usize,
+    ) -> Result<u8, TerminalInterpretError> {
+        if !crate::storage::reference::access_covers(view.access(), StructuralAccess::SharedBorrow)
+            || index >= view.len()
+        {
+            return Err(malformed());
+        }
+        let ElementViewBacking::Representation(representation) = &view.backing else {
+            return Err(malformed());
+        };
+        if !is_single_unsigned_byte_layout(&representation.layout) {
+            return Err(malformed());
+        }
+        let position = representation.start.checked_add(index).ok_or(malformed())?;
+        self.representation_storage_byte(&representation.storage, position)
+    }
+}
+
+impl RepresentationView {
+    pub(crate) fn element_byte_region(
+        &self,
+        element_index: usize,
+        descriptor: TerminalStructuralValue,
+        access: StructuralAccess,
+        source: PlaceId,
+    ) -> Result<Option<crate::storage::reference::ReferenceByteRegion>, TerminalInterpretError>
+    {
+        if element_index >= self.length {
+            return Err(malformed());
+        }
+        let stride = usize::try_from(self.layout.size).map_err(|_| malformed())?;
+        if stride == 0 {
+            return Ok(None);
+        }
+        let byte_offset = self
+            .start
+            .checked_add(element_index.checked_mul(stride).ok_or(malformed())?)
+            .ok_or(malformed())?;
+        let ByteStorage::Provider {
+            allocation,
+            offset,
+            length,
+        } = &self.storage
+        else {
+            return Ok(None);
+        };
+        let slice_bounds = provider_byte_slice_bounds(*offset, *length, byte_offset, stride)?;
+        let u8_layout = RepresentationElementLayout {
+            size: 1,
+            alignment: 1,
+            leaves: vec![RepresentationScalarLeaf {
+                path: Vec::new(),
+                offset: 0,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?,
+                ),
+            }],
+        };
+        let rep = RepresentationView::of_provider_bytes(
+            *allocation,
+            slice_bounds.start,
+            stride,
+            u8_layout,
+        )?;
+        let byte_view = ElementView::representation(rep, descriptor, access, source);
+        Ok(Some(crate::storage::reference::ReferenceByteRegion {
+            endpoint:
+                crate::storage::primitive_storage::PrimitiveStorageEndpoint::RepresentationByte(
+                    crate::storage::primitive_storage::RepresentationByte {
+                        view: std::sync::Arc::new(byte_view),
+                        index: 0,
+                    },
+                ),
+            byte_length: stride,
+        }))
     }
 }
 
