@@ -77,7 +77,7 @@ ensures
 
 machine grow_and_release<'a>()
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-crashes? Trap crashes? Abort
+crashes? Trap
 {
     let initial: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::allocate(8, 4);
@@ -103,7 +103,6 @@ crashes? Trap crashes? Abort
         replaced: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(replaced);
         let final_claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
@@ -116,7 +115,6 @@ crashes? Trap crashes? Abort
         rejected_claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(rejected_claim);
         let final_claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
@@ -128,7 +126,6 @@ crashes? Trap crashes? Abort
         kept: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-    crashes? Trap crashes? Abort
     {
         let final_claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
             |container|::close_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(kept);
@@ -157,7 +154,6 @@ machine grow_without_authority<'a>(
 ) -> |container|::AllocatedReplacement<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
 reaches none
 requires c.length <= 4
-crashes? Trap crashes? Abort
 {
     let attempt: |alloc|::AllocationOutcome<|alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(16, c.storage.align);
@@ -450,7 +446,6 @@ machine grow_explicit<'a>(
 )
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
 requires c.length <= 4
-crashes? Trap crashes? Abort
 {
     let attempt: |alloc|::AllocationOutcome<|alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(16, c.storage.align);
@@ -468,7 +463,6 @@ crashes? Trap crashes? Abort
         extra: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(extra);
         let claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
@@ -480,7 +474,6 @@ crashes? Trap crashes? Abort
         v: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-    crashes? Trap crashes? Abort
     {
         let claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
             |container|::close_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(v);
@@ -493,7 +486,6 @@ machine grow_implicit<'a>(
 )
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>
 requires c.length <= 4
-crashes? Trap crashes? Abort
 {
     let attempt: |alloc|::AllocationOutcome<|alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>::try_allocate(16, c.storage.align);
@@ -511,7 +503,6 @@ crashes? Trap crashes? Abort
         extra: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>
-    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>::deallocate(extra);
         let claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim> =
@@ -523,7 +514,6 @@ crashes? Trap crashes? Abort
         v: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>
-    crashes? Trap crashes? Abort
     {
         let claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim> =
             |container|::close_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>(v);
@@ -562,7 +552,6 @@ machine bad_growth_outcome<'a>(
 ) -> |container|::AllocatedReplacement<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>
 requires c.length <= 4
-crashes? Trap crashes? Abort
 {
     let attempt: |alloc|::AllocationOutcome<|alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>::try_allocate(16, c.storage.align);
@@ -588,7 +577,6 @@ machine bad_dealloc<'a>(
     c: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
 )
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>
-crashes? Trap crashes? Abort
 {
     let claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
         |container|::close_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(c);

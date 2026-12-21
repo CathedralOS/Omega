@@ -155,8 +155,7 @@ public CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityI
         context: u64
     ) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized
         reaches none
-        crashes? Trap
-        crashes? Abort {
+        crashes? Trap runtime == 0u64 || context == 0u64 {
         let authority: |task|::TaskRuntimeAuthority = match runtime != 0u64 && context != 0u64 {
             true -> |task|::TaskRuntimeAuthority { runtime: runtime, context: context },
             false -> trap_task_runtime()

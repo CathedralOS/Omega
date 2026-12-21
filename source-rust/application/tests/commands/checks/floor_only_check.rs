@@ -75,7 +75,9 @@ fn checked_resource_operations_do_not_require_crash_permissions() {
     let (output, report) = run_omega(&directory, &["--check", "main.omg"]);
     let _ = std::fs::remove_dir_all(&directory);
     assert!(
-        !output.status.success() && report.contains("uncovered Abort crash"),
+        !output.status.success()
+            && report.contains("uncovered Trap crash")
+            && !report.contains("uncovered Abort crash"),
         "{report}"
     );
 }

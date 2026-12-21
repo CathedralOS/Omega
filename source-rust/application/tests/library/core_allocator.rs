@@ -260,7 +260,7 @@ data RamBacking {}
 
 machine acquire_and_release<'a>()
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-crashes? Trap crashes? Abort
+crashes? Trap
 {
     let claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::allocate(64, 16);
@@ -271,7 +271,6 @@ crashes? Trap crashes? Abort
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     requires claim.extent.length == 64, claim.align == 16
-    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(claim);
     }
@@ -279,7 +278,6 @@ crashes? Trap crashes? Abort
 
 machine try_acquire_and_release<'a>()
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-crashes? Trap crashes? Abort
 {
     transition |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(64, 16) {
         |alloc|::AllocationOutcome::Allocated { claim } -> release_one(claim),
@@ -289,7 +287,6 @@ crashes? Trap crashes? Abort
         claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(claim);
     }
