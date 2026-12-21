@@ -13,6 +13,8 @@
 // artifact's manifest identity and target profile. Logical provider reach closure and
 // callback/interrupt admission live in `provider-demand` and downstream admission stages.
 #![forbid(unsafe_code)]
+
+pub mod capabilities;
 pub use build_providers::acceptance::{
     AcceptedSemanticBinding, AcceptedSemanticBindingRole, ServiceTerminalAuthorityPermission,
 };

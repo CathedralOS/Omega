@@ -3,7 +3,7 @@
 
 use runtime_abi::{DescriptorOperation, descriptor_system_call};
 use semantic_vocabulary::{TerminalAuthorityClass as Class, TerminalAuthorityDisposition};
-use std::sync::OnceLock;
+
 use target::{LinuxFilesystemOperation as Op, TargetProfile};
 use terminal_authority_receipts::{
     NormalizedForeignArgumentContract, NormalizedForeignTerminalMechanismIdentity,
@@ -129,11 +129,6 @@ fn private_linux_syscall_authority(
         .map(|classes| TerminalAuthorityDisposition::from_classes(classes.iter().copied()))
 }
 
-struct PosixImport {
-    locator: target::ForeignLocatorIdentityDigest, // Normalized Mach-O or ELF versioned locator digest; table is sorted by these bytes.
-    classes: &'static [Class], // Physical authority classes exercised by this exact export.
-}
-
 fn reviewed_import(
     foreign: NormalizedForeignTerminalMechanismIdentity,
 ) -> Option<&'static [Class]> {
@@ -146,105 +141,11 @@ fn reviewed_import(
     {
         return None;
     }
-    static IMPORTS: OnceLock<Vec<PosixImport>> = OnceLock::new();
-    let imports = IMPORTS.get_or_init(|| {
-        let operations: &[(&[u8], &[Class])] = &[
-            (b"___error", &[]),
-            (b"_dup", &[]),
-            (b"_lseek", &[]),
-            (b"_fsync", &[]),
-            (b"_fdatasync", &[]),
-            (b"_flock", &[]),
-            (b"_fstat", METADATA),
-            (b"_fstatat", METADATA),
-            (b"_readlink", METADATA),
-            (b"_realpath", METADATA),
-            (b"_chmod", SET_METADATA),
-            (b"_fchmod", SET_METADATA),
-            (b"_futimens", SET_METADATA),
-            (b"_chown", SET_METADATA),
-            (b"_lchown", SET_METADATA),
-            (b"_fchown", SET_METADATA),
-            (b"_unlink", NAMESPACE),
-            (b"_unlinkat", NAMESPACE),
-            (b"_link", NAMESPACE),
-            (b"_rename", NAMESPACE),
-            (b"_rmdir", NAMESPACE),
-            (b"_symlink", NAMESPACE),
-            (b"_mkdir", CREATE_DIRECTORY),
-            (b"___getdirentries64", DIRECTORY),
-            (b"_ftruncate", SET_LENGTH),
-            (b"_open", FILESYSTEM_ALL),
-            (b"___open", FILESYSTEM_ALL),
-            (b"_openat", FILESYSTEM_ALL),
-            (b"__exit", &[Class::ProcessTermination]),
-            (b"_pthread_create", &[]),
-            (b"_pthread_join", &[]),
-            (b"_pthread_set_qos_class_self_np", &[]),
-            (b"___ulock_wait", &[]),
-            (b"___ulock_wake", &[]),
-            (b"_sysconf", &[]),
-            (b"_sysctlbyname", &[]),
-        ];
-        let linux_imports: &[(TargetProfile, &[u8], &[u8], &[Class])] = &[
-            (LinuxX64, b"__errno_location", b"GLIBC_2.2.5", &[]),
-            (LinuxArm64, b"__errno_location", b"GLIBC_2.17", &[]),
-            (LinuxX64, b"realpath", b"GLIBC_2.3", METADATA),
-            (LinuxArm64, b"realpath", b"GLIBC_2.17", METADATA),
-            (LinuxX64, b"pthread_create", b"GLIBC_2.34", &[]),
-            (LinuxArm64, b"pthread_create", b"GLIBC_2.34", &[]),
-            (LinuxX64, b"pthread_join", b"GLIBC_2.34", &[]),
-            (LinuxArm64, b"pthread_join", b"GLIBC_2.34", &[]),
-            (LinuxX64, b"sysconf", b"GLIBC_2.2.5", &[]),
-            (LinuxArm64, b"sysconf", b"GLIBC_2.17", &[]),
-        ];
-        let mut imports = Vec::with_capacity(operations.len() * 2 + linux_imports.len());
-        for target in [MacosArm64, MacosX64] {
-            for &(symbol, classes) in operations {
-                let locator = target::normalize_foreign_locator(
-                    target::ForeignLocatorCandidate::MachODylibSymbol {
-                        install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                        symbol: symbol.to_vec(),
-                    },
-                    target,
-                )
-                .expect("reviewed libSystem import");
-                imports.push(PosixImport {
-                    locator: locator.identity_digest(),
-                    classes,
-                });
-            }
-        }
-        for &(target, symbol, version, classes) in linux_imports {
-            let locator = target::normalize_foreign_locator(
-                target::ForeignLocatorCandidate::ElfVersioned {
-                    object: b"libc.so.6".to_vec(),
-                    symbol: symbol.to_vec(),
-                    version: version.to_vec(),
-                },
-                target,
-            )
-            .expect("reviewed glibc filesystem import");
-            imports.push(PosixImport {
-                locator: locator.identity_digest(),
-                classes,
-            });
-        }
-        imports.sort_unstable_by_key(|row| row.locator.as_bytes());
-        debug_assert!(
-            imports
-                .windows(2)
-                .all(|pair| pair[0].locator.as_bytes() < pair[1].locator.as_bytes()),
-            "reviewed POSIX import table must have unique sorted locators"
-        );
-        imports
-    });
-    let index = imports
-        .binary_search_by_key(&foreign.locator_identity().as_bytes(), |row| {
-            row.locator.as_bytes()
-        })
-        .ok()?;
-    Some(imports[index].classes)
+    host_provider_inputs::capabilities::HostImport::new(
+        foreign.target(),
+        foreign.locator_identity(),
+    )
+    .reviewed_classes()
 }
 
 pub(crate) fn mechanism_row(

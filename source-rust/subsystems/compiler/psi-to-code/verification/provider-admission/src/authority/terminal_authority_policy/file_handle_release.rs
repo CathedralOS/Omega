@@ -236,6 +236,9 @@ fn admits_call_plan(
         .is_ok_and(|expected| expected == entry.call)
 }
 
+use host_provider_inputs::capabilities::{FileHandleEffect, HostImport};
+
+#[cfg(test)]
 fn pe_locator(
     target: TargetProfile,
     library: &[u8],
@@ -275,8 +278,8 @@ fn release_kind(mechanism: TerminalMechanismIdentity) -> Option<ReleaseKind> {
             }
             match raw.target() {
                 target @ (TargetProfile::MacosArm64 | TargetProfile::MacosX64) => {
-                    if super::host_cohorts::darwin_libsystem_locator(target, b"_close")
-                        == Some(raw.locator_identity())
+                    if HostImport::new(target, raw.locator_identity()).file_handle_effect()
+                        == Some(FileHandleEffect::Release)
                     {
                         Some(ReleaseKind::DarwinLibSystemClose { target, raw })
                     } else {
@@ -284,8 +287,8 @@ fn release_kind(mechanism: TerminalMechanismIdentity) -> Option<ReleaseKind> {
                     }
                 }
                 target @ (TargetProfile::WindowsX64 | TargetProfile::WindowsArm64) => {
-                    if pe_locator(target, b"kernel32.dll", b"CloseHandle")
-                        == Some(raw.locator_identity())
+                    if HostImport::new(target, raw.locator_identity()).file_handle_effect()
+                        == Some(FileHandleEffect::Release)
                     {
                         Some(ReleaseKind::WindowsCloseHandle { target, raw })
                     } else {
@@ -489,61 +492,6 @@ fn dense_set<T>(table: &mut Vec<Option<T>>, id: u64, value: T) {
     }
 }
 
-fn darwin_locators(
-    target: TargetProfile,
-    symbols: &[&[u8]],
-) -> Vec<target::ForeignLocatorIdentityDigest> {
-    symbols
-        .iter()
-        .filter_map(|sym| super::host_cohorts::darwin_libsystem_locator(target, sym))
-        .collect()
-}
-
-fn darwin_open_locators(target: TargetProfile) -> Vec<target::ForeignLocatorIdentityDigest> {
-    darwin_locators(target, &[b"_open", b"___open", b"_openat"])
-}
-
-fn darwin_preserving_locators(target: TargetProfile) -> Vec<target::ForeignLocatorIdentityDigest> {
-    darwin_locators(
-        target,
-        &[
-            b"_fstat",
-            b"_fstat$INODE64",
-            b"_lseek",
-            b"_fsync",
-            b"_fdatasync",
-            b"_flock",
-            b"_fchmod",
-            b"_fchown",
-            b"_ftruncate",
-            b"___getdirentries64",
-            b"_pread",
-            b"_pwrite",
-            b"_read",
-            b"_write",
-        ],
-    )
-}
-
-fn windows_preserving_locators(target: TargetProfile) -> Vec<target::ForeignLocatorIdentityDigest> {
-    let entries: &[(&[u8], &[u8])] = &[
-        (b"kernel32.dll", b"GetFinalPathNameByHandleW"),
-        (b"kernel32.dll", b"ReadFile"),
-        (b"kernel32.dll", b"WriteFile"),
-        (b"kernel32.dll", b"FlushFileBuffers"),
-        (b"kernel32.dll", b"SetFilePointerEx"),
-        (b"kernel32.dll", b"GetFileTime"),
-        (b"kernel32.dll", b"SetFileTime"),
-        (b"kernel32.dll", b"GetFileSizeEx"),
-        (b"kernel32.dll", b"GetFileInformationByHandle"),
-        (b"ntdll.dll", b"NtQueryInformationFile"),
-    ];
-    entries
-        .iter()
-        .filter_map(|(dll, exp)| pe_locator(target, dll, exp))
-        .collect()
-}
-
 fn is_linux_preserving_syscall(target: TargetProfile, number: u32) -> bool {
     let num = i64::from(number);
     if runtime_abi::descriptor_system_call(target, num).is_some() {
@@ -574,31 +522,6 @@ fn collect_target_mechanisms(
 ) -> TargetMechanisms {
     let mut acquisitions = Vec::new();
     let mut preservings = Vec::new();
-    let darwin_open = if matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
-        darwin_open_locators(target)
-    } else {
-        Vec::new()
-    };
-    let darwin_pres = if matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
-        let mut locators = darwin_preserving_locators(target);
-        locators.sort_unstable();
-        locators
-    } else {
-        Vec::new()
-    };
-    let win_pres = if target.imports_through_pe() {
-        let mut locators = windows_preserving_locators(target);
-        locators.sort_unstable();
-        locators
-    } else {
-        Vec::new()
-    };
-    let win_create = if target.imports_through_pe() {
-        pe_locator(target, b"kernel32.dll", b"CreateFileW")
-    } else {
-        None
-    };
-
     for leaf in mechanisms {
         let Some(decl) = module.boundary_machine(leaf.boundary) else {
             continue;
@@ -634,7 +557,8 @@ fn collect_target_mechanisms(
                 TerminalMechanismIdentity::NormalizedForeign(foreign),
             ) if foreign.target() == target && !foreign.implementation_contract().is_zero() => {
                 let locator = foreign.locator_identity();
-                if darwin_open.contains(&locator)
+                let effect = HostImport::new(target, locator).file_handle_effect();
+                if effect == Some(FileHandleEffect::Acquire)
                     && decl
                         .result
                         .scalar()
@@ -648,7 +572,7 @@ fn collect_target_mechanisms(
                             mechanism_bytes: terminal_mechanism_identity_bytes(leaf.mechanism),
                         },
                     ));
-                } else if darwin_pres.binary_search(&locator).is_ok() {
+                } else if effect == Some(FileHandleEffect::Preserve) {
                     preservings.push((
                         leaf.boundary,
                         terminal_mechanism_identity_bytes(leaf.mechanism),
@@ -660,7 +584,8 @@ fn collect_target_mechanisms(
                 TerminalMechanismIdentity::NormalizedForeign(foreign),
             ) if foreign.target() == target && !foreign.implementation_contract().is_zero() => {
                 let locator = foreign.locator_identity();
-                if win_create == Some(locator)
+                let effect = HostImport::new(target, locator).file_handle_effect();
+                if effect == Some(FileHandleEffect::Acquire)
                     && decl
                         .result
                         .scalar()
@@ -686,7 +611,7 @@ fn collect_target_mechanisms(
                             },
                         ));
                     }
-                } else if win_pres.binary_search(&locator).is_ok() {
+                } else if effect == Some(FileHandleEffect::Preserve) {
                     preservings.push((
                         leaf.boundary,
                         terminal_mechanism_identity_bytes(leaf.mechanism),
@@ -2930,29 +2855,33 @@ mod tests {
             let darwin_fstat_inode64 =
                 super::super::host_cohorts::darwin_libsystem_locator(target, b"_fstat$INODE64")
                     .unwrap();
-            let pres = darwin_preserving_locators(target);
-            assert!(!pres.contains(&darwin_dup));
-            assert!(pres.contains(&darwin_fstat));
-            assert!(pres.contains(&darwin_fstat_inode64));
+            let preserves = |locator: &target::ForeignLocatorIdentityDigest| {
+                HostImport::new(target, *locator).file_handle_effect()
+                    == Some(FileHandleEffect::Preserve)
+            };
+            assert!(!preserves(&darwin_dup));
+            assert!(preserves(&darwin_fstat));
+            assert!(preserves(&darwin_fstat_inode64));
         }
 
         // Windows DuplicateHandle and SetFileInformationByHandle are NOT preserving.
         for target in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
-            let pres = windows_preserving_locators(target);
-            assert!(
-                !pres.contains(&pe_locator(target, b"kernel32.dll", b"DuplicateHandle").unwrap())
-            );
-            assert!(!pres.contains(
+            let preserves = |locator: &target::ForeignLocatorIdentityDigest| {
+                HostImport::new(target, *locator).file_handle_effect()
+                    == Some(FileHandleEffect::Preserve)
+            };
+            assert!(!preserves(
+                &pe_locator(target, b"kernel32.dll", b"DuplicateHandle").unwrap()
+            ));
+            assert!(!preserves(
                 &pe_locator(target, b"kernel32.dll", b"SetFileInformationByHandle").unwrap()
             ));
-            assert!(pres.contains(
+            assert!(preserves(
                 &pe_locator(target, b"kernel32.dll", b"GetFinalPathNameByHandleW").unwrap()
             ));
-            assert!(
-                pres.contains(
-                    &pe_locator(target, b"ntdll.dll", b"NtQueryInformationFile").unwrap()
-                )
-            );
+            assert!(preserves(
+                &pe_locator(target, b"ntdll.dll", b"NtQueryInformationFile").unwrap()
+            ));
         }
     }
 

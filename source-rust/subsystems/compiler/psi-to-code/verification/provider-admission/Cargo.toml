@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+host-provider-inputs = { path = "../../representations/admitted-native-inputs/host-providers" }
 build-providers = { path = "../../../build/providers" }
 target-bound-program = { path = "../../representations/target-bound-program" }
 terminal-authority-receipts = { path = "authority" }
