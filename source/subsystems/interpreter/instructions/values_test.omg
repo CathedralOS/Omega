@@ -1,6 +1,5 @@
 use {psi_declaration_encoding}/declarations/places.omg;
 use instructions/values.omg as vals;
-use interpreter_envelope.omg as env;
 use {native_worker}/filesystem/host_filesystem.omg as nw_fs;
 
 public trait ValueTests {
@@ -68,53 +67,18 @@ public machine test_wrapping_shifts_reduce_the_entire_count()
     require_ok(|vals|::int_shift(one, wide, unsigned, 7, true, false).status == |vals|::ARITH_TRAP);
 }
 
-public machine test_interpreter_envelope_all_43_wired()
+public machine test_worker_linux_status_and_darwin_open_policy()
     satisfies ValueTests::run
     crashes? Trap {
-    let env_ok: |env|::InterpreterEnvelopeResult = |env|::validate_interpreter_envelope(true);
-    let env_off: |env|::InterpreterEnvelopeResult = |env|::validate_interpreter_envelope(false);
-    require_ok(env_ok.status == |env|::INTERP_SUB_ENVELOPE_OK && env_ok.checked_subpackages == 43u64);
-    require_ok(env_off.status != |env|::INTERP_SUB_ENVELOPE_OK && env_off.checked_subpackages == 0u64);
-
     // native_worker Linux kernel status translation: valid errno translates to -errno; out-of-range errno refuses.
-    let ok_st: |nw_fs|::KernelStatusResult = |env|::interpreter_translate_linux_kernel_status(-1i64, true, 2i32);
-    let bad_st: |nw_fs|::KernelStatusResult = |env|::interpreter_translate_linux_kernel_status(-1i64, true, 5000i32);
+    let ok_st: |nw_fs|::KernelStatusResult = |nw_fs|::translate_linux_kernel_status(-1i64, true, 2i32);
+    let bad_st: |nw_fs|::KernelStatusResult = |nw_fs|::translate_linux_kernel_status(-1i64, true, 5000i32);
     require_ok(ok_st.valid && ok_st.linux_status == -2i64);
     require_ok(!bad_st.valid);
 
     // native_worker Darwin open policy: read-only open succeeds; write intent on read-only mount fails closed with EACCES.
-    require_ok(|env|::interpreter_validate_darwin_open_request(0u32, false) == |nw_fs|::DARWIN_OK);
-    require_ok(|env|::interpreter_validate_darwin_open_request(|nw_fs|::DARWIN_O_CREAT, false) == |nw_fs|::DARWIN_EACCES);
-
-    // Negative twin 1: illegal atomic ordering fails closed in phase 1 (execution & views).
-    mutable bad_atomic: |env|::InterpreterClosureSpec = |env|::default_interpreter_closure_spec();
-    bad_atomic.atomic_ordering_legal = false;
-    let bad_atomic_res: |env|::InterpreterEnvelopeResult = |env|::admit_interpreter_closure(bad_atomic);
-    require_ok(bad_atomic_res.status == |env|::INTERP_ENVELOPE_ERR_EXECUTION_AND_VIEWS && bad_atomic_res.checked_subpackages == 0u64);
-
-    // Negative twin 2: out-of-range timespec nanoseconds fails closed in phase 2 (embedding & host).
-    mutable bad_ts: |env|::InterpreterClosureSpec = |env|::default_interpreter_closure_spec();
-    bad_ts.timespec_nanoseconds = -1i64;
-    let bad_ts_res: |env|::InterpreterEnvelopeResult = |env|::admit_interpreter_closure(bad_ts);
-    require_ok(bad_ts_res.status == |env|::INTERP_ENVELOPE_ERR_EMBEDDING_AND_HOST && bad_ts_res.checked_subpackages == 9u64);
-
-    // Negative twin 3: invalid container width fails closed in phase 3 (memory & custody).
-    mutable bad_width: |env|::InterpreterClosureSpec = |env|::default_interpreter_closure_spec();
-    bad_width.container_width_bits = 0u64;
-    let bad_width_res: |env|::InterpreterEnvelopeResult = |env|::admit_interpreter_closure(bad_width);
-    require_ok(bad_width_res.status == |env|::INTERP_ENVELOPE_ERR_MEMORY_AND_CUSTODY && bad_width_res.checked_subpackages == 18u64);
-
-    // Negative twin 4: live loan on owned-value staging fails closed in phase 4 (structural records).
-    mutable bad_loan: |env|::InterpreterClosureSpec = |env|::default_interpreter_closure_spec();
-    bad_loan.stage_has_live_loan = true;
-    let bad_loan_res: |env|::InterpreterEnvelopeResult = |env|::admit_interpreter_closure(bad_loan);
-    require_ok(bad_loan_res.status == |env|::INTERP_ENVELOPE_ERR_STRUCTURAL_RECORDS && bad_loan_res.checked_subpackages == 27u64);
-
-    // Negative twin 5: invalid retained-image target code fails closed in phase 5 (VM & runtime).
-    mutable bad_target: |env|::InterpreterClosureSpec = |env|::default_interpreter_closure_spec();
-    bad_target.retained_target_code = 0u8;
-    let bad_target_res: |env|::InterpreterEnvelopeResult = |env|::admit_interpreter_closure(bad_target);
-    require_ok(bad_target_res.status == |env|::INTERP_ENVELOPE_ERR_VM_AND_RUNTIME && bad_target_res.checked_subpackages == 36u64);
+    require_ok(|nw_fs|::validate_darwin_open_request(0u32, false) == |nw_fs|::DARWIN_OK);
+    require_ok(|nw_fs|::validate_darwin_open_request(|nw_fs|::DARWIN_O_CREAT, false) == |nw_fs|::DARWIN_EACCES);
 }
 
 machine verify_128bit_ctz_clz_loop(

@@ -5,7 +5,6 @@
 // - `boundaries.omg`          — boundary machine lookup and crossing helpers
 // - `callable_dispatch.omg`   — callable scalar payload and dispatch helpers
 // - `installed_providers.omg` — installed provider registration and lookup
-// - `interpreter_envelope.omg`— interpreter execution envelope validation
 // - `record_requests.omg`     — record request decoding and scalar word helpers
 // - `embedding/`              — embedded instance, program, and boundary input/value/effect packages
 // - `facade/`                 — composed interpreter facade package
@@ -17,7 +16,6 @@
 use boundaries.omg as bnd;
 use callable_dispatch.omg as dispatch;
 use engine.omg as eng;
-use interpreter_envelope.omg as env;
 use record_requests.omg as req;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
@@ -45,12 +43,6 @@ public machine verify_trusted_manifest(
 ) -> bool8
     requires hex.length == 64u64 {
     |eng|::verify_trusted_manifest(artifact, summary, hex)
-}
-
-public machine validate_interpreter_envelope(
-    enabled: bool8
-) -> |env|::InterpreterEnvelopeResult {
-    |env|::validate_interpreter_envelope(enabled)
 }
 
 public machine record_request_is_unsigned_word(

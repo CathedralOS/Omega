@@ -28,7 +28,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/memory-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/original-homes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/record-constructors" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/record-operands" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/record-storage-bytes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-copy-observe" }));

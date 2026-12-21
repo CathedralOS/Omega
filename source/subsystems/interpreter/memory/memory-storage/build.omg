@@ -1,3 +1,4 @@
+use structures/record_operands_test.omg as optest;
 use memory_storage_test.omg as mstest;
 use arena/psi_mem_arena_test.omg as pmatest;
 
@@ -6,5 +7,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_memory_storage" };
     _ = builder.tests.group::<|mstest|::InterpreterMemoryStorageTests::run>();
+    _ = builder.tests.group::<|optest|::RecordOperandsTests::run>();
     _ = builder.tests.group::<|pmatest|::PsiMemArenaTests::run>();
 }

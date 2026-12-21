@@ -3,7 +3,6 @@ use callable_dispatch.omg as dispatch;
 use engine.omg;
 use engine_test.omg as fixtures;
 use interpreter.omg as iep;
-use interpreter_envelope.omg as env;
 use instructions/values.omg as vals;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -171,12 +170,6 @@ public machine test_interpreter_entrypoints(
     let summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0u64, 0u64);
     let zeros_hex: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
     |fixtures|::require_ok(!|iep|::verify_trusted_manifest(@empty_bytes[..], @summary, @zeros_hex[..]));
-
-    // interpreter_envelope: enabled passes, disabled fails closed
-    let env_ok: |env|::InterpreterEnvelopeResult = |iep|::validate_interpreter_envelope(true);
-    |fixtures|::require_ok(env_ok.status == |env|::INTERP_SUB_ENVELOPE_OK && env_ok.checked_subpackages > 0u64);
-    let env_disabled: |env|::InterpreterEnvelopeResult = |iep|::validate_interpreter_envelope(false);
-    |fixtures|::require_ok(env_disabled.status == |env|::INTERP_ENVELOPE_ERR_DISABLED);
 
     // record_requests: unsigned 64-bit word accepted, 32-bit rejected
     let u64_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {

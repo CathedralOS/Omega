@@ -499,7 +499,6 @@ machine valid_record_construction_request(
         multiplicity: |rcons_stage|::MULT_UNRESTRICTED,
         has_claims: false,
         source_place: 1u64,
-        overlaps_prior_consumed: false,
         dest_occupied: false,
         expected_field_type: 11u64,
         actual_field_type: 11u64,
@@ -1012,14 +1011,13 @@ public machine test_memory_extents_custody_homes_references_and_slots_twins()
     assert_true(|memrec|::execute_memory_custody_and_slots(@id_bad).status == |memrec|::MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY);
 }
 
-public machine test_record_constructors_operands_bytes_and_structural_storage_twins()
+public machine test_record_constructors_bytes_and_structural_storage_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap {
-    // Positive twins across Layer 3B (record constructors, operands, byte layouts, structural storage/copy/observe/mutate).
+    // Positive twins across Layer 3B (record constructors, byte layouts, structural storage/copy/observe/mutate).
     let rec_req: |memrec|::RecordConstructionRequest = valid_record_construction_request();
     let rec_ok: |memrec|::RecordConstructionOutcome = |memrec|::construct_and_verify_record(@rec_req);
-    assert_true(rec_ok.status == |memrec|::MEMORY_OK && rec_ok.staged_scalars == 1u64 && rec_ok.array_elements_validated == 1u64 && rec_ok.bound_claim_count == 1u64
-        && rec_ok.leaf_coord_0 == 1u64);
+    assert_true(rec_ok.status == |memrec|::MEMORY_OK && rec_ok.staged_scalars == 1u64 && rec_ok.array_elements_validated == 1u64 && rec_ok.leaf_coord_0 == 1u64);
 
     let struct_req: |memrec|::StructuralStorageAndMutateRequest = valid_structural_storage_request();
     let struct_ok: |memrec|::StructuralStorageAndMutateOutcome = |memrec|::execute_structural_storage_copy_observe_mutate(@struct_req);
@@ -1029,7 +1027,7 @@ public machine test_record_constructors_operands_bytes_and_structural_storage_tw
     // Negative twin 1: live loan on owned staging fails closed.
     mutable stage_bad: |memrec|::RecordConstructionRequest = rec_req;
     stage_bad.has_live_loan = true;
-    assert_true(|memrec|::construct_and_verify_record(@stage_bad).status == |memrec|::MEMORY_ERR_RECORD_STAGING_OR_CLAIMS);
+    assert_true(|memrec|::construct_and_verify_record(@stage_bad).status == |memrec|::MEMORY_ERR_RECORD_STAGING);
 
     // Negative twin 2: record field type mismatch fails closed.
     mutable field_bad: |memrec|::RecordConstructionRequest = rec_req;

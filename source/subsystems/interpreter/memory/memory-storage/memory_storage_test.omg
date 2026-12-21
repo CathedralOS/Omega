@@ -1794,106 +1794,6 @@ public machine test_scalar_array_initialization_and_loans()
     assert_true(|sab|::admit_scalar_array_loan(loan_spec) == |sab|::SAB_OK);
 }
 
-public machine test_record_constructor_claim_binding_and_operands()
-    satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap {
-    let f1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 1u64 };
-    let f2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 2u64 };
-    let c1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_CASE, val: 1u64 };
-    let c2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_CASE, val: 2u64 };
-    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: f1, s1: f1, s2: f1 };
-    let seg_f1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: f1, s1: f1, s2: f1 };
-    let seg_f2: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: f2, s1: f1, s2: f1 };
-    let seg_c1f1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: c1, s1: f1, s2: f1 };
-    let seg_c2f2: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: c2, s1: f2, s2: f1 };
-
-    // 1. Mirrors `operands.rs::transported_sibling_claims_stay_linear_in_an_affine_result`.
-    let sib_trans: [|rcon|::TransportedClaim; 2] = [
-        |rcon|::TransportedClaim { claim_id: 1u64, seg: seg_f1 },
-        |rcon|::TransportedClaim { claim_id: 2u64, seg: seg_f2 }
-    ];
-    let sib_res: [|rcon|::ResultClaimSpec; 2] = [
-        |rcon|::ResultClaimSpec {
-            claim_id: 1u64,
-            seg: seg_f1,
-            active: true,
-            already_live: false
-        },
-        |rcon|::ResultClaimSpec {
-            claim_id: 2u64,
-            seg: seg_f2,
-            active: true,
-            already_live: false
-        }
-    ];
-    mutable bound: [|rcon|::BoundClaimRow; 4];
-    let sib_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims(
-        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
-        1u64,
-        @sib_trans[..],
-        @sib_res[..],
-        false,
-        0u64,
-        @mutable bound[..]
-    );
-    assert_true(sib_out.status == |rcon|::RC_OK && sib_out.bound_count == 2u64);
-    assert_true(bound[0u64].multiplicity == |bsb|::BSB_MULT_LINEAR && bound[1u64].multiplicity == |bsb|::BSB_MULT_LINEAR);
-
-    // 2. Mirrors `operands.rs::a_new_root_never_subsumes_transported_children_or_mints_during_transfer`.
-    let root_res: [|rcon|::ResultClaimSpec; 1] = [|rcon|::ResultClaimSpec { claim_id: 3u64, seg: empty_seg, active: true, already_live: false }];
-    let empty_trans: [|rcon|::TransportedClaim; 0] = [];
-    let fresh_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims(
-        |rcon|::RC_CLAIM_ORIGIN_CONSTRUCTION,
-        1u64,
-        @empty_trans[..],
-        @root_res[..],
-        true,
-        3u64,
-        @mutable bound[..]
-    );
-    assert_true(fresh_out.status == |rcon|::RC_OK && fresh_out.bound_count == 1u64);
-    assert_true(|rcon|::bind_constructor_claims(|rcon|::RC_CLAIM_ORIGIN_TRANSFER, 1u64, @empty_trans[..], @root_res[..], true, 3u64, @mutable bound[..]).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
-    assert_true(|rcon|::bind_constructor_claims(|rcon|::RC_CLAIM_ORIGIN_CONSTRUCTION, 1u64, @sib_trans[..], @root_res[..], true, 3u64, @mutable bound[..]).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
-
-    // 3. Mirrors `operands.rs::inactive_case_bindings_cannot_hide_a_transported_claim`.
-    let case_res: [|rcon|::ResultClaimSpec; 2] = [
-        |rcon|::ResultClaimSpec {
-            claim_id: 1u64,
-            seg: seg_c1f1,
-            active: true,
-            already_live: false
-        },
-        |rcon|::ResultClaimSpec {
-            claim_id: 2u64,
-            seg: seg_c2f2,
-            active: false,
-            already_live: false
-        }
-    ];
-    let one_case_trans: [|rcon|::TransportedClaim; 1] = [|rcon|::TransportedClaim { claim_id: 1u64, seg: seg_c1f1 }];
-    let two_case_trans: [|rcon|::TransportedClaim; 2] = [
-        |rcon|::TransportedClaim { claim_id: 1u64, seg: seg_c1f1 },
-        |rcon|::TransportedClaim { claim_id: 2u64, seg: seg_c2f2 }
-    ];
-    let c_ok: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims(
-        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
-        1u64,
-        @one_case_trans[..],
-        @case_res[..],
-        false,
-        0u64,
-        @mutable bound[..]
-    );
-    assert_true(c_ok.status == |rcon|::RC_OK && c_ok.bound_count == 1u64);
-    assert_true(|rcon|::bind_constructor_claims(|rcon|::RC_CLAIM_ORIGIN_TRANSFER, 1u64, @two_case_trans[..], @case_res[..], false, 0u64, @mutable bound[..]).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
-
-    // 4. Operand staging custody & conflict rules.
-    let op_ok: |rcon|::StageOperandOutcome = |rcon|::admit_stage_constructor_operand(true, true, true, 1u64, false, false, false);
-    assert_true(op_ok.status == |rcon|::RC_OK && op_ok.transfers_custody);
-    assert_true(|rcon|::admit_stage_constructor_operand(true, false, true, 0u64, false, true, true).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
-    assert_true(|rcon|::admit_stage_constructor_operand(true, false, false, 0u64, false, false, false).status == |rcon|::RC_ERR_AFFINE_FRONTIER_MISMATCH);
-}
-
 public machine test_record_construction_byte_fields_move_and_resident_storage()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap {
@@ -2195,100 +2095,6 @@ public machine test_scalar_array_packed_simd_and_clmul()
     assert_true(uq_ok.status == |sao|::SAO_OK && uq_ok.lanes[0u64] == 0u8 && uq_ok.lanes[1u64] == 1u8 && uq_ok.lanes[2u64] == 1u8 && uq_ok.lanes[3u64] == 2u8
         && uq_ok.lanes[4u64] == 255u8 && uq_ok.lanes[5u64] == 255u8);
     assert_true(|sao|::packed_uqrshrn_u16x8_to_u8x8(uq_in, 9u8).status == |sao|::SAO_ERR_MALFORMED);
-}
-
-machine fill_unbounded_claim_fixture(
-    transported: @mutable [|rcon|::TransportedClaim],
-    result_claims: @mutable [|rcon|::ResultClaimSpec],
-    dirty_consumed: @mutable [bool8],
-    claim_cursor: u64,
-    claim_count: u64
-)
-    requires claim_count <= 1024u64
-        && claim_count <= transported.length
-        && claim_count <= result_claims.length
-        && claim_count <= dirty_consumed.length
-        && claim_cursor <= claim_count
-    terminates by claim_count - claim_cursor {
-    transition claim_cursor < claim_count {
-        true -> {
-            let field_atom: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: claim_cursor + 1u64 };
-            let seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: field_atom, s1: field_atom, s2: field_atom };
-            let claim_id: u64 = 100u64 + claim_cursor * 3u64;
-            transported[claim_cursor] = |rcon|::TransportedClaim { claim_id: claim_id, seg: seg };
-            result_claims[claim_cursor] = |rcon|::ResultClaimSpec {
-                claim_id: claim_id,
-                seg: seg,
-                active: true,
-                already_live: false
-            };
-            dirty_consumed[claim_cursor] = true;
-            fill_unbounded_claim_fixture(transported, result_claims, dirty_consumed, claim_cursor + 1u64, claim_count)
-        },
-        false -> {}
-    }
-}
-
-public machine test_record_construction_unbounded_claims_with_scratch()
-    satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap {
-    mutable transported: [|rcon|::TransportedClaim; 24];
-    mutable result_claims: [|rcon|::ResultClaimSpec; 24];
-    mutable consumed_scratch: [bool8; 24];
-    mutable bound_rows: [|rcon|::BoundClaimRow; 24];
-    fill_unbounded_claim_fixture(@mutable transported[..], @mutable result_claims[..], @mutable consumed_scratch[..], 0u64, 24u64);
-
-    // 1. 24 claims (> legacy 16-claim cap) succeed via facade even when `consumed_scratch` starts dirty (all true).
-    let ok_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
-        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
-        7u64,
-        @transported[..],
-        @result_claims[..],
-        false,
-        0u64,
-        @mutable bound_rows[..],
-        @mutable consumed_scratch[..]
-    );
-    assert_true(ok_out.status == |rcon|::RC_OK && ok_out.bound_count == 24u64);
-    assert_true(bound_rows[0u64].claim_id == 100u64 && bound_rows[23u64].claim_id == 169u64 && bound_rows[23u64].result_slot == 7u64);
-
-    // 2. Undersized scratch fails closed.
-    let short_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
-        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
-        7u64,
-        @transported[..],
-        @result_claims[..],
-        false,
-        0u64,
-        @mutable bound_rows[..],
-        @mutable consumed_scratch[0u64..23u64]
-    );
-    assert_true(short_out.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH && short_out.bound_count == 0u64);
-
-    // 3. Unconsumed transported claim fails closed when only 23 result claims are requested.
-    let leftover_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
-        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
-        7u64,
-        @transported[..],
-        @result_claims[0u64..23u64],
-        false,
-        0u64,
-        @mutable bound_rows[..],
-        @mutable consumed_scratch[..]
-    );
-    assert_true(leftover_out.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH && leftover_out.bound_count == 0u64);
-
-    // 4. Legacy 16-claim wrapper still fails closed above 16 claims.
-    let legacy_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims(
-        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
-        7u64,
-        @transported[..],
-        @result_claims[..],
-        false,
-        0u64,
-        @mutable bound_rows[..]
-    );
-    assert_true(legacy_out.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH && legacy_out.bound_count == 0u64);
 }
 
 machine insert_140_whole_identities(
@@ -2612,59 +2418,7 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
     let bad_home: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 1u64, seg: overlong_chain };
     assert_true(!|rcon|::relocate_storage_home(src_home, dst_home, bad_home).ok);
 
-    // 3. bind_constructor_claims_with_scratch is atomic on failure and rejects unknown origin.
-    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: atom, s1: atom, s2: atom };
-    let trans: [|rcon|::TransportedClaim; 2] = [
-        |rcon|::TransportedClaim { claim_id: 1u64, seg: empty_seg },
-        |rcon|::TransportedClaim { claim_id: 2u64, seg: empty_seg }
-    ];
-    let res_claims: [|rcon|::ResultClaimSpec; 2] = [
-        |rcon|::ResultClaimSpec {
-            claim_id: 1u64,
-            seg: empty_seg,
-            active: true,
-            already_live: false
-        },
-        |rcon|::ResultClaimSpec {
-            claim_id: 2u64,
-            seg: empty_seg,
-            active: true,
-            already_live: false
-        }
-    ];
-    mutable out_small: [|rcon|::BoundClaimRow; 1];
-    out_small[0u64] = |rcon|::BoundClaimRow {
-        claim_id: 777u64,
-        result_slot: 9u64,
-        seg: empty_seg,
-        multiplicity: |bsb|::BSB_MULT_LINEAR
-    };
-    mutable scratch: [bool8; 2];
-    let bind_fail: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
-        |rcon|::RC_CLAIM_ORIGIN_CONSTRUCTION,
-        5u64,
-        @trans[..],
-        @res_claims[..],
-        false,
-        0u64,
-        @mutable out_small[..],
-        @mutable scratch[..]
-    );
-    assert_true(bind_fail.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH && out_small[0u64].claim_id == 777u64);
-    mutable out_big: [|rcon|::BoundClaimRow; 2];
-    let bad_origin: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
-        99u32,
-        5u64,
-        @trans[..],
-        @res_claims[..],
-        false,
-        0u64,
-        @mutable out_big[..],
-        @mutable scratch[..]
-    );
-    assert_true(bad_origin.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
-
-    // 4. admit_write_retained_byte bounds for Owner/Field/Representation + enum validation in byte_sequence_ops and element_views_core.
+    // 3. admit_write_retained_byte bounds for Owner/Field/Representation + enum validation in byte_sequence_ops and element_views_core.
     assert_true(|bso|::admit_write_retained_byte(frame_binding(4u64), 4u64).status == |bso|::BSO_ERR_MALFORMED);
     assert_true(|bso|::admit_write_retained_byte(field_binding(4u64), 4u64).status == |bso|::BSO_ERR_MALFORMED);
     assert_true(|bso|::admit_write_retained_byte(representation_binding(4u64), 4u64).status == |bso|::BSO_ERR_MALFORMED);
@@ -2712,7 +2466,7 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
     assert_true(!|evc|::view_owned_multiplicity(imm_view, true, 99u32).valid);
     assert_true(|evc|::view_owned_multiplicity(imm_view, true, |bsb|::BSB_MULT_AFFINE).valid);
 
-    // 5. resolve_leaf_byte_position rejects pos + width overflow at u64::MAX.
+    // 4. resolve_leaf_byte_position rejects pos + width overflow at u64::MAX.
     let rep_view: |evr|::RepViewDesc = |evr|::RepViewDesc {
         storage_kind: |evr|::STORAGE_ARRAY,
         allocation_id: 1u64,
