@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use parse_source_batch_test.omg as batch_tests;
+use selection_test.omg as selection;
 
 machine build(
     builder: @mutable BuildPlan
@@ -10,6 +11,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../build/inputs/source/core-artifact-store" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/diagnostics" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "parsed_files" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/symbol-resolved-trees/source_inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = builder.tests.group::<|batch_tests|::CompilerDriverParseSourceBatchTests::run>();
+    _ = builder.tests.group::<|selection|::ParsedSourceSelectionTests::run>();
 }

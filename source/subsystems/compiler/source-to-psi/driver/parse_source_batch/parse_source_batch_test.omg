@@ -7,7 +7,6 @@ use store/toolchain_store.omg;
 use {compiler_driver_parsed_files}/parsed_unit_table.omg as units;
 use batch/import_advisories.omg as imports;
 use {compiler_driver_advisories}/advisories.omg;
-use parse_source_batch.omg as psbe;
 
 public trait CompilerDriverParseSourceBatchTests {
     machine run()
@@ -750,33 +749,25 @@ public machine test_forked_catalogue_isolation_and_shared_parsed_unit_batches()
     ));
 }
 
-public machine test_wired_parsed_files_subpackage()
-    satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap {
-    require_true(|psbe|::psb_select_single_parsed_file_ok(1u64, true, 1u64));
-    require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, false, 1u64));
-    require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, true, 2u64));
-}
-
-public machine test_wired_all_parse_source_batch_direct_modules()
+public machine test_paging_source_bytes_and_empty_store()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap {
     // 1. batch_paging + source_bytes
     let plan: |paging_mod|::PageEnds = |paging_mod|::PageEnds { count: 10u64, files_per_page: 4u64, page_count: 3u64 };
     let empty_splits: [u64; 0] = [];
-    require_true(|psbe|::psb_page_end(plan, 0u64, @empty_splits[..]) == 4u64);
-    require_true(|psbe|::psb_page_end(plan, 2u64, @empty_splits[..]) == 10u64);
-    require_true(|psbe|::psb_matches_source("hello world", 6u64, "world"));
-    require_true(!|psbe|::psb_matches_source("hello world", 6u64, "omega"));
+    require_true(|paging_mod|::page_end(plan, 0u64, @empty_splits[..]) == 4u64);
+    require_true(|paging_mod|::page_end(plan, 2u64, @empty_splits[..]) == 10u64);
+    require_true(|source_bytes|::matches_source("hello world", 6u64, "world"));
+    require_true(!|source_bytes|::matches_source("hello world", 6u64, "omega"));
 
     // 2. import_advisories + parsed_unit_table + toolchain_store
     mutable empty_adv: [|advisories|::AdvisoryEntry; 0] = [];
-    |psbe|::psb_use_queried_file(@mutable empty_adv[..], 0u64, 0u64, 1u64);
-    let cat: |units|::ForkedSourceCatalogue = |psbe|::psb_fork_source_catalogue(5u64);
+    |imports|::use_queried_file(@mutable empty_adv[..], 0u64, 0u64, 1u64);
+    let cat: |units|::ForkedSourceCatalogue = |units|::fork_source_catalogue(5u64);
     require_true(cat.base_admitted_count == 5u64 && cat.admitted_count == 5u64);
     mutable store: |toolchain_store|::RetainedParseStore;
     store.count = 3u64;
-    |psbe|::psb_clear_in_process_parses(@mutable store);
+    |toolchain_store|::clear_in_process_parses(@mutable store);
     require_true(store.count == 0u64);
 }
 
@@ -791,20 +782,20 @@ public machine test_slice_backed_retained_parse_store_above_512_units()
     let first_slot: |toolchain_store|::RetainedParseSlot = slot(1u64);
     let mid_slot: |toolchain_store|::RetainedParseSlot = slot(513u64);
     let last_slot: |toolchain_store|::RetainedParseSlot = slot(600u64);
-    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..filled_count], @first_slot.key, "-data Item {}-", "data Item {}") == 1u64);
-    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..filled_count], @mid_slot.key, "-data Item {}-", "data Item {}") == 513u64);
-    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..filled_count], @last_slot.key, "-data Item {}-", "data Item {}") == 600u64);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..filled_count], @first_slot.key, "-data Item {}-", "data Item {}") == 1u64);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..filled_count], @mid_slot.key, "-data Item {}-", "data Item {}") == 513u64);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..filled_count], @last_slot.key, "-data Item {}-", "data Item {}") == 600u64);
 
     // Inserting a 601st unique unit evicts the old minimum (1) and preserves 513 and 600.
     let incoming: |toolchain_store|::RetainedParseSlot = slot(601u64);
-    let after_evict: u64 = |psbe|::psb_insert_retained_parse_sorted_into(@mutable entries[..], filled_count, incoming);
+    let after_evict: u64 = |toolchain_store|::insert_retained_parse_sorted_into(@mutable entries[..], filled_count, incoming);
     require_true(after_evict == 600u64);
-    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..after_evict], @first_slot.key, "-data Item {}-", "data Item {}") == 0u64);
-    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..after_evict], @incoming.key, "-data Item {}-", "data Item {}") == 601u64);
-    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..after_evict], @mid_slot.key, "-data Item {}-", "data Item {}") == 513u64);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..after_evict], @first_slot.key, "-data Item {}-", "data Item {}") == 0u64);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..after_evict], @incoming.key, "-data Item {}-", "data Item {}") == 601u64);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..after_evict], @mid_slot.key, "-data Item {}-", "data Item {}") == 513u64);
 
     // Zero-capacity slice stays empty (fail closed, no OOB).
-    let zero_after: u64 = |psbe|::psb_insert_retained_parse_sorted_into(@mutable entries[0..0], 0u64, incoming);
+    let zero_after: u64 = |toolchain_store|::insert_retained_parse_sorted_into(@mutable entries[0..0], 0u64, incoming);
     require_true(zero_after == 0u64);
 
     // Roundtrip `store_retained_parses_into` + `load_retained_parses_in_slice` on a caller slice.
@@ -821,17 +812,17 @@ public machine test_slice_backed_retained_parse_store_above_512_units()
     let bytes: @[u8] = @loaded.text_bytes[0..24];
     let requests: @[|files|::LoadedSourceRecord] = @loaded.items[0..2];
     mutable small_slice: [|toolchain_store|::RetainedParseSlot; 4];
-    let stored_count: u64 = |psbe|::psb_store_retained_parses_into(@mutable small_slice[..], 0u64, "cclib", ids, bytes, requests, @original[..]);
+    let stored_count: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[..], 0u64, "cclib", ids, bytes, requests, @original[..]);
     require_true(stored_count == 2u64);
     mutable found: [u64; 2] = [0, 0];
-    |psbe|::psb_load_retained_parses_in_slice(@small_slice[0..stored_count], "cclib", ids, bytes, requests, @mutable found[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..stored_count], "cclib", ids, bytes, requests, @mutable found[..]);
     require_true(found[0] == 77u64 && found[1] == 88u64);
 
     // Negative twin: zero-capacity store slice fails closed at 0, and loading from an empty slice leaves units unresolved.
-    let stored_empty: u64 = |psbe|::psb_store_retained_parses_into(@mutable small_slice[0..0], 0u64, "cclib", ids, bytes, requests, @original[..]);
+    let stored_empty: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[0..0], 0u64, "cclib", ids, bytes, requests, @original[..]);
     require_true(stored_empty == 0u64);
     mutable missing: [u64; 2] = [0, 0];
-    |psbe|::psb_load_retained_parses_in_slice(@small_slice[0..0], "cclib", ids, bytes, requests, @mutable missing[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..0], "cclib", ids, bytes, requests, @mutable missing[..]);
     require_true(missing[0] == 0u64 && missing[1] == 0u64);
 
     machine fill_slice(
@@ -847,7 +838,7 @@ public machine test_slice_backed_retained_parse_store_above_512_units()
         match number > limit {
             true -> count,
             false -> {
-                let next_count: u64 = |psbe|::psb_insert_retained_parse_sorted_into(entries, count, slot(number));
+                let next_count: u64 = |toolchain_store|::insert_retained_parse_sorted_into(entries, count, slot(number));
                 fill_slice(entries, next_count, number + 1u64, limit)
             }
         }
