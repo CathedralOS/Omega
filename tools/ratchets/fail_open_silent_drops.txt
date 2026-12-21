@@ -202,7 +202,7 @@
 1 source-rust/subsystems/interpreter/memory/custody/custody.rs
 1 source-rust/subsystems/interpreter/memory/primitives/primitive_storage/access.rs
 5 source-rust/subsystems/interpreter/memory/primitives/primitive_storage/aggregate_projection.rs
-3 source-rust/subsystems/interpreter/memory/primitives/primitive_storage/encoding.rs
+2 source-rust/subsystems/interpreter/memory/primitives/primitive_storage/encoding.rs
 3 source-rust/subsystems/interpreter/memory/primitives/scalar_slots.rs
 2 source-rust/subsystems/interpreter/memory/primitives/structural_identities.rs
 1 source-rust/subsystems/interpreter/memory/providers/entry/initialization.rs
