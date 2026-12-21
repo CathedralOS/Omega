@@ -3335,12 +3335,46 @@ public machine type_const_signature(
             let id: u64 = constant_symbol as u64;
             match declared_type == |tside|::TYPE_U64 && id > 0 && id <= typed.index_values.length {
                 true -> {
-                    typed.index_values[id - 1] = closed_extent(@tables.expressions, declaration.initializer);
+                    let resolved_extent: |tside|::IndexValue = constant_extent(@tables.expressions, resolved, typed, declaration.initializer);
+                    match resolved_extent in |tside|::IndexValue::Literal || !(typed.index_values[id - 1] in |tside|::IndexValue::Literal) {
+                        true -> {
+                            typed.index_values[id - 1] = resolved_extent;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
             declared_type
         }
+    }
+}
+
+// Resolve either a closed u64 expression or a direct reference to an
+// already-seeded u64 constant so array extents agree across modules.
+public machine constant_extent(
+    page: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> |tside|::IndexValue {
+    let direct: |tside|::IndexValue = closed_extent(page, handle);
+    let slot: u64 = (handle.arena_index as u64) -| 1;
+    transition {
+        direct in |tside|::IndexValue::Literal -> direct,
+        handle.arena_index != 0 && slot < page.count && slot < page.nodes.length && slot < resolved.expr_syms.length ->
+            match page.nodes[slot] {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let target: u32 = resolved.expr_syms[slot];
+                    let index: u64 = (target as u64) -| 1;
+                    transition target != 0 && lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT && index < typed.index_values.length {
+                        true -> typed.index_values[index],
+                        false -> direct
+                    }
+                },
+                _ -> direct
+            },
+        _ -> direct
     }
 }
 

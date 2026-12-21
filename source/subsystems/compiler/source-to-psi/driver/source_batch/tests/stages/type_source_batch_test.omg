@@ -216,6 +216,55 @@ public machine test_type_applied_constructor_slots_per_file()
     check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
 }
 
+public machine test_cross_module_const_array_extent_aliases()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    // File 0 references a u64 constant declared later in file 1 (reverse order)
+    // and uses it as the extent of an array copied from file 1.
+    let f0: @[u8] = "const COUNT_ALIAS: u64 = COUNT_SRC; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;";
+    let f1: @[u8] = "const COUNT_SRC: u64 = 3u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8, 3u8];";
+    let bytes: @[u8] = "const COUNT_ALIAS: u64 = COUNT_SRC; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;const COUNT_SRC: u64 = 3u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8, 3u8];";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, f0.length), file(1, f0.length, f1.length)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..f0.length],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+
+    // Negative twin: a mismatched constant extent alias (2u64 vs 3u64) fails closed.
+    let bad_f1: @[u8] = "const COUNT_SRC: u64 = 2u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8];";
+    let bad_bytes: @[u8] = "const COUNT_ALIAS: u64 = 3u64; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;const COUNT_SRC: u64 = 2u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8];";
+    let bad_files: [|custody|::SourceFile; 2] = [file(0, 0, 78), file(1, 78, bad_f1.length)];
+    check(|batch|::parse_selected(@bad_files[..], bad_bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bad_bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bad_bytes[..78],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bad_bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Refused);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
 public machine test_implicit_records_use_their_declared_destinations()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
