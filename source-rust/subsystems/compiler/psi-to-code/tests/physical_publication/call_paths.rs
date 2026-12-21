@@ -9,9 +9,9 @@
 // not test leaf computation or machine-code decoding here.
 
 // The checked-in Psi fixture (`checked.psi`, SHA-256
-// `b18b71ae110365d3f3705f9cf42097d281eb75bfddc5e9d8822935f202c57ffa`) was captured
-// with the Linux release CLI built at `5278c99be43` and the bundled library
-// at `9797654f77d`. From the worktree root with `OMEGA_LIBRARY_ROOT=source/library`, run
+// `a4a345a6e0d9204fb41fd68dde39dc2c468d372ea28a586751e617452bbeddb8`) was captured
+// with the Linux release CLI built at `6d445c32447` and the bundled library
+// at `5c6d3319a4e`. From the worktree root with `OMEGA_LIBRARY_ROOT="$PWD/source/library"`, run
 // `omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/main.omg`
 // and set `OMEGA_CHECKED_CALL_PSI` to the output path for an additional replay.
 

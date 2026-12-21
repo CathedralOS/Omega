@@ -299,102 +299,16 @@ fn reject_changed_entry_literal(
         .blocks
         .iter_mut()
         .flat_map(|block| &mut block.operations)
-        .find_map(|instruction| match &mut instruction.kind {
-            target_operations::TargetUnitOperation::IntegerConstant {
+        .find_map(|instruction| {
+            let target_operations::TargetUnitOperation::IntegerConstant {
                 psi_operation,
                 value,
                 ..
-            } if *psi_operation == operation => Some(value),
-            target_operations::TargetUnitOperation::InstallStaticInterrupt { .. }
-            | target_operations::TargetUnitOperation::StaticInterrupt { .. }
-            | target_operations::TargetUnitOperation::AccessLifecycle { .. }
-            | target_operations::TargetUnitOperation::EstablishActivationClaim { .. }
-            | target_operations::TargetUnitOperation::ReleaseActivationClaim { .. }
-            | target_operations::TargetUnitOperation::SplitActivationClaim { .. }
-            | target_operations::TargetUnitOperation::MergeActivationClaim { .. }
-            | target_operations::TargetUnitOperation::SplitRun { .. }
-            | target_operations::TargetUnitOperation::MergeRun { .. }
-            | target_operations::TargetUnitOperation::InitializeByteRun { .. }
-            | target_operations::TargetUnitOperation::EstablishRunSlice { .. }
-            | target_operations::TargetUnitOperation::EstablishNativeCodeLayout { .. }
-            | target_operations::TargetUnitOperation::AccessorScalarAccess { .. }
-            | target_operations::TargetUnitOperation::AtomicFence { .. }
-            | target_operations::TargetUnitOperation::SelectMachine { .. }
-            | target_operations::TargetUnitOperation::FloatResultPolicy { .. }
-            | target_operations::TargetUnitOperation::AtomicAccess { .. }
-            | target_operations::TargetUnitOperation::IeeeFloatCompare { .. }
-            | target_operations::TargetUnitOperation::ScalarRepresentationView { .. }
-            | target_operations::TargetUnitOperation::IeeeFloatClassify { .. }
-            | target_operations::TargetUnitOperation::ProgramImageAddress { .. }
-            | target_operations::TargetUnitOperation::MachineAddress { .. }
-            | target_operations::TargetUnitOperation::NearestIeeeFloatArithmetic { .. }
-            | target_operations::TargetUnitOperation::EstablishPrimitiveLocal { .. }
-            | target_operations::TargetUnitOperation::PrimitiveLocalStore { .. }
-            | target_operations::TargetUnitOperation::ObserveStorageLocation { .. }
-            | target_operations::TargetUnitOperation::PrimitiveScalarRead { .. }
-            | target_operations::TargetUnitOperation::StructuralCaseMembership { .. }
-            | target_operations::TargetUnitOperation::StructuralScalarFieldRead { .. }
-            | target_operations::TargetUnitOperation::StructuralLeafCopy { .. }
-            | target_operations::TargetUnitOperation::StoreStructuralField { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldRead { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldLength {
-                ..
-            }
-            | target_operations::TargetUnitOperation::ScalarDefinition { .. }
-            | target_operations::TargetUnitOperation::ByteSequenceStore { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldStore { .. }
-            | target_operations::TargetUnitOperation::StructuralByteViewFieldStore { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldByteStore {
-                ..
-            }
-            | target_operations::TargetUnitOperation::ByteSequenceSubslice { .. }
-            | target_operations::TargetUnitOperation::EstablishElementView { .. }
-            | target_operations::TargetUnitOperation::ElementViewSubslice { .. }
-            | target_operations::TargetUnitOperation::ByteSequenceWrite { .. }
-            | target_operations::TargetUnitOperation::ElementViewWrite { .. }
-            | target_operations::TargetUnitOperation::EstablishByteSequenceConcatenation {
-                ..
-            }
-            | target_operations::TargetUnitOperation::EstablishByteSequenceLiteral { .. }
-            | target_operations::TargetUnitOperation::IntegerConstant { .. }
-            | target_operations::TargetUnitOperation::BooleanConstant { .. }
-            | target_operations::TargetUnitOperation::WriteOnlyPrimitiveStore { .. }
-            | target_operations::TargetUnitOperation::StructuralScalarFieldStore { .. }
-            | target_operations::TargetUnitOperation::IeeeFloatConstant { .. }
-            | target_operations::TargetUnitOperation::DecomposeStructuralValue { .. }
-            | target_operations::TargetUnitOperation::EstablishTrivialAffineLocal { .. }
-            | target_operations::TargetUnitOperation::EstablishZeroedStructural { .. }
-            | target_operations::TargetUnitOperation::EstablishStructuralLocal { .. }
-            | target_operations::TargetUnitOperation::EstablishRecord { .. }
-            | target_operations::TargetUnitOperation::EstablishAccessReference { .. }
-            | target_operations::TargetUnitOperation::BorrowAt { .. }
-            | target_operations::TargetUnitOperation::UpgradeMutability { .. }
-            | target_operations::TargetUnitOperation::EstablishReference { .. }
-            | target_operations::TargetUnitOperation::ElementViewFixedArray { .. }
-            | target_operations::TargetUnitOperation::ReleaseReference { .. }
-            | target_operations::TargetUnitOperation::CleanupCall { .. }
-            | target_operations::TargetUnitOperation::Call { .. }
-            | target_operations::TargetUnitOperation::PackedIntegerUnary { .. }
-            | target_operations::TargetUnitOperation::PackedIntegerBinary { .. }
-            | target_operations::TargetUnitOperation::PackedFloatUnary { .. }
-            | target_operations::TargetUnitOperation::PackedFloatBinary { .. }
-            | target_operations::TargetUnitOperation::PackedIntegerTernary { .. }
-            | target_operations::TargetUnitOperation::PackedFloatTernary { .. }
-            | target_operations::TargetUnitOperation::EstablishScalarArray { .. }
-            | target_operations::TargetUnitOperation::EstablishStructuralArray { .. }
-            | target_operations::TargetUnitOperation::EstablishCase { .. }
-            | target_operations::TargetUnitOperation::NormalizedForeignCall { .. }
-            | target_operations::TargetUnitOperation::PortWrite { .. }
-            | target_operations::TargetUnitOperation::ActivateTaskRegister { .. }
-            | target_operations::TargetUnitOperation::ReloadSegmentDescriptors { .. }
-            | target_operations::TargetUnitOperation::ReadSegmentSelector { .. }
-            | target_operations::TargetUnitOperation::ReadTaskRegister { .. }
-            | target_operations::TargetUnitOperation::GlobalDescriptorTable { .. }
-            | target_operations::TargetUnitOperation::FxState { .. }
-            | target_operations::TargetUnitOperation::RegisterAccess { .. }
-            | target_operations::TargetUnitOperation::BoundarySettlement { .. }
-            | target_operations::TargetUnitOperation::Continue { .. }
-            | target_operations::TargetUnitOperation::Return { .. } => None,
+            } = &mut instruction.kind
+            else {
+                return None;
+            };
+            (*psi_operation == operation).then_some(value)
         })
         .expect("compiled entry retained its original literal");
     assert_eq!(*value, IntegerValue::Unsigned(7));
@@ -443,103 +357,17 @@ fn reject_substituted_provider_record(
         .blocks
         .iter_mut()
         .flat_map(|block| &mut block.operations)
-        .find_map(|instruction| match &mut instruction.kind {
-            target_operations::TargetUnitOperation::Call {
+        .find_map(|instruction| {
+            let target_operations::TargetUnitOperation::Call {
                 psi_operation,
                 origin,
                 target,
                 ..
-            } if *psi_operation == operation => Some((origin, target)),
-            target_operations::TargetUnitOperation::InstallStaticInterrupt { .. }
-            | target_operations::TargetUnitOperation::StaticInterrupt { .. }
-            | target_operations::TargetUnitOperation::AccessLifecycle { .. }
-            | target_operations::TargetUnitOperation::EstablishActivationClaim { .. }
-            | target_operations::TargetUnitOperation::ReleaseActivationClaim { .. }
-            | target_operations::TargetUnitOperation::SplitActivationClaim { .. }
-            | target_operations::TargetUnitOperation::MergeActivationClaim { .. }
-            | target_operations::TargetUnitOperation::SplitRun { .. }
-            | target_operations::TargetUnitOperation::MergeRun { .. }
-            | target_operations::TargetUnitOperation::InitializeByteRun { .. }
-            | target_operations::TargetUnitOperation::EstablishRunSlice { .. }
-            | target_operations::TargetUnitOperation::EstablishNativeCodeLayout { .. }
-            | target_operations::TargetUnitOperation::AccessorScalarAccess { .. }
-            | target_operations::TargetUnitOperation::AtomicFence { .. }
-            | target_operations::TargetUnitOperation::SelectMachine { .. }
-            | target_operations::TargetUnitOperation::FloatResultPolicy { .. }
-            | target_operations::TargetUnitOperation::AtomicAccess { .. }
-            | target_operations::TargetUnitOperation::IeeeFloatCompare { .. }
-            | target_operations::TargetUnitOperation::ScalarRepresentationView { .. }
-            | target_operations::TargetUnitOperation::IeeeFloatClassify { .. }
-            | target_operations::TargetUnitOperation::ProgramImageAddress { .. }
-            | target_operations::TargetUnitOperation::MachineAddress { .. }
-            | target_operations::TargetUnitOperation::NearestIeeeFloatArithmetic { .. }
-            | target_operations::TargetUnitOperation::EstablishPrimitiveLocal { .. }
-            | target_operations::TargetUnitOperation::PrimitiveLocalStore { .. }
-            | target_operations::TargetUnitOperation::ObserveStorageLocation { .. }
-            | target_operations::TargetUnitOperation::PrimitiveScalarRead { .. }
-            | target_operations::TargetUnitOperation::StructuralCaseMembership { .. }
-            | target_operations::TargetUnitOperation::StructuralScalarFieldRead { .. }
-            | target_operations::TargetUnitOperation::StructuralLeafCopy { .. }
-            | target_operations::TargetUnitOperation::StoreStructuralField { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldRead { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldLength {
-                ..
-            }
-            | target_operations::TargetUnitOperation::ScalarDefinition { .. }
-            | target_operations::TargetUnitOperation::ByteSequenceStore { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldStore { .. }
-            | target_operations::TargetUnitOperation::StructuralByteViewFieldStore { .. }
-            | target_operations::TargetUnitOperation::StructuralByteSequenceFieldByteStore {
-                ..
-            }
-            | target_operations::TargetUnitOperation::ByteSequenceSubslice { .. }
-            | target_operations::TargetUnitOperation::EstablishElementView { .. }
-            | target_operations::TargetUnitOperation::ElementViewSubslice { .. }
-            | target_operations::TargetUnitOperation::ByteSequenceWrite { .. }
-            | target_operations::TargetUnitOperation::ElementViewWrite { .. }
-            | target_operations::TargetUnitOperation::EstablishByteSequenceConcatenation {
-                ..
-            }
-            | target_operations::TargetUnitOperation::EstablishByteSequenceLiteral { .. }
-            | target_operations::TargetUnitOperation::IntegerConstant { .. }
-            | target_operations::TargetUnitOperation::BooleanConstant { .. }
-            | target_operations::TargetUnitOperation::WriteOnlyPrimitiveStore { .. }
-            | target_operations::TargetUnitOperation::StructuralScalarFieldStore { .. }
-            | target_operations::TargetUnitOperation::IeeeFloatConstant { .. }
-            | target_operations::TargetUnitOperation::DecomposeStructuralValue { .. }
-            | target_operations::TargetUnitOperation::EstablishTrivialAffineLocal { .. }
-            | target_operations::TargetUnitOperation::EstablishZeroedStructural { .. }
-            | target_operations::TargetUnitOperation::EstablishStructuralLocal { .. }
-            | target_operations::TargetUnitOperation::EstablishRecord { .. }
-            | target_operations::TargetUnitOperation::EstablishAccessReference { .. }
-            | target_operations::TargetUnitOperation::BorrowAt { .. }
-            | target_operations::TargetUnitOperation::UpgradeMutability { .. }
-            | target_operations::TargetUnitOperation::EstablishReference { .. }
-            | target_operations::TargetUnitOperation::ElementViewFixedArray { .. }
-            | target_operations::TargetUnitOperation::ReleaseReference { .. }
-            | target_operations::TargetUnitOperation::CleanupCall { .. }
-            | target_operations::TargetUnitOperation::Call { .. }
-            | target_operations::TargetUnitOperation::PackedIntegerUnary { .. }
-            | target_operations::TargetUnitOperation::PackedIntegerBinary { .. }
-            | target_operations::TargetUnitOperation::PackedFloatUnary { .. }
-            | target_operations::TargetUnitOperation::PackedFloatBinary { .. }
-            | target_operations::TargetUnitOperation::PackedIntegerTernary { .. }
-            | target_operations::TargetUnitOperation::PackedFloatTernary { .. }
-            | target_operations::TargetUnitOperation::EstablishScalarArray { .. }
-            | target_operations::TargetUnitOperation::EstablishStructuralArray { .. }
-            | target_operations::TargetUnitOperation::EstablishCase { .. }
-            | target_operations::TargetUnitOperation::NormalizedForeignCall { .. }
-            | target_operations::TargetUnitOperation::PortWrite { .. }
-            | target_operations::TargetUnitOperation::ActivateTaskRegister { .. }
-            | target_operations::TargetUnitOperation::ReloadSegmentDescriptors { .. }
-            | target_operations::TargetUnitOperation::ReadSegmentSelector { .. }
-            | target_operations::TargetUnitOperation::ReadTaskRegister { .. }
-            | target_operations::TargetUnitOperation::GlobalDescriptorTable { .. }
-            | target_operations::TargetUnitOperation::FxState { .. }
-            | target_operations::TargetUnitOperation::RegisterAccess { .. }
-            | target_operations::TargetUnitOperation::BoundarySettlement { .. }
-            | target_operations::TargetUnitOperation::Continue { .. }
-            | target_operations::TargetUnitOperation::Return { .. } => None,
+            } = &mut instruction.kind
+            else {
+                return None;
+            };
+            (*psi_operation == operation).then_some((origin, target))
         })
         .expect("compiled entry retained its installed provider call");
     let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } = origin else {
@@ -604,9 +432,13 @@ fn reject_substituted_provider_record(
         .blocks
         .iter_mut()
         .flat_map(|block| &mut block.instructions)
-        .find_map(|instruction| match &mut instruction.kind {
-            legalized_operations::LegalizedScalarInstructionKind::Call(call) => Some(call),
-            legalized_operations::LegalizedScalarInstructionKind::InstallStaticInterrupt { .. } | legalized_operations::LegalizedScalarInstructionKind::StaticInterrupt { .. } | legalized_operations::LegalizedScalarInstructionKind::AccessLifecycle { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishActivationClaim { .. } | legalized_operations::LegalizedScalarInstructionKind::ReleaseActivationClaim { .. } | legalized_operations::LegalizedScalarInstructionKind::SplitActivationClaim { .. } | legalized_operations::LegalizedScalarInstructionKind::MergeActivationClaim { .. } | legalized_operations::LegalizedScalarInstructionKind::SplitRun { .. } | legalized_operations::LegalizedScalarInstructionKind::MergeRun { .. } | legalized_operations::LegalizedScalarInstructionKind::InitializeByteRun { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishRunSlice { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. } | legalized_operations::LegalizedScalarInstructionKind::ProgramImageAddress { .. } | legalized_operations::LegalizedScalarInstructionKind::MachineAddress { .. } | legalized_operations::LegalizedScalarInstructionKind::ObserveStorageLocation { .. } | legalized_operations::LegalizedScalarInstructionKind::ActivateTaskRegister { .. } | legalized_operations::LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. } | legalized_operations::LegalizedScalarInstructionKind::ReadSegmentSelector { .. } | legalized_operations::LegalizedScalarInstructionKind::ReadTaskRegister { .. } | legalized_operations::LegalizedScalarInstructionKind::GlobalDescriptorTable { .. } | legalized_operations::LegalizedScalarInstructionKind::FxState { .. } | legalized_operations::LegalizedScalarInstructionKind::RegisterAccess { .. } | legalized_operations::LegalizedScalarInstructionKind::PortWrite { .. } | legalized_operations::LegalizedScalarInstructionKind::AccessorScalarAccess { .. } | legalized_operations::LegalizedScalarInstructionKind::AtomicFence { .. } | legalized_operations::LegalizedScalarInstructionKind::SelectMachine { .. } | legalized_operations::LegalizedScalarInstructionKind::FloatResultPolicy { .. } | legalized_operations::LegalizedScalarInstructionKind::AtomicAccess { .. } | legalized_operations::LegalizedScalarInstructionKind::IeeeFloatCompare { .. } | legalized_operations::LegalizedScalarInstructionKind::IeeeFloatClassify { .. } | legalized_operations::LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation { .. } | legalized_operations::LegalizedScalarInstructionKind::PackedIntegerUnary { .. } | legalized_operations::LegalizedScalarInstructionKind::PackedIntegerBinary { .. } | legalized_operations::LegalizedScalarInstructionKind::PackedFloatUnary { .. } | legalized_operations::LegalizedScalarInstructionKind::PackedFloatBinary { .. } | legalized_operations::LegalizedScalarInstructionKind::PackedIntegerTernary { .. } | legalized_operations::LegalizedScalarInstructionKind::PackedFloatTernary { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishStructuralArray { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishScalarArray { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishRecord { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishZeroedStructural { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishStructuralLocal { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishCase { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishAccessReference { .. } | legalized_operations::LegalizedScalarInstructionKind::ElementViewFixedArray { .. } | legalized_operations::LegalizedScalarInstructionKind::BorrowAt { .. } | legalized_operations::LegalizedScalarInstructionKind::UpgradeMutability { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishReference { .. } | legalized_operations::LegalizedScalarInstructionKind::ReleaseReference { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. } | legalized_operations::LegalizedScalarInstructionKind::PrimitiveLocalStore { .. } | legalized_operations::LegalizedScalarInstructionKind::PrimitiveScalarRead { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { .. } | legalized_operations::LegalizedScalarInstructionKind::ByteSequenceStore { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralByteViewFieldStore { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralCaseMembership { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralLeafCopy { .. } | legalized_operations::LegalizedScalarInstructionKind::StoreStructuralField { .. } | legalized_operations::LegalizedScalarInstructionKind::DecomposeStructuralValue { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. } | legalized_operations::LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. } | legalized_operations::LegalizedScalarInstructionKind::HostedWriteByteI32 { .. } | legalized_operations::LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. } | legalized_operations::LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. } | legalized_operations::LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. } | legalized_operations::LegalizedScalarInstructionKind::ByteSequenceSubslice { .. } | legalized_operations::LegalizedScalarInstructionKind::ByteSequenceWrite { .. } | legalized_operations::LegalizedScalarInstructionKind::ByteSequenceRead { .. } | legalized_operations::LegalizedScalarInstructionKind::ByteSequenceLength { .. } | legalized_operations::LegalizedScalarInstructionKind::ByteSequencePredicate { .. } | legalized_operations::LegalizedScalarInstructionKind::ByteSequenceEqual { .. } | legalized_operations::LegalizedScalarInstructionKind::EstablishElementView { .. } | legalized_operations::LegalizedScalarInstructionKind::ElementViewWrite { .. } | legalized_operations::LegalizedScalarInstructionKind::ElementViewSubslice { .. } | legalized_operations::LegalizedScalarInstructionKind::ElementViewRead { .. } | legalized_operations::LegalizedScalarInstructionKind::ElementViewLength { .. } | legalized_operations::LegalizedScalarInstructionKind::Constant(_) | legalized_operations::LegalizedScalarInstructionKind::BooleanNot { .. } | legalized_operations::LegalizedScalarInstructionKind::IntegerWiden { .. } | legalized_operations::LegalizedScalarInstructionKind::ScalarRepresentationView { .. } | legalized_operations::LegalizedScalarInstructionKind::IntegerExactCast { .. } | legalized_operations::LegalizedScalarInstructionKind::BoundarySettlement(_) | legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(_) | legalized_operations::LegalizedScalarInstructionKind::SaturatingBinary { .. } | legalized_operations::LegalizedScalarInstructionKind::TrappingBinary { .. } | legalized_operations::LegalizedScalarInstructionKind::TrappingConvert { .. } | legalized_operations::LegalizedScalarInstructionKind::WrappingRemainder { .. } | legalized_operations::LegalizedScalarInstructionKind::WrappingDivide { .. } | legalized_operations::LegalizedScalarInstructionKind::WrappingAdd { .. } | legalized_operations::LegalizedScalarInstructionKind::WrappingSubtract { .. } | legalized_operations::LegalizedScalarInstructionKind::WrappingMultiply { .. } | legalized_operations::LegalizedScalarInstructionKind::WrappingShiftLeft { .. } | legalized_operations::LegalizedScalarInstructionKind::WrappingShiftRight { .. } | legalized_operations::LegalizedScalarInstructionKind::ExactShiftLeft { .. } | legalized_operations::LegalizedScalarInstructionKind::ExactShiftRight { .. } | legalized_operations::LegalizedScalarInstructionKind::ExactBinary { .. } | legalized_operations::LegalizedScalarInstructionKind::BitwiseAnd { .. } | legalized_operations::LegalizedScalarInstructionKind::BitwiseOr { .. } | legalized_operations::LegalizedScalarInstructionKind::BitwiseXor { .. } | legalized_operations::LegalizedScalarInstructionKind::BitwiseNot { .. } | legalized_operations::LegalizedScalarInstructionKind::BitOp { .. } | legalized_operations::LegalizedScalarInstructionKind::Compare { .. } => None,
+        .find_map(|instruction| {
+            let legalized_operations::LegalizedScalarInstructionKind::Call(call) =
+                &mut instruction.kind
+            else {
+                return None;
+            };
+            Some(call)
         })
         .expect("prepared entry contains the legalized provider call");
     let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } = &mut call.source
