@@ -1133,10 +1133,11 @@ mod tests {
         RegisterClassId, RegisterOperandAccess, RegisterUnitList, RegisterWriteSemantics,
     };
     use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, MachineAlternative,
-        MachineAlternativeApplicability, MachineAlternativeFamily, MachineAlternativeKey,
-        MachineLatencyKnowledge, MachineSizeKnowledge, PackedByteWidth, RegisterOperation,
-        SelectedInstructionId, SelectedInstructionKind as Kind, VirtualRegisterId,
+        FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, LocalStorageSlotId,
+        MachineAlternative, MachineAlternativeApplicability, MachineAlternativeFamily,
+        MachineAlternativeKey, MachineLatencyKnowledge, MachineSizeKnowledge, PackedByteWidth,
+        RegisterOperation, SelectedInstructionId, SelectedInstructionKind as Kind,
+        VirtualRegisterId,
     };
     use semantic_vocabulary::OperationId;
     use target::{Aarch64TargetFeature, CpuFeature, NativeTarget};
@@ -1169,7 +1170,8 @@ mod tests {
         assert!(
             admit_address(
                 Kind::Jump,
-                Some(Operation::Load8 {
+                Some(Operation::Load {
+                    byte_size: 1,
                     base_operand: 0,
                     byte_offset: 0
                 })
@@ -1226,81 +1228,95 @@ mod tests {
                 slot: slot_a,
                 byte_offset: 8,
             },
-            Operation::LoadFrame {
+            Operation::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Load { byte_width: 8 },
                 slot: slot_a,
                 byte_offset: 8,
-                byte_size: 8,
-            }
+            })
         ));
         assert!(!admits(
             Kind::Load64Frame {
                 slot: slot_a,
                 byte_offset: 8,
             },
-            Operation::LoadFrame {
+            Operation::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Load { byte_width: 8 },
                 slot: slot_b,
                 byte_offset: 8,
-                byte_size: 8,
-            }
+            })
         ));
         assert!(!admits(
             Kind::Load64Frame {
                 slot: slot_a,
                 byte_offset: 8,
             },
-            Operation::LoadFrame {
+            Operation::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Load { byte_width: 8 },
                 slot: slot_a,
                 byte_offset: 16,
-                byte_size: 8,
-            }
+            })
         ));
         assert!(admits(
             Kind::FrameAddress {
                 slot: slot_a,
                 byte_offset: 4,
             },
-            Operation::FrameAddress {
+            Operation::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Address,
                 slot: slot_a,
                 byte_offset: 4,
-            }
+            })
         ));
         assert!(!admits(
             Kind::FrameAddress {
                 slot: slot_a,
                 byte_offset: 4,
             },
-            Operation::FrameAddress {
+            Operation::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Address,
                 slot: slot_b,
                 byte_offset: 4,
-            }
+            })
         ));
         assert!(!admits(
             Kind::Store64 {
                 slot: slot_a,
                 byte_offset: 0,
             },
-            Operation::Store64 {
+            Operation::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Store { byte_width: 8 },
                 slot: slot_a,
                 byte_offset: 8,
+            })
+        ));
+        assert!(!admits(
+            Kind::Load64 { byte_offset: 16 },
+            Operation::Load {
+                byte_size: 4,
+                base_operand: 0,
+                byte_offset: 16,
             }
         ));
         assert!(admits(
             Kind::Load64 { byte_offset: 16 },
-            Operation::Load64 {
+            Operation::Load {
+                byte_size: 8,
                 base_operand: 0,
                 byte_offset: 16,
             }
         ));
         assert!(!admits(
             Kind::Load64 { byte_offset: 16 },
-            Operation::Load64 {
+            Operation::Load {
+                byte_size: 8,
                 base_operand: 1,
                 byte_offset: 16,
             }
         ));
         assert!(!admits(
             Kind::Load64 { byte_offset: 16 },
-            Operation::Load64 {
+            Operation::Load {
+                byte_size: 8,
                 base_operand: 0,
                 byte_offset: 24,
             }

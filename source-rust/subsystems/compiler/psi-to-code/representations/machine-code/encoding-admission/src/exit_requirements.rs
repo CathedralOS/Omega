@@ -834,6 +834,7 @@ fn address_effects_match(
     use MachineEncodedMemoryEffect as Memory;
     use MachineEncodedTrapBehavior as Trap;
     use post_allocation_machine::PhysicalAddressOperation as Op;
+    use selected_instructions::FrameSlotAccessKind;
     use selected_instructions::LocalStorageSlotId;
     let memory = effects.memory;
     let displacement = address.displacement;
@@ -873,14 +874,15 @@ fn address_effects_match(
                 && matches!(memory, Memory::HostedWriteByteV1 { .. })
                 && effects.trap == Trap::HostedWriteFailureV1
         }
-        Op::LoadFrame { byte_size, .. } => {
-            matches!(memory, Memory::ReadFrameStorageV1 {byte_count, ..} if byte_count == u16::from(byte_size))
-        }
-        Op::StoreFrame { byte_size, .. } => {
-            matches!(memory, Memory::WriteFrameStorageV1 {byte_count, ..} if byte_count == u16::from(byte_size))
-        }
-        Op::Store64 { .. } => matches!(memory, Memory::WriteFrameStorageV1 { byte_count: 8, .. }),
-        Op::FrameAddress { .. } => memory == Memory::NoneV1,
+        Op::Frame(frame) => match frame.access {
+            FrameSlotAccessKind::Load { byte_width } => {
+                matches!(memory, Memory::ReadFrameStorageV1 {byte_count, ..} if byte_count == u16::from(byte_width))
+            }
+            FrameSlotAccessKind::Store { byte_width } => {
+                matches!(memory, Memory::WriteFrameStorageV1 {byte_count, ..} if byte_count == u16::from(byte_width))
+            }
+            FrameSlotAccessKind::Address => memory == Memory::NoneV1,
+        },
         Op::AddressOffset { byte_offset, .. } => {
             displacement == i64::from(byte_offset) && memory == Memory::NoneV1
         }
@@ -941,22 +943,11 @@ fn address_effects_match(
             byte_offset,
             byte_size,
         } => displacement == i64::from(byte_offset) && read(base_operand, byte_size),
-        Op::Load8 {
+        Op::Load {
             base_operand,
             byte_offset,
-        } => displacement == i64::from(byte_offset) && read(base_operand, 1),
-        Op::Load16 {
-            base_operand,
-            byte_offset,
-        } => displacement == i64::from(byte_offset) && read(base_operand, 2),
-        Op::Load32 {
-            base_operand,
-            byte_offset,
-        } => displacement == i64::from(byte_offset) && read(base_operand, 4),
-        Op::Load64 {
-            base_operand,
-            byte_offset,
-        } => displacement == i64::from(byte_offset) && read(base_operand, 8),
+            byte_size,
+        } => displacement == i64::from(byte_offset) && read(base_operand, byte_size),
         Op::AccessorScalarAccess {
             base_operand,
             byte_offset,
@@ -1925,7 +1916,8 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
     use machine_code::ResolvedPhysicalAddress;
     use post_allocation_machine::PhysicalAddressOperation as Operation;
     use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, SelectedInstructionKind as Kind, VirtualRegisterId,
+        FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, LocalStorageSlotId,
+        SelectedInstructionKind as Kind, VirtualRegisterId,
     };
 
     let instruction = SelectedInstructionId(7);
@@ -1940,18 +1932,20 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
         register: VirtualRegisterId(2),
     });
     let frame_addr_a = ResolvedPhysicalAddress {
-        symbolic: Operation::FrameAddress {
+        symbolic: Operation::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot: slot_a,
             byte_offset: 0,
-        },
+        }),
         displacement: 16,
         frame_alignment_bytes: 1,
     };
     let frame_addr_b = ResolvedPhysicalAddress {
-        symbolic: Operation::FrameAddress {
+        symbolic: Operation::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot: slot_b,
             byte_offset: 0,
-        },
+        }),
         displacement: 24,
         frame_alignment_bytes: 1,
     };
@@ -2071,11 +2065,13 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
         ),
     ] {
         let address = ResolvedPhysicalAddress {
-            symbolic: Operation::LoadFrame {
+            symbolic: Operation::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Load {
+                    byte_width: byte_size,
+                },
                 slot: slot_a,
                 byte_offset: 12,
-                byte_size,
-            },
+            }),
             ..frame_addr_a
         };
         let stack_pointer = x86_stack_pointer_view();
@@ -2128,7 +2124,8 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
             Kind::Load64 { byte_offset: 8 },
             &load64_effects,
             Some(ResolvedPhysicalAddress {
-                symbolic: Operation::Load64 {
+                symbolic: Operation::Load {
+                    byte_size: 8,
                     base_operand: 0,
                     byte_offset: 8,
                 },

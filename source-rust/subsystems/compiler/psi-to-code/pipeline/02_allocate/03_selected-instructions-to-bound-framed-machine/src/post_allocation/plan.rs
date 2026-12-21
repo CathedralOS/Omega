@@ -19,8 +19,7 @@ use register_model::{
 use selected_instructions::{
     BlockMachineEffects, InstructionMachineEffects, MachineAlternative,
     MachineAlternativeApplicability, PreAllocationMachineEffectPlan, SelectedBlock,
-    SelectedInstruction, SelectedInstructionKind as Kind, SelectedInstructionPlan,
-    VirtualRegisterId,
+    SelectedInstruction, SelectedInstructionPlan, VirtualRegisterId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,12 +400,14 @@ fn build_instruction(
     homes: &PreparedHomes<'_>,
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<PostAllocationMachineInstruction, PostAllocationMachineError> {
+    let mismatch = PostAllocationMachineError::InstructionMismatch {
+        function: function_index,
+        instruction: selected.id.0,
+    };
     if effects.instruction != selected.id || effects.kind != selected.kind {
-        return Err(PostAllocationMachineError::InstructionMismatch {
-            function: function_index,
-            instruction: selected.id.0,
-        });
+        return Err(mismatch);
     }
+    let address = Address::resolve(selected.kind).map_err(|_| mismatch)?;
     let mut operands = Vec::with_capacity(selected.operands.len());
     for operand in &selected.operands {
         let home =
@@ -475,177 +476,6 @@ fn build_instruction(
                 .flat_map(|op| op.write_units.iter().copied()),
         ),
     );
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-    )]
-    let address = match selected.kind {
-        Kind::Load64 { byte_offset } => Some(Address::Load64 {
-            base_operand: 0,
-            byte_offset,
-        }),
-        Kind::Load8 { byte_offset } => Some(Address::Load8 {
-            base_operand: 0,
-            byte_offset,
-        }),
-        Kind::Load16 { byte_offset } => Some(Address::Load16 {
-            base_operand: 0,
-            byte_offset,
-        }),
-        Kind::Load32 { byte_offset } => Some(Address::Load32 {
-            base_operand: 0,
-            byte_offset,
-        }),
-        Kind::LoadPacked { byte_offset, width } => Some(Address::LoadPacked {
-            base_operand: 0,
-            byte_offset,
-            width,
-        }),
-        Kind::StorePacked { byte_offset, width } => Some(Address::StorePacked {
-            base_operand: 0,
-            byte_offset,
-            width,
-        }),
-        Kind::Store {
-            byte_offset,
-            byte_size,
-        } => Some(Address::Store {
-            base_operand: 0,
-            byte_offset,
-            byte_size,
-        }),
-        Kind::AddressOffset { byte_offset } => Some(Address::AddressOffset {
-            base_operand: 0,
-            byte_offset,
-        }),
-        Kind::Store64 { slot, byte_offset } => Some(Address::Store64 { slot, byte_offset }),
-        Kind::Load8Frame { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 1,
-        }),
-        Kind::Load16Frame { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 2,
-        }),
-        Kind::Load32Frame { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 4,
-        }),
-        Kind::Load64Frame { slot, byte_offset } | Kind::LoadFloat64Frame { slot, byte_offset } => {
-            Some(Address::LoadFrame {
-                slot,
-                byte_offset,
-                byte_size: 8,
-            })
-        }
-        Kind::PackedLoad256Frame { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        }),
-        Kind::PackedLoad512Frame { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 64,
-        }),
-        Kind::PackedLoad128Frame { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 16,
-        }),
-        Kind::PackedLoad128FramePair { slot, byte_offset } => Some(Address::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        }),
-        Kind::Store8Frame { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 1,
-        }),
-        Kind::Store16Frame { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 2,
-        }),
-        Kind::Store32Frame { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 4,
-        }),
-        Kind::StoreFloat64Frame { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 8,
-        }),
-        Kind::PackedStore256Frame { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        }),
-        Kind::PackedStore512Frame { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 64,
-        }),
-        Kind::PackedStore128Frame { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 16,
-        }),
-        Kind::PackedStore128FramePair { slot, byte_offset } => Some(Address::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        }),
-        Kind::FrameAddress { slot, byte_offset } => {
-            Some(Address::FrameAddress { slot, byte_offset })
-        }
-        kind @ (Kind::Load8Indexed
-        | Kind::Load16Indexed
-        | Kind::Load32Indexed
-        | Kind::Load64Indexed
-        | Kind::LoadIndexed { .. }
-        | Kind::StoreIndexed { .. }) => Address::indexed_memory(kind),
-        Kind::CompareMemI64 {
-            byte_offset,
-            mem_on_left,
-        } => Some(Address::CompareMemI64 {
-            base_operand: 1,
-            byte_offset,
-            mem_on_left,
-        }),
-        Kind::CompareMemI64Immediate {
-            byte_offset,
-            byte_size,
-            ..
-        } => Some(Address::CompareMemI64Immediate {
-            base_operand: 0,
-            byte_offset,
-            byte_size,
-        }),
-        Kind::AddMemI64 { byte_offset } => Some(Address::AddMemI64 {
-            base_operand: 1,
-            byte_offset,
-        }),
-        Kind::AccessorScalarAccess {
-            form,
-            contract,
-            byte_offset,
-        } => Some(Address::AccessorScalarAccess {
-            base_operand: 0,
-            byte_offset,
-            form,
-            contract,
-        }),
-        Kind::HostedWriteByteI32 { slot } => Some(Address::HostedWriteByteI32 { slot }),
-        Kind::SaveFloatingControl { slot } => Some(Address::SaveFloatingControl { slot }),
-        Kind::RestoreFloatingControl { slot } => Some(Address::RestoreFloatingControl { slot }),
-        _ => None,
-    };
     Ok(PostAllocationMachineInstruction {
         instruction: selected.id,
         alternative,
@@ -817,6 +647,62 @@ mod tests {
                 vec![2],
             ),
         })
+    }
+
+    #[test]
+    fn malformed_indexed_address_cannot_become_an_addressless_instruction() {
+        use register_model::{RegisterConstraintFamily, RegisterConstraintKey};
+        use selected_instructions::{
+            MachineBarrier, MachineCallEffect, MachineCleanupEffect, MachineMemoryEffect,
+            MachineTrapBehavior, SelectedInstructionId, SelectedInstructionKind,
+        };
+
+        let selected = super::SelectedInstruction {
+            id: SelectedInstructionId(7),
+            kind: SelectedInstructionKind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 4,
+                scale: 3,
+                signed: false,
+            },
+            constraint: RegisterConstraintKey {
+                family: RegisterConstraintFamily::Instruction,
+                variant: 0,
+            },
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: Default::default(),
+        };
+        let effects = super::InstructionMachineEffects {
+            instruction: selected.id,
+            kind: selected.kind,
+            constraint: selected.constraint,
+            unit_uses: RegisterUnitList::new(),
+            unit_defs: RegisterUnitList::new(),
+            unit_clobbers: RegisterUnitList::new(),
+            memory: MachineMemoryEffect::NoneV1,
+            trap: MachineTrapBehavior::NeverV1,
+            barrier: MachineBarrier::None,
+            call: MachineCallEffect::NoneV1,
+            cleanup: MachineCleanupEffect::NoneV1,
+            provenance: selected.provenance.clone(),
+            alternatives: Arc::from([alternative(0, MachineAlternativeApplicability::Always)]),
+        };
+        assert!(matches!(
+            super::build_instruction(
+                3,
+                &selected,
+                &effects,
+                &super::PreparedHomes::Borrowed(&[]),
+                physical()
+            ),
+            Err(super::PostAllocationMachineError::InstructionMismatch {
+                function: 3,
+                instruction: 7
+            })
+        ));
     }
 
     fn subtract_alternatives() -> Vec<Arc<MachineAlternative>> {
