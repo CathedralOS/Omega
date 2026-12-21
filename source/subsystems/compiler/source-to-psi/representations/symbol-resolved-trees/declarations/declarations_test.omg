@@ -204,6 +204,19 @@ public machine test_domain_routes_measures_wire_shape_and_native_sealing(
         @bufs.pool[..]
     ) == |ds|::SHAPE_ERR_DUPLICATE_WIRE_FACT);
 
+    // Pool offsets are local to the capture and can exceed one MiB.
+    mutable large: [u8; 1048578];
+    large[1048577] = 65;
+    let path: |cu|::TextSpan = |cu|::TextSpan { start: 1048577, len: 1 };
+    bufs.operands[0] = |ds|::ProductDeclarationOperandView { path: path, source_span: mk_span(2, 3) };
+    assert_true(|ds|::validate_product_declaration_request_shape(|bo|::BUILD_OP_NATIVE_BINDING, mk_span(1, 5), @bufs.operands[0..1], @large[..]) == |ds|::SHAPE_OK);
+    assert_true(|cu|::text_span_eq(path, @large[..], |cu|::TextSpan { start: 0, len: 1 }, "A"));
+    let invalid: |cu|::TextSpan = |cu|::TextSpan { start: 1, len: 18446744073709551615u64 };
+    bufs.operands[0].path = invalid;
+    assert_true(|ds|::validate_product_declaration_request_shape(|bo|::BUILD_OP_NATIVE_BINDING, mk_span(1, 5), @bufs.operands[0..1], @large[..]) == |ds|::SHAPE_ERR_EMPTY_OPERAND_LOCATOR);
+    assert_true(!|cu|::text_span_eq(path, @large[..], invalid, "A"));
+    assert_true(!|cu|::text_span_eq(invalid, "A", path, @large[..]));
+
     // NativeBindingFormation::seal
     let pkg: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity {
         digest: [

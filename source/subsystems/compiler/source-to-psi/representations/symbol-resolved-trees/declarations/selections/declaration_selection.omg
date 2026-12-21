@@ -357,8 +357,6 @@ public data ProductDeclarationOperandView [copy] {
     source_span: |st|::SourceSpan;
 }
 
-const MAX_POOL_LEN: u64 = 1048576u64;
-
 // Validates operand count, request span, operand locators, and unique WireCompatibilityFacts in O(N) via u8 bitmask.
 public machine validate_product_declaration_request_shape(
     operation: u8,
@@ -387,8 +385,7 @@ public machine validate_product_declaration_request_shape(
         transition pos < ops.length {
             true -> {
                 let item: ProductDeclarationOperandView = ops[pos];
-                match item.path.len > 0u64 && item.path.start <= MAX_POOL_LEN && item.path.len <= MAX_POOL_LEN && item.path.start + item.path.len <= pool.length
-                        && item.source_span.span.start < item.source_span.span.end {
+                match item.path.len > 0u64 && item.path.start <= pool.length && item.path.len <= pool.length - item.path.start && item.source_span.span.start < item.source_span.span.end {
                     false -> SHAPE_ERR_EMPTY_OPERAND_LOCATOR,
                     true -> {
                         let role_res: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(op, pos);

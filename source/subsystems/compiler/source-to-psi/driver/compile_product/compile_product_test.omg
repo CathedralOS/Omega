@@ -1,4 +1,5 @@
 use compile_product.omg as product_mod;
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
 use {compiler_driver_native_binding_declarations}/native_binding_declarations.omg as bind_decl;
 use {compiler_driver_native_export_data}/native_export_contracts.omg as exp_ctr;
 use {compiler_driver_entry_roots_and_product_roster}/entry_roots.omg as ent_roots;
@@ -247,11 +248,10 @@ public machine test_deferred_services_only_replace_root_edges_with_valid_referen
 public machine test_wired_compile_product_subpackages()
     satisfies CompilerDriverCompileProductTests::run
     crashes? Trap {
-    let key: |bind_decl|::BindingSpanKey = |bind_decl|::BindingSpanKey { source_id: 1, span_start: 10, span_end: 20 };
-    mutable different_key: |bind_decl|::BindingSpanKey = key;
-    different_key.span_end = 21;
-    require_true(|bind_decl|::span_key_equal(key, key));
-    require_true(!|bind_decl|::span_key_equal(key, different_key));
+    let no_events: [|bind_decl|::ExecutedNativeBindingEvent; 0] = [];
+    let no_forms: [|bind_decl|::NativeFormation; 0] = [];
+    mutable no_bindings: [|choices|::NativeBindingSelection; 0];
+    require_true(|bind_decl|::collect_native_bindings(|provenance|::package_key_zero(), @no_events[..], @no_forms[..], "", @mutable no_bindings[..]).status == |bind_decl|::NATIVE_OK);
 
     require_true(|exp_ctr|::needs_data_only_shared_library_anchor(true, 1u64, 0u64));
     require_true(!|exp_ctr|::needs_data_only_shared_library_anchor(false, 1u64, 0u64));
