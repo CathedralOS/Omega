@@ -17,6 +17,7 @@ use terminal_psi::TargetMachineCallable;
 use terminal_work::WorkUsage;
 
 pub(super) struct PreparedTerminalCallingPolicy<'input> {
+    program: terminal_interpreter::TerminalProgram<'input>,
     analysis: &'input terminal_interpreter::TerminalCallableAnalysis<'input, 'input>,
     target: target::TargetProfile,
     installation: terminal_interpreter::TerminalRuntimeSupplies,
@@ -166,7 +167,12 @@ pub(super) fn prepare_terminal_calling_policy<'input>(
         .structural()
         .ok_or("calling policy result must be structural")?
         .structural_type;
+    // Both entry signatures use this exact installation and scalar geometry.
+    // Share only the immutable program. Each evaluation still instantiates
+    // and checks its own arguments, account, requirements and returned plan.
+    let program = program.with_execution_context(Some(&installation), Some(&scalars));
     Ok(PreparedTerminalCallingPolicy {
+        program,
         analysis,
         target,
         installation,
@@ -194,7 +200,8 @@ impl PreparedTerminalCallingPolicy<'_> {
             self.parameter_type,
             Vec::new(),
         )];
-        let mut instance = program
+        let mut instance = self
+            .program
             .instantiate_with_callable_analysis(
                 TerminalInstantiation {
                     float_evaluation:

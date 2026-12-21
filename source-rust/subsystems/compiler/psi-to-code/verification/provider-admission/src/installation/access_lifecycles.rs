@@ -41,7 +41,7 @@ const PLAN_FLAG_SETTLED: u8 = 2;
 
 pub(crate) fn settle_native_lifecycles<'execution>(
     input: &AdmissionSource,
-    reached: &[(MachineId, OperationId)],
+    reached: &crate::admission_source::ReachedOperations<'_>,
     installation: Option<&AdmittedProviderInstallation>,
     policy: &TerminalAuthorityPolicy,
 ) -> Result<
@@ -86,6 +86,7 @@ pub(crate) fn settle_native_lifecycles<'execution>(
     if primitive_plans.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    let reached = reached.sites();
     let graph_cell = std::cell::OnceCell::new();
     let mut descriptor_analysis: Option<DescriptorAnalysis<'_>> = None;
     let mut plan_flags = vec![0u8; primitive_plans.len()];
@@ -545,7 +546,7 @@ impl SeenSlotSet {
 
 pub(crate) fn settle_native_accessors<'execution>(
     input: &AdmissionSource,
-    reached: &[(MachineId, OperationId)],
+    reached: &crate::admission_source::ReachedOperations<'_>,
     already_settled: &[AdmittedBoundarySettlement<'execution>],
     selected_provider_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     policy: &TerminalAuthorityPolicy,
@@ -590,6 +591,7 @@ pub(crate) fn settle_native_accessors<'execution>(
         }
         unsettled_accessor_boundaries.dedup();
     }
+    let reached = reached.sites();
     let mut seen_candidates = SeenSlotSet::new(unsettled_accessor_boundaries.len());
     'scan_machines: for machine in &module.machines {
         let first = reached.partition_point(|(id, _)| *id < machine.id);
