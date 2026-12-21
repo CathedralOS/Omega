@@ -73,6 +73,12 @@ fn output(row: &Row) -> Register {
     row.operands.last().unwrap().virtual_register
 }
 
+pub(in crate::aegraph) fn eligible_root(kind: Kind, features: X86FeatureSet) -> bool {
+    (kind == Kind::BitwiseAndI64
+        && (features.contains(Feature::Bmi1) || features.contains(Feature::Bmi2)))
+        || (features.contains(Feature::Avx512f) && logic(kind).is_some())
+}
+
 fn vector(rows: &[Row], features: X86FeatureSet) -> Option<Tile> {
     let root = rows.last()?;
     let (width, _) = logic(root.kind)?;
@@ -242,6 +248,16 @@ impl Facts<'_> {
         }) {
             return None;
         }
+        let mut provenance = root.provenance.clone();
+        for producer in &rows[..rows.len() - 1] {
+            if tile.registers.contains(&output(producer))
+                || producer.provenance.inlined_machine() != provenance.inlined_machine()
+                || producer.provenance.inlined_call_chain() != provenance.inlined_call_chain()
+            {
+                return None;
+            }
+            super::super::emit_rows::merge_provenance_into(&mut provenance, &producer.provenance);
+        }
         Some(Row {
             id: root.id,
             kind: tile.kind,
@@ -250,7 +266,7 @@ impl Facts<'_> {
             implicit_uses: vec![],
             implicit_defs: vec![],
             clobbers: constraint.clobbers.clone(),
-            provenance: root.provenance.clone(),
+            provenance,
         })
     }
 
@@ -260,7 +276,8 @@ impl Facts<'_> {
         barrier: impl Fn(&Row) -> bool,
     ) -> Option<Vec<Row>> {
         let mut costs = vec![0; rows.len() + 1];
-        let mut choices: Vec<Option<(usize, Row)>> = (0..rows.len()).map(|_| None).collect();
+        let mut choices = vec![None; rows.len()];
+        let mut replacements = Vec::new();
         let mut run = 0;
         for (index, row) in rows.iter().enumerate() {
             let end = index + 1;
@@ -290,7 +307,8 @@ impl Facts<'_> {
                     && let Some(replacement) = self.candidate(&rows[start..end], start)
                 {
                     costs[end] = costs[start] + 1;
-                    choices[index] = Some((start, replacement));
+                    choices[index] = Some((start, replacements.len()));
+                    replacements.push(Some(replacement));
                 }
             }
         }
@@ -301,7 +319,7 @@ impl Facts<'_> {
         let mut end = rows.len();
         while end > 0 {
             if let Some((start, replacement)) = choices[end - 1].take() {
-                result.push(replacement);
+                result.push(replacements[replacement].take()?);
                 end = start;
             } else {
                 end -= 1;
@@ -312,3 +330,7 @@ impl Facts<'_> {
         Some(result)
     }
 }
+
+#[cfg(test)]
+#[path = "bitwise_tests.rs"]
+mod tests;
