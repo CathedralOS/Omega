@@ -65,6 +65,20 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         }
     }
 
+    machine wait(
+        window: @|api|::Window
+    ) -> bool8
+        blocks? {
+        transition {
+            window.backend != 4 -> false,
+            window.text_index < window.text_length -> true,
+            |cocoa|::macos_window_is_window(@window.mac, window.handle) == 0 -> true,
+            (|cocoa|::ObjectiveC::send(window.mac.app, window.mac.ksel) == window.handle) != window.input.focused -> true,
+            // nextEventMatchingMask:untilDate:inMode:dequeue: with dequeue:NO
+            _ -> |cocoa|::ObjectiveC::send_scalar4(window.mac.app, window.mac.psel, window.mac.mask, window.mac.future, window.mac.mode, 0) != 0
+        }
+    }
+
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]

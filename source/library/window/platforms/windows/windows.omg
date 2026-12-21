@@ -144,6 +144,22 @@ public Win32WindowHost satisfies |api|::WindowHost {
         }
     }
 
+    machine wait(
+        window: @|api|::Window
+    ) -> bool8
+        blocks? {
+        transition {
+            window.backend != 3 -> false,
+            !|win|::WindowsGuiHost::is_window(window.handle) -> true,
+            (|native|::UserInput::focused_window() == window.handle) != window.input.focused -> true,
+            window.input.drag_capture && |native|::UserInput::captured_window() != window.handle -> true,
+            client_size(window) in ClientSize::Changed -> true,
+            // No handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE. A
+            // previous peek may have seen a message without removing it.
+            _ -> blocks? |native|::UserInput::wait_for_messages(0, 0, 0xFFFFFFFF, 0x1CFF, 4) == 0
+        }
+    }
+
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
@@ -222,22 +238,36 @@ machine resized(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
 ) -> bool {
+    transition client_size(window) {
+        ClientSize::Unchanged -> false,
+        ClientSize::Changed { width, height } -> {
+            window.client_width = width;
+            window.client_height = height;
+            event.kind = |api|::RESIZED;
+            event.width = width;
+            event.height = height;
+            true
+        }
+    }
+}
+
+data ClientSize [copy] {
+    case Unchanged;
+    case Changed(width: u32, height: u32);
+}
+
+machine client_size(
+    window: @|api|::Window
+) -> ClientSize {
     mutable client: |win|::WindowsRectangle;
     transition |win|::WindowsGuiHost::client_rectangle(window.handle, @mutable client) != 0 {
-        false -> false,
+        false -> ClientSize::Unchanged,
         true -> {
             let width: i32 = client.right;
             let height: i32 = client.bottom;
             transition width > 0 && height > 0 && (width as u32 != window.client_width || height as u32 != window.client_height) {
-                false -> false,
-                true -> {
-                    window.client_width = width as u32;
-                    window.client_height = height as u32;
-                    event.kind = |api|::RESIZED;
-                    event.width = window.client_width;
-                    event.height = window.client_height;
-                    true
-                }
+                true -> ClientSize::Changed { width: width as u32, height: height as u32 },
+                false -> ClientSize::Unchanged
             }
         }
     }

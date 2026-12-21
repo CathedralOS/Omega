@@ -13,6 +13,13 @@ machine configure(
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
         }
     );
+    Build::bind_native::<|win|::UserInput::wait_for_messages>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "MsgWaitForMultipleObjectsEx" }
+        }
+    );
     Build::bind_native::<|win|::UserInput::captured_window>(
         builder,
         windows_x86_64,
@@ -104,6 +111,13 @@ machine configure(
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::wait_for_messages>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "MsgWaitForMultipleObjectsEx" }
         }
     );
     Build::bind_native::<|win|::UserInput::captured_window>(

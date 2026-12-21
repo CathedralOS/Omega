@@ -1,7 +1,7 @@
-use {omega}/language/core/memory/c_layout.omg as c;
+use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/authority/native_execution_authority.omg as native;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {system}/calling/calling.omg as abi;
@@ -15,25 +15,25 @@ use platforms/linux/surface.omg;
 data Entry {
     target: address;
 }
-data Symbol = |c|::CLayout<Entry>;
+data Symbol = |c_layout|::CLayout<Entry>;
 domain Entry::Loaded access |layout|::IssuedBy<|reflect|::callable(Loader::lookup)>;
 boundary trait Loader {
     machine load(
         name: @u8,
         flags: i32
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |native|::NativeImageLoad;
+        reaches |unsafe|::ForeignCodeExecution + |native|::NativeImageLoad;
 
     machine lookup(
         handle: u64,
         name: @u8
     ) -> Symbol in Entry::Loaded
-        reaches |trust|::ForeignCodeExecution;
+        reaches |unsafe|::ForeignCodeExecution;
 
     machine unload(
         handle: u64
     ) -> i32
-        reaches |trust|::ForeignCodeExecution;
+        reaches |unsafe|::ForeignCodeExecution;
 }
 
 public data Symbols {
@@ -50,6 +50,7 @@ public data Symbols {
     flush: Symbol in Entry::Loaded;
     pending: Symbol in Entry::Loaded;
     next_event: Symbol in Entry::Loaded;
+    peek_event: Symbol in Entry::Loaded;
     default_screen: Symbol in Entry::Loaded;
     default_depth: Symbol in Entry::Loaded;
     display_width: Symbol in Entry::Loaded;
@@ -134,6 +135,13 @@ machine resolve_pending(
     Loader::lookup(handle, @pending_name[0])
 }
 
+machine resolve_peek_event(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let peek_event_name: [u8; 11] = "XPeekEvent\0";
+    Loader::lookup(handle, @peek_event_name[0])
+}
+
 machine resolve_next_event(
     handle: u64
 ) -> Symbol in Entry::Loaded {
@@ -207,6 +215,7 @@ public machine resolve(
         flush: resolve_flush(handle),
         pending: resolve_pending(handle),
         next_event: resolve_next_event(handle),
+        peek_event: resolve_peek_event(handle),
         default_screen: resolve_default_screen(handle),
         default_depth: resolve_default_depth(handle),
         display_width: resolve_display_width(handle),
@@ -227,9 +236,10 @@ machine valid(
     entries.lookup.target != (0 as address) && entries.translated.target != (0 as address) && entries.open_display.target != (0 as address) && entries.close_display.target != (0 as address)
         && entries.default_root.target != (0 as address) && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address)
         && entries.intern_atom.target != (0 as address) && entries.set_protocol.target != (0 as address) && entries.map_window.target != (0 as address)
-        && entries.flush.target != (0 as address) && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.default_screen.target != (0 as address)
-        && entries.default_depth.target != (0 as address) && entries.display_width.target != (0 as address) && entries.display_height.target != (0 as address)
-        && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address) && entries.put_image.target != (0 as address)
+        && entries.flush.target != (0 as address) && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.peek_event.target != (0 as address)
+        && entries.default_screen.target != (0 as address) && entries.default_depth.target != (0 as address) && entries.display_width.target != (0 as address)
+        && entries.display_height.target != (0 as address) && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address)
+        && entries.put_image.target != (0 as address)
 }
 
 public machine load(
@@ -252,7 +262,7 @@ public boundary trait Calls {
         level: i32,
         symbols: @Symbols
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine translated(
         display: u64,
@@ -262,13 +272,13 @@ public boundary trait Calls {
         symbol: @mutable u64,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_context(
         flags: u32,
         symbols: @KeyboardSymbols
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_map(
         context: u64,
@@ -278,31 +288,31 @@ public boundary trait Calls {
         flags: u32,
         symbols: @KeyboardSymbols
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_state(
         map: u64,
         symbols: @KeyboardSymbols
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_map(
         map: u64,
         symbols: @KeyboardSymbols
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_state(
         state: u64,
         symbols: @KeyboardSymbols
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_context(
         context: u64,
         symbols: @KeyboardSymbols
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine update_mask(
         state: u64,
@@ -314,39 +324,39 @@ public boundary trait Calls {
         locked_layout: u32,
         symbols: @KeyboardSymbols
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine character(
         state: u64,
         key: u32,
         symbols: @KeyboardSymbols
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine unicode(
         symbol: u32,
         symbols: @KeyboardSymbols
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine open_display(
         name: u64,
         symbols: @Symbols
     ) -> u64
         requires name == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine close_display(
         display: u64,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine default_root(
         display: u64,
         symbols: @Symbols
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine create_simple(
         display: u64,
@@ -360,7 +370,7 @@ public boundary trait Calls {
         background: u64,
         symbols: @Symbols
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine select_input(
         display: u64,
@@ -368,7 +378,7 @@ public boundary trait Calls {
         mask: i64,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine intern_atom(
         display: u64,
@@ -377,7 +387,7 @@ public boundary trait Calls {
         symbols: @Symbols
     ) -> u64
         requires name[31] == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine set_protocol(
         display: u64,
@@ -387,73 +397,81 @@ public boundary trait Calls {
         symbols: @Symbols
     ) -> i32
         requires count == 1
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine map_window(
         display: u64,
         window: u64,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine flush(
         display: u64,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine pending(
         display: u64,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine next_event(
         display: u64,
         event: @mutable |x11|::Event,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine peek_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation
+        blocks?;
 
     machine default_screen(
         display: u64,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine default_depth(
         display: u64,
         screen: i32,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine display_width(
         display: u64,
         screen: i32,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine display_height(
         display: u64,
         screen: i32,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine default_gc(
         display: u64,
         screen: i32,
         symbols: @Symbols
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine init_image(
         image: @mutable |surface|::Image,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine put_image(
         display: u64,
@@ -468,7 +486,7 @@ public boundary trait Calls {
         height: u32,
         symbols: @Symbols
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 }
 
 // The last formal chooses the callee; the preceding formals use the ordinary C ABI.
@@ -507,7 +525,7 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         level: i32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine translated(
         display: u64,
@@ -517,13 +535,13 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         symbol: @mutable u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_context(
         flags: u32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_map(
         context: u64,
@@ -533,31 +551,31 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         flags: u32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_state(
         map: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_map(
         map: u64,
         table: @Symbol in Entry::Loaded
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_state(
         state: u64,
         table: @Symbol in Entry::Loaded
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_context(
         context: u64,
         table: @Symbol in Entry::Loaded
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine update_mask(
         state: u64,
@@ -569,39 +587,39 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         locked_layout: u32,
         table: @Symbol in Entry::Loaded
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine character(
         state: u64,
         key: u32,
         table: @Symbol in Entry::Loaded
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine unicode(
         symbol: u32,
         table: @Symbol in Entry::Loaded
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine open_display(
         name: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
         requires name == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine close_display(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine default_root(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine create_simple(
         display: u64,
@@ -615,7 +633,7 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         background: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine select_input(
         display: u64,
@@ -623,7 +641,7 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         mask: i64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine intern_atom(
         display: u64,
@@ -632,7 +650,7 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         table: @Symbol in Entry::Loaded
     ) -> u64
         requires name[31] == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine set_protocol(
         display: u64,
@@ -642,73 +660,81 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         table: @Symbol in Entry::Loaded
     ) -> i32
         requires count == 1
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine map_window(
         display: u64,
         window: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine flush(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine pending(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine next_event(
         display: u64,
         event: @mutable |x11|::Event,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine peek_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation
+        blocks?;
 
     machine default_screen(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine default_depth(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine display_width(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine display_height(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine default_gc(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine init_image(
         image: @mutable |surface|::Image,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine put_image(
         display: u64,
@@ -723,7 +749,7 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         height: u32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 }
 
 X64Calls satisfies Calls {
@@ -919,6 +945,15 @@ X64Calls satisfies Calls {
         X64Imports::next_event(display, event, @symbols.next_event)
     }
 
+    machine peek_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        symbols: @Symbols
+    ) -> i32
+        blocks? {
+        blocks? X64Imports::peek_event(display, event, @symbols.peek_event)
+    }
+
     machine default_screen(
         display: u64,
         symbols: @Symbols
@@ -1017,7 +1052,7 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         level: i32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine translated(
         display: u64,
@@ -1027,13 +1062,13 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         symbol: @mutable u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_context(
         flags: u32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_map(
         context: u64,
@@ -1043,31 +1078,31 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         flags: u32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine new_state(
         map: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_map(
         map: u64,
         table: @Symbol in Entry::Loaded
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_state(
         state: u64,
         table: @Symbol in Entry::Loaded
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine drop_context(
         context: u64,
         table: @Symbol in Entry::Loaded
     )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine update_mask(
         state: u64,
@@ -1079,39 +1114,39 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         locked_layout: u32,
         table: @Symbol in Entry::Loaded
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine character(
         state: u64,
         key: u32,
         table: @Symbol in Entry::Loaded
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine unicode(
         symbol: u32,
         table: @Symbol in Entry::Loaded
     ) -> u32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine open_display(
         name: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
         requires name == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine close_display(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine default_root(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine create_simple(
         display: u64,
@@ -1125,7 +1160,7 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         background: u64,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine select_input(
         display: u64,
@@ -1133,7 +1168,7 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         mask: i64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine intern_atom(
         display: u64,
@@ -1142,7 +1177,7 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         table: @Symbol in Entry::Loaded
     ) -> u64
         requires name[31] == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine set_protocol(
         display: u64,
@@ -1152,73 +1187,81 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         table: @Symbol in Entry::Loaded
     ) -> i32
         requires count == 1
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine map_window(
         display: u64,
         window: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine flush(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine pending(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
     machine next_event(
         display: u64,
         event: @mutable |x11|::Event,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine peek_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation
+        blocks?;
 
     machine default_screen(
         display: u64,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine default_depth(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine display_width(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine display_height(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine default_gc(
         display: u64,
         screen: i32,
         table: @Symbol in Entry::Loaded
     ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine init_image(
         image: @mutable |surface|::Image,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 
     machine put_image(
         display: u64,
@@ -1233,7 +1276,7 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         height: u32,
         table: @Symbol in Entry::Loaded
     ) -> i32
-        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::SurfacePresentation;
 }
 
 Arm64Calls satisfies Calls {
@@ -1427,6 +1470,15 @@ Arm64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         Arm64Imports::next_event(display, event, @symbols.next_event)
+    }
+
+    machine peek_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        symbols: @Symbols
+    ) -> i32
+        blocks? {
+        blocks? Arm64Imports::peek_event(display, event, @symbols.peek_event)
     }
 
     machine default_screen(
