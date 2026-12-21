@@ -1,0 +1,121 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+
+// Pure closure probe ladder definitions and standalone request consistency
+// checker matching `tests/bootstrap/independent/closure_probe.py`.
+
+public const LADDER_RUNG_COUNT: u64 = 9u64;
+
+public machine ladder_package_name(
+    rung_index: u64
+) -> @[u8]
+    reaches none {
+    match rung_index {
+        0u64 -> "omega_source_text",
+        1u64 -> "standalone_request",
+        2u64 -> "psi_wire_native_layouts",
+        3u64 -> "psi_wire_callable_contracts",
+        4u64 -> "compiler_driver_product_declarations",
+        5u64 -> "bound_framed_machine",
+        6u64 -> "backend_isa_alpha",
+        7u64 -> "compiler_source_to_psi",
+        _ -> "alpha_entry"
+    }
+}
+
+public machine ladder_package_basename(
+    rung_index: u64
+) -> @[u8]
+    reaches none {
+    match rung_index {
+        0u64 -> "source-text",
+        1u64 -> "standalone_request",
+        2u64 -> "native_layouts",
+        3u64 -> "callable_contracts",
+        4u64 -> "product_declarations",
+        5u64 -> "bound-framed-machine",
+        6u64 -> "isa-alpha",
+        7u64 -> "source-to-psi",
+        _ -> "alpha_entry"
+    }
+}
+
+public machine is_valid_ladder_package_selection(
+    candidate: @[u8]
+) -> bool
+    reaches none {
+    check_rung(candidate, 0u64)
+
+    machine check_rung(
+        candidate: @[u8],
+        rung_index: u64
+    ) -> bool
+        requires rung_index <= LADDER_RUNG_COUNT
+        reaches none
+        terminates by LADDER_RUNG_COUNT - rung_index {
+        transition rung_index == LADDER_RUNG_COUNT {
+            true -> false,
+            false ->
+                match |buffer_lib|::bytes_equal(candidate, ladder_package_name(rung_index)) || |buffer_lib|::bytes_equal(
+                        candidate,
+                        ladder_package_basename(rung_index)
+                    ) {
+                    true -> true,
+                    false -> check_rung(candidate, rung_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine resolve_ladder_package_name(
+    selection: @[u8]
+) -> @[u8]
+    reaches none {
+    resolve_rung(selection, 0u64)
+
+    machine resolve_rung(
+        selection: @[u8],
+        rung_index: u64
+    ) -> @[u8]
+        requires rung_index <= LADDER_RUNG_COUNT
+        reaches none
+        terminates by LADDER_RUNG_COUNT - rung_index {
+        transition rung_index == LADDER_RUNG_COUNT {
+            true -> selection,
+            false ->
+                match |buffer_lib|::bytes_equal(selection, ladder_package_name(rung_index)) || |buffer_lib|::bytes_equal(
+                        selection,
+                        ladder_package_basename(rung_index)
+                    ) {
+                    true -> ladder_package_name(rung_index),
+                    false -> resolve_rung(selection, rung_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine standalone_request_consistent(
+    packet_package_count: u64,
+    packet_edge_count: u64,
+    packet_unit_count: u64,
+    packet_build_source_count: u64,
+    packet_build_entry_count: u64
+) -> bool
+    reaches none {
+    packet_package_count >= 1u64 && packet_unit_count >= 1u64 && packet_build_source_count >= 1u64 && packet_build_entry_count == packet_package_count
+}
+
+public machine probe_packet_status_label(
+    exit_code: i32,
+    timed_out: bool,
+    empty_tape: bool
+) -> @[u8]
+    reaches none {
+    match timed_out {
+        true -> "timed-out",
+        false ->
+            match exit_code == 0i32 && !empty_tape {
+                true -> "published",
+                false -> "failed"
+            }
+    }
+}

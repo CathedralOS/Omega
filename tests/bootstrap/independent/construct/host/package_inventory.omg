@@ -1,0 +1,3517 @@
+use git_ops.omg;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {compiled_bootstrap}/process.omg as process_lib;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Package-owned Omega source collection for both Git revisions (`ls-tree -rz`
+// + `cat-file --batch`) and working trees (symlink-refusing walk + exact-size
+// `read_host_file_exact`), enforcing `is_owned_directory` and `hosted-imports`.
+data InventoryAccumulator [linear] {
+    paths_arena: |buffer_lib|::ByteBuffer;
+    contents_arena: |buffer_lib|::ByteBuffer;
+    source_rows: |buffer_lib|::ByteBuffer;
+    oids_arena: |buffer_lib|::ByteBuffer;
+    pending_rows: |buffer_lib|::ByteBuffer; // (path_start, path_end, oid_start, oid_end, exec_flag)
+}
+
+data PendingAddOutcome {
+    case Ok(acc: InventoryAccumulator);
+    case Failed(acc: InventoryAccumulator);
+}
+
+data WorkingFileMeta [copy] {
+    is_symlink: bool;
+    byte_length: u64;
+}
+
+data WorkingContentReadStep [linear] {
+    ok: bool;
+    rows_buffer: |buffer_lib|::ByteBuffer;
+    contents_arena: |buffer_lib|::ByteBuffer;
+}
+
+machine sum_row_file_bytes(
+    rows_buffer: @|buffer_lib|::ByteBuffer,
+    row_offset: u64,
+    total_acc: u64
+) -> u64
+    requires row_offset <= rows_buffer.length
+    reaches none
+    terminates by rows_buffer.length - row_offset {
+    let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+    let len_offset: u64 = row_offset +| 16u64;
+    let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+    transition rows_buffer.length <= rows_storage.length && next_offset > row_offset && next_offset <= rows_buffer.length && rows_buffer.length >= 24u64
+            && len_offset <= rows_buffer.length - 8u64 {
+        false -> total_acc,
+        true -> {
+            let file_len: u64 = |buffer_lib|::read_u64_le(@rows_storage[0..rows_buffer.length], len_offset);
+            sum_row_file_bytes(rows_buffer, next_offset, total_acc +| file_len)
+        }
+    }
+}
+
+machine acc_open(
+) -> PendingAddOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as paths_init } ->
+            match |buffer_lib|::buffer_open(16384u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move paths_init);
+                    crash Trap;
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as contents_init } ->
+                    match |buffer_lib|::buffer_open(4096u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move paths_init);
+                            |buffer_lib|::buffer_close(move contents_init);
+                            crash Trap;
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as rows_init } ->
+                            match |buffer_lib|::buffer_open(4096u64) {
+                                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                    |buffer_lib|::buffer_close(move paths_init);
+                                    |buffer_lib|::buffer_close(move contents_init);
+                                    |buffer_lib|::buffer_close(move rows_init);
+                                    crash Trap;
+                                },
+                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as oids_init } ->
+                                    match |buffer_lib|::buffer_open(4096u64) {
+                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                            |buffer_lib|::buffer_close(move paths_init);
+                                            |buffer_lib|::buffer_close(move contents_init);
+                                            |buffer_lib|::buffer_close(move rows_init);
+                                            |buffer_lib|::buffer_close(move oids_init);
+                                            crash Trap;
+                                        },
+                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as pending_init } ->
+                                            PendingAddOutcome::Ok {
+                                                acc: InventoryAccumulator {
+                                                    paths_arena: move paths_init,
+                                                    contents_arena: move contents_init,
+                                                    source_rows: move rows_init,
+                                                    oids_arena: move oids_init,
+                                                    pending_rows: move pending_init
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine acc_close(
+    acc: InventoryAccumulator
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let InventoryAccumulator {
+        paths_arena,
+        contents_arena,
+        source_rows,
+        oids_arena,
+        pending_rows
+    } = move acc;
+    |buffer_lib|::buffer_close(move paths_arena);
+    |buffer_lib|::buffer_close(move contents_arena);
+    |buffer_lib|::buffer_close(move source_rows);
+    |buffer_lib|::buffer_close(move oids_arena);
+    |buffer_lib|::buffer_close(move pending_rows);
+}
+
+machine push_row_five_u64(
+    buffer: |buffer_lib|::ByteBuffer,
+    word_zero: u64,
+    word_one: u64,
+    word_two: u64,
+    word_three: u64,
+    word_four: u64
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_push_u64_le(move buffer, word_zero) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+            match |buffer_lib|::buffer_push_u64_le(move step_one, word_one) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                    match |buffer_lib|::buffer_push_u64_le(move step_two, word_two) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                            match |buffer_lib|::buffer_push_u64_le(move step_three, word_three) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } -> |buffer_lib|::buffer_push_u64_le(move step_four, word_four)
+                            }
+                    }
+            }
+    }
+}
+
+machine find_delim_in(
+    bytes: @[u8],
+    cursor: u64,
+    delim: u8
+) -> u64
+    requires cursor <= bytes.length
+    ensures result >= cursor && result <= bytes.length
+    reaches none
+    terminates by bytes.length - cursor {
+    transition cursor == bytes.length {
+        true -> cursor,
+        false ->
+            match bytes[cursor] == delim {
+                true -> cursor,
+                false -> find_delim_in(bytes, cursor + 1u64, delim)
+            }
+    }
+}
+
+public machine imports_tsv_contains(
+    imports_tsv: @[u8],
+    target_root: @[u8],
+    target_rel_path: @[u8]
+) -> bool
+    reaches none {
+    scan_line(imports_tsv, 0u64, target_root, target_rel_path)
+
+    machine scan_line(
+        imports_tsv: @[u8],
+        cursor: u64,
+        target_root: @[u8],
+        target_rel_path: @[u8]
+    ) -> bool
+        requires cursor <= imports_tsv.length
+        reaches none
+        terminates by imports_tsv.length - cursor {
+        transition cursor == imports_tsv.length {
+            true -> false,
+            false -> {
+                let line_end: u64 = find_delim_in(imports_tsv, cursor, 10u8);
+                let line: @[u8] = @imports_tsv[cursor..line_end];
+                let next_cursor: u64 = match line_end < imports_tsv.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let tab_pos: u64 = find_delim_in(line, 0u64, 9u8);
+                let rel_start: u64 = tab_pos +| 1u64;
+                transition tab_pos < line.length && rel_start <= line.length {
+                    false -> scan_line(imports_tsv, next_cursor, target_root, target_rel_path),
+                    true -> {
+                        let root_match: bool = |buffer_lib|::bytes_equal(@line[0..tab_pos], target_root);
+                        let path_match: bool = |buffer_lib|::bytes_equal(@line[rel_start..line.length], target_rel_path);
+                        transition root_match && path_match {
+                            true -> true,
+                            false -> scan_line(imports_tsv, next_cursor, target_root, target_rel_path)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PathSpanPair {
+    valid: bool;
+    start: u64;
+    end: u64;
+}
+
+machine sort_40b_rows_by_path(
+    rows_buffer: @mutable |buffer_lib|::ByteBuffer,
+    paths_arena: @|buffer_lib|::ByteBuffer
+) -> bool
+    reaches none {
+    let rows_len: u64 = rows_buffer.length;
+    transition (rows_len % |git_ops|::SOURCE_ROW_BYTES) == 0u64 {
+        false -> false,
+        true -> {
+            transition rows_len >= 80u64 {
+                false -> true,
+                true -> {
+                    outer_sort(rows_buffer, paths_arena, rows_len, 40u64);
+                    true
+                }
+            }
+        }
+    }
+
+    machine swap_rows(
+        rows_buffer: @mutable |buffer_lib|::ByteBuffer,
+        left_base: u64,
+        right_base: u64
+    )
+        reaches none {
+        let rows: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable rows_buffer.run);
+        let right_end: u64 = right_base +| |git_ops|::SOURCE_ROW_BYTES;
+        let left_end: u64 = left_base +| |git_ops|::SOURCE_ROW_BYTES;
+        transition rows.length >= |git_ops|::SOURCE_ROW_BYTES && left_end >= left_base && right_end >= right_base && left_end <= rows.length && right_end <= rows.length {
+            false -> {},
+            true -> swap_bytes(rows, left_base, right_base, 0u64)
+        }
+
+        machine swap_bytes(
+            rows: @mutable [u8],
+            left_base: u64,
+            right_base: u64,
+            byte_offset: u64
+        )
+            requires byte_offset <= |git_ops|::SOURCE_ROW_BYTES
+            reaches none
+            terminates by |git_ops|::SOURCE_ROW_BYTES - byte_offset {
+            transition byte_offset == |git_ops|::SOURCE_ROW_BYTES {
+                true -> {},
+                false -> {
+                    let left_pos: u64 = left_base +| byte_offset;
+                    let right_pos: u64 = right_base +| byte_offset;
+                    transition left_pos < rows.length && right_pos < rows.length {
+                        false -> {},
+                        true -> {
+                            let temp: u8 = rows[left_pos];
+                            rows[left_pos] = rows[right_pos];
+                            rows[right_pos] = temp;
+                            swap_bytes(rows, left_base, right_base, byte_offset + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_row_path_span(
+        rows_buffer: @mutable |buffer_lib|::ByteBuffer,
+        row_base: u64
+    ) -> PathSpanPair
+        reaches none {
+        let rows: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+        let end_off: u64 = row_base +| 8u64;
+        transition rows.length >= 8u64 && row_base <= rows.length - 8u64 && end_off <= rows.length - 8u64 {
+            false -> PathSpanPair { valid: false, start: 0u64, end: 0u64 },
+            true -> PathSpanPair {
+                    valid: true,
+                    start: |buffer_lib|::read_u64_le(rows, row_base),
+                    end: |buffer_lib|::read_u64_le(rows, end_off)
+                }
+        }
+    }
+
+    machine compare_spans_in_arena(
+        paths_arena: @|buffer_lib|::ByteBuffer,
+        left_span: PathSpanPair,
+        right_span: PathSpanPair
+    ) -> i32
+        reaches none {
+        transition left_span.valid && right_span.valid {
+            false -> 0i32,
+            true -> {
+                let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+                let paths_len: u64 = paths_arena.length;
+                transition paths_len <= paths_slice.length && left_span.start <= left_span.end && left_span.end <= paths_len && right_span.start <= right_span.end
+                        && right_span.end <= paths_len {
+                    false -> 0i32,
+                    true -> |buffer_lib|::bytes_compare(@paths_slice[left_span.start..left_span.end], @paths_slice[right_span.start..right_span.end])
+                }
+            }
+        }
+    }
+
+    machine compare_row_paths(
+        rows_buffer: @mutable |buffer_lib|::ByteBuffer,
+        paths_arena: @|buffer_lib|::ByteBuffer,
+        left_base: u64,
+        right_base: u64
+    ) -> i32
+        reaches none {
+        let left_span: PathSpanPair = read_row_path_span(rows_buffer, left_base);
+        let right_span: PathSpanPair = read_row_path_span(rows_buffer, right_base);
+        compare_spans_in_arena(paths_arena, left_span, right_span)
+    }
+
+    machine inner_shift(
+        rows_buffer: @mutable |buffer_lib|::ByteBuffer,
+        paths_arena: @|buffer_lib|::ByteBuffer,
+        pos_bytes: u64
+    )
+        requires pos_bytes >= 40u64
+        reaches none
+        terminates by pos_bytes {
+        let prev_bytes: u64 = pos_bytes - 40u64;
+        transition compare_row_paths(rows_buffer, paths_arena, prev_bytes, pos_bytes) > 0i32 {
+            false -> {},
+            true -> {
+                swap_rows(rows_buffer, prev_bytes, pos_bytes);
+                transition prev_bytes >= 40u64 {
+                    true -> inner_shift(rows_buffer, paths_arena, prev_bytes),
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine outer_sort(
+        rows_buffer: @mutable |buffer_lib|::ByteBuffer,
+        paths_arena: @|buffer_lib|::ByteBuffer,
+        rows_limit: u64,
+        index_bytes: u64
+    )
+        requires index_bytes >= 40u64 && index_bytes <= rows_limit
+        reaches none
+        terminates by rows_limit - index_bytes {
+        transition index_bytes >= rows_limit {
+            true -> {},
+            false -> {
+                inner_shift(rows_buffer, paths_arena, index_bytes);
+                let next_bytes: u64 = index_bytes +| 40u64;
+                transition next_bytes > index_bytes && next_bytes <= rows_limit {
+                    false -> {},
+                    true -> outer_sort(rows_buffer, paths_arena, rows_limit, next_bytes)
+                }
+            }
+        }
+    }
+}
+
+public machine is_build_file_path(
+    relative_path: @[u8]
+) -> bool
+    reaches none {
+    let is_build: bool = |buffer_lib|::bytes_equal(relative_path, "build.omg");
+    let is_default: bool = |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg");
+    let is_product: bool = |buffer_lib|::bytes_equal(relative_path, "product.omg");
+    is_build || is_default || is_product
+}
+
+machine has_row_for_path(
+    rows_buffer: @|buffer_lib|::ByteBuffer,
+    paths_buffer: @|buffer_lib|::ByteBuffer,
+    target_path: @[u8]
+) -> bool
+    reaches none {
+    let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+    let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+    let rows_cap: u64 = rows_storage.length;
+    let paths_cap: u64 = paths_storage.length;
+    let rows_len: u64 = rows_buffer.length;
+    let paths_len: u64 = paths_buffer.length;
+    transition rows_len <= rows_cap && paths_len <= paths_cap {
+        false -> false,
+        true -> scan_rows(@rows_storage[0..rows_len], @paths_storage[0..paths_len], 0u64, target_path)
+    }
+
+    machine scan_rows(
+        rows: @[u8],
+        paths: @[u8],
+        row_offset: u64,
+        target_path: @[u8]
+    ) -> bool
+        requires row_offset <= rows.length
+        reaches none
+        terminates by rows.length - row_offset {
+        let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+        let end_offset: u64 = row_offset +| 8u64;
+        transition next_offset <= row_offset || next_offset > rows.length || rows.length < 16u64 || row_offset > rows.length - 8u64 || end_offset > rows.length - 8u64 {
+            true -> false,
+            false -> {
+                let path_start: u64 = |buffer_lib|::read_u64_le(rows, row_offset);
+                let path_end: u64 = |buffer_lib|::read_u64_le(rows, end_offset);
+                transition path_start <= path_end && path_end <= paths.length {
+                    false -> false,
+                    true ->
+                        match |buffer_lib|::bytes_equal(@paths[path_start..path_end], target_path) {
+                            true -> true,
+                            false -> scan_rows(rows, paths, next_offset, target_path)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine verify_all_explicit_imports_present(
+    imports_tsv: @[u8],
+    package_root: @[u8],
+    rows_buffer: @|buffer_lib|::ByteBuffer,
+    paths_buffer: @|buffer_lib|::ByteBuffer
+) -> bool
+    reaches none {
+    check_step(imports_tsv, 0u64, package_root, rows_buffer, paths_buffer)
+
+    machine check_step(
+        imports_tsv: @[u8],
+        cursor: u64,
+        package_root: @[u8],
+        rows_buffer: @|buffer_lib|::ByteBuffer,
+        paths_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        requires cursor <= imports_tsv.length
+        reaches none
+        terminates by imports_tsv.length - cursor {
+        transition cursor == imports_tsv.length {
+            true -> true,
+            false -> {
+                let line_end: u64 = find_delim_in(imports_tsv, cursor, 10u8);
+                let line: @[u8] = @imports_tsv[cursor..line_end];
+                let next_cursor: u64 = match line_end < imports_tsv.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let tab_pos: u64 = find_delim_in(line, 0u64, 9u8);
+                let rel_start: u64 = tab_pos +| 1u64;
+                transition tab_pos < line.length && rel_start <= line.length {
+                    false -> check_step(imports_tsv, next_cursor, package_root, rows_buffer, paths_buffer),
+                    true ->
+                        match |buffer_lib|::bytes_equal(@line[0..tab_pos], package_root) {
+                            false -> check_step(imports_tsv, next_cursor, package_root, rows_buffer, paths_buffer),
+                            true ->
+                                match has_row_for_path(rows_buffer, paths_buffer, @line[rel_start..line.length]) {
+                                    false -> false,
+                                    true -> check_step(imports_tsv, next_cursor, package_root, rows_buffer, paths_buffer)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine is_owned_committed_path(
+    pending_buffer: @|buffer_lib|::ByteBuffer,
+    paths_buffer: @|buffer_lib|::ByteBuffer,
+    package_root: @[u8],
+    relative_path: @[u8],
+    imports_tsv: @[u8]
+) -> bool
+    reaches none {
+    transition imports_tsv_contains(imports_tsv, package_root, relative_path) {
+        true -> true,
+        false -> check_parents(pending_buffer, paths_buffer, package_root, relative_path, 0u64)
+    }
+
+    machine check_parents(
+        pending_buffer: @|buffer_lib|::ByteBuffer,
+        paths_buffer: @|buffer_lib|::ByteBuffer,
+        package_root: @[u8],
+        relative_path: @[u8],
+        cursor: u64
+    ) -> bool
+        requires cursor <= relative_path.length
+        reaches none
+        terminates by relative_path.length - cursor {
+        let slash_pos: u64 = find_delim_in(relative_path, cursor, 47u8);
+        transition slash_pos == relative_path.length {
+            true -> true,
+            false -> {
+                let parent_dir: @[u8] = @relative_path[0..slash_pos];
+                let has_build_here: bool = has_build_omg_under(pending_buffer, paths_buffer, parent_dir);
+                transition |wire_v2|::is_owned_directory(package_root, parent_dir, has_build_here) {
+                    false -> false,
+                    true -> check_parents(pending_buffer, paths_buffer, package_root, relative_path, slash_pos + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_build_omg_under(
+        pending_buffer: @|buffer_lib|::ByteBuffer,
+        paths_buffer: @|buffer_lib|::ByteBuffer,
+        parent_dir: @[u8]
+    ) -> bool
+        reaches none {
+        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pending_buffer.run);
+        let slice_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+        let path_capacity: u64 = path_storage.length;
+        let slice_capacity: u64 = slice_storage.length;
+        let path_length: u64 = pending_buffer.length;
+        let slice_length: u64 = paths_buffer.length;
+        transition path_length <= path_capacity && slice_length <= slice_capacity {
+            false -> false,
+            true -> scan_build(@path_storage[0..path_length], @slice_storage[0..slice_length], 0u64, parent_dir)
+        }
+
+        machine scan_build(
+            rows: @[u8],
+            paths: @[u8],
+            row_offset: u64,
+            parent_dir: @[u8]
+        ) -> bool
+            requires row_offset <= rows.length
+            reaches none
+            terminates by rows.length - row_offset {
+            let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+            let end_offset: u64 = row_offset +| 8u64;
+            transition next_offset <= row_offset || next_offset > rows.length || rows.length < 16u64 || row_offset > rows.length - 8u64 || end_offset > rows.length - 8u64 {
+                true -> false,
+                false -> {
+                    let path_start: u64 = |buffer_lib|::read_u64_le(rows, row_offset);
+                    let path_end: u64 = |buffer_lib|::read_u64_le(rows, end_offset);
+                    transition path_start <= path_end && path_end <= paths.length {
+                        false -> false,
+                        true -> {
+                            let candidate: @[u8] = @paths[path_start..path_end];
+                            let plen: u64 = parent_dir.length;
+                            let cand_len: u64 = candidate.length;
+                            let tail_start: u64 = plen +| 1u64;
+                            let matches_prefix: bool = |buffer_lib|::bytes_starts_with(candidate, parent_dir);
+                            transition matches_prefix && cand_len == plen +| 10u64 && cand_len > plen && tail_start <= cand_len {
+                                false -> scan_build(rows, paths, next_offset, parent_dir),
+                                true -> {
+                                    let has_slash: bool = candidate[plen] == 47u8;
+                                    let tail_is_build: bool = |buffer_lib|::bytes_equal(@candidate[tail_start..cand_len], "build.omg");
+                                    transition has_slash && tail_is_build {
+                                        true -> true,
+                                        false -> scan_build(rows, paths, next_offset, parent_dir)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine filter_owned_rows(
+    pending_buffer: @|buffer_lib|::ByteBuffer,
+    paths_buffer: @|buffer_lib|::ByteBuffer,
+    package_root: @[u8],
+    imports_tsv: @[u8],
+    rows_view: @[u8],
+    paths: @[u8],
+    row_offset: u64,
+    out_rows: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    requires row_offset <= rows_view.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by rows_view.length - row_offset {
+    transition row_offset == rows_view.length {
+        true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move out_rows },
+        false -> {
+            let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+            let off_path_end: u64 = row_offset +| 8u64;
+            let off_oid_start: u64 = row_offset +| 16u64;
+            let off_oid_end: u64 = row_offset +| 24u64;
+            let off_exec_flag: u64 = row_offset +| 32u64;
+            let bounds_ok: bool = next_offset > row_offset && next_offset <= rows_view.length && rows_view.length >= 40u64 && row_offset <= rows_view.length - 8u64
+                && off_path_end <= rows_view.length - 8u64 && off_oid_start <= rows_view.length - 8u64 && off_oid_end <= rows_view.length - 8u64
+                && off_exec_flag <= rows_view.length - 8u64;
+            transition bounds_ok {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out_rows },
+                true -> {
+                    let path_start: u64 = |buffer_lib|::read_u64_le(rows_view, row_offset);
+                    let path_end: u64 = |buffer_lib|::read_u64_le(rows_view, off_path_end);
+                    let oid_start: u64 = |buffer_lib|::read_u64_le(rows_view, off_oid_start);
+                    let oid_end: u64 = |buffer_lib|::read_u64_le(rows_view, off_oid_end);
+                    let exec_flag: u64 = |buffer_lib|::read_u64_le(rows_view, off_exec_flag);
+                    transition path_start <= path_end && path_end <= paths.length {
+                        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out_rows },
+                        true -> {
+                            let owned: bool = is_owned_committed_path(pending_buffer, paths_buffer, package_root, @paths[path_start..path_end], imports_tsv);
+                            transition owned {
+                                false ->
+                                    filter_owned_rows(pending_buffer, paths_buffer, package_root, imports_tsv, rows_view, paths, next_offset, move out_rows),
+                                true ->
+                                    match push_row_five_u64(move out_rows, path_start, path_end, oid_start, oid_end, exec_flag) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_rows } ->
+                                            filter_owned_rows(
+                                                pending_buffer,
+                                                paths_buffer,
+                                                package_root,
+                                                imports_tsv,
+                                                rows_view,
+                                                paths,
+                                                next_offset,
+                                                move next_rows
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_package_sources(
+    snapshot_dir: @[u8],
+    revision: @[u8],
+    has_revision: bool,
+    package_root: @[u8],
+    imports_tsv: @[u8]
+) -> |git_ops|::CollectedSourcesOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    blocks? collect_package_sources_with_mode(snapshot_dir, revision, has_revision, package_root, imports_tsv, false)
+}
+
+public machine measure_working_package_bytes(
+    snapshot_dir: @[u8],
+    package_root: @[u8],
+    imports_tsv: @[u8]
+) -> u64
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    match blocks? collect_package_sources_with_mode(snapshot_dir, "", false, package_root, imports_tsv, true) {
+        |git_ops|::CollectedSourcesOutcome::Failed -> 0u64,
+        |git_ops|::CollectedSourcesOutcome::Ok { paths_arena, contents_arena, source_rows } -> {
+            let total_content: u64 = sum_row_file_bytes(@source_rows, 0u64, 0u64);
+            let total_paths: u64 = paths_arena.length;
+            |buffer_lib|::buffer_close(move paths_arena);
+            |buffer_lib|::buffer_close(move contents_arena);
+            |buffer_lib|::buffer_close(move source_rows);
+            total_content +| total_paths
+        }
+    }
+}
+
+machine collect_package_sources_with_mode(
+    snapshot_dir: @[u8],
+    revision: @[u8],
+    has_revision: bool,
+    package_root: @[u8],
+    imports_tsv: @[u8],
+    skip_content_reads: bool
+) -> |git_ops|::CollectedSourcesOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    transition |wire_v2|::is_canonical_relative_path(package_root) {
+        false -> |git_ops|::CollectedSourcesOutcome::Failed,
+        true ->
+            match has_revision {
+                true -> blocks? collect_committed(snapshot_dir, revision, package_root, imports_tsv),
+                false -> blocks? collect_working(snapshot_dir, package_root, imports_tsv, skip_content_reads)
+            }
+    }
+
+    machine collect_committed(
+        snapshot_dir: @[u8],
+        revision: @[u8],
+        package_root: @[u8],
+        imports_tsv: @[u8]
+    ) -> |git_ops|::CollectedSourcesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let ls_args: [@[u8]; 5] = ["ls-tree", "-rz", revision, "--", package_root];
+        let ls_res: |process_lib|::ProcessRunResult = blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args[..], "");
+        transition ls_res.ok && ls_res.exited && ls_res.exit_code == 0u32 {
+            false -> {
+                |process_lib|::process_run_result_close(move ls_res);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            true -> {
+                let |process_lib|::ProcessRunResult {
+                    ok as _,
+                    exited as _,
+                    exit_code as _,
+                    signaled as _,
+                    signal_number as _,
+                    stdout_buffer,
+                    stderr_buffer
+                } = move ls_res;
+                |buffer_lib|::buffer_close(move stderr_buffer);
+                let tree_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+                let tree_cap: u64 = tree_storage.length;
+                let tree_len: u64 = stdout_buffer.length;
+                transition tree_len <= tree_cap {
+                    false -> {
+                        |buffer_lib|::buffer_close(move stdout_buffer);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    true -> {
+                        let outcome: |git_ops|::CollectedSourcesOutcome = blocks? process_ls_tree(
+                            snapshot_dir,
+                            package_root,
+                            imports_tsv,
+                            @tree_storage[0..tree_len]
+                        );
+                        |buffer_lib|::buffer_close(move stdout_buffer);
+                        move outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_ls_tree(
+        snapshot_dir: @[u8],
+        package_root: @[u8],
+        imports_tsv: @[u8],
+        ls_tree_bytes: @[u8]
+    ) -> |git_ops|::CollectedSourcesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition acc_open() {
+            PendingAddOutcome::Failed { acc as unused_acc } -> {
+                acc_close(move unused_acc);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            PendingAddOutcome::Ok { acc } -> {
+                let parsed: PendingAddOutcome = parse_ls_records(ls_tree_bytes, 0u64, package_root, move acc);
+                transition parsed {
+                    PendingAddOutcome::Failed { acc as kept_acc } -> {
+                        acc_close(move kept_acc);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    PendingAddOutcome::Ok { acc as all_acc } -> blocks? filter_sort_and_fetch(snapshot_dir, package_root, imports_tsv, move all_acc)
+                }
+            }
+        }
+    }
+
+    machine parse_ls_records(
+        ls_bytes: @[u8],
+        cursor: u64,
+        package_root: @[u8],
+        acc: InventoryAccumulator
+    ) -> PendingAddOutcome
+        requires cursor <= ls_bytes.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == ls_bytes.length {
+            true -> PendingAddOutcome::Ok { acc: move acc },
+            false -> {
+                let nul_pos: u64 = find_delim_in(ls_bytes, cursor, 0u8);
+                let record: @[u8] = @ls_bytes[cursor..nul_pos];
+                let next_cursor: u64 = match nul_pos < ls_bytes.length {
+                    true -> nul_pos + 1u64,
+                    false -> nul_pos
+                };
+                transition record.length == 0u64 {
+                    true -> parse_ls_records(ls_bytes, next_cursor, package_root, move acc),
+                    false -> {
+                        let tab_pos: u64 = find_delim_in(record, 0u64, 9u8);
+                        let path_in_rec: u64 = tab_pos +| 1u64;
+                        transition tab_pos < record.length && path_in_rec <= record.length {
+                            false -> PendingAddOutcome::Failed { acc: move acc },
+                            true -> {
+                                let meta: @[u8] = @record[0..tab_pos];
+                                let full_path: @[u8] = @record[path_in_rec..record.length];
+                                let root_len: u64 = package_root.length;
+                                let full_len: u64 = full_path.length;
+                                let rel_start: u64 = root_len +| 1u64;
+                                let has_root_prefix: bool = |buffer_lib|::bytes_starts_with(full_path, package_root);
+                                transition root_len < full_len && rel_start <= full_len && full_len > rel_start && has_root_prefix {
+                                    false -> PendingAddOutcome::Failed { acc: move acc },
+                                    true -> {
+                                        transition full_path[root_len] == 47u8 {
+                                            false -> PendingAddOutcome::Failed { acc: move acc },
+                                            true -> {
+                                                let rel_path: @[u8] = @full_path[rel_start..full_len];
+                                                let space1: u64 = find_delim_in(meta, 0u64, 32u8);
+                                                let mode: @[u8] = @meta[0..space1];
+                                                let after_s1: u64 = match space1 < meta.length {
+                                                    true -> space1 + 1u64,
+                                                    false -> space1
+                                                };
+                                                let space2: u64 = find_delim_in(meta, after_s1, 32u8);
+                                                let kind: @[u8] = @meta[after_s1..space2];
+                                                let after_s2: u64 = match space2 < meta.length {
+                                                    true -> space2 + 1u64,
+                                                    false -> space2
+                                                };
+                                                let oid: @[u8] = @meta[after_s2..meta.length];
+                                                let is_regular: bool = |buffer_lib|::bytes_equal(mode, "100644");
+                                                let is_exec: bool = |buffer_lib|::bytes_equal(mode, "100755");
+                                                let is_blob: bool = |buffer_lib|::bytes_equal(kind, "blob");
+                                                let oid_len_ok: bool = oid.length == 40u64 || oid.length == 64u64;
+                                                let valid_entry: bool = (is_regular || is_exec) && is_blob && oid_len_ok;
+                                                transition valid_entry {
+                                                    false -> PendingAddOutcome::Failed { acc: move acc },
+                                                    true ->
+                                                        match |buffer_lib|::bytes_ends_with(rel_path, ".omg") {
+                                                            false -> parse_ls_records(ls_bytes, next_cursor, package_root, move acc),
+                                                            true ->
+                                                                match |wire_v2|::is_canonical_relative_path(rel_path) {
+                                                                    false -> PendingAddOutcome::Failed { acc: move acc },
+                                                                    true -> {
+                                                                        let exec_flag: u64 = match is_exec {
+                                                                            true -> 1u64,
+                                                                            false -> 0u64
+                                                                        };
+                                                                        match append_pending_entry(move acc, rel_path, oid, exec_flag) {
+                                                                            PendingAddOutcome::Failed { acc as kept } ->
+                                                                                PendingAddOutcome::Failed { acc: move kept },
+                                                                            PendingAddOutcome::Ok { acc as next_acc } ->
+                                                                                parse_ls_records(ls_bytes, next_cursor, package_root, move next_acc)
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_pending_entry(
+        acc: InventoryAccumulator,
+        rel_path: @[u8],
+        oid: @[u8],
+        exec_flag: u64
+    ) -> PendingAddOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InventoryAccumulator {
+            paths_arena,
+            contents_arena,
+            source_rows,
+            oids_arena,
+            pending_rows
+        } = move acc;
+        let path_start: u64 = paths_arena.length;
+        let path_end: u64 = path_start +| rel_path.length;
+        let oid_start: u64 = oids_arena.length;
+        let oid_end: u64 = oid_start +| oid.length;
+        transition path_end < path_start || oid_end < oid_start {
+            true ->
+                PendingAddOutcome::Failed {
+                    acc: InventoryAccumulator {
+                        paths_arena: move paths_arena,
+                        contents_arena: move contents_arena,
+                        source_rows: move source_rows,
+                        oids_arena: move oids_arena,
+                        pending_rows: move pending_rows
+                    }
+                },
+            false ->
+                match |buffer_lib|::buffer_push_slice(move paths_arena, rel_path) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_paths } ->
+                        PendingAddOutcome::Failed {
+                            acc: InventoryAccumulator {
+                                paths_arena: move kept_paths,
+                                contents_arena: move contents_arena,
+                                source_rows: move source_rows,
+                                oids_arena: move oids_arena,
+                                pending_rows: move pending_rows
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_paths } ->
+                        match |buffer_lib|::buffer_push_slice(move oids_arena, oid) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_oids } ->
+                                PendingAddOutcome::Failed {
+                                    acc: InventoryAccumulator {
+                                        paths_arena: move next_paths,
+                                        contents_arena: move contents_arena,
+                                        source_rows: move source_rows,
+                                        oids_arena: move kept_oids,
+                                        pending_rows: move pending_rows
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_oids } ->
+                                match push_row_five_u64(move pending_rows, path_start, path_end, oid_start, oid_end, exec_flag) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pending } ->
+                                        PendingAddOutcome::Failed {
+                                            acc: InventoryAccumulator {
+                                                paths_arena: move next_paths,
+                                                contents_arena: move contents_arena,
+                                                source_rows: move source_rows,
+                                                oids_arena: move next_oids,
+                                                pending_rows: move kept_pending
+                                            }
+                                        },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_pending } ->
+                                        PendingAddOutcome::Ok {
+                                            acc: InventoryAccumulator {
+                                                paths_arena: move next_paths,
+                                                contents_arena: move contents_arena,
+                                                source_rows: move source_rows,
+                                                oids_arena: move next_oids,
+                                                pending_rows: move next_pending
+                                            }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine filter_sort_and_fetch(
+        snapshot_dir: @[u8],
+        package_root: @[u8],
+        imports_tsv: @[u8],
+        acc: InventoryAccumulator
+    ) -> |git_ops|::CollectedSourcesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let InventoryAccumulator {
+            paths_arena,
+            contents_arena,
+            source_rows,
+            oids_arena,
+            pending_rows
+        } = move acc;
+        mutable filtered_rows: |buffer_lib|::ByteBuffer = move source_rows;
+        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pending_rows.run);
+        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+        let path_capacity: u64 = path_storage.length;
+        let paths_cap: u64 = paths_storage.length;
+        let path_length: u64 = pending_rows.length;
+        let paths_len: u64 = paths_arena.length;
+        transition path_length <= path_capacity && paths_len <= paths_cap {
+            false -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move contents_arena);
+                |buffer_lib|::buffer_close(move filtered_rows);
+                |buffer_lib|::buffer_close(move oids_arena);
+                |buffer_lib|::buffer_close(move pending_rows);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            true -> {
+                let kept_res: |buffer_lib|::BufferGrowOutcome = filter_owned_rows(
+                    @pending_rows,
+                    @paths_arena,
+                    package_root,
+                    imports_tsv,
+                    @path_storage[0..path_length],
+                    @paths_storage[0..paths_len],
+                    0u64,
+                    move filtered_rows
+                );
+                match kept_res {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_f } -> {
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move contents_arena);
+                        |buffer_lib|::buffer_close(move kept_f);
+                        |buffer_lib|::buffer_close(move oids_arena);
+                        |buffer_lib|::buffer_close(move pending_rows);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as sorted_target } -> {
+                        mutable sorted_rows: |buffer_lib|::ByteBuffer = move sorted_target;
+                        let imports_ok: bool = verify_all_explicit_imports_present(imports_tsv, package_root, @sorted_rows, @paths_arena);
+                        let sorted_ok: bool = sort_40b_rows_by_path(@mutable sorted_rows, @paths_arena);
+                        let non_empty: bool = sorted_rows.length > 0u64;
+                        transition imports_ok && sorted_ok && non_empty {
+                            false -> {
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move contents_arena);
+                                |buffer_lib|::buffer_close(move sorted_rows);
+                                |buffer_lib|::buffer_close(move oids_arena);
+                                |buffer_lib|::buffer_close(move pending_rows);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            true -> {
+                                let final_outcome: |git_ops|::CollectedSourcesOutcome = blocks? fetch_sorted_blobs(
+                                    snapshot_dir,
+                                    move paths_arena,
+                                    move contents_arena,
+                                    move sorted_rows,
+                                    @oids_arena
+                                );
+                                |buffer_lib|::buffer_close(move oids_arena);
+                                |buffer_lib|::buffer_close(move pending_rows);
+                                move final_outcome
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fetch_sorted_blobs(
+        snapshot_dir: @[u8],
+        paths_arena: |buffer_lib|::ByteBuffer,
+        contents_arena_unused: |buffer_lib|::ByteBuffer,
+        sorted_oid_rows: |buffer_lib|::ByteBuffer,
+        oids_arena: @|buffer_lib|::ByteBuffer
+    ) -> |git_ops|::CollectedSourcesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        |buffer_lib|::buffer_close(move contents_arena_unused);
+        let row_count: u64 = sorted_oid_rows.length / |git_ops|::SOURCE_ROW_BYTES;
+        transition |buffer_lib|::buffer_open((row_count *| 41u64) +| 64u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move sorted_oid_rows);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as query_init } -> {
+                let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@sorted_oid_rows.run);
+                let oids_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@oids_arena.run);
+                let rows_cap: u64 = rows_storage.length;
+                let oids_cap: u64 = oids_storage.length;
+                let rows_len: u64 = sorted_oid_rows.length;
+                let oids_len: u64 = oids_arena.length;
+                transition rows_len <= rows_cap && oids_len <= oids_cap {
+                    false -> {
+                        |buffer_lib|::buffer_close(move query_init);
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move sorted_oid_rows);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    true -> {
+                        let query_res: |buffer_lib|::BufferGrowOutcome = build_oid_query_lines(
+                            @rows_storage[0..rows_len],
+                            @oids_storage[0..oids_len],
+                            0u64,
+                            move query_init
+                        );
+                        transition query_res {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_q } -> {
+                                |buffer_lib|::buffer_close(move kept_q);
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move sorted_oid_rows);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as query_buffer } -> {
+                                let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_buffer.run);
+                                let query_capacity: u64 = query_storage.length;
+                                let query_length: u64 = query_buffer.length;
+                                transition query_length <= query_capacity {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move query_buffer);
+                                        |buffer_lib|::buffer_close(move paths_arena);
+                                        |buffer_lib|::buffer_close(move sorted_oid_rows);
+                                        |git_ops|::CollectedSourcesOutcome::Failed
+                                    },
+                                    true ->
+                                        match blocks? |git_ops|::blob_reader_fetch(snapshot_dir, @query_storage[0..query_length]) {
+                                            |git_ops|::BlobBatchOutcome::Failed -> {
+                                                |buffer_lib|::buffer_close(move query_buffer);
+                                                |buffer_lib|::buffer_close(move paths_arena);
+                                                |buffer_lib|::buffer_close(move sorted_oid_rows);
+                                                |git_ops|::CollectedSourcesOutcome::Failed
+                                            },
+                                            |git_ops|::BlobBatchOutcome::Ok { blobs_arena, spans_rows } -> {
+                                                |buffer_lib|::buffer_close(move query_buffer);
+                                                merge_blob_spans(move paths_arena, move blobs_arena, move sorted_oid_rows, move spans_rows, row_count)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_oid_query_lines(
+        rows: @[u8],
+        oids: @[u8],
+        row_offset: u64,
+        out: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        requires row_offset <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by rows.length - row_offset {
+        transition row_offset == rows.length {
+            true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move out },
+            false -> {
+                let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+                let off_oid_start: u64 = row_offset +| 16u64;
+                let off_oid_end: u64 = row_offset +| 24u64;
+                transition next_offset > row_offset && next_offset <= rows.length && rows.length >= 32u64 && off_oid_start <= rows.length - 8u64
+                        && off_oid_end <= rows.length - 8u64 {
+                    false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out },
+                    true -> {
+                        let oid_start: u64 = |buffer_lib|::read_u64_le(rows, off_oid_start);
+                        let oid_end: u64 = |buffer_lib|::read_u64_le(rows, off_oid_end);
+                        transition oid_start <= oid_end && oid_end <= oids.length {
+                            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out },
+                            true ->
+                                match |buffer_lib|::buffer_push_slice(move out, @oids[oid_start..oid_end]) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                                        match |buffer_lib|::buffer_push_byte(move step_one, 10u8) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                                build_oid_query_lines(rows, oids, next_offset, move next_out)
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine merge_blob_spans(
+        paths_arena: |buffer_lib|::ByteBuffer,
+        blobs_arena: |buffer_lib|::ByteBuffer,
+        oid_rows: |buffer_lib|::ByteBuffer,
+        spans_rows: |buffer_lib|::ByteBuffer,
+        count: u64
+    ) -> |git_ops|::CollectedSourcesOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let oid_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@oid_rows.run);
+        let span_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spans_rows.run);
+        let oid_cap: u64 = oid_storage.length;
+        let span_cap: u64 = span_storage.length;
+        let oid_len: u64 = oid_rows.length;
+        let span_len: u64 = spans_rows.length;
+        transition oid_len <= oid_cap && span_len <= span_cap && span_len == count *| |git_ops|::BLOB_SPAN_BYTES && oid_len == count *| |git_ops|::SOURCE_ROW_BYTES {
+            false -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move blobs_arena);
+                |buffer_lib|::buffer_close(move oid_rows);
+                |buffer_lib|::buffer_close(move spans_rows);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            true ->
+                match |buffer_lib|::buffer_open(oid_len +| 64u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move blobs_arena);
+                        |buffer_lib|::buffer_close(move oid_rows);
+                        |buffer_lib|::buffer_close(move spans_rows);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as final_rows_init } -> {
+                        let built: |buffer_lib|::BufferGrowOutcome = combine_loop(
+                            @oid_storage[0..oid_len],
+                            @span_storage[0..span_len],
+                            0u64,
+                            0u64,
+                            move final_rows_init
+                        );
+                        |buffer_lib|::buffer_close(move oid_rows);
+                        |buffer_lib|::buffer_close(move spans_rows);
+                        match built {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_f } -> {
+                                |buffer_lib|::buffer_close(move kept_f);
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move blobs_arena);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as final_rows } ->
+                                |git_ops|::CollectedSourcesOutcome::Ok {
+                                    paths_arena: move paths_arena,
+                                    contents_arena: move blobs_arena,
+                                    source_rows: move final_rows
+                                }
+                        }
+                    }
+                }
+        }
+
+        machine combine_loop(
+            oid_rows: @[u8],
+            spans: @[u8],
+            oid_offset: u64,
+            span_offset: u64,
+            out: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            requires oid_offset <= oid_rows.length
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by oid_rows.length - oid_offset {
+            transition oid_offset == oid_rows.length {
+                true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move out },
+                false -> {
+                    let next_oid_off: u64 = oid_offset +| |git_ops|::SOURCE_ROW_BYTES;
+                    let next_span_off: u64 = span_offset +| |git_ops|::BLOB_SPAN_BYTES;
+                    let off_path_end: u64 = oid_offset +| 8u64;
+                    let off_exec_flag: u64 = oid_offset +| 32u64;
+                    let off_data_end: u64 = span_offset +| 8u64;
+                    let oid_bounds_ok: bool = next_oid_off > oid_offset && next_oid_off <= oid_rows.length && oid_rows.length >= 40u64 && oid_offset <= oid_rows.length - 8u64
+                        && off_path_end <= oid_rows.length - 8u64 && off_exec_flag <= oid_rows.length - 8u64;
+                    let span_bounds_ok: bool = next_span_off > span_offset && next_span_off <= spans.length && spans.length >= 16u64 && span_offset <= spans.length - 8u64
+                        && off_data_end <= spans.length - 8u64;
+                    transition oid_bounds_ok && span_bounds_ok {
+                        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out },
+                        true -> {
+                            let path_start: u64 = |buffer_lib|::read_u64_le(oid_rows, oid_offset);
+                            let path_end: u64 = |buffer_lib|::read_u64_le(oid_rows, off_path_end);
+                            let data_start: u64 = |buffer_lib|::read_u64_le(spans, span_offset);
+                            let data_end: u64 = |buffer_lib|::read_u64_le(spans, off_data_end);
+                            let exec_flag: u64 = |buffer_lib|::read_u64_le(oid_rows, off_exec_flag);
+                            match push_row_five_u64(move out, path_start, path_end, data_start, data_end, exec_flag) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                    combine_loop(oid_rows, spans, next_oid_off, next_span_off, move next_out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finalize_working_inventory(
+        pkg_base_slice: @[u8],
+        acc: InventoryAccumulator,
+        skip_content_reads: bool
+    ) -> |git_ops|::CollectedSourcesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let InventoryAccumulator {
+            paths_arena,
+            contents_arena,
+            source_rows,
+            oids_arena,
+            pending_rows
+        } = move acc;
+        |buffer_lib|::buffer_close(move oids_arena);
+        |buffer_lib|::buffer_close(move pending_rows);
+        |buffer_lib|::buffer_close(move contents_arena);
+        mutable writable_rows: |buffer_lib|::ByteBuffer = move source_rows;
+        let sorted_ok: bool = sort_40b_rows_by_path(@mutable writable_rows, @paths_arena);
+        let total_content_bytes: u64 = sum_row_file_bytes(@writable_rows, 0u64, 0u64);
+        transition sorted_ok && writable_rows.length > 0u64 {
+            false -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move writable_rows);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            true ->
+                match skip_content_reads {
+                    true ->
+                        match |buffer_lib|::buffer_open(0u64) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move writable_rows);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as empty_contents } ->
+                                |git_ops|::CollectedSourcesOutcome::Ok {
+                                    paths_arena: move paths_arena,
+                                    contents_arena: move empty_contents,
+                                    source_rows: move writable_rows
+                                }
+                        },
+                    false ->
+                        match |buffer_lib|::buffer_open(total_content_bytes) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move writable_rows);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as sized_contents } ->
+                                blocks? populate_working_contents(pkg_base_slice, move paths_arena, move writable_rows, move sized_contents, 0u64)
+                        }
+                }
+        }
+
+        machine populate_working_contents(
+            pkg_base_slice: @[u8],
+            paths_arena: |buffer_lib|::ByteBuffer,
+            rows_buffer: |buffer_lib|::ByteBuffer,
+            contents_arena: |buffer_lib|::ByteBuffer,
+            row_offset: u64
+        ) -> |git_ops|::CollectedSourcesOutcome
+            requires row_offset <= rows_buffer.length
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            transition row_offset == rows_buffer.length {
+                true ->
+                    |git_ops|::CollectedSourcesOutcome::Ok {
+                        paths_arena: move paths_arena,
+                        contents_arena: move contents_arena,
+                        source_rows: move rows_buffer
+                    },
+                false -> {
+                    let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+                    transition next_offset > row_offset && next_offset <= rows_buffer.length {
+                        false -> {
+                            |buffer_lib|::buffer_close(move paths_arena);
+                            |buffer_lib|::buffer_close(move rows_buffer);
+                            |buffer_lib|::buffer_close(move contents_arena);
+                            |git_ops|::CollectedSourcesOutcome::Failed
+                        },
+                        true -> {
+                            let step: WorkingContentReadStep = blocks? read_single_working_entry(
+                                pkg_base_slice,
+                                @paths_arena,
+                                move rows_buffer,
+                                move contents_arena,
+                                row_offset
+                            );
+                            let WorkingContentReadStep {
+                                ok as step_ok,
+                                rows_buffer as next_rows,
+                                contents_arena as next_contents
+                            } = move step;
+                            transition step_ok && next_offset <= next_rows.length {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move paths_arena);
+                                    |buffer_lib|::buffer_close(move next_rows);
+                                    |buffer_lib|::buffer_close(move next_contents);
+                                    |git_ops|::CollectedSourcesOutcome::Failed
+                                },
+                                true -> blocks? populate_working_contents(pkg_base_slice, move paths_arena, move next_rows, move next_contents, next_offset)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine read_single_working_entry(
+            pkg_base_slice: @[u8],
+            paths_arena: @|buffer_lib|::ByteBuffer,
+            rows_buffer: |buffer_lib|::ByteBuffer,
+            contents_arena: |buffer_lib|::ByteBuffer,
+            row_offset: u64
+        ) -> WorkingContentReadStep
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+            let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+            let rows_len: u64 = rows_buffer.length;
+            let paths_len: u64 = paths_arena.length;
+            let end_offset: u64 = row_offset +| 8u64;
+            let hint_offset: u64 = row_offset +| 16u64;
+            transition rows_len <= rows_storage.length && paths_len <= paths_storage.length && rows_len >= 24u64 && row_offset <= rows_len - 8u64
+                    && end_offset <= rows_len - 8u64 && hint_offset <= rows_len - 8u64 {
+                false -> WorkingContentReadStep {
+                        ok: false,
+                        rows_buffer: move rows_buffer,
+                        contents_arena: move contents_arena
+                    },
+                true -> {
+                    let path_start: u64 = |buffer_lib|::read_u64_le(@rows_storage[0..rows_len], row_offset);
+                    let path_end: u64 = |buffer_lib|::read_u64_le(@rows_storage[0..rows_len], end_offset);
+                    let size_hint: u64 = |buffer_lib|::read_u64_le(@rows_storage[0..rows_len], hint_offset);
+                    transition path_start <= path_end && path_end <= paths_len {
+                        false -> WorkingContentReadStep {
+                                ok: false,
+                                rows_buffer: move rows_buffer,
+                                contents_arena: move contents_arena
+                            },
+                        true ->
+                            match |buffer_lib|::buffer_open(256u64) {
+                                |buffer_lib|::BufferOpenOutcome::Failed ->
+                                    WorkingContentReadStep {
+                                        ok: false,
+                                        rows_buffer: move rows_buffer,
+                                        contents_arena: move contents_arena
+                                    },
+                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_init } ->
+                                    match |source_lib|::join_path(pkg_base_slice, @paths_storage[path_start..path_end], move path_init) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
+                                            |buffer_lib|::buffer_close(move kept_p);
+                                            WorkingContentReadStep {
+                                                ok: false,
+                                                rows_buffer: move rows_buffer,
+                                                contents_arena: move contents_arena
+                                            }
+                                        },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path_buffer } -> {
+                                            let full_read: |source_lib|::ReadFileOutcome = blocks? read_exact_file_from_buffer(@full_path_buffer, size_hint);
+                                            |buffer_lib|::buffer_close(move full_path_buffer);
+                                            match move full_read {
+                                                |source_lib|::ReadFileOutcome::Failed { buffer as kept_f } -> {
+                                                    |buffer_lib|::buffer_close(move kept_f);
+                                                    WorkingContentReadStep {
+                                                        ok: false,
+                                                        rows_buffer: move rows_buffer,
+                                                        contents_arena: move contents_arena
+                                                    }
+                                                },
+                                                |source_lib|::ReadFileOutcome::Ok { buffer as file_buffer } -> {
+                                                    let step_out: WorkingContentReadStep = commit_working_file_bytes(
+                                                        @file_buffer,
+                                                        move rows_buffer,
+                                                        move contents_arena,
+                                                        row_offset
+                                                    );
+                                                    |buffer_lib|::buffer_close(move file_buffer);
+                                                    step_out
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine read_exact_file_from_buffer(
+            full_path_buffer: @|buffer_lib|::ByteBuffer,
+            size_hint: u64
+        ) -> |source_lib|::ReadFileOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path_buffer.run);
+            let full_len: u64 = full_path_buffer.length;
+            transition full_len <= full_storage.length {
+                false -> empty_read_failed(),
+                true ->
+                    match |buffer_lib|::buffer_open(size_hint) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> empty_read_failed(),
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as file_init } ->
+                            blocks? |process_lib|::read_host_file_exact(@full_storage[0..full_len], move file_init)
+                    }
+            }
+
+            machine empty_read_failed(
+            ) -> |source_lib|::ReadFileOutcome
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort {
+                match |buffer_lib|::buffer_open(0u64) {
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> |source_lib|::ReadFileOutcome::Failed { buffer: move buffer },
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        crash Trap;
+                    }
+                }
+            }
+        }
+
+        machine commit_working_file_bytes(
+            file_buffer: @|buffer_lib|::ByteBuffer,
+            rows_buffer: |buffer_lib|::ByteBuffer,
+            contents_arena: |buffer_lib|::ByteBuffer,
+            row_offset: u64
+        ) -> WorkingContentReadStep
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let file_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_buffer.run);
+            let file_len: u64 = file_buffer.length;
+            let data_start: u64 = contents_arena.length;
+            let data_end: u64 = data_start +| file_len;
+            transition file_len <= file_storage.length && data_end >= data_start {
+                false -> WorkingContentReadStep {
+                        ok: false,
+                        rows_buffer: move rows_buffer,
+                        contents_arena: move contents_arena
+                    },
+                true ->
+                    match |buffer_lib|::buffer_push_slice(move contents_arena, @file_storage[0..file_len]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_c } ->
+                            WorkingContentReadStep {
+                                ok: false,
+                                rows_buffer: move rows_buffer,
+                                contents_arena: move kept_c
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_contents } -> {
+                            mutable writable_rows: |buffer_lib|::ByteBuffer = move rows_buffer;
+                            let written: bool = patch_row_data_span(@mutable writable_rows, row_offset, data_start, data_end);
+                            WorkingContentReadStep {
+                                ok: written,
+                                rows_buffer: move writable_rows,
+                                contents_arena: move next_contents
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine patch_row_data_span(
+            rows_buffer: @mutable |buffer_lib|::ByteBuffer,
+            row_offset: u64,
+            data_start: u64,
+            data_end: u64
+        ) -> bool
+            reaches none {
+            let rows_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable rows_buffer.run);
+            let start_off: u64 = row_offset +| 16u64;
+            let end_off: u64 = row_offset +| 24u64;
+            transition rows_buffer.length <= rows_slice.length && rows_slice.length >= 8u64 && rows_buffer.length >= 32u64 && start_off <= rows_slice.length - 8u64
+                    && end_off <= rows_slice.length - 8u64 {
+                false -> false,
+                true -> {
+                    write_u64_mut_le(rows_slice, start_off, data_start);
+                    write_u64_mut_le(rows_slice, end_off, data_end);
+                    true
+                }
+            }
+        }
+
+        machine write_u64_mut_le(
+            storage: @mutable [u8],
+            byte_offset: u64,
+            value: u64
+        )
+            requires storage.length >= 8u64 && byte_offset <= storage.length - 8u64
+            reaches none {
+            storage[byte_offset] = (value & 255u64) as u8;
+            storage[byte_offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+            storage[byte_offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+            storage[byte_offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+            storage[byte_offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+            storage[byte_offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+            storage[byte_offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+            storage[byte_offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
+        }
+    }
+
+    machine collect_working(
+        snapshot_dir: @[u8],
+        package_root: @[u8],
+        imports_tsv: @[u8],
+        skip_content_reads: bool
+    ) -> |git_ops|::CollectedSourcesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        transition acc_open() {
+            PendingAddOutcome::Failed { acc as unused } -> {
+                acc_close(move unused);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            PendingAddOutcome::Ok { acc as init_acc } ->
+                match |buffer_lib|::buffer_open(256u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        acc_close(move init_acc);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as pkg_base_init } ->
+                        match |source_lib|::join_path(snapshot_dir, package_root, move pkg_base_init) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_base } -> {
+                                |buffer_lib|::buffer_close(move kept_base);
+                                acc_close(move init_acc);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as pkg_base_buffer } -> {
+                                let pb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkg_base_buffer.run);
+                                let pb_cap: u64 = pb_storage.length;
+                                let pb_len: u64 = pkg_base_buffer.length;
+                                transition pb_len <= pb_cap {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move pkg_base_buffer);
+                                        acc_close(move init_acc);
+                                        |git_ops|::CollectedSourcesOutcome::Failed
+                                    },
+                                    true -> {
+                                        let pkg_base_slice: @[u8] = @pb_storage[0..pb_len];
+                                        let pkg_base_meta: WorkingFileMeta = blocks? query_working_file_meta(pkg_base_slice);
+                                        transition pkg_base_meta.is_symlink {
+                                            true -> {
+                                                |buffer_lib|::buffer_close(move pkg_base_buffer);
+                                                acc_close(move init_acc);
+                                                |git_ops|::CollectedSourcesOutcome::Failed
+                                            },
+                                            false -> {
+                                                let walked: PendingAddOutcome = blocks? walk_working_dir(pkg_base_slice, package_root, "", move init_acc);
+                                                transition walked {
+                                                    PendingAddOutcome::Failed { acc as kept_acc } -> {
+                                                        |buffer_lib|::buffer_close(move pkg_base_buffer);
+                                                        acc_close(move kept_acc);
+                                                        |git_ops|::CollectedSourcesOutcome::Failed
+                                                    },
+                                                    PendingAddOutcome::Ok { acc as walked_acc } -> {
+                                                        let after_imports: PendingAddOutcome = blocks? append_working_explicit_imports(
+                                                            pkg_base_slice,
+                                                            package_root,
+                                                            imports_tsv,
+                                                            move walked_acc
+                                                        );
+                                                        match move after_imports {
+                                                            PendingAddOutcome::Failed { acc as kept_acc } -> {
+                                                                |buffer_lib|::buffer_close(move pkg_base_buffer);
+                                                                acc_close(move kept_acc);
+                                                                |git_ops|::CollectedSourcesOutcome::Failed
+                                                            },
+                                                            PendingAddOutcome::Ok { acc as done_acc } -> {
+                                                                let open_outcome: |git_ops|::CollectedSourcesOutcome = blocks? finalize_working_inventory(
+                                                                    pkg_base_slice,
+                                                                    move done_acc,
+                                                                    skip_content_reads
+                                                                );
+                                                                |buffer_lib|::buffer_close(move pkg_base_buffer);
+                                                                move open_outcome
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine query_working_file_meta(
+        host_path: @[u8]
+    ) -> WorkingFileMeta
+        blocks?
+        reaches |filesystem_auth|::FilesystemMetadataQuery {
+        transition |byte_observation|::no_nul(host_path) {
+            false -> WorkingFileMeta { is_symlink: true, byte_length: 0u64 },
+            true ->
+                match blocks? |filesystem|::Filesystem::metadata_path(host_path as + |filesystem_paths|::Path) {
+                    |filesystem|::MetadataResult::Error { .. } -> WorkingFileMeta { is_symlink: false, byte_length: 0u64 },
+                    |filesystem|::MetadataResult::Ok { meta } -> {
+                        let exact_bytes: u64 = match meta.length > 0i64 {
+                            true -> meta.length as u64,
+                            false -> 0u64
+                        };
+                        WorkingFileMeta {
+                            is_symlink: |filesystem|::metadata_is_symlink(@meta),
+                            byte_length: exact_bytes
+                        }
+                    }
+                }
+        }
+    }
+
+    machine add_working_file(
+        host_file_path: @[u8],
+        rel_path: @[u8],
+        acc: InventoryAccumulator
+    ) -> PendingAddOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let file_meta: WorkingFileMeta = blocks? query_working_file_meta(host_file_path);
+        transition file_meta.is_symlink {
+            true -> PendingAddOutcome::Failed { acc: move acc },
+            false -> append_working_metadata_record(rel_path, file_meta.byte_length, move acc)
+        }
+    }
+
+    machine append_working_metadata_record(
+        rel_path: @[u8],
+        byte_length: u64,
+        acc: InventoryAccumulator
+    ) -> PendingAddOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InventoryAccumulator {
+            paths_arena,
+            contents_arena,
+            source_rows,
+            oids_arena,
+            pending_rows
+        } = move acc;
+        let path_start: u64 = paths_arena.length;
+        let path_end: u64 = path_start +| rel_path.length;
+        transition path_end < path_start {
+            true ->
+                PendingAddOutcome::Failed {
+                    acc: InventoryAccumulator {
+                        paths_arena: move paths_arena,
+                        contents_arena: move contents_arena,
+                        source_rows: move source_rows,
+                        oids_arena: move oids_arena,
+                        pending_rows: move pending_rows
+                    }
+                },
+            false ->
+                match |buffer_lib|::buffer_push_slice(move paths_arena, rel_path) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_paths } ->
+                        PendingAddOutcome::Failed {
+                            acc: InventoryAccumulator {
+                                paths_arena: move kept_paths,
+                                contents_arena: move contents_arena,
+                                source_rows: move source_rows,
+                                oids_arena: move oids_arena,
+                                pending_rows: move pending_rows
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_paths } ->
+                        match push_row_five_u64(move source_rows, path_start, path_end, byte_length, 0u64, 0u64) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_rows } ->
+                                PendingAddOutcome::Failed {
+                                    acc: InventoryAccumulator {
+                                        paths_arena: move next_paths,
+                                        contents_arena: move contents_arena,
+                                        source_rows: move kept_rows,
+                                        oids_arena: move oids_arena,
+                                        pending_rows: move pending_rows
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_rows } ->
+                                PendingAddOutcome::Ok {
+                                    acc: InventoryAccumulator {
+                                        paths_arena: move next_paths,
+                                        contents_arena: move contents_arena,
+                                        source_rows: move next_rows,
+                                        oids_arena: move oids_arena,
+                                        pending_rows: move pending_rows
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_working_explicit_imports(
+        pkg_base_dir: @[u8],
+        package_root: @[u8],
+        imports_tsv: @[u8],
+        acc: InventoryAccumulator
+    ) -> PendingAddOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        blocks? step_import(imports_tsv, 0u64, pkg_base_dir, package_root, move acc)
+
+        machine step_import(
+            imports_tsv: @[u8],
+            cursor: u64,
+            pkg_base_dir: @[u8],
+            package_root: @[u8],
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            requires cursor <= imports_tsv.length
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            transition cursor == imports_tsv.length {
+                true -> PendingAddOutcome::Ok { acc: move acc },
+                false -> {
+                    let line_end: u64 = find_delim_in(imports_tsv, cursor, 10u8);
+                    let line: @[u8] = @imports_tsv[cursor..line_end];
+                    let next_cursor: u64 = match line_end < imports_tsv.length {
+                        true -> line_end + 1u64,
+                        false -> line_end
+                    };
+                    let tab_pos: u64 = find_delim_in(line, 0u64, 9u8);
+                    let rel_start: u64 = tab_pos +| 1u64;
+                    transition tab_pos < line.length && rel_start <= line.length {
+                        false -> blocks? step_import(imports_tsv, next_cursor, pkg_base_dir, package_root, move acc),
+                        true ->
+                            match |buffer_lib|::bytes_equal(@line[0..tab_pos], package_root) {
+                                false -> blocks? step_import(imports_tsv, next_cursor, pkg_base_dir, package_root, move acc),
+                                true -> {
+                                    let rel_path: @[u8] = @line[rel_start..line.length];
+                                    match has_row_for_path(@acc.source_rows, @acc.paths_arena, rel_path) {
+                                        true -> blocks? step_import(imports_tsv, next_cursor, pkg_base_dir, package_root, move acc),
+                                        false ->
+                                            match |buffer_lib|::buffer_open(256u64) {
+                                                |buffer_lib|::BufferOpenOutcome::Failed -> PendingAddOutcome::Failed { acc: move acc },
+                                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as full_init } ->
+                                                    match |source_lib|::join_path(pkg_base_dir, rel_path, move full_init) {
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_f } -> {
+                                                            |buffer_lib|::buffer_close(move kept_f);
+                                                            PendingAddOutcome::Failed { acc: move acc }
+                                                        },
+                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_buffer } -> {
+                                                            let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_buffer.run);
+                                                            let full_cap: u64 = full_storage.length;
+                                                            let full_len: u64 = full_buffer.length;
+                                                            transition full_len <= full_cap {
+                                                                false -> {
+                                                                    |buffer_lib|::buffer_close(move full_buffer);
+                                                                    PendingAddOutcome::Failed { acc: move acc }
+                                                                },
+                                                                true -> {
+                                                                    let added_outcome: PendingAddOutcome = blocks? add_working_file(
+                                                                        @full_storage[0..full_len],
+                                                                        rel_path,
+                                                                        move acc
+                                                                    );
+                                                                    |buffer_lib|::buffer_close(move full_buffer);
+                                                                    match added_outcome {
+                                                                        PendingAddOutcome::Failed { acc as bad_acc } ->
+                                                                            PendingAddOutcome::Failed { acc: move bad_acc },
+                                                                        PendingAddOutcome::Ok { acc as next_acc } ->
+                                                                            blocks? step_import(
+                                                                                imports_tsv,
+                                                                                next_cursor,
+                                                                                pkg_base_dir,
+                                                                                package_root,
+                                                                                move next_acc
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_working_dir(
+        pkg_base_dir: @[u8],
+        package_root: @[u8],
+        unused_initial_rel: @[u8],
+        acc: InventoryAccumulator
+    ) -> PendingAddOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let _ignored_rel: @[u8] = unused_initial_rel;
+        transition enqueue_subdir("", move acc) {
+            PendingAddOutcome::Failed { acc as bad_acc } -> PendingAddOutcome::Failed { acc: move bad_acc },
+            PendingAddOutcome::Ok { acc as ready_acc } -> blocks? process_dir_queue(pkg_base_dir, package_root, 0u64, move ready_acc)
+        }
+
+        machine enqueue_subdir(
+            rel_dir: @[u8],
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let InventoryAccumulator {
+                paths_arena,
+                contents_arena,
+                source_rows,
+                oids_arena,
+                pending_rows
+            } = move acc;
+            let rel_start: u64 = oids_arena.length;
+            let rel_end: u64 = rel_start +| rel_dir.length;
+            transition rel_end < rel_start {
+                true ->
+                    PendingAddOutcome::Failed {
+                        acc: InventoryAccumulator {
+                            paths_arena: move paths_arena,
+                            contents_arena: move contents_arena,
+                            source_rows: move source_rows,
+                            oids_arena: move oids_arena,
+                            pending_rows: move pending_rows
+                        }
+                    },
+                false ->
+                    match |buffer_lib|::buffer_push_slice(move oids_arena, rel_dir) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_oids } ->
+                            PendingAddOutcome::Failed {
+                                acc: InventoryAccumulator {
+                                    paths_arena: move paths_arena,
+                                    contents_arena: move contents_arena,
+                                    source_rows: move source_rows,
+                                    oids_arena: move kept_oids,
+                                    pending_rows: move pending_rows
+                                }
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_oids } ->
+                            match push_two_u64(move pending_rows, rel_start, rel_end) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pending } ->
+                                    PendingAddOutcome::Failed {
+                                        acc: InventoryAccumulator {
+                                            paths_arena: move paths_arena,
+                                            contents_arena: move contents_arena,
+                                            source_rows: move source_rows,
+                                            oids_arena: move next_oids,
+                                            pending_rows: move kept_pending
+                                        }
+                                    },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_pending } ->
+                                    PendingAddOutcome::Ok {
+                                        acc: InventoryAccumulator {
+                                            paths_arena: move paths_arena,
+                                            contents_arena: move contents_arena,
+                                            source_rows: move source_rows,
+                                            oids_arena: move next_oids,
+                                            pending_rows: move next_pending
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine push_two_u64(
+            target: |buffer_lib|::ByteBuffer,
+            first_word: u64,
+            second_word: u64
+        ) -> |buffer_lib|::BufferGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |buffer_lib|::buffer_push_u64_le(move target, first_word) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } -> |buffer_lib|::buffer_push_u64_le(move step_one, second_word)
+            }
+        }
+
+        machine process_dir_queue(
+            pkg_base_dir: @[u8],
+            package_root: @[u8],
+            queue_index: u64,
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort {
+            let queue_count: u64 = acc.pending_rows.length / 16u64;
+            transition queue_index >= queue_count {
+                true -> PendingAddOutcome::Ok { acc: move acc },
+                false -> {
+                    let row_offset: u64 = queue_index *| 16u64;
+                    let pending_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@acc.pending_rows.run);
+                    let oids_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@acc.oids_arena.run);
+                    let pending_cap: u64 = pending_storage.length;
+                    let oids_cap: u64 = oids_storage.length;
+                    let pending_len: u64 = acc.pending_rows.length;
+                    let oids_len: u64 = acc.oids_arena.length;
+                    let end_offset: u64 = row_offset +| 8u64;
+                    let bounds_ok: bool = pending_len <= pending_cap && oids_len <= oids_cap && pending_len >= 16u64 && row_offset <= pending_len - 16u64
+                        && end_offset <= pending_len - 8u64;
+                    transition bounds_ok {
+                        false -> PendingAddOutcome::Failed { acc: move acc },
+                        true -> {
+                            let rel_start: u64 = |buffer_lib|::read_u64_le(@pending_storage[0..pending_len], row_offset);
+                            let rel_end: u64 = |buffer_lib|::read_u64_le(@pending_storage[0..pending_len], end_offset);
+                            transition rel_start <= rel_end && rel_end <= oids_len {
+                                false -> PendingAddOutcome::Failed { acc: move acc },
+                                true -> {
+                                    let rel_copy_init: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(256u64);
+                                    match rel_copy_init {
+                                        |buffer_lib|::BufferOpenOutcome::Failed -> PendingAddOutcome::Failed { acc: move acc },
+                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as rel_empty } ->
+                                            match |buffer_lib|::buffer_push_slice(move rel_empty, @oids_storage[rel_start..rel_end]) {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_rel } -> {
+                                                    |buffer_lib|::buffer_close(move kept_rel);
+                                                    PendingAddOutcome::Failed { acc: move acc }
+                                                },
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as rel_buffer } -> {
+                                                    let next_step: PendingAddOutcome = blocks? scan_single_dir_from_buffer(
+                                                        pkg_base_dir,
+                                                        package_root,
+                                                        @rel_buffer,
+                                                        move acc
+                                                    );
+                                                    |buffer_lib|::buffer_close(move rel_buffer);
+                                                    match next_step {
+                                                        PendingAddOutcome::Failed { acc as bad_acc } -> PendingAddOutcome::Failed { acc: move bad_acc },
+                                                        PendingAddOutcome::Ok { acc as next_acc } ->
+                                                            blocks? process_dir_queue(pkg_base_dir, package_root, queue_index +| 1u64, move next_acc)
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scan_single_dir_from_buffer(
+            pkg_base_dir: @[u8],
+            package_root: @[u8],
+            rel_buffer: @|buffer_lib|::ByteBuffer,
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort {
+            let rel_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rel_buffer.run);
+            let rel_len: u64 = rel_buffer.length;
+            transition rel_len <= rel_storage.length {
+                false -> PendingAddOutcome::Failed { acc: move acc },
+                true -> {
+                    let rel_dir: @[u8] = @rel_storage[0..rel_len];
+                    match |buffer_lib|::buffer_open(256u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> PendingAddOutcome::Failed { acc: move acc },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as host_init } ->
+                            match |source_lib|::join_path(pkg_base_dir, rel_dir, move host_init) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_host } -> {
+                                    |buffer_lib|::buffer_close(move kept_host);
+                                    PendingAddOutcome::Failed { acc: move acc }
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as host_buffer } -> {
+                                    let host_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@host_buffer.run);
+                                    let host_cap: u64 = host_storage.length;
+                                    let host_len: u64 = host_buffer.length;
+                                    transition host_len <= host_cap {
+                                        false -> {
+                                            |buffer_lib|::buffer_close(move host_buffer);
+                                            PendingAddOutcome::Failed { acc: move acc }
+                                        },
+                                        true -> {
+                                            let open_outcome: PendingAddOutcome = blocks? open_and_scan_dir(
+                                                @host_storage[0..host_len],
+                                                package_root,
+                                                rel_dir,
+                                                move acc
+                                            );
+                                            |buffer_lib|::buffer_close(move host_buffer);
+                                            move open_outcome
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine open_and_scan_dir(
+            host_dir: @[u8],
+            package_root: @[u8],
+            rel_dir: @[u8],
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort {
+            transition |byte_observation|::no_nul(host_dir) {
+                false -> PendingAddOutcome::Failed { acc: move acc },
+                true ->
+                    match blocks? |filesystem|::Filesystem::open_dir(host_dir as + |filesystem_paths|::Path) {
+                        |filesystem|::OpenDirResult::Error { .. } -> PendingAddOutcome::Failed { acc: move acc },
+                        |filesystem|::OpenDirResult::Ok { directory } -> {
+                            mutable open_dir: |filesystem|::ReadDir = move directory;
+                            let open_outcome: PendingAddOutcome = blocks? read_entries(@mutable open_dir, host_dir, package_root, rel_dir, move acc);
+                            _ = blocks? |filesystem|::Filesystem::close_dir(move open_dir);
+                            open_outcome
+                        }
+                    }
+            }
+        }
+
+        machine read_entries(
+            directory: @mutable |filesystem|::ReadDir,
+            host_dir: @[u8],
+            package_root: @[u8],
+            rel_dir: @[u8],
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort {
+            transition blocks? |filesystem|::Filesystem::read_dir_next(directory) {
+                |filesystem|::DirEntryResult::Error { .. } -> PendingAddOutcome::Failed { acc: move acc },
+                |filesystem|::DirEntryResult::End -> PendingAddOutcome::Ok { acc: move acc },
+                |filesystem|::DirEntryResult::Ok { entry } -> {
+                    transition entry.name_len <= 765u64 {
+                        false -> PendingAddOutcome::Failed { acc: move acc },
+                        true -> {
+                            let entry_name: @[u8] = @entry.name[0..entry.name_len];
+                            let is_dot: bool = |buffer_lib|::bytes_equal(entry_name, ".");
+                            let is_dotdot: bool = |buffer_lib|::bytes_equal(entry_name, "..");
+                            transition is_dot || is_dotdot {
+                                true -> blocks? read_entries(directory, host_dir, package_root, rel_dir, move acc),
+                                false ->
+                                    match !entry.is_dir && !entry.is_file {
+                                        true -> PendingAddOutcome::Failed { acc: move acc },
+                                        false -> {
+                                            let step: PendingAddOutcome = blocks? handle_entry(
+                                                host_dir,
+                                                package_root,
+                                                rel_dir,
+                                                entry_name,
+                                                entry.is_dir,
+                                                move acc
+                                            );
+                                            match step {
+                                                PendingAddOutcome::Failed { acc as bad_acc } -> PendingAddOutcome::Failed { acc: move bad_acc },
+                                                PendingAddOutcome::Ok { acc as next_acc } ->
+                                                    blocks? read_entries(directory, host_dir, package_root, rel_dir, move next_acc)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine join_posix_rel(
+            rel_dir: @[u8],
+            name: @[u8],
+            output: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition rel_dir.length == 0u64 {
+                true -> |buffer_lib|::buffer_push_slice(move output, name),
+                false ->
+                    match |buffer_lib|::buffer_push_slice(move output, rel_dir) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                            match |buffer_lib|::buffer_push_byte(move step_one, 47u8) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } -> |buffer_lib|::buffer_push_slice(move step_two, name)
+                            }
+                    }
+            }
+        }
+
+        machine handle_entry(
+            host_dir: @[u8],
+            package_root: @[u8],
+            rel_dir: @[u8],
+            entry_name: @[u8],
+            is_dir: bool,
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort {
+            let is_omg_entry: bool = |buffer_lib|::bytes_ends_with(entry_name, ".omg");
+            transition !is_dir && !is_omg_entry {
+                true -> PendingAddOutcome::Ok { acc: move acc },
+                false ->
+                    match |buffer_lib|::buffer_open(256u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> PendingAddOutcome::Failed { acc: move acc },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as child_host_init } ->
+                            match |source_lib|::join_path(host_dir, entry_name, move child_host_init) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_h } -> {
+                                    |buffer_lib|::buffer_close(move kept_h);
+                                    PendingAddOutcome::Failed { acc: move acc }
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as child_host_buffer } ->
+                                    match |buffer_lib|::buffer_open(256u64) {
+                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                            |buffer_lib|::buffer_close(move child_host_buffer);
+                                            PendingAddOutcome::Failed { acc: move acc }
+                                        },
+                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as child_rel_init } ->
+                                            match join_posix_rel(rel_dir, entry_name, move child_rel_init) {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_r } -> {
+                                                    |buffer_lib|::buffer_close(move kept_r);
+                                                    |buffer_lib|::buffer_close(move child_host_buffer);
+                                                    PendingAddOutcome::Failed { acc: move acc }
+                                                },
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as child_rel_buffer } -> {
+                                                    let ch_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@child_host_buffer.run);
+                                                    let cr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@child_rel_buffer.run);
+                                                    let ch_cap: u64 = ch_storage.length;
+                                                    let cr_cap: u64 = cr_storage.length;
+                                                    let ch_len: u64 = child_host_buffer.length;
+                                                    let cr_len: u64 = child_rel_buffer.length;
+                                                    transition ch_len <= ch_cap && cr_len <= cr_cap {
+                                                        false -> {
+                                                            |buffer_lib|::buffer_close(move child_host_buffer);
+                                                            |buffer_lib|::buffer_close(move child_rel_buffer);
+                                                            PendingAddOutcome::Failed { acc: move acc }
+                                                        },
+                                                        true -> {
+                                                            let open_outcome: PendingAddOutcome = blocks? dispatch_child_entry(
+                                                                @ch_storage[0..ch_len],
+                                                                package_root,
+                                                                @cr_storage[0..cr_len],
+                                                                is_dir,
+                                                                move acc
+                                                            );
+                                                            |buffer_lib|::buffer_close(move child_host_buffer);
+                                                            |buffer_lib|::buffer_close(move child_rel_buffer);
+                                                            move open_outcome
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine dispatch_child_entry(
+            child_host_path: @[u8],
+            package_root: @[u8],
+            child_rel_path: @[u8],
+            is_dir: bool,
+            acc: InventoryAccumulator
+        ) -> PendingAddOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            transition is_dir {
+                false -> blocks? add_working_file(child_host_path, child_rel_path, move acc),
+                true -> {
+                    let child_dir_meta: WorkingFileMeta = blocks? query_working_file_meta(child_host_path);
+                    transition child_dir_meta.is_symlink {
+                        true -> PendingAddOutcome::Failed { acc: move acc },
+                        false ->
+                            match |buffer_lib|::buffer_open(256u64) {
+                                |buffer_lib|::BufferOpenOutcome::Failed -> PendingAddOutcome::Failed { acc: move acc },
+                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as probe_init } ->
+                                    match |source_lib|::join_path(child_host_path, "build.omg", move probe_init) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
+                                            |buffer_lib|::buffer_close(move kept_p);
+                                            PendingAddOutcome::Failed { acc: move acc }
+                                        },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as probe_buffer } -> {
+                                            let pr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@probe_buffer.run);
+                                            let pr_cap: u64 = pr_storage.length;
+                                            let pr_len: u64 = probe_buffer.length;
+                                            transition pr_len <= pr_cap {
+                                                false -> {
+                                                    |buffer_lib|::buffer_close(move probe_buffer);
+                                                    PendingAddOutcome::Failed { acc: move acc }
+                                                },
+                                                true -> {
+                                                    let has_build_here: bool = blocks? |source_lib|::host_path_exists(@pr_storage[0..pr_len]);
+                                                    |buffer_lib|::buffer_close(move probe_buffer);
+                                                    match |wire_v2|::is_owned_directory(package_root, child_rel_path, has_build_here) {
+                                                        false -> PendingAddOutcome::Ok { acc: move acc },
+                                                        true -> enqueue_subdir(child_rel_path, move acc)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data RevisionSourceCache [linear] {
+    valid: bool;
+    paths_arena: |buffer_lib|::ByteBuffer;
+    blobs_arena: |buffer_lib|::ByteBuffer;
+    entry_rows: |buffer_lib|::ByteBuffer;
+}
+
+public machine revision_source_cache_empty(
+) -> RevisionSourceCache
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    RevisionSourceCache {
+        valid: false,
+        paths_arena: open_empty_buffer(),
+        blobs_arena: open_empty_buffer(),
+        entry_rows: open_empty_buffer()
+    }
+
+    machine open_empty_buffer(
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(64u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer
+        }
+    }
+}
+
+public machine revision_source_cache_close(
+    cache: RevisionSourceCache
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let RevisionSourceCache { valid as _, paths_arena, blobs_arena, entry_rows } = move cache;
+    |buffer_lib|::buffer_close(move paths_arena);
+    |buffer_lib|::buffer_close(move blobs_arena);
+    |buffer_lib|::buffer_close(move entry_rows);
+}
+
+data CacheScanAcc [linear] {
+    paths_arena: |buffer_lib|::ByteBuffer;
+    omg_rows: |buffer_lib|::ByteBuffer;
+    non_regular_rows: |buffer_lib|::ByteBuffer;
+    query_oids: |buffer_lib|::ByteBuffer;
+    total_blob_bytes: u64;
+    blob_count: u64;
+}
+
+data CacheScanOutcome {
+    case Ok(acc: CacheScanAcc);
+    case Failed(acc: CacheScanAcc);
+}
+
+machine close_cache_scan_acc(
+    acc: CacheScanAcc
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let CacheScanAcc {
+        paths_arena,
+        omg_rows,
+        non_regular_rows,
+        query_oids,
+        total_blob_bytes as _,
+        blob_count as _
+    } = move acc;
+    |buffer_lib|::buffer_close(move paths_arena);
+    |buffer_lib|::buffer_close(move omg_rows);
+    |buffer_lib|::buffer_close(move non_regular_rows);
+    |buffer_lib|::buffer_close(move query_oids);
+}
+
+public machine revision_source_cache_build(
+    snapshot_dir: @[u8],
+    revision: @[u8]
+) -> RevisionSourceCache
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    blocks? revision_source_cache_build_for_roots(snapshot_dir, revision, "", "")
+}
+
+public machine revision_source_cache_build_for_roots(
+    snapshot_dir: @[u8],
+    revision: @[u8],
+    root_arena_slice: @[u8],
+    root_spans_slice: @[u8]
+) -> RevisionSourceCache
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition revision.length == 0u64 || revision[0] == 45u8 {
+        true -> revision_source_cache_empty(),
+        false -> {
+            let use_source_prefix: bool = root_spans_slice.length > 0u64 && all_roots_under_source(root_arena_slice, root_spans_slice, 0u64);
+            let ls_res: |process_lib|::ProcessRunResult = match use_source_prefix {
+                true -> {
+                    let ls_args_src: [@[u8]; 5] = ["ls-tree", "-rzl", revision, "--", "source"];
+                    blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args_src[..], "")
+                },
+                false -> {
+                    let ls_args_all: [@[u8]; 3] = ["ls-tree", "-rzl", revision];
+                    blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args_all[..], "")
+                }
+            };
+            transition ls_res.ok && ls_res.exited && ls_res.exit_code == 0u32 {
+                false -> {
+                    |process_lib|::process_run_result_close(move ls_res);
+                    revision_source_cache_empty()
+                },
+                true -> {
+                    let |process_lib|::ProcessRunResult {
+                        ok as _,
+                        exited as _,
+                        exit_code as _,
+                        signaled as _,
+                        signal_number as _,
+                        stdout_buffer,
+                        stderr_buffer
+                    } = move ls_res;
+                    |buffer_lib|::buffer_close(move stderr_buffer);
+                    let tree_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+                    let tree_len: u64 = stdout_buffer.length;
+                    transition tree_len <= tree_storage.length {
+                        false -> {
+                            |buffer_lib|::buffer_close(move stdout_buffer);
+                            revision_source_cache_empty()
+                        },
+                        true -> {
+                            let cache_out: RevisionSourceCache = blocks? build_cache_from_ls_tree(
+                                snapshot_dir,
+                                @tree_storage[0..tree_len],
+                                root_arena_slice,
+                                root_spans_slice
+                            );
+                            |buffer_lib|::buffer_close(move stdout_buffer);
+                            move cache_out
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_roots_under_source(
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= root_spans_slice.length
+        reaches none
+        terminates by root_spans_slice.length - offset {
+        transition offset == root_spans_slice.length {
+            true -> true,
+            false -> {
+                let next_off: u64 = offset +| 16u64;
+                transition next_off > offset && next_off <= root_spans_slice.length && root_spans_slice.length >= 16u64 && offset <= root_spans_slice.length - 16u64 {
+                    false -> false,
+                    true -> {
+                        let start_pos: u64 = |buffer_lib|::read_u64_le(root_spans_slice, offset);
+                        let off8: u64 = offset +| 8u64;
+                        transition off8 <= root_spans_slice.length - 8u64 {
+                            false -> false,
+                            true -> {
+                                let end_pos: u64 = |buffer_lib|::read_u64_le(root_spans_slice, off8);
+                                transition start_pos <= end_pos && end_pos <= root_arena_slice.length {
+                                    false -> false,
+                                    true -> {
+                                        let root_bytes: @[u8] = @root_arena_slice[start_pos..end_pos];
+                                        let is_src: bool = |buffer_lib|::bytes_equal(root_bytes, "source") || |buffer_lib|::bytes_starts_with(
+                                            root_bytes,
+                                            "source/"
+                                        );
+                                        match is_src {
+                                            false -> false,
+                                            true -> all_roots_under_source(root_arena_slice, root_spans_slice, next_off)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine path_under_any_root(
+        full_path: @[u8],
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= root_spans_slice.length
+        reaches none
+        terminates by root_spans_slice.length - offset {
+        transition root_spans_slice.length == 0u64 {
+            true -> true,
+            false -> {
+                transition offset == root_spans_slice.length {
+                    true -> false,
+                    false -> {
+                        let next_off: u64 = offset +| 16u64;
+                        transition next_off > offset && next_off <= root_spans_slice.length && root_spans_slice.length >= 16u64 && offset <= root_spans_slice.length - 16u64 {
+                            false -> false,
+                            true -> {
+                                let start_pos: u64 = |buffer_lib|::read_u64_le(root_spans_slice, offset);
+                                let off8: u64 = offset +| 8u64;
+                                transition off8 <= root_spans_slice.length - 8u64 {
+                                    false -> false,
+                                    true -> {
+                                        let end_pos: u64 = |buffer_lib|::read_u64_le(root_spans_slice, off8);
+                                        transition start_pos <= end_pos && end_pos <= root_arena_slice.length {
+                                            false -> false,
+                                            true -> {
+                                                let root_bytes: @[u8] = @root_arena_slice[start_pos..end_pos];
+                                                let matched: bool = full_path.length > root_bytes.length +| 1u64 && root_bytes.length < full_path.length
+                                                    && |buffer_lib|::bytes_starts_with(full_path, root_bytes) && full_path[root_bytes.length] == 47u8;
+                                                match matched {
+                                                    true -> true,
+                                                    false -> path_under_any_root(full_path, root_arena_slice, root_spans_slice, next_off)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_cache_from_ls_tree(
+        snapshot_dir: @[u8],
+        ls_tree_bytes: @[u8],
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8]
+    ) -> RevisionSourceCache
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(65536u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> revision_source_cache_empty(),
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as paths_init } ->
+                match |buffer_lib|::buffer_open(65536u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move paths_init);
+                        revision_source_cache_empty()
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as omg_init } ->
+                        match |buffer_lib|::buffer_open(4096u64) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move paths_init);
+                                |buffer_lib|::buffer_close(move omg_init);
+                                revision_source_cache_empty()
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as nonreg_init } ->
+                                match |buffer_lib|::buffer_open(65536u64) {
+                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                        |buffer_lib|::buffer_close(move paths_init);
+                                        |buffer_lib|::buffer_close(move omg_init);
+                                        |buffer_lib|::buffer_close(move nonreg_init);
+                                        revision_source_cache_empty()
+                                    },
+                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as query_init } -> {
+                                        let acc_init: CacheScanAcc = CacheScanAcc {
+                                            paths_arena: move paths_init,
+                                            omg_rows: move omg_init,
+                                            non_regular_rows: move nonreg_init,
+                                            query_oids: move query_init,
+                                            total_blob_bytes: 0u64,
+                                            blob_count: 0u64
+                                        };
+                                        blocks? finish_cache_scan(snapshot_dir, ls_tree_bytes, root_arena_slice, root_spans_slice, move acc_init)
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine finish_cache_scan(
+        snapshot_dir: @[u8],
+        ls_tree_bytes: @[u8],
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        acc_init: CacheScanAcc
+    ) -> RevisionSourceCache
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition scan_full_ls_tree(ls_tree_bytes, 0u64, root_arena_slice, root_spans_slice, move acc_init) {
+            CacheScanOutcome::Failed { acc as bad_acc } -> {
+                close_cache_scan_acc(move bad_acc);
+                revision_source_cache_empty()
+            },
+            CacheScanOutcome::Ok { acc as scanned } -> blocks? fetch_cache_blobs(snapshot_dir, move scanned)
+        }
+    }
+
+    machine fetch_cache_blobs(
+        snapshot_dir: @[u8],
+        scanned: CacheScanAcc
+    ) -> RevisionSourceCache
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let CacheScanAcc {
+            paths_arena,
+            omg_rows,
+            non_regular_rows,
+            query_oids,
+            total_blob_bytes,
+            blob_count
+        } = move scanned;
+        let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_oids.run);
+        let query_len: u64 = query_oids.length;
+        transition query_len <= query_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move omg_rows);
+                |buffer_lib|::buffer_close(move non_regular_rows);
+                |buffer_lib|::buffer_close(move query_oids);
+                revision_source_cache_empty()
+            },
+            true -> {
+                let batch_res: |git_ops|::BlobBatchOutcome = blocks? |git_ops|::blob_reader_fetch_sized(
+                    snapshot_dir,
+                    @query_storage[0..query_len],
+                    total_blob_bytes,
+                    blob_count
+                );
+                |buffer_lib|::buffer_close(move query_oids);
+                transition batch_res {
+                    |git_ops|::BlobBatchOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move omg_rows);
+                        |buffer_lib|::buffer_close(move non_regular_rows);
+                        revision_source_cache_empty()
+                    },
+                    |git_ops|::BlobBatchOutcome::Ok { blobs_arena, spans_rows } ->
+                        assemble_cache(move paths_arena, move omg_rows, move non_regular_rows, move blobs_arena, move spans_rows)
+                }
+            }
+        }
+    }
+
+    machine scan_full_ls_tree(
+        ls_bytes: @[u8],
+        cursor: u64,
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        acc: CacheScanAcc
+    ) -> CacheScanOutcome
+        requires cursor <= ls_bytes.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == ls_bytes.length {
+            true -> CacheScanOutcome::Ok { acc: move acc },
+            false -> {
+                let nul_pos: u64 = find_delim_in(ls_bytes, cursor, 0u8);
+                let record: @[u8] = @ls_bytes[cursor..nul_pos];
+                let next_cursor: u64 = match nul_pos < ls_bytes.length {
+                    true -> nul_pos + 1u64,
+                    false -> nul_pos
+                };
+                transition record.length == 0u64 {
+                    true -> scan_full_ls_tree(ls_bytes, next_cursor, root_arena_slice, root_spans_slice, move acc),
+                    false -> {
+                        let tab_pos: u64 = find_delim_in(record, 0u64, 9u8);
+                        let path_in_rec: u64 = tab_pos +| 1u64;
+                        transition tab_pos < record.length && path_in_rec <= record.length {
+                            false -> CacheScanOutcome::Failed { acc: move acc },
+                            true -> {
+                                let meta: @[u8] = @record[0..tab_pos];
+                                let full_path: @[u8] = @record[path_in_rec..record.length];
+                                transition path_under_any_root(full_path, root_arena_slice, root_spans_slice, 0u64) {
+                                    false -> scan_full_ls_tree(ls_bytes, next_cursor, root_arena_slice, root_spans_slice, move acc),
+                                    true -> {
+                                        let space1: u64 = find_delim_in(meta, 0u64, 32u8);
+                                        let mode: @[u8] = @meta[0..space1];
+                                        let after_s1: u64 = match space1 < meta.length {
+                                            true -> space1 + 1u64,
+                                            false -> space1
+                                        };
+                                        let space2: u64 = find_delim_in(meta, after_s1, 32u8);
+                                        let kind: @[u8] = @meta[after_s1..space2];
+                                        let after_s2: u64 = match space2 < meta.length {
+                                            true -> space2 + 1u64,
+                                            false -> space2
+                                        };
+                                        let space3: u64 = find_delim_in(meta, after_s2, 32u8);
+                                        let oid: @[u8] = @meta[after_s2..space3];
+                                        let after_s3: u64 = match space3 < meta.length {
+                                            true -> skip_spaces(meta, space3 + 1u64),
+                                            false -> meta.length
+                                        };
+                                        let blob_size: u64 = parse_decimal_default_zero(@meta[after_s3..meta.length]);
+                                        let is_regular: bool = |buffer_lib|::bytes_equal(mode, "100644");
+                                        let is_exec: bool = |buffer_lib|::bytes_equal(mode, "100755");
+                                        let is_blob: bool = |buffer_lib|::bytes_equal(kind, "blob");
+                                        let oid_ok: bool = oid.length == 40u64 || oid.length == 64u64;
+                                        transition (is_regular || is_exec) && is_blob {
+                                            false ->
+                                                match append_non_regular_entry(move acc, full_path) {
+                                                    CacheScanOutcome::Failed { acc as bad } -> CacheScanOutcome::Failed { acc: move bad },
+                                                    CacheScanOutcome::Ok { acc as next } ->
+                                                        scan_full_ls_tree(ls_bytes, next_cursor, root_arena_slice, root_spans_slice, move next)
+                                                },
+                                            true ->
+                                                match |buffer_lib|::bytes_ends_with(full_path, ".omg") {
+                                                    false -> scan_full_ls_tree(ls_bytes, next_cursor, root_arena_slice, root_spans_slice, move acc),
+                                                    true ->
+                                                        match oid_ok {
+                                                            false -> CacheScanOutcome::Failed { acc: move acc },
+                                                            true -> {
+                                                                let exec_flag: u64 = match is_exec {
+                                                                    true -> 1u64,
+                                                                    false -> 0u64
+                                                                };
+                                                                match append_omg_cache_entry(move acc, full_path, oid, exec_flag, blob_size) {
+                                                                    CacheScanOutcome::Failed { acc as bad } -> CacheScanOutcome::Failed { acc: move bad },
+                                                                    CacheScanOutcome::Ok { acc as next } ->
+                                                                        scan_full_ls_tree(ls_bytes, next_cursor, root_arena_slice, root_spans_slice, move next)
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine skip_spaces(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        ensures result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor {
+        transition cursor == bytes.length {
+            true -> cursor,
+            false ->
+                match bytes[cursor] == 32u8 {
+                    true -> skip_spaces(bytes, cursor + 1u64),
+                    false -> cursor
+                }
+        }
+    }
+
+    machine parse_decimal_default_zero(
+        bytes: @[u8]
+    ) -> u64
+        reaches none {
+        match |buffer_lib|::parse_u64(bytes) {
+            |buffer_lib|::ParseU64Outcome::Invalid -> 0u64,
+            |buffer_lib|::ParseU64Outcome::Ok { value } -> value
+        }
+    }
+
+    machine append_non_regular_entry(
+        acc: CacheScanAcc,
+        full_path: @[u8]
+    ) -> CacheScanOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let CacheScanAcc {
+            paths_arena,
+            omg_rows,
+            non_regular_rows,
+            query_oids,
+            total_blob_bytes,
+            blob_count
+        } = move acc;
+        let path_start: u64 = paths_arena.length;
+        let path_end: u64 = path_start +| full_path.length;
+        transition path_end < path_start {
+            true ->
+                CacheScanOutcome::Failed {
+                    acc: CacheScanAcc {
+                        paths_arena: move paths_arena,
+                        omg_rows: move omg_rows,
+                        non_regular_rows: move non_regular_rows,
+                        query_oids: move query_oids,
+                        total_blob_bytes: total_blob_bytes,
+                        blob_count: blob_count
+                    }
+                },
+            false ->
+                match |buffer_lib|::buffer_push_slice(move paths_arena, full_path) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                        CacheScanOutcome::Failed {
+                            acc: CacheScanAcc {
+                                paths_arena: move kept,
+                                omg_rows: move omg_rows,
+                                non_regular_rows: move non_regular_rows,
+                                query_oids: move query_oids,
+                                total_blob_bytes: total_blob_bytes,
+                                blob_count: blob_count
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_paths } ->
+                        match push_row_five_u64(move non_regular_rows, path_start, path_end, 0u64, 0u64, 2u64) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_nr } ->
+                                CacheScanOutcome::Failed {
+                                    acc: CacheScanAcc {
+                                        paths_arena: move next_paths,
+                                        omg_rows: move omg_rows,
+                                        non_regular_rows: move kept_nr,
+                                        query_oids: move query_oids,
+                                        total_blob_bytes: total_blob_bytes,
+                                        blob_count: blob_count
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_nr } ->
+                                CacheScanOutcome::Ok {
+                                    acc: CacheScanAcc {
+                                        paths_arena: move next_paths,
+                                        omg_rows: move omg_rows,
+                                        non_regular_rows: move next_nr,
+                                        query_oids: move query_oids,
+                                        total_blob_bytes: total_blob_bytes,
+                                        blob_count: blob_count
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_omg_cache_entry(
+        acc: CacheScanAcc,
+        full_path: @[u8],
+        oid: @[u8],
+        exec_flag: u64,
+        blob_size: u64
+    ) -> CacheScanOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let CacheScanAcc {
+            paths_arena,
+            omg_rows,
+            non_regular_rows,
+            query_oids,
+            total_blob_bytes,
+            blob_count
+        } = move acc;
+        let next_total_bytes: u64 = total_blob_bytes +| blob_size;
+        let next_blob_count: u64 = blob_count +| 1u64;
+        let path_start: u64 = paths_arena.length;
+        let path_end: u64 = path_start +| full_path.length;
+        transition path_end < path_start {
+            true ->
+                CacheScanOutcome::Failed {
+                    acc: CacheScanAcc {
+                        paths_arena: move paths_arena,
+                        omg_rows: move omg_rows,
+                        non_regular_rows: move non_regular_rows,
+                        query_oids: move query_oids,
+                        total_blob_bytes: total_blob_bytes,
+                        blob_count: blob_count
+                    }
+                },
+            false ->
+                match |buffer_lib|::buffer_push_slice(move paths_arena, full_path) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                        CacheScanOutcome::Failed {
+                            acc: CacheScanAcc {
+                                paths_arena: move kept,
+                                omg_rows: move omg_rows,
+                                non_regular_rows: move non_regular_rows,
+                                query_oids: move query_oids,
+                                total_blob_bytes: total_blob_bytes,
+                                blob_count: blob_count
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_paths } ->
+                        match push_row_five_u64(move omg_rows, path_start, path_end, 0u64, 0u64, exec_flag) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_omg } ->
+                                CacheScanOutcome::Failed {
+                                    acc: CacheScanAcc {
+                                        paths_arena: move next_paths,
+                                        omg_rows: move kept_omg,
+                                        non_regular_rows: move non_regular_rows,
+                                        query_oids: move query_oids,
+                                        total_blob_bytes: total_blob_bytes,
+                                        blob_count: blob_count
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_omg } ->
+                                match |buffer_lib|::buffer_push_two(move query_oids, oid, "\n") {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_q } ->
+                                        CacheScanOutcome::Failed {
+                                            acc: CacheScanAcc {
+                                                paths_arena: move next_paths,
+                                                omg_rows: move next_omg,
+                                                non_regular_rows: move non_regular_rows,
+                                                query_oids: move kept_q,
+                                                total_blob_bytes: total_blob_bytes,
+                                                blob_count: blob_count
+                                            }
+                                        },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_q } ->
+                                        CacheScanOutcome::Ok {
+                                            acc: CacheScanAcc {
+                                                paths_arena: move next_paths,
+                                                omg_rows: move next_omg,
+                                                non_regular_rows: move non_regular_rows,
+                                                query_oids: move next_q,
+                                                total_blob_bytes: next_total_bytes,
+                                                blob_count: next_blob_count
+                                            }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine assemble_cache(
+        paths_arena: |buffer_lib|::ByteBuffer,
+        omg_rows: |buffer_lib|::ByteBuffer,
+        non_regular_rows: |buffer_lib|::ByteBuffer,
+        blobs_arena: |buffer_lib|::ByteBuffer,
+        spans_rows: |buffer_lib|::ByteBuffer
+    ) -> RevisionSourceCache
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let omg_count: u64 = omg_rows.length / |git_ops|::SOURCE_ROW_BYTES;
+        let span_count: u64 = spans_rows.length / |git_ops|::BLOB_SPAN_BYTES;
+        transition omg_count == span_count {
+            false -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move omg_rows);
+                |buffer_lib|::buffer_close(move non_regular_rows);
+                |buffer_lib|::buffer_close(move blobs_arena);
+                |buffer_lib|::buffer_close(move spans_rows);
+                revision_source_cache_empty()
+            },
+            true ->
+                match |buffer_lib|::buffer_open(omg_rows.length +| non_regular_rows.length +| 64u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move omg_rows);
+                        |buffer_lib|::buffer_close(move non_regular_rows);
+                        |buffer_lib|::buffer_close(move blobs_arena);
+                        |buffer_lib|::buffer_close(move spans_rows);
+                        revision_source_cache_empty()
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as merged_init } -> {
+                        let omg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omg_rows.run);
+                        let span_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spans_rows.run);
+                        let nonreg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@non_regular_rows.run);
+                        let omg_len: u64 = omg_rows.length;
+                        let span_len: u64 = spans_rows.length;
+                        let nonreg_len: u64 = non_regular_rows.length;
+                        transition omg_len <= omg_storage.length && span_len <= span_storage.length && nonreg_len <= nonreg_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move merged_init);
+                                |buffer_lib|::buffer_close(move omg_rows);
+                                |buffer_lib|::buffer_close(move non_regular_rows);
+                                |buffer_lib|::buffer_close(move spans_rows);
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move blobs_arena);
+                                revision_source_cache_empty()
+                            },
+                            true -> {
+                                let step_merged: |buffer_lib|::BufferGrowOutcome = merge_rows_loop(
+                                    @omg_storage[0..omg_len],
+                                    @span_storage[0..span_len],
+                                    0u64,
+                                    0u64,
+                                    move merged_init
+                                );
+                                match step_merged {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_m } -> {
+                                        |buffer_lib|::buffer_close(move kept_m);
+                                        |buffer_lib|::buffer_close(move omg_rows);
+                                        |buffer_lib|::buffer_close(move non_regular_rows);
+                                        |buffer_lib|::buffer_close(move spans_rows);
+                                        |buffer_lib|::buffer_close(move paths_arena);
+                                        |buffer_lib|::buffer_close(move blobs_arena);
+                                        revision_source_cache_empty()
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_omg } -> {
+                                        let push_res: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
+                                            move with_omg,
+                                            @nonreg_storage[0..nonreg_len]
+                                        );
+                                        |buffer_lib|::buffer_close(move omg_rows);
+                                        |buffer_lib|::buffer_close(move non_regular_rows);
+                                        |buffer_lib|::buffer_close(move spans_rows);
+                                        match push_res {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_m } -> {
+                                                |buffer_lib|::buffer_close(move kept_m);
+                                                |buffer_lib|::buffer_close(move paths_arena);
+                                                |buffer_lib|::buffer_close(move blobs_arena);
+                                                revision_source_cache_empty()
+                                            },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as entry_rows } ->
+                                                RevisionSourceCache {
+                                                    valid: true,
+                                                    paths_arena: move paths_arena,
+                                                    blobs_arena: move blobs_arena,
+                                                    entry_rows: move entry_rows
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine merge_rows_loop(
+        omg_rows: @[u8],
+        spans: @[u8],
+        omg_offset: u64,
+        span_offset: u64,
+        out: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        requires omg_offset <= omg_rows.length && span_offset <= spans.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by omg_rows.length - omg_offset {
+        transition omg_offset == omg_rows.length {
+            true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move out },
+            false -> {
+                let next_omg: u64 = omg_offset +| |git_ops|::SOURCE_ROW_BYTES;
+                let next_span: u64 = span_offset +| |git_ops|::BLOB_SPAN_BYTES;
+                let omg_ok: bool = next_omg > omg_offset && next_omg <= omg_rows.length && omg_rows.length >= 40u64 && omg_offset <= omg_rows.length - 40u64;
+                let span_ok: bool = next_span > span_offset && next_span <= spans.length && spans.length >= 16u64 && span_offset <= spans.length - 16u64;
+                transition omg_ok && span_ok {
+                    false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out },
+                    true -> {
+                        let path_start: u64 = |buffer_lib|::read_u64_le(omg_rows, omg_offset);
+                        let path_end: u64 = |buffer_lib|::read_u64_le(omg_rows, omg_offset + 8u64);
+                        let blob_start: u64 = |buffer_lib|::read_u64_le(spans, span_offset);
+                        let blob_end: u64 = |buffer_lib|::read_u64_le(spans, span_offset + 8u64);
+                        let exec_flag: u64 = |buffer_lib|::read_u64_le(omg_rows, omg_offset + 32u64);
+                        match push_row_five_u64(move out, path_start, path_end, blob_start, blob_end, exec_flag) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } -> merge_rows_loop(omg_rows, spans, next_omg, next_span, move next_out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_package_sources_from_cache(
+    cache: @RevisionSourceCache,
+    package_root: @[u8],
+    imports_tsv: @[u8]
+) -> |git_ops|::CollectedSourcesOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition cache.valid && |wire_v2|::is_canonical_relative_path(package_root) {
+        false -> |git_ops|::CollectedSourcesOutcome::Failed,
+        true ->
+            match acc_open() {
+                PendingAddOutcome::Failed { acc as unused } -> {
+                    acc_close(move unused);
+                    |git_ops|::CollectedSourcesOutcome::Failed
+                },
+                PendingAddOutcome::Ok { acc } -> {
+                    let cache_paths: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@cache.paths_arena.run);
+                    let cache_blobs: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@cache.blobs_arena.run);
+                    let cache_rows: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@cache.entry_rows.run);
+                    let cp_len: u64 = cache.paths_arena.length;
+                    let cb_len: u64 = cache.blobs_arena.length;
+                    let cr_len: u64 = cache.entry_rows.length;
+                    transition cp_len <= cache_paths.length && cb_len <= cache_blobs.length && cr_len <= cache_rows.length {
+                        false -> {
+                            acc_close(move acc);
+                            |git_ops|::CollectedSourcesOutcome::Failed
+                        },
+                        true ->
+                            collect_pkg_from_cache_slices(
+                                @cache_paths[0..cp_len],
+                                @cache_blobs[0..cb_len],
+                                @cache_rows[0..cr_len],
+                                package_root,
+                                imports_tsv,
+                                move acc
+                            )
+                    }
+                }
+            }
+    }
+
+    machine collect_pkg_from_cache_slices(
+        cache_paths: @[u8],
+        cache_blobs: @[u8],
+        cache_rows: @[u8],
+        package_root: @[u8],
+        imports_tsv: @[u8],
+        acc_init: InventoryAccumulator
+    ) -> |git_ops|::CollectedSourcesOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition scan_cache_rows_for_pkg(cache_paths, cache_rows, 0u64, package_root, move acc_init) {
+            PendingAddOutcome::Failed { acc as bad_acc } -> {
+                acc_close(move bad_acc);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            PendingAddOutcome::Ok { acc as collected } -> filter_pkg_inventory(cache_blobs, package_root, imports_tsv, move collected)
+        }
+    }
+
+    machine filter_pkg_inventory(
+        cache_blobs: @[u8],
+        package_root: @[u8],
+        imports_tsv: @[u8],
+        collected: InventoryAccumulator
+    ) -> |git_ops|::CollectedSourcesOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InventoryAccumulator {
+            paths_arena,
+            contents_arena,
+            source_rows,
+            oids_arena,
+            pending_rows
+        } = move collected;
+        |buffer_lib|::buffer_close(move oids_arena);
+        let pending_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pending_rows.run);
+        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+        let pending_len: u64 = pending_rows.length;
+        let paths_len: u64 = paths_arena.length;
+        transition pending_len <= pending_storage.length && paths_len <= paths_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move contents_arena);
+                |buffer_lib|::buffer_close(move source_rows);
+                |buffer_lib|::buffer_close(move pending_rows);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            true ->
+                match filter_owned_rows(
+                        @pending_rows,
+                        @paths_arena,
+                        package_root,
+                        imports_tsv,
+                        @pending_storage[0..pending_len],
+                        @paths_storage[0..paths_len],
+                        0u64,
+                        move source_rows
+                    ) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_f } -> {
+                        |buffer_lib|::buffer_close(move kept_f);
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move contents_arena);
+                        |buffer_lib|::buffer_close(move pending_rows);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as sorted_target } -> {
+                        |buffer_lib|::buffer_close(move pending_rows);
+                        mutable sorted_rows: |buffer_lib|::ByteBuffer = move sorted_target;
+                        let imports_ok: bool = verify_all_explicit_imports_present(imports_tsv, package_root, @sorted_rows, @paths_arena);
+                        let sorted_ok: bool = sort_40b_rows_by_path(@mutable sorted_rows, @paths_arena);
+                        let non_empty: bool = sorted_rows.length > 0u64;
+                        transition imports_ok && sorted_ok && non_empty {
+                            false -> {
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move contents_arena);
+                                |buffer_lib|::buffer_close(move sorted_rows);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            true -> copy_selected_cache_blobs(cache_blobs, move paths_arena, move contents_arena, move sorted_rows)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine scan_cache_rows_for_pkg(
+        cache_paths: @[u8],
+        cache_rows: @[u8],
+        row_offset: u64,
+        package_root: @[u8],
+        acc: InventoryAccumulator
+    ) -> PendingAddOutcome
+        requires row_offset <= cache_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by cache_rows.length - row_offset {
+        transition row_offset == cache_rows.length {
+            true -> PendingAddOutcome::Ok { acc: move acc },
+            false -> {
+                let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+                transition next_offset > row_offset && next_offset <= cache_rows.length && cache_rows.length >= 40u64 && row_offset <= cache_rows.length - 40u64 {
+                    false -> PendingAddOutcome::Failed { acc: move acc },
+                    true -> {
+                        let path_start: u64 = |buffer_lib|::read_u64_le(cache_rows, row_offset);
+                        let path_end: u64 = |buffer_lib|::read_u64_le(cache_rows, row_offset + 8u64);
+                        let blob_start: u64 = |buffer_lib|::read_u64_le(cache_rows, row_offset + 16u64);
+                        let blob_end: u64 = |buffer_lib|::read_u64_le(cache_rows, row_offset + 24u64);
+                        let mode_flag: u64 = |buffer_lib|::read_u64_le(cache_rows, row_offset + 32u64);
+                        transition path_start <= path_end && path_end <= cache_paths.length {
+                            false -> PendingAddOutcome::Failed { acc: move acc },
+                            true -> {
+                                let full_path: @[u8] = @cache_paths[path_start..path_end];
+                                let root_len: u64 = package_root.length;
+                                let rel_start: u64 = root_len +| 1u64;
+                                let under_pkg: bool = root_len < full_path.length && full_path.length > rel_start && |buffer_lib|::bytes_starts_with(
+                                    full_path,
+                                    package_root
+                                ) && full_path[root_len] == 47u8;
+                                transition under_pkg {
+                                    false -> scan_cache_rows_for_pkg(cache_paths, cache_rows, next_offset, package_root, move acc),
+                                    true -> {
+                                        transition mode_flag >= 2u64 {
+                                            true -> PendingAddOutcome::Failed { acc: move acc },
+                                            false -> {
+                                                let rel_path: @[u8] = @full_path[rel_start..full_path.length];
+                                                transition |wire_v2|::is_canonical_relative_path(rel_path) {
+                                                    false -> PendingAddOutcome::Failed { acc: move acc },
+                                                    true ->
+                                                        match append_cached_pkg_row(move acc, rel_path, blob_start, blob_end, mode_flag) {
+                                                            PendingAddOutcome::Failed { acc as bad } -> PendingAddOutcome::Failed { acc: move bad },
+                                                            PendingAddOutcome::Ok { acc as next } ->
+                                                                scan_cache_rows_for_pkg(cache_paths, cache_rows, next_offset, package_root, move next)
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_cached_pkg_row(
+        acc: InventoryAccumulator,
+        rel_path: @[u8],
+        blob_start: u64,
+        blob_end: u64,
+        exec_flag: u64
+    ) -> PendingAddOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InventoryAccumulator {
+            paths_arena,
+            contents_arena,
+            source_rows,
+            oids_arena,
+            pending_rows
+        } = move acc;
+        let path_start: u64 = paths_arena.length;
+        let path_end: u64 = path_start +| rel_path.length;
+        transition path_end < path_start {
+            true ->
+                PendingAddOutcome::Failed {
+                    acc: InventoryAccumulator {
+                        paths_arena: move paths_arena,
+                        contents_arena: move contents_arena,
+                        source_rows: move source_rows,
+                        oids_arena: move oids_arena,
+                        pending_rows: move pending_rows
+                    }
+                },
+            false ->
+                match |buffer_lib|::buffer_push_slice(move paths_arena, rel_path) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                        PendingAddOutcome::Failed {
+                            acc: InventoryAccumulator {
+                                paths_arena: move kept,
+                                contents_arena: move contents_arena,
+                                source_rows: move source_rows,
+                                oids_arena: move oids_arena,
+                                pending_rows: move pending_rows
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_paths } ->
+                        match push_row_five_u64(move pending_rows, path_start, path_end, blob_start, blob_end, exec_flag) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_p } ->
+                                PendingAddOutcome::Failed {
+                                    acc: InventoryAccumulator {
+                                        paths_arena: move next_paths,
+                                        contents_arena: move contents_arena,
+                                        source_rows: move source_rows,
+                                        oids_arena: move oids_arena,
+                                        pending_rows: move kept_p
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_p } ->
+                                PendingAddOutcome::Ok {
+                                    acc: InventoryAccumulator {
+                                        paths_arena: move next_paths,
+                                        contents_arena: move contents_arena,
+                                        source_rows: move source_rows,
+                                        oids_arena: move oids_arena,
+                                        pending_rows: move next_p
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine copy_selected_cache_blobs(
+        cache_blobs: @[u8],
+        paths_arena: |buffer_lib|::ByteBuffer,
+        contents_arena: |buffer_lib|::ByteBuffer,
+        sorted_cache_rows: |buffer_lib|::ByteBuffer
+    ) -> |git_ops|::CollectedSourcesOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@sorted_cache_rows.run);
+        let rows_len: u64 = sorted_cache_rows.length;
+        transition rows_len <= rows_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move paths_arena);
+                |buffer_lib|::buffer_close(move contents_arena);
+                |buffer_lib|::buffer_close(move sorted_cache_rows);
+                |git_ops|::CollectedSourcesOutcome::Failed
+            },
+            true ->
+                match |buffer_lib|::buffer_open(rows_len +| 64u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move contents_arena);
+                        |buffer_lib|::buffer_close(move sorted_cache_rows);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as final_rows_init } -> {
+                        let copied_out: |git_ops|::CollectedSourcesOutcome = copy_blob_rows_loop(
+                            cache_blobs,
+                            @rows_storage[0..rows_len],
+                            0u64,
+                            move paths_arena,
+                            move contents_arena,
+                            move final_rows_init
+                        );
+                        |buffer_lib|::buffer_close(move sorted_cache_rows);
+                        move copied_out
+                    }
+                }
+        }
+    }
+
+    machine copy_blob_rows_loop(
+        cache_blobs: @[u8],
+        rows_slice: @[u8],
+        row_offset: u64,
+        paths_arena: |buffer_lib|::ByteBuffer,
+        contents_arena: |buffer_lib|::ByteBuffer,
+        out_rows: |buffer_lib|::ByteBuffer
+    ) -> |git_ops|::CollectedSourcesOutcome
+        requires row_offset <= rows_slice.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by rows_slice.length - row_offset {
+        transition row_offset == rows_slice.length {
+            true -> |git_ops|::CollectedSourcesOutcome::Ok {
+                    paths_arena: move paths_arena,
+                    contents_arena: move contents_arena,
+                    source_rows: move out_rows
+                },
+            false -> {
+                let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+                transition next_offset > row_offset && next_offset <= rows_slice.length && rows_slice.length >= 40u64 && row_offset <= rows_slice.length - 40u64 {
+                    false -> {
+                        |buffer_lib|::buffer_close(move paths_arena);
+                        |buffer_lib|::buffer_close(move contents_arena);
+                        |buffer_lib|::buffer_close(move out_rows);
+                        |git_ops|::CollectedSourcesOutcome::Failed
+                    },
+                    true -> {
+                        let path_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset);
+                        let path_end: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset + 8u64);
+                        let blob_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset + 16u64);
+                        let blob_end: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset + 24u64);
+                        let exec_flag: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset + 32u64);
+                        transition blob_start <= blob_end && blob_end <= cache_blobs.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move paths_arena);
+                                |buffer_lib|::buffer_close(move contents_arena);
+                                |buffer_lib|::buffer_close(move out_rows);
+                                |git_ops|::CollectedSourcesOutcome::Failed
+                            },
+                            true -> {
+                                let out_data_start: u64 = contents_arena.length;
+                                let out_data_end: u64 = out_data_start +| (blob_end - blob_start);
+                                match |buffer_lib|::buffer_push_slice(move contents_arena, @cache_blobs[blob_start..blob_end]) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_c } -> {
+                                        |buffer_lib|::buffer_close(move kept_c);
+                                        |buffer_lib|::buffer_close(move paths_arena);
+                                        |buffer_lib|::buffer_close(move out_rows);
+                                        |git_ops|::CollectedSourcesOutcome::Failed
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_contents } ->
+                                        match push_row_five_u64(move out_rows, path_start, path_end, out_data_start, out_data_end, exec_flag) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_r } -> {
+                                                |buffer_lib|::buffer_close(move kept_r);
+                                                |buffer_lib|::buffer_close(move next_contents);
+                                                |buffer_lib|::buffer_close(move paths_arena);
+                                                |git_ops|::CollectedSourcesOutcome::Failed
+                                            },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                                copy_blob_rows_loop(cache_blobs, rows_slice, next_offset, move paths_arena, move next_contents, move next_out)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_package_sources_cached(
+    snapshot_dir: @[u8],
+    revision: @[u8],
+    has_revision: bool,
+    has_cache: bool,
+    cache: @RevisionSourceCache,
+    package_root: @[u8],
+    imports_tsv: @[u8]
+) -> |git_ops|::CollectedSourcesOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    transition has_revision && has_cache {
+        true -> collect_package_sources_from_cache(cache, package_root, imports_tsv),
+        false -> blocks? collect_package_sources(snapshot_dir, revision, has_revision, package_root, imports_tsv)
+    }
+}

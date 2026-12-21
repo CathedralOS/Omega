@@ -131,15 +131,7 @@ public machine buffer_ensure_capacity(
                         true -> BufferGrowOutcome::Failed { buffer: move buffer },
                         false -> {
                             let needed: u64 = current_length + additional;
-                            let doubled: u64 = match current_capacity <= 9223372036854775807u64 {
-                                true -> current_capacity * 2u64,
-                                false -> needed
-                            };
-                            let target: u64 = match doubled > needed {
-                                true -> doubled,
-                                false -> needed
-                            };
-                            let page_size: u64 = |vm|::page_round_up_4k(target);
+                            let page_size: u64 = |vm|::page_round_up_4k(needed);
                             transition page_size == 0u64 || page_size < needed {
                                 true -> BufferGrowOutcome::Failed { buffer: move buffer },
                                 false -> allocate_and_copy(move buffer, page_size, needed)
@@ -202,8 +194,8 @@ public machine buffer_push_slice(
     crashes? Abort {
     transition buffer_ensure_capacity(move buffer, bytes.length) {
         BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
-        BufferGrowOutcome::Ok { buffer as mut_buf } -> {
-            mutable updated: ByteBuffer = move mut_buf;
+        BufferGrowOutcome::Ok { buffer as mutable_buffer } -> {
+            mutable updated: ByteBuffer = move mutable_buffer;
             let start_offset: u64 = updated.length;
             mutable copied_ok: bool = false;
             let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
@@ -368,8 +360,8 @@ public machine buffer_push_repeat(
     crashes? Abort {
     transition buffer_ensure_capacity(move buffer, count) {
         BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
-        BufferGrowOutcome::Ok { buffer as mut_buf } -> {
-            mutable updated: ByteBuffer = move mut_buf;
+        BufferGrowOutcome::Ok { buffer as mutable_buffer } -> {
+            mutable updated: ByteBuffer = move mutable_buffer;
             let start_offset: u64 = updated.length;
             mutable filled_ok: bool = false;
             let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
@@ -609,16 +601,20 @@ public machine bytes_count(
         transition bytes_find_from(haystack, needle, position) {
             FindOutcome::Missing -> matches,
             FindOutcome::Found { offset } -> {
-                transition position <= offset && offset <= haystack.length && needle.length <= haystack.length - offset && matches < 18446744073709551615u64 {
+                transition position <= offset && offset <= haystack.length {
                     false -> matches,
-                    true -> {
-                        let next_pos: u64 = offset + needle.length;
-                        let next_matches: u64 = matches + 1u64;
-                        transition next_pos > position && next_pos <= haystack.length && next_matches <= next_pos {
-                            true -> count_loop(haystack, needle, next_pos, next_matches),
-                            false -> next_matches
+                    true ->
+                        match needle.length <= haystack.length - offset && matches < 18446744073709551615u64 {
+                            false -> matches,
+                            true -> {
+                                let next_pos: u64 = offset + needle.length;
+                                let next_matches: u64 = matches + 1u64;
+                                transition next_pos > position && next_pos <= haystack.length && next_matches <= next_pos {
+                                    true -> count_loop(haystack, needle, next_pos, next_matches),
+                                    false -> next_matches
+                                }
+                            }
                         }
-                    }
                 }
             }
         }
@@ -654,22 +650,26 @@ public machine buffer_replace_all(
         transition bytes_find_from(source_bytes, needle, position) {
             FindOutcome::Missing -> buffer_push_slice(move output, @source_bytes[position..source_bytes.length]),
             FindOutcome::Found { offset } -> {
-                transition position <= offset && offset <= source_bytes.length && needle.length <= source_bytes.length - offset {
+                transition position <= offset && offset <= source_bytes.length {
                     false -> BufferGrowOutcome::Failed { buffer: move output },
-                    true -> {
-                        transition buffer_push_slice(move output, @source_bytes[position..offset]) {
-                            BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
-                            BufferGrowOutcome::Ok { buffer as after_prefix } -> {
-                                transition buffer_push_slice(move after_prefix, replacement) {
+                    true ->
+                        match needle.length <= source_bytes.length - offset {
+                            false -> BufferGrowOutcome::Failed { buffer: move output },
+                            true -> {
+                                transition buffer_push_slice(move output, @source_bytes[position..offset]) {
                                     BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
-                                    BufferGrowOutcome::Ok { buffer as after_repl } -> {
-                                        let next_pos: u64 = offset + needle.length;
-                                        replace_loop(source_bytes, needle, replacement, next_pos, move after_repl)
+                                    BufferGrowOutcome::Ok { buffer as after_prefix } -> {
+                                        transition buffer_push_slice(move after_prefix, replacement) {
+                                            BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
+                                            BufferGrowOutcome::Ok { buffer as after_repl } -> {
+                                                let next_pos: u64 = offset + needle.length;
+                                                replace_loop(source_bytes, needle, replacement, next_pos, move after_repl)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
                 }
             }
         }

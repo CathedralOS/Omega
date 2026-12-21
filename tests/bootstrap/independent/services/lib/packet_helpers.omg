@@ -1,0 +1,847 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure packet, refusal-envelope, and Epsilon constructor embedding helpers
+// for the `services/` bootstrap suites (`reaches` only OsPageMemory).
+public data PacketBuildOutcome [linear] {
+    case Ok(packet: |buffer_lib|::ByteBuffer);
+    case Failed(detail: |buffer_lib|::ByteBuffer);
+}
+
+public data UnitSpec {
+    owner: u32;
+    relative_path: @[u8];
+    source_bytes: @[u8];
+}
+
+public data PackageSpec {
+    package_name: @[u8];
+    package_role: u32;
+}
+
+public data EdgeSpec {
+    owner: u32;
+    target: u32;
+    alias_name: @[u8];
+}
+
+public data BuildEntrySpec [copy] {
+    owner: u32;
+    build_source_index: u32;
+}
+
+machine open_text_buffer(
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(256u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } ->
+            match text.length == 0u64 {
+                true -> move buffer,
+                false ->
+                    match |buffer_lib|::buffer_push_slice(move buffer, text) {
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    }
+            }
+    }
+}
+
+machine failed_outcome(
+    message: @[u8]
+) -> PacketBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    PacketBuildOutcome::Failed { detail: open_text_buffer(message) }
+}
+
+public machine build_refusal_bytes(
+    code: u32,
+    offset: u32
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let initial: |buffer_lib|::ByteBuffer = open_text_buffer("");
+    transition |buffer_lib|::buffer_push_byte(move initial, 0u8) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+            match |buffer_lib|::buffer_push_u32_le(move step_one, code) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                    match |buffer_lib|::buffer_push_u32_le(move step_two, offset) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as finished } -> move finished
+                    }
+            }
+    }
+}
+
+public machine build_malformed_framing_bytes(
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let initial: |buffer_lib|::ByteBuffer = open_text_buffer("");
+    transition |buffer_lib|::buffer_push_byte(move initial, 0u8) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+            match |buffer_lib|::buffer_push_u32_le(move step_one, 3u32) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as finished } -> move finished
+            }
+    }
+}
+
+public machine format_epsilon_bytes_literal(
+    source_bytes: @[u8],
+    output: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_push_byte(move output, 34u8) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as started } -> step_byte(source_bytes, 0u64, move started)
+    }
+
+    machine step_byte(
+        source_bytes: @[u8],
+        cursor: u64,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        requires cursor <= source_bytes.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by source_bytes.length - cursor {
+        transition cursor == source_bytes.length {
+            true -> |buffer_lib|::buffer_push_byte(move output, 34u8),
+            false -> {
+                let current_byte: u8 = source_bytes[cursor];
+                let printable: bool = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
+                transition printable {
+                    true ->
+                        match |buffer_lib|::buffer_push_byte(move output, current_byte) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } -> step_byte(source_bytes, cursor + 1u64, move next_out)
+                        },
+                    false -> {
+                        let high_nibble: u8 = current_byte >> 4u8;
+                        let low_nibble: u8 = current_byte & 15u8;
+                        let escape_seq: [u8; 4] = [92u8, 120u8, hex_char(high_nibble), hex_char(low_nibble)];
+                        match |buffer_lib|::buffer_push_slice(move output, @escape_seq[..]) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } -> step_byte(source_bytes, cursor + 1u64, move next_out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hex_char(
+        nibble: u8
+    ) -> u8
+        requires nibble <= 15u8
+        reaches none {
+        transition nibble < 10u8 {
+            true -> 48u8 + nibble,
+            false -> 87u8 + (nibble - 10u8)
+        }
+    }
+}
+
+public machine build_constructor_embedding(
+    compiler_library_bytes: @[u8],
+    construct_entry_bytes: @[u8],
+    deployment_bytes: @[u8],
+    roots_bytes: @[u8]
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let hook: @[u8] = "self.construct_standalone(\"\");";
+    let output_init: |buffer_lib|::ByteBuffer = open_text_buffer("");
+    let hook_index: i64 = find_substring_index(construct_entry_bytes, hook);
+    transition hook_index < 0i64 {
+        true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_init },
+        false -> {
+            let hook_offset: u64 = hook_index as u64;
+            let after_hook: u64 = hook_offset +| hook.length;
+            transition hook_offset <= construct_entry_bytes.length && hook_offset <= after_hook && after_hook <= construct_entry_bytes.length
+                    && after_hook > hook_offset {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_init },
+                true -> {
+                    // Reject duplicate hooks so we mirror Python `entry.count(hook) != 1`.
+                    let tail_bytes: @[u8] = @construct_entry_bytes[after_hook..construct_entry_bytes.length];
+                    let duplicate_index: i64 = find_substring_index(tail_bytes, hook);
+                    transition duplicate_index >= 0i64 {
+                        true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_init },
+                        false ->
+                            emit_embedding(
+                                compiler_library_bytes,
+                                @construct_entry_bytes[0..hook_offset],
+                                tail_bytes,
+                                deployment_bytes,
+                                roots_bytes,
+                                move output_init
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_embedding(
+        compiler_library_bytes: @[u8],
+        prefix_bytes: @[u8],
+        suffix_bytes: @[u8],
+        deployment_bytes: @[u8],
+        roots_bytes: @[u8],
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let prefix_call: @[u8] = match roots_bytes.length == 0u64 {
+            true -> "self.construct_standalone(",
+            false -> "self.construct_deployment("
+        };
+        transition |buffer_lib|::buffer_push_slice(move output, compiler_library_bytes) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_slice(move step_one, prefix_bytes) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer_lib|::buffer_push_slice(move step_two, prefix_call) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match format_epsilon_bytes_literal(deployment_bytes, move step_three) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } -> finish_declaration(step_four, roots_bytes, suffix_bytes)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine finish_declaration(
+        output: |buffer_lib|::ByteBuffer,
+        roots_bytes: @[u8],
+        suffix_bytes: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition roots_bytes.length == 0u64 {
+            true -> append_closing_suffix(move output, suffix_bytes),
+            false ->
+                match |buffer_lib|::buffer_push_slice(move output, ", ") {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_comma } ->
+                        match format_epsilon_bytes_literal(roots_bytes, move with_comma) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready } -> append_closing_suffix(move ready, suffix_bytes)
+                        }
+                }
+        }
+    }
+
+    machine append_closing_suffix(
+        ready: |buffer_lib|::ByteBuffer,
+        suffix_bytes: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_push_slice(move ready, ");") {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_call } -> |buffer_lib|::buffer_push_slice(move with_call, suffix_bytes)
+        }
+    }
+}
+
+public machine encode_packet(
+    packages: @[PackageSpec],
+    edges: @[EdgeSpec],
+    units: @[UnitSpec],
+    entry_unit: u32,
+    entry_symbol: @[u8],
+    build_sources: @[UnitSpec],
+    build_entries: @[BuildEntrySpec],
+    purpose: u32,
+    emit_v2: bool
+) -> PacketBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |wire_v2|::encoder_open() {
+        |wire_v2|::EncoderOpenResult::Failed -> failed_outcome("encoder_open failed"),
+        |wire_v2|::EncoderOpenResult::Ok { encoder as init_enc } ->
+            add_packages_loop(packages, edges, units, entry_unit, entry_symbol, build_sources, build_entries, purpose, emit_v2, 0u64, move init_enc)
+    }
+
+    machine add_packages_loop(
+        packages: @[PackageSpec],
+        edges: @[EdgeSpec],
+        units: @[UnitSpec],
+        entry_unit: u32,
+        entry_symbol: @[u8],
+        build_sources: @[UnitSpec],
+        build_entries: @[BuildEntrySpec],
+        purpose: u32,
+        emit_v2: bool,
+        index: u64,
+        encoder: |wire_v2|::DeploymentEncoder
+    ) -> PacketBuildOutcome
+        requires index <= packages.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by packages.length - index {
+        transition index == packages.length {
+            true -> add_edges_loop(edges, units, entry_unit, entry_symbol, build_sources, build_entries, purpose, emit_v2, 0u64, move encoder),
+            false -> {
+                match |wire_v2|::encoder_add_package(move encoder, packages[index].package_name, packages[index].package_role) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        failed_outcome("encoder_add_package failed")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } ->
+                        add_packages_loop(
+                            packages,
+                            edges,
+                            units,
+                            entry_unit,
+                            entry_symbol,
+                            build_sources,
+                            build_entries,
+                            purpose,
+                            emit_v2,
+                            index + 1u64,
+                            move next
+                        )
+                }
+            }
+        }
+    }
+
+    machine add_edges_loop(
+        edges: @[EdgeSpec],
+        units: @[UnitSpec],
+        entry_unit: u32,
+        entry_symbol: @[u8],
+        build_sources: @[UnitSpec],
+        build_entries: @[BuildEntrySpec],
+        purpose: u32,
+        emit_v2: bool,
+        index: u64,
+        encoder: |wire_v2|::DeploymentEncoder
+    ) -> PacketBuildOutcome
+        requires index <= edges.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by edges.length - index {
+        transition index == edges.length {
+            true -> add_units_loop(units, entry_unit, entry_symbol, build_sources, build_entries, purpose, emit_v2, 0u64, move encoder),
+            false -> {
+                match |wire_v2|::encoder_add_edge(move encoder, edges[index].owner, edges[index].target, edges[index].alias_name) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        failed_outcome("encoder_add_edge failed")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } ->
+                        add_edges_loop(edges, units, entry_unit, entry_symbol, build_sources, build_entries, purpose, emit_v2, index + 1u64, move next)
+                }
+            }
+        }
+    }
+
+    machine add_units_loop(
+        units: @[UnitSpec],
+        entry_unit: u32,
+        entry_symbol: @[u8],
+        build_sources: @[UnitSpec],
+        build_entries: @[BuildEntrySpec],
+        purpose: u32,
+        emit_v2: bool,
+        index: u64,
+        encoder: |wire_v2|::DeploymentEncoder
+    ) -> PacketBuildOutcome
+        requires index <= units.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by units.length - index {
+        transition index == units.length {
+            true ->
+                match |wire_v2|::encoder_set_entry(move encoder, entry_unit, entry_symbol) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        failed_outcome("encoder_set_entry failed")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as with_entry } ->
+                        add_build_sources_loop(build_sources, build_entries, purpose, emit_v2, 0u64, move with_entry)
+                },
+            false -> {
+                match |wire_v2|::encoder_add_unit(move encoder, units[index].owner, units[index].source_bytes, units[index].relative_path) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        failed_outcome("encoder_add_unit failed")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } ->
+                        add_units_loop(units, entry_unit, entry_symbol, build_sources, build_entries, purpose, emit_v2, index + 1u64, move next)
+                }
+            }
+        }
+    }
+
+    machine add_build_sources_loop(
+        build_sources: @[UnitSpec],
+        build_entries: @[BuildEntrySpec],
+        purpose: u32,
+        emit_v2: bool,
+        index: u64,
+        encoder: |wire_v2|::DeploymentEncoder
+    ) -> PacketBuildOutcome
+        requires index <= build_sources.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by build_sources.length - index {
+        transition index == build_sources.length {
+            true -> add_build_entries_loop(build_entries, purpose, emit_v2, 0u64, move encoder),
+            false -> {
+                match |wire_v2|::encoder_add_build_source(
+                        move encoder,
+                        build_sources[index].owner,
+                        build_sources[index].relative_path,
+                        build_sources[index].source_bytes
+                    ) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        failed_outcome("encoder_add_build_source failed")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } ->
+                        add_build_sources_loop(build_sources, build_entries, purpose, emit_v2, index + 1u64, move next)
+                }
+            }
+        }
+    }
+
+    machine add_build_entries_loop(
+        build_entries: @[BuildEntrySpec],
+        purpose: u32,
+        emit_v2: bool,
+        index: u64,
+        encoder: |wire_v2|::DeploymentEncoder
+    ) -> PacketBuildOutcome
+        requires index <= build_entries.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by build_entries.length - index {
+        transition index == build_entries.length {
+            true -> {
+                let skip_build_validation: bool = match emit_v2 {
+                    true -> false,
+                    false -> true
+                };
+                match |wire_v2|::encoder_encode(move encoder, purpose, skip_build_validation) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        failed_outcome("encoder_encode failed")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as finished } -> finish_encoded_packet(move finished)
+                }
+            },
+            false -> {
+                let entry_spec: BuildEntrySpec = build_entries[index];
+                match |wire_v2|::encoder_add_build_entry(move encoder, entry_spec.owner, entry_spec.build_source_index) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        failed_outcome("encoder_add_build_entry failed")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_build_entries_loop(build_entries, purpose, emit_v2, index + 1u64, move next)
+                }
+            }
+        }
+    }
+
+    machine finish_encoded_packet(
+        finished: |wire_v2|::DeploymentEncoder
+    ) -> PacketBuildOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@finished.packet_buffer.run);
+        let pkt_len: u64 = finished.packet_buffer.length;
+        let out_init: |buffer_lib|::ByteBuffer = open_text_buffer("");
+        transition pkt_len <= pkt_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move out_init);
+                |wire_v2|::encoder_close(move finished);
+                failed_outcome("corrupt encoded packet length")
+            },
+            true -> {
+                let copied: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move out_init, @pkt_storage[0..pkt_len]);
+                |wire_v2|::encoder_close(move finished);
+                match copied {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        failed_outcome("copying encoded packet failed")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as result_packet } -> PacketBuildOutcome::Ok { packet: move result_packet }
+                }
+            }
+        }
+    }
+}
+
+public machine packet_build_outcome_close(
+    outcome: PacketBuildOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move outcome {
+        PacketBuildOutcome::Ok { packet } -> |buffer_lib|::buffer_close(move packet),
+        PacketBuildOutcome::Failed { detail } -> |buffer_lib|::buffer_close(move detail)
+    }
+}
+
+public machine find_substring_index(
+    haystack: @[u8],
+    needle: @[u8]
+) -> i64
+    reaches none {
+    transition needle.length == 0u64 {
+        true -> 0i64,
+        false ->
+            match needle.length > haystack.length {
+                true -> -1i64,
+                false -> scan_forward(haystack, needle, 0u64, haystack.length - needle.length)
+            }
+    }
+
+    machine scan_forward(
+        haystack: @[u8],
+        needle: @[u8],
+        cursor: u64,
+        max_cursor: u64
+    ) -> i64
+        requires needle.length > 0u64 && max_cursor <= haystack.length && cursor <= max_cursor
+        reaches none
+        terminates by max_cursor - cursor {
+        let end_offset: u64 = cursor +| needle.length;
+        transition cursor <= end_offset && end_offset <= haystack.length {
+            false -> -1i64,
+            true ->
+                match |buffer_lib|::bytes_equal(@haystack[cursor..end_offset], needle) {
+                    true ->
+                        match cursor <= 9223372036854775807u64 {
+                            true -> cursor as i64,
+                            false -> -1i64
+                        },
+                    false ->
+                        match cursor < max_cursor {
+                            false -> -1i64,
+                            true -> scan_forward(haystack, needle, cursor + 1u64, max_cursor)
+                        }
+                }
+        }
+    }
+}
+
+public machine find_last_substring_index(
+    haystack: @[u8],
+    needle: @[u8]
+) -> i64
+    reaches none {
+    transition needle.length == 0u64 {
+        true ->
+            match haystack.length <= 9223372036854775807u64 {
+                true -> haystack.length as i64,
+                false -> -1i64
+            },
+        false ->
+            match needle.length > haystack.length {
+                true -> -1i64,
+                false -> scan_backward(haystack, needle, haystack.length - needle.length)
+            }
+    }
+
+    machine scan_backward(
+        haystack: @[u8],
+        needle: @[u8],
+        cursor: u64
+    ) -> i64
+        requires needle.length > 0u64 && needle.length <= haystack.length && cursor <= haystack.length - needle.length
+        reaches none
+        terminates by cursor {
+        let end_offset: u64 = cursor +| needle.length;
+        transition cursor <= end_offset && end_offset <= haystack.length {
+            false -> -1i64,
+            true ->
+                match |buffer_lib|::bytes_equal(@haystack[cursor..end_offset], needle) {
+                    true ->
+                        match cursor <= 9223372036854775807u64 {
+                            true -> cursor as i64,
+                            false -> -1i64
+                        },
+                    false ->
+                        match cursor > 0u64 {
+                            false -> -1i64,
+                            true -> scan_backward(haystack, needle, cursor - 1u64)
+                        }
+                }
+        }
+    }
+}
+
+public machine unit_source_arena_start(
+    packet: @[u8],
+    unit_index: u64
+) -> i64
+    reaches none {
+    transition packet.length < 36u64 {
+        true -> -1i64,
+        false -> {
+            let version: u32 = |buffer_lib|::read_u32_le(packet, 4u64);
+            let package_count: u64 = |buffer_lib|::read_u32_le(packet, 8u64) as u64;
+            let edge_count: u64 = |buffer_lib|::read_u32_le(packet, 12u64) as u64;
+            let unit_count: u64 = |buffer_lib|::read_u32_le(packet, 16u64) as u64;
+            let header_bytes: u64 = match version == 2u32 {
+                true -> 40u64,
+                false -> 36u64
+            };
+            transition unit_index >= unit_count || package_count > |wire_v2|::MAX_PACKAGES || edge_count > |wire_v2|::MAX_EDGES || unit_count > |wire_v2|::MAX_TOTAL_UNITS {
+                true -> -1i64,
+                false -> {
+                    let unit_table_offset: u64 = header_bytes +| (package_count *| |wire_v2|::PACKAGE_ROW_BYTES) +| (edge_count *| |wire_v2|::EDGE_ROW_BYTES);
+                    let row_offset: u64 = unit_table_offset +| (unit_index *| |wire_v2|::UNIT_ROW_BYTES);
+                    let start_field_offset: u64 = row_offset +| 4u64;
+                    transition packet.length >= 20u64 && row_offset <= packet.length - 20u64 && start_field_offset <= packet.length - 4u64 {
+                        false -> -1i64,
+                        true -> |buffer_lib|::read_u32_le(packet, start_field_offset) as i64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine arena_substring_offset(
+    packet: @[u8],
+    token: @[u8],
+    from_end: bool
+) -> i64
+    reaches none {
+    transition packet.length < 36u64 {
+        true -> -1i64,
+        false -> {
+            let arena_len: u64 = |buffer_lib|::read_u32_le(packet, 32u64) as u64;
+            transition arena_len > packet.length {
+                true -> -1i64,
+                false -> {
+                    let arena_start: u64 = packet.length - arena_len;
+                    let arena_slice: @[u8] = @packet[arena_start..packet.length];
+                    match from_end {
+                        true -> find_last_substring_index(arena_slice, token),
+                        false -> find_substring_index(arena_slice, token)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_unit_refusal_bytes(
+    packet: @[u8],
+    code: u32,
+    unit_index: u64,
+    unit_source: @[u8],
+    token: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let base_offset: i64 = unit_source_arena_start(packet, unit_index);
+    let token_offset: i64 = find_substring_index(unit_source, token);
+    transition base_offset >= 0i64 && token_offset >= 0i64 {
+        false -> open_text_buffer(""),
+        true -> {
+            let combined: u64 = (base_offset as u64) +| (token_offset as u64);
+            transition combined >= (base_offset as u64) && combined <= 0xFFFFFFFFu64 {
+                false -> open_text_buffer(""),
+                true -> build_refusal_bytes(code, combined as u32)
+            }
+        }
+    }
+}
+
+public machine build_arena_refusal_bytes(
+    packet: @[u8],
+    code: u32,
+    token: @[u8],
+    from_end: bool
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let found: i64 = arena_substring_offset(packet, token, from_end);
+    transition found >= 0i64 && found <= 0xFFFFFFFFi64 {
+        false -> open_text_buffer(""),
+        true -> build_refusal_bytes(code, found as u32)
+    }
+}
+
+public machine fill_refusal_bytes(
+    code: u32,
+    offset: u32,
+    output: @mutable [u8; 9]
+)
+    reaches none {
+    output[0] = 0u8;
+    output[1] = (code & 255u32) as u8;
+    output[2] = ((code >> 8u32) & 255u32) as u8;
+    output[3] = ((code >> 16u32) & 255u32) as u8;
+    output[4] = ((code >> 24u32) & 255u32) as u8;
+    output[5] = (offset & 255u32) as u8;
+    output[6] = ((offset >> 8u32) & 255u32) as u8;
+    output[7] = ((offset >> 16u32) & 255u32) as u8;
+    output[8] = ((offset >> 24u32) & 255u32) as u8;
+}
+
+public machine open_buffer_from_slice(
+    initial_bytes: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    open_text_buffer(initial_bytes)
+}
+
+public machine buffer_push_repeated(
+    target: |buffer_lib|::ByteBuffer,
+    chunk: @[u8],
+    repeat_count: u64
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by repeat_count {
+    transition repeat_count == 0u64 {
+        true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move target },
+        false ->
+            match |buffer_lib|::buffer_push_slice(move target, chunk) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as stepped } -> buffer_push_repeated(move stepped, chunk, repeat_count - 1u64)
+            }
+    }
+}
+
+public machine open_replaced_first(
+    source_bytes: @[u8],
+    needle: @[u8],
+    replacement: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let found_pos: i64 = find_substring_index(source_bytes, needle);
+    transition found_pos < 0i64 || needle.length == 0u64 {
+        true -> open_text_buffer(source_bytes),
+        false -> {
+            let match_start: u64 = found_pos as u64;
+            let match_end: u64 = match_start +| needle.length;
+            transition match_start <= source_bytes.length && match_end <= source_bytes.length {
+                false -> open_text_buffer(source_bytes),
+                true -> {
+                    let prefix_buffer: |buffer_lib|::ByteBuffer = open_text_buffer(@source_bytes[0..match_start]);
+                    match |buffer_lib|::buffer_push_slice(move prefix_buffer, replacement) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid_buffer } ->
+                            match |buffer_lib|::buffer_push_slice(move mid_buffer, @source_bytes[match_end..source_bytes.length]) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as final_buffer } -> move final_buffer
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine open_replaced_all(
+    source_bytes: @[u8],
+    needle: @[u8],
+    replacement: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition needle.length == 0u64 {
+        true -> open_text_buffer(source_bytes),
+        false -> {
+            let init_out: |buffer_lib|::ByteBuffer = open_text_buffer("");
+            match replace_step(source_bytes, 0u64, needle, replacement, move init_out) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as done } -> move done
+            }
+        }
+    }
+
+    machine replace_step(
+        source_bytes: @[u8],
+        cursor: u64,
+        needle: @[u8],
+        replacement: @[u8],
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        requires needle.length > 0u64 && cursor <= source_bytes.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by source_bytes.length - cursor {
+        transition cursor == source_bytes.length {
+            true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output },
+            false -> {
+                let remaining_slice: @[u8] = @source_bytes[cursor..source_bytes.length];
+                let rel_match: i64 = find_substring_index(remaining_slice, needle);
+                transition rel_match < 0i64 {
+                    true -> |buffer_lib|::buffer_push_slice(move output, remaining_slice),
+                    false -> {
+                        let abs_match: u64 = cursor +| (rel_match as u64);
+                        let after_match: u64 = abs_match +| needle.length;
+                        transition cursor <= abs_match && abs_match <= source_bytes.length && abs_match <= after_match && after_match > cursor
+                                && after_match <= source_bytes.length {
+                            false -> |buffer_lib|::buffer_push_slice(move output, remaining_slice),
+                            true ->
+                                match |buffer_lib|::buffer_push_slice(move output, @source_bytes[cursor..abs_match]) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_prefix } ->
+                                        match |buffer_lib|::buffer_push_slice(move with_prefix, replacement) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_rep } ->
+                                                replace_step(source_bytes, after_match, needle, replacement, move with_rep)
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

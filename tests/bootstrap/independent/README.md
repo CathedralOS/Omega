@@ -4,15 +4,17 @@
 
 ## Trace the hosted Omega build
 
-1. [construct.py](construct.py) captures the ordinary [Omega application](../../../source/application/) and its package edges. The Build entry selects `product.omg`.
-2. [deployment_origins.py](deployment_origins.py) checks the files of a pinned revision. [whole_request.py](whole_request.py) prepares the evaluator and compiler inputs.
-3. [replay_hosted_build.py](replay_hosted_build.py) compares Build selections. The [hosted observers](hosted/) inspect the results. A matching plan still needs Product compilation and execution.
+1. [construct.py](construct.py) (and its native Omega library/CLI under [construct/](construct/)) captures the ordinary [Omega application](../../../source/application/) and its package edges. The Build entry selects `product.omg`.
+2. [deployment_origins.py](deployment_origins.py) (paired with [deployment_origins/](deployment_origins/)) checks the files of a pinned revision. [whole_request.py](whole_request.py) (paired with [whole_request/](whole_request/)) prepares the evaluator and compiler inputs.
+3. [replay_hosted_build/](replay_hosted_build/) compares Build selections. The [hosted observers](hosted/) (`hosted/hosted_build_stage/cli`, `hosted/hosted_requests/cli`, `hosted/test_group_join/cli`) inspect the results. A matching plan still needs Product compilation and execution.
 
-Capture the current checkout from the repository root.
+Capture the current checkout and run the Omega construct & hosted tests from the repository root.
 
 ```sh
-python3 tests/bootstrap/independent/construct.py --with-build-sources --input build/omega-input/product.bin
-python3 -m unittest discover -s tests/bootstrap/independent -p test_construct.py
+omega run --tests tests/bootstrap/independent/construct/lib/build.omg
+omega build tests/bootstrap/independent/construct/cli/build.omg --output build/construct-cli
+omega build tests/bootstrap/independent/construct/tests_cli/build.omg --output build/construct-tests
+omega build tests/bootstrap/independent/hosted/tests_cli/build.omg --output build/hosted-tests
 ```
 
 ## Refresh the compiler's Product registrations
@@ -49,7 +51,9 @@ For intended changes, copy the new rows and rerun the capture checks.
 
 ```sh
 cp "$work/hosted-product.sources" tests/bootstrap/independent/hosted-product.sources
-python3 -m unittest discover -s tests/bootstrap/independent -p test_construct.py
+omega run --tests tests/bootstrap/independent/construct/lib/build.omg
+omega build tests/bootstrap/independent/construct/tests_cli/build.omg --build-dir build/construct-tests
+./build/construct-tests/omega-program
 ```
 
 The capture assigns ordinal zero to the application and preserves plan

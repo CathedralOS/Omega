@@ -1,0 +1,2673 @@
+use {compiled_bootstrap}/process.omg as process_lib;
+use {compiled_bootstrap}/requests.omg as request_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sha256_stream.omg;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/capture.omg as capture_lib;
+use {construct_host}/cli_io.omg;
+use {construct_host}/deployment_verify.omg as verify_lib;
+use {construct_host}/git_ops.omg;
+use {construct_host}/request_framing.omg as framing_lib;
+use {construct_lib}/hosted_graph.omg;
+use {construct_lib}/space_runs.omg;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Native CLI for whole-request hosted build, deployment constructor packing,
+// Delta/Epsilon request framing, and OCREQ inspection (`whole_request.py` replacement).
+data WholeOptions [linear] {
+    valid: bool;
+    show_help: bool;
+    has_output_dir: bool;
+    entry_control: bool;
+    pack_spaces: bool;
+    has_plan_target: bool;
+    has_probe_target: bool;
+    has_target_override: bool;
+    output_dir: |buffer_lib|::ByteBuffer;
+    receipt_path: |buffer_lib|::ByteBuffer;
+    frame_result_path: |buffer_lib|::ByteBuffer;
+    deployment_revision: |buffer_lib|::ByteBuffer;
+    plan_target: |buffer_lib|::ByteBuffer;
+    probe_target: |buffer_lib|::ByteBuffer;
+    repo_root: |buffer_lib|::ByteBuffer;
+    target_package: |buffer_lib|::ByteBuffer;
+    packet_path: |buffer_lib|::ByteBuffer;
+    epsilon_path: |buffer_lib|::ByteBuffer;
+    ocreq_source_path: |buffer_lib|::ByteBuffer;
+    error_message: |buffer_lib|::ByteBuffer;
+}
+
+machine close_options(
+    options: WholeOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let WholeOptions {
+        valid as _,
+        show_help as _,
+        has_output_dir as _,
+        entry_control as _,
+        pack_spaces as _,
+        has_plan_target as _,
+        has_probe_target as _,
+        has_target_override as _,
+        output_dir,
+        receipt_path,
+        frame_result_path,
+        deployment_revision,
+        plan_target,
+        probe_target,
+        repo_root,
+        target_package,
+        packet_path,
+        epsilon_path,
+        ocreq_source_path,
+        error_message
+    } = move options;
+    |buffer_lib|::buffer_close(move output_dir);
+    |buffer_lib|::buffer_close(move receipt_path);
+    |buffer_lib|::buffer_close(move frame_result_path);
+    |buffer_lib|::buffer_close(move deployment_revision);
+    |buffer_lib|::buffer_close(move plan_target);
+    |buffer_lib|::buffer_close(move probe_target);
+    |buffer_lib|::buffer_close(move repo_root);
+    |buffer_lib|::buffer_close(move target_package);
+    |buffer_lib|::buffer_close(move packet_path);
+    |buffer_lib|::buffer_close(move epsilon_path);
+    |buffer_lib|::buffer_close(move ocreq_source_path);
+    |buffer_lib|::buffer_close(move error_message);
+}
+
+machine open_text(
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(256u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } ->
+            match text.length == 0u64 {
+                true -> move buffer,
+                false ->
+                    match |buffer_lib|::buffer_push_slice(move buffer, text) {
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    }
+            }
+    }
+}
+
+machine replace_text(
+    target: |buffer_lib|::ByteBuffer,
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable cleared: |buffer_lib|::ByteBuffer = move target;
+    |buffer_lib|::buffer_clear(@mutable cleared);
+    transition |buffer_lib|::buffer_push_slice(move cleared, text) {
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+    }
+}
+
+machine read_buffer_path(
+    path_buffer: @|buffer_lib|::ByteBuffer
+) -> |source_lib|::ReadFileOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let packet_arg_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+    let init: |buffer_lib|::ByteBuffer = open_text("");
+    transition path_buffer.length <= packet_arg_backing.length {
+        false -> |source_lib|::ReadFileOutcome::Failed { buffer: move init },
+        true -> blocks? |process_lib|::read_host_file_exact(@packet_arg_backing[0..path_buffer.length], move init)
+    }
+}
+
+machine print_artifact_digest(
+    file_name: @[u8],
+    bytes: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+    crashes? Trap
+    crashes? Abort {
+    mutable hex_storage: [u8; 64];
+    |sha256_stream|::sha256_hex_slice(bytes, @mutable hex_storage);
+    let line_init: |buffer_lib|::ByteBuffer = open_text(file_name);
+    match |buffer_lib|::buffer_push_slice(move line_init, ": ") {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+            match |buffer_lib|::buffer_push_u64_decimal(move step_one, bytes.length) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                    match |buffer_lib|::buffer_push_slice(move step_two, " bytes sha256=") {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                        },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                            match |buffer_lib|::buffer_push_slice(move step_three, @hex_storage[..]) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer_lib|::buffer_close(move kept);
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                    match |buffer_lib|::buffer_push_slice(move step_four, "\n") {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |buffer_lib|::buffer_close(move kept);
+                                        },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as line_buffer } -> {
+                                            |cli_io|::stdout_write_buffer(@line_buffer);
+                                            |buffer_lib|::buffer_close(move line_buffer);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |cli_io|::collect_all_arguments() {
+        |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
+            |cli_io|::argument_table_close(move table);
+            |stderr_console|::ErrorConsole::write_line("failed reading process arguments");
+            |process_exit|::ProcessExit::exit_process(2)
+        },
+        |cli_io|::ArgumentCollectOutcome::Ok { table } -> {
+            let defaults: WholeOptions = WholeOptions {
+                valid: true,
+                show_help: false,
+                has_output_dir: false,
+                entry_control: false,
+                pack_spaces: false,
+                has_plan_target: false,
+                has_probe_target: false,
+                has_target_override: false,
+                output_dir: open_text(""),
+                receipt_path: open_text(""),
+                frame_result_path: open_text(""),
+                deployment_revision: open_text(""),
+                plan_target: open_text(""),
+                probe_target: open_text(""),
+                repo_root: open_text(""),
+                target_package: open_text("omega"),
+                packet_path: open_text(""),
+                epsilon_path: open_text(""),
+                ocreq_source_path: open_text(""),
+                error_message: open_text("")
+            };
+            let arg_count: u64 = |cli_io|::argument_table_count(@table);
+            let parsed: WholeOptions = parse_loop(@table, arg_count, 0u64, move defaults);
+            |cli_io|::argument_table_close(move table);
+            let validated: WholeOptions = validate_options(move parsed);
+            blocks? dispatch(move validated)
+        }
+    }
+
+    machine validate_options(
+        options: WholeOptions
+    ) -> WholeOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition options.show_help || !options.valid {
+            true -> move options,
+            false -> {
+                let rev_set: bool = options.deployment_revision.length > 0u64;
+                let frame_set: bool = options.frame_result_path.length > 0u64;
+                let receipt_set: bool = options.receipt_path.length > 0u64;
+                transition options.has_plan_target && options.has_probe_target {
+                    true -> fail_parse(move options, "--plan-target and --probe-target are mutually exclusive"),
+                    false ->
+                        match options.pack_spaces && !rev_set {
+                            true -> fail_parse(move options, "--pack-spaces requires --deployment-revision"),
+                            false ->
+                                match options.has_plan_target && !rev_set {
+                                    true -> fail_parse(move options, "--plan-target requires --deployment-revision"),
+                                    false ->
+                                        match options.has_probe_target && !rev_set {
+                                            true -> fail_parse(move options, "--probe-target requires --deployment-revision"),
+                                            false ->
+                                                match frame_set && !options.has_output_dir {
+                                                    true -> fail_parse(move options, "--frame-result requires an output directory"),
+                                                    false ->
+                                                        match frame_set && (receipt_set || options.entry_control || rev_set) {
+                                                            true -> fail_parse(move options, "--frame-result uses an already prepared directory"),
+                                                            false ->
+                                                                match rev_set && options.entry_control {
+                                                                    true ->
+                                                                        fail_parse(
+                                                                            move options,
+                                                                            "--entry-control uses a partial v1 request outside the complete v2 deployment"
+                                                                        ),
+                                                                    false -> move options
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_loop(
+        table: @|cli_io|::ArgumentTable,
+        arg_count: u64,
+        index: u64,
+        options: WholeOptions
+    ) -> WholeOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index {
+        transition index == arg_count {
+            true -> move options,
+            false -> {
+                let scratch: |buffer_lib|::ByteBuffer = open_text("");
+                match |cli_io|::argument_table_copy_at(table, index, move scratch) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_parse(move options, "failed reading CLI argument")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
+                        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+                        let flag_len: u64 = flag_buffer.length;
+                        transition flag_len <= flag_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                fail_parse(move options, "corrupt CLI argument slice")
+                            },
+                            true -> handle_token(table, arg_count, index, move flag_buffer, move options)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_token(
+        table: @|cli_io|::ArgumentTable,
+        arg_count: u64,
+        index: u64,
+        flag_buffer: |buffer_lib|::ByteBuffer,
+        options: WholeOptions
+    ) -> WholeOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index {
+        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+        let flag_len: u64 = flag_buffer.length;
+        transition flag_len <= flag_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move flag_buffer);
+                fail_parse(move options, "corrupt flag slice")
+            },
+            true -> {
+                let token: @[u8] = @flag_storage[0..flag_len];
+                let is_help: bool = |buffer_lib|::bytes_equal(token, "--help") || |buffer_lib|::bytes_equal(token, "-h");
+                let is_entry_ctrl: bool = |buffer_lib|::bytes_equal(token, "--entry-control");
+                let is_pack_spaces: bool = |buffer_lib|::bytes_equal(token, "--pack-spaces");
+                transition is_help {
+                    true -> {
+                        |buffer_lib|::buffer_close(move flag_buffer);
+                        set_help(move options)
+                    },
+                    false ->
+                        match is_entry_ctrl || is_pack_spaces {
+                            true -> {
+                                let updated: WholeOptions = apply_bool(move options, is_entry_ctrl, is_pack_spaces);
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                parse_loop(table, arg_count, index + 1u64, move updated)
+                            },
+                            false -> {
+                                let is_flag: bool = token.length > 0u64 && token[0] == 45u8;
+                                transition is_flag {
+                                    false -> {
+                                        let updated: WholeOptions = apply_positional_output(move options, token);
+                                        |buffer_lib|::buffer_close(move flag_buffer);
+                                        match updated.valid {
+                                            false -> move updated,
+                                            true -> parse_loop(table, arg_count, index + 1u64, move updated)
+                                        }
+                                    },
+                                    true -> {
+                                        let has_value: bool = index + 1u64 < arg_count;
+                                        transition has_value {
+                                            false -> {
+                                                |buffer_lib|::buffer_close(move flag_buffer);
+                                                fail_parse(move options, "unknown flag or missing required value")
+                                            },
+                                            true -> {
+                                                let option_value_init: |buffer_lib|::ByteBuffer = open_text("");
+                                                match |cli_io|::argument_table_copy_at(table, index + 1u64, move option_value_init) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |buffer_lib|::buffer_close(move kept);
+                                                        |buffer_lib|::buffer_close(move flag_buffer);
+                                                        fail_parse(move options, "failed reading option value")
+                                                    },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
+                                                        let option_value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@option_value_buffer.run);
+                                                        let option_value_length: u64 = option_value_buffer.length;
+                                                        transition option_value_length <= option_value_storage.length {
+                                                            false -> {
+                                                                |buffer_lib|::buffer_close(move option_value_buffer);
+                                                                |buffer_lib|::buffer_close(move flag_buffer);
+                                                                fail_parse(move options, "corrupt option value slice")
+                                                            },
+                                                            true -> {
+                                                                let updated: WholeOptions = apply_value(
+                                                                    move options,
+                                                                    token,
+                                                                    @option_value_storage[0..option_value_length]
+                                                                );
+                                                                |buffer_lib|::buffer_close(move option_value_buffer);
+                                                                |buffer_lib|::buffer_close(move flag_buffer);
+                                                                match updated.valid {
+                                                                    false -> move updated,
+                                                                    true -> parse_loop(table, arg_count, index + 2u64, move updated)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine set_help(
+        options: WholeOptions
+    ) -> WholeOptions
+        reaches none {
+        let WholeOptions {
+            valid as _,
+            show_help as _,
+            has_output_dir,
+            entry_control,
+            pack_spaces,
+            has_plan_target,
+            has_probe_target,
+            has_target_override,
+            output_dir,
+            receipt_path,
+            frame_result_path,
+            deployment_revision,
+            plan_target,
+            probe_target,
+            repo_root,
+            target_package,
+            packet_path,
+            epsilon_path,
+            ocreq_source_path,
+            error_message
+        } = move options;
+        WholeOptions {
+            valid: true,
+            show_help: true,
+            has_output_dir: has_output_dir,
+            entry_control: entry_control,
+            pack_spaces: pack_spaces,
+            has_plan_target: has_plan_target,
+            has_probe_target: has_probe_target,
+            has_target_override: has_target_override,
+            output_dir: move output_dir,
+            receipt_path: move receipt_path,
+            frame_result_path: move frame_result_path,
+            deployment_revision: move deployment_revision,
+            plan_target: move plan_target,
+            probe_target: move probe_target,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            packet_path: move packet_path,
+            epsilon_path: move epsilon_path,
+            ocreq_source_path: move ocreq_source_path,
+            error_message: move error_message
+        }
+    }
+
+    machine apply_bool(
+        options: WholeOptions,
+        is_entry_ctrl: bool,
+        is_pack_spaces: bool
+    ) -> WholeOptions
+        reaches none {
+        let WholeOptions {
+            valid,
+            show_help,
+            has_output_dir,
+            entry_control,
+            pack_spaces,
+            has_plan_target,
+            has_probe_target,
+            has_target_override,
+            output_dir,
+            receipt_path,
+            frame_result_path,
+            deployment_revision,
+            plan_target,
+            probe_target,
+            repo_root,
+            target_package,
+            packet_path,
+            epsilon_path,
+            ocreq_source_path,
+            error_message
+        } = move options;
+        WholeOptions {
+            valid: valid,
+            show_help: show_help,
+            has_output_dir: has_output_dir,
+            entry_control: entry_control || is_entry_ctrl,
+            pack_spaces: pack_spaces || is_pack_spaces,
+            has_plan_target: has_plan_target,
+            has_probe_target: has_probe_target,
+            has_target_override: has_target_override,
+            output_dir: move output_dir,
+            receipt_path: move receipt_path,
+            frame_result_path: move frame_result_path,
+            deployment_revision: move deployment_revision,
+            plan_target: move plan_target,
+            probe_target: move probe_target,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            packet_path: move packet_path,
+            epsilon_path: move epsilon_path,
+            ocreq_source_path: move ocreq_source_path,
+            error_message: move error_message
+        }
+    }
+
+    machine apply_positional_output(
+        options: WholeOptions,
+        path_bytes: @[u8]
+    ) -> WholeOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let WholeOptions {
+            valid,
+            show_help,
+            has_output_dir,
+            entry_control,
+            pack_spaces,
+            has_plan_target,
+            has_probe_target,
+            has_target_override,
+            output_dir,
+            receipt_path,
+            frame_result_path,
+            deployment_revision,
+            plan_target,
+            probe_target,
+            repo_root,
+            target_package,
+            packet_path,
+            epsilon_path,
+            ocreq_source_path,
+            error_message
+        } = move options;
+        transition has_output_dir {
+            true ->
+                WholeOptions {
+                    valid: false,
+                    show_help: show_help,
+                    has_output_dir: has_output_dir,
+                    entry_control: entry_control,
+                    pack_spaces: pack_spaces,
+                    has_plan_target: has_plan_target,
+                    has_probe_target: has_probe_target,
+                    has_target_override: has_target_override,
+                    output_dir: move output_dir,
+                    receipt_path: move receipt_path,
+                    frame_result_path: move frame_result_path,
+                    deployment_revision: move deployment_revision,
+                    plan_target: move plan_target,
+                    probe_target: move probe_target,
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    packet_path: move packet_path,
+                    epsilon_path: move epsilon_path,
+                    ocreq_source_path: move ocreq_source_path,
+                    error_message: replace_text(move error_message, "unexpected extra positional argument")
+                },
+            false ->
+                WholeOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    has_output_dir: true,
+                    entry_control: entry_control,
+                    pack_spaces: pack_spaces,
+                    has_plan_target: has_plan_target,
+                    has_probe_target: has_probe_target,
+                    has_target_override: has_target_override,
+                    output_dir: replace_text(move output_dir, path_bytes),
+                    receipt_path: move receipt_path,
+                    frame_result_path: move frame_result_path,
+                    deployment_revision: move deployment_revision,
+                    plan_target: move plan_target,
+                    probe_target: move probe_target,
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    packet_path: move packet_path,
+                    epsilon_path: move epsilon_path,
+                    ocreq_source_path: move ocreq_source_path,
+                    error_message: move error_message
+                }
+        }
+    }
+
+    machine fail_parse(
+        options: WholeOptions,
+        message: @[u8]
+    ) -> WholeOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let WholeOptions {
+            valid as _,
+            show_help,
+            has_output_dir,
+            entry_control,
+            pack_spaces,
+            has_plan_target,
+            has_probe_target,
+            has_target_override,
+            output_dir,
+            receipt_path,
+            frame_result_path,
+            deployment_revision,
+            plan_target,
+            probe_target,
+            repo_root,
+            target_package,
+            packet_path,
+            epsilon_path,
+            ocreq_source_path,
+            error_message
+        } = move options;
+        WholeOptions {
+            valid: false,
+            show_help: show_help,
+            has_output_dir: has_output_dir,
+            entry_control: entry_control,
+            pack_spaces: pack_spaces,
+            has_plan_target: has_plan_target,
+            has_probe_target: has_probe_target,
+            has_target_override: has_target_override,
+            output_dir: move output_dir,
+            receipt_path: move receipt_path,
+            frame_result_path: move frame_result_path,
+            deployment_revision: move deployment_revision,
+            plan_target: move plan_target,
+            probe_target: move probe_target,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            packet_path: move packet_path,
+            epsilon_path: move epsilon_path,
+            ocreq_source_path: move ocreq_source_path,
+            error_message: replace_text(move error_message, message)
+        }
+    }
+
+    machine apply_value(
+        options: WholeOptions,
+        flag: @[u8],
+        argument_value: @[u8]
+    ) -> WholeOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let WholeOptions {
+            valid,
+            show_help,
+            has_output_dir,
+            entry_control,
+            pack_spaces,
+            has_plan_target,
+            has_probe_target,
+            has_target_override,
+            output_dir,
+            receipt_path,
+            frame_result_path,
+            deployment_revision,
+            plan_target,
+            probe_target,
+            repo_root,
+            target_package,
+            packet_path,
+            epsilon_path,
+            ocreq_source_path,
+            error_message
+        } = move options;
+        transition |buffer_lib|::bytes_equal(flag, "--repo-root") {
+            true ->
+                WholeOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    has_output_dir: has_output_dir,
+                    entry_control: entry_control,
+                    pack_spaces: pack_spaces,
+                    has_plan_target: has_plan_target,
+                    has_probe_target: has_probe_target,
+                    has_target_override: has_target_override,
+                    output_dir: move output_dir,
+                    receipt_path: move receipt_path,
+                    frame_result_path: move frame_result_path,
+                    deployment_revision: move deployment_revision,
+                    plan_target: move plan_target,
+                    probe_target: move probe_target,
+                    repo_root: replace_text(move repo_root, argument_value),
+                    target_package: move target_package,
+                    packet_path: move packet_path,
+                    epsilon_path: move epsilon_path,
+                    ocreq_source_path: move ocreq_source_path,
+                    error_message: move error_message
+                },
+            false ->
+                match |buffer_lib|::bytes_equal(flag, "--target") {
+                    true ->
+                        WholeOptions {
+                            valid: valid,
+                            show_help: show_help,
+                            has_output_dir: has_output_dir,
+                            entry_control: entry_control,
+                            pack_spaces: pack_spaces,
+                            has_plan_target: has_plan_target,
+                            has_probe_target: has_probe_target,
+                            has_target_override: true,
+                            output_dir: move output_dir,
+                            receipt_path: move receipt_path,
+                            frame_result_path: move frame_result_path,
+                            deployment_revision: move deployment_revision,
+                            plan_target: move plan_target,
+                            probe_target: move probe_target,
+                            repo_root: move repo_root,
+                            target_package: replace_text(move target_package, argument_value),
+                            packet_path: move packet_path,
+                            epsilon_path: move epsilon_path,
+                            ocreq_source_path: move ocreq_source_path,
+                            error_message: move error_message
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(flag, "--packet") {
+                            true ->
+                                WholeOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    has_output_dir: has_output_dir,
+                                    entry_control: entry_control,
+                                    pack_spaces: pack_spaces,
+                                    has_plan_target: has_plan_target,
+                                    has_probe_target: has_probe_target,
+                                    has_target_override: has_target_override,
+                                    output_dir: move output_dir,
+                                    receipt_path: move receipt_path,
+                                    frame_result_path: move frame_result_path,
+                                    deployment_revision: move deployment_revision,
+                                    plan_target: move plan_target,
+                                    probe_target: move probe_target,
+                                    repo_root: move repo_root,
+                                    target_package: move target_package,
+                                    packet_path: replace_text(move packet_path, argument_value),
+                                    epsilon_path: move epsilon_path,
+                                    ocreq_source_path: move ocreq_source_path,
+                                    error_message: move error_message
+                                },
+                            false ->
+                                match |buffer_lib|::bytes_equal(flag, "--epsilon") || |buffer_lib|::bytes_equal(flag, "--write-epsilon") {
+                                    true ->
+                                        WholeOptions {
+                                            valid: valid,
+                                            show_help: show_help,
+                                            has_output_dir: has_output_dir,
+                                            entry_control: entry_control,
+                                            pack_spaces: pack_spaces,
+                                            has_plan_target: has_plan_target,
+                                            has_probe_target: has_probe_target,
+                                            has_target_override: has_target_override,
+                                            output_dir: move output_dir,
+                                            receipt_path: move receipt_path,
+                                            frame_result_path: move frame_result_path,
+                                            deployment_revision: move deployment_revision,
+                                            plan_target: move plan_target,
+                                            probe_target: move probe_target,
+                                            repo_root: move repo_root,
+                                            target_package: move target_package,
+                                            packet_path: move packet_path,
+                                            epsilon_path: replace_text(move epsilon_path, argument_value),
+                                            ocreq_source_path: move ocreq_source_path,
+                                            error_message: move error_message
+                                        },
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(flag, "--ocreq-source") {
+                                            true ->
+                                                WholeOptions {
+                                                    valid: valid,
+                                                    show_help: show_help,
+                                                    has_output_dir: has_output_dir,
+                                                    entry_control: entry_control,
+                                                    pack_spaces: pack_spaces,
+                                                    has_plan_target: has_plan_target,
+                                                    has_probe_target: has_probe_target,
+                                                    has_target_override: has_target_override,
+                                                    output_dir: move output_dir,
+                                                    receipt_path: move receipt_path,
+                                                    frame_result_path: move frame_result_path,
+                                                    deployment_revision: move deployment_revision,
+                                                    plan_target: move plan_target,
+                                                    probe_target: move probe_target,
+                                                    repo_root: move repo_root,
+                                                    target_package: move target_package,
+                                                    packet_path: move packet_path,
+                                                    epsilon_path: move epsilon_path,
+                                                    ocreq_source_path: replace_text(move ocreq_source_path, argument_value),
+                                                    error_message: move error_message
+                                                },
+                                            false ->
+                                                apply_whole_dir_flag(
+                                                    flag,
+                                                    argument_value,
+                                                    valid,
+                                                    show_help,
+                                                    has_output_dir,
+                                                    entry_control,
+                                                    pack_spaces,
+                                                    has_plan_target,
+                                                    has_probe_target,
+                                                    has_target_override,
+                                                    move output_dir,
+                                                    move receipt_path,
+                                                    move frame_result_path,
+                                                    move deployment_revision,
+                                                    move plan_target,
+                                                    move probe_target,
+                                                    move repo_root,
+                                                    move target_package,
+                                                    move packet_path,
+                                                    move epsilon_path,
+                                                    move ocreq_source_path,
+                                                    move error_message
+                                                )
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine apply_whole_dir_flag(
+        flag: @[u8],
+        argument_value: @[u8],
+        valid: bool,
+        show_help: bool,
+        has_output_dir: bool,
+        entry_control: bool,
+        pack_spaces: bool,
+        has_plan_target: bool,
+        has_probe_target: bool,
+        has_target_override: bool,
+        output_dir: |buffer_lib|::ByteBuffer,
+        receipt_path: |buffer_lib|::ByteBuffer,
+        frame_result_path: |buffer_lib|::ByteBuffer,
+        deployment_revision: |buffer_lib|::ByteBuffer,
+        plan_target: |buffer_lib|::ByteBuffer,
+        probe_target: |buffer_lib|::ByteBuffer,
+        repo_root: |buffer_lib|::ByteBuffer,
+        target_package: |buffer_lib|::ByteBuffer,
+        packet_path: |buffer_lib|::ByteBuffer,
+        epsilon_path: |buffer_lib|::ByteBuffer,
+        ocreq_source_path: |buffer_lib|::ByteBuffer,
+        error_message: |buffer_lib|::ByteBuffer
+    ) -> WholeOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::bytes_equal(flag, "--receipt") {
+            true ->
+                WholeOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    has_output_dir: has_output_dir,
+                    entry_control: entry_control,
+                    pack_spaces: pack_spaces,
+                    has_plan_target: has_plan_target,
+                    has_probe_target: has_probe_target,
+                    has_target_override: has_target_override,
+                    output_dir: move output_dir,
+                    receipt_path: replace_text(move receipt_path, argument_value),
+                    frame_result_path: move frame_result_path,
+                    deployment_revision: move deployment_revision,
+                    plan_target: move plan_target,
+                    probe_target: move probe_target,
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    packet_path: move packet_path,
+                    epsilon_path: move epsilon_path,
+                    ocreq_source_path: move ocreq_source_path,
+                    error_message: move error_message
+                },
+            false ->
+                match |buffer_lib|::bytes_equal(flag, "--frame-result") {
+                    true ->
+                        WholeOptions {
+                            valid: valid,
+                            show_help: show_help,
+                            has_output_dir: has_output_dir,
+                            entry_control: entry_control,
+                            pack_spaces: pack_spaces,
+                            has_plan_target: has_plan_target,
+                            has_probe_target: has_probe_target,
+                            has_target_override: has_target_override,
+                            output_dir: move output_dir,
+                            receipt_path: move receipt_path,
+                            frame_result_path: replace_text(move frame_result_path, argument_value),
+                            deployment_revision: move deployment_revision,
+                            plan_target: move plan_target,
+                            probe_target: move probe_target,
+                            repo_root: move repo_root,
+                            target_package: move target_package,
+                            packet_path: move packet_path,
+                            epsilon_path: move epsilon_path,
+                            ocreq_source_path: move ocreq_source_path,
+                            error_message: move error_message
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(flag, "--deployment-revision") {
+                            true ->
+                                WholeOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    has_output_dir: has_output_dir,
+                                    entry_control: entry_control,
+                                    pack_spaces: pack_spaces,
+                                    has_plan_target: has_plan_target,
+                                    has_probe_target: has_probe_target,
+                                    has_target_override: has_target_override,
+                                    output_dir: move output_dir,
+                                    receipt_path: move receipt_path,
+                                    frame_result_path: move frame_result_path,
+                                    deployment_revision: replace_text(move deployment_revision, argument_value),
+                                    plan_target: move plan_target,
+                                    probe_target: move probe_target,
+                                    repo_root: move repo_root,
+                                    target_package: move target_package,
+                                    packet_path: move packet_path,
+                                    epsilon_path: move epsilon_path,
+                                    ocreq_source_path: move ocreq_source_path,
+                                    error_message: move error_message
+                                },
+                            false ->
+                                match |buffer_lib|::bytes_equal(flag, "--plan-target") {
+                                    true ->
+                                        WholeOptions {
+                                            valid: valid,
+                                            show_help: show_help,
+                                            has_output_dir: has_output_dir,
+                                            entry_control: entry_control,
+                                            pack_spaces: pack_spaces,
+                                            has_plan_target: true,
+                                            has_probe_target: has_probe_target,
+                                            has_target_override: has_target_override,
+                                            output_dir: move output_dir,
+                                            receipt_path: move receipt_path,
+                                            frame_result_path: move frame_result_path,
+                                            deployment_revision: move deployment_revision,
+                                            plan_target: replace_text(move plan_target, argument_value),
+                                            probe_target: move probe_target,
+                                            repo_root: move repo_root,
+                                            target_package: move target_package,
+                                            packet_path: move packet_path,
+                                            epsilon_path: move epsilon_path,
+                                            ocreq_source_path: move ocreq_source_path,
+                                            error_message: move error_message
+                                        },
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(flag, "--probe-target") {
+                                            true ->
+                                                WholeOptions {
+                                                    valid: valid,
+                                                    show_help: show_help,
+                                                    has_output_dir: has_output_dir,
+                                                    entry_control: entry_control,
+                                                    pack_spaces: pack_spaces,
+                                                    has_plan_target: has_plan_target,
+                                                    has_probe_target: true,
+                                                    has_target_override: has_target_override,
+                                                    output_dir: move output_dir,
+                                                    receipt_path: move receipt_path,
+                                                    frame_result_path: move frame_result_path,
+                                                    deployment_revision: move deployment_revision,
+                                                    plan_target: move plan_target,
+                                                    probe_target: replace_text(move probe_target, argument_value),
+                                                    repo_root: move repo_root,
+                                                    target_package: move target_package,
+                                                    packet_path: move packet_path,
+                                                    epsilon_path: move epsilon_path,
+                                                    ocreq_source_path: move ocreq_source_path,
+                                                    error_message: move error_message
+                                                },
+                                            false ->
+                                                WholeOptions {
+                                                    valid: false,
+                                                    show_help: show_help,
+                                                    has_output_dir: has_output_dir,
+                                                    entry_control: entry_control,
+                                                    pack_spaces: pack_spaces,
+                                                    has_plan_target: has_plan_target,
+                                                    has_probe_target: has_probe_target,
+                                                    has_target_override: has_target_override,
+                                                    output_dir: move output_dir,
+                                                    receipt_path: move receipt_path,
+                                                    frame_result_path: move frame_result_path,
+                                                    deployment_revision: move deployment_revision,
+                                                    plan_target: move plan_target,
+                                                    probe_target: move probe_target,
+                                                    repo_root: move repo_root,
+                                                    target_package: move target_package,
+                                                    packet_path: move packet_path,
+                                                    epsilon_path: move epsilon_path,
+                                                    ocreq_source_path: move ocreq_source_path,
+                                                    error_message: replace_text(move error_message, "unrecognized CLI flag")
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine dispatch(
+        options: WholeOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition options.show_help {
+            true -> {
+                close_options(move options);
+                |console|::Console::write_line("usage: whole_request [OUTPUT_DIR] [--help] [--repo-root PATH] [--target PKG] [--packet FILE] [--epsilon FILE] [--ocreq-source FILE] [--receipt PATH] [--entry-control] [--frame-result OBS] [--deployment-revision COMMIT] [--pack-spaces] [--plan-target T | --probe-target T]");
+                |process_exit|::ProcessExit::exit_process(0)
+            },
+            false ->
+                match options.valid {
+                    false -> {
+                        |cli_io|::stderr_write_buffer_line(@options.error_message);
+                        close_options(move options);
+                        |process_exit|::ProcessExit::exit_process(2)
+                    },
+                    true -> blocks? execute_whole(move options)
+                }
+        }
+    }
+
+    machine execute_whole(
+        options: WholeOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_init: |buffer_lib|::ByteBuffer = open_text("");
+        let explicit_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+        let explicit_root_len: u64 = options.repo_root.length;
+        transition explicit_root_len <= explicit_root_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move root_init);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed resolving repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            true ->
+                blocks? finish_whole_with_root(
+                    blocks? |cli_io|::resolve_repo_root_buffer(@explicit_root_storage[0..explicit_root_len], move root_init),
+                    move options
+                )
+        }
+    }
+
+    machine finish_whole_with_root(
+        root_res: |source_lib|::RootOutcome,
+        options: WholeOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match move root_res {
+            |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed resolving repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+                let exit_code: i32 = blocks? run_whole(@root_buffer, @options);
+                |buffer_lib|::buffer_close(move root_buffer);
+                close_options(move options);
+                |process_exit|::ProcessExit::exit_process(exit_code)
+            }
+        }
+    }
+
+    machine run_whole(
+        root_buffer: @|buffer_lib|::ByteBuffer,
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let ocreq_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.ocreq_source_path.run);
+        let out_dir_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_dir.run);
+        let frame_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.frame_result_path.run);
+        let root_len: u64 = root_buffer.length;
+        let ocreq_len: u64 = options.ocreq_source_path.length;
+        let out_dir_len: u64 = options.output_dir.length;
+        let frame_len: u64 = options.frame_result_path.length;
+        transition root_len <= root_storage.length && ocreq_len <= ocreq_storage.length && out_dir_len <= out_dir_storage.length && frame_len <= frame_storage.length {
+            false -> 1i32,
+            true -> {
+                let root_slice: @[u8] = @root_storage[0..root_len];
+                let ocreq_slice: @[u8] = @ocreq_storage[0..ocreq_len];
+                let out_dir_slice: @[u8] = @out_dir_storage[0..out_dir_len];
+                let frame_slice: @[u8] = @frame_storage[0..frame_len];
+                transition ocreq_slice.length > 0u64 {
+                    true -> blocks? handle_ocreq_request(ocreq_slice),
+                    false ->
+                        match frame_slice.length > 0u64 {
+                            true -> blocks? handle_frame_result(root_slice, out_dir_slice, frame_slice),
+                            false ->
+                                match options.has_output_dir && out_dir_slice.length > 0u64 {
+                                    true -> blocks? handle_output_directory_mode(root_slice, out_dir_slice, options),
+                                    false -> blocks? handle_deployment_inspection(root_slice, options)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine handle_frame_result(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        obs_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let obs_init: |buffer_lib|::ByteBuffer = open_text("");
+        match blocks? |process_lib|::read_host_file_exact(obs_path, move obs_init) {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |stderr_console|::ErrorConsole::write_line("failed reading --frame-result observation file");
+                1i32
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as observation_buffer } -> {
+                let observation_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@observation_buffer.run);
+                let obs_len: u64 = observation_buffer.length;
+                transition obs_len <= observation_backing.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move observation_buffer);
+                        |stderr_console|::ErrorConsole::write_line("failed decoding linked Delta program from observation");
+                        1i32
+                    },
+                    true -> {
+                        let prog_init: |buffer_lib|::ByteBuffer = open_text("");
+                        match blocks? |framing_lib|::append_linked_program_from_observation(root_slice, @observation_backing[0..obs_len], move prog_init) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |buffer_lib|::buffer_close(move observation_buffer);
+                                |stderr_console|::ErrorConsole::write_line("failed decoding linked Delta program from observation");
+                                1i32
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
+                                |buffer_lib|::buffer_close(move observation_buffer);
+                                blocks? emit_framed_program(out_dir, move program_buffer)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine emit_framed_program(
+            out_dir: @[u8],
+            program_buffer: |buffer_lib|::ByteBuffer
+        ) -> i32
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            let support_joined_path_buffer: |buffer_lib|::ByteBuffer = open_text("");
+            match |framing_lib|::join_path_segment(out_dir, "support.bin", move support_joined_path_buffer) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    |buffer_lib|::buffer_close(move program_buffer);
+                    1i32
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as space_buffer } -> {
+                    match blocks? read_buffer_path(@space_buffer) {
+                        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move space_buffer);
+                            |buffer_lib|::buffer_close(move kept);
+                            |buffer_lib|::buffer_close(move program_buffer);
+                            |stderr_console|::ErrorConsole::write_line("failed reading support.bin from prepared output directory");
+                            1i32
+                        },
+                        |source_lib|::ReadFileOutcome::Ok { buffer as support_path_buffer } -> {
+                            |buffer_lib|::buffer_close(move space_buffer);
+                            let code: i32 = blocks? frame_and_write_program(out_dir, @support_path_buffer, @program_buffer);
+                            |buffer_lib|::buffer_close(move support_path_buffer);
+                            |buffer_lib|::buffer_close(move program_buffer);
+                            code
+                        }
+                    }
+                }
+            }
+        }
+
+        machine frame_and_write_program(
+            out_dir: @[u8],
+            support_path_buffer: @|buffer_lib|::ByteBuffer,
+            program_buffer: @|buffer_lib|::ByteBuffer
+        ) -> i32
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            let support_backing_alt: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_path_buffer.run);
+            let program_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
+            transition support_path_buffer.length <= support_backing_alt.length && program_buffer.length <= program_backing.length {
+                false -> 1i32,
+                true -> {
+                    let p_slice: @[u8] = @program_backing[0..program_buffer.length];
+                    let s_slice: @[u8] = @support_backing_alt[0..support_path_buffer.length];
+                    let req_init: |buffer_lib|::ByteBuffer = open_text("");
+                    match |framing_lib|::frame_delta_request(p_slice, s_slice, 2u32, move req_init) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                            1i32
+                        },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
+                            let root_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                            let ok_delta: bool = blocks? write_dir_file(out_dir, "omega.delta", p_slice);
+                            transition ok_delta && request_buffer.length <= root_backing.length {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move request_buffer);
+                                    1i32
+                                },
+                                true -> {
+                                    let ok_req: bool = blocks? write_dir_file(out_dir, "omega.dcreq", @root_backing[0..request_buffer.length]);
+                                    |buffer_lib|::buffer_close(move request_buffer);
+                                    match ok_req {
+                                        true -> 0i32,
+                                        false -> 1i32
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_dir_file(
+        dir_path: @[u8],
+        file_name: @[u8],
+        payload: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let path_buffer_init: |buffer_lib|::ByteBuffer = open_text("");
+        match |framing_lib|::join_path_segment(dir_path, file_name, move path_buffer_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                let input_source_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                let path_length: u64 = path_buffer.length;
+                transition path_length <= input_source_bytes.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        false
+                    },
+                    true -> {
+                        let wrote: bool = blocks? |git_ops|::write_host_file_exact(@input_source_bytes[0..path_length], payload);
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        transition wrote {
+                            true -> {
+                                print_artifact_digest(file_name, payload);
+                                true
+                            },
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_output_directory_mode(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let target_text_buffer: |buffer_lib|::ByteBuffer = select_effective_target(options);
+        let target_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@target_text_buffer.run);
+        let revision_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.deployment_revision.run);
+        transition target_text_buffer.length <= target_backing.length && options.deployment_revision.length <= revision_backing.length {
+            false -> {
+                |buffer_lib|::buffer_close(move target_text_buffer);
+                1i32
+            },
+            true -> {
+                let exit_code: i32 = blocks? execute_whole_dir(
+                    root_slice,
+                    out_dir,
+                    @target_backing[0..target_text_buffer.length],
+                    @revision_backing[0..options.deployment_revision.length],
+                    options
+                );
+                |buffer_lib|::buffer_close(move target_text_buffer);
+                exit_code
+            }
+        }
+    }
+
+    machine select_effective_target(
+        options: @WholeOptions
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition options.has_plan_target {
+            true -> copy_buffer(@options.plan_target),
+            false ->
+                match options.has_probe_target {
+                    true -> copy_buffer(@options.probe_target),
+                    false ->
+                        match options.deployment_revision.length > 0u64 && !options.has_target_override {
+                            true -> open_text("alpha_bootstrap"),
+                            false -> copy_buffer(@options.target_package)
+                        }
+                }
+        }
+    }
+
+    machine copy_buffer(
+        source: @|buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let input_source_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source.run);
+        transition source.length <= input_source_bytes.length {
+            true -> open_text(@input_source_bytes[0..source.length]),
+            false -> open_text("")
+        }
+    }
+
+    machine execute_whole_dir(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        target_slice: @[u8],
+        rev_slice: @[u8],
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        // Resolve receipt first before any outputs are materialized.
+        let receipt_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.receipt_path.run);
+        transition options.receipt_path.length == 0u64 {
+            true -> blocks? capture_whole_package_set(root_slice, out_dir, target_slice, rev_slice, options),
+            false ->
+                match options.receipt_path.length <= receipt_backing.length {
+                    false -> {
+                        |stderr_console|::ErrorConsole::write_line("--receipt failed evaluator identity check");
+                        1i32
+                    },
+                    true ->
+                        match blocks? check_receipt_identity(@receipt_backing[0..options.receipt_path.length]) {
+                            false -> {
+                                |stderr_console|::ErrorConsole::write_line("--receipt failed evaluator identity check");
+                                1i32
+                            },
+                            true -> blocks? capture_whole_package_set(root_slice, out_dir, target_slice, rev_slice, options)
+                        }
+                }
+        }
+    }
+
+    machine check_receipt_identity(
+        receipt_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let init: |buffer_lib|::ByteBuffer = open_text("");
+        match blocks? |process_lib|::read_host_file_exact(receipt_path, move init) {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as receipt_buffer } -> {
+                let input_source_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@receipt_buffer.run);
+                transition receipt_buffer.length <= input_source_bytes.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move receipt_buffer);
+                        false
+                    },
+                    true -> {
+                        let ok: bool = |request_lib|::verify_epsilon_entry_receipt(@input_source_bytes[0..receipt_buffer.length]);
+                        |buffer_lib|::buffer_close(move receipt_buffer);
+                        ok
+                    }
+                }
+            }
+        }
+    }
+
+    machine capture_whole_package_set(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        target_slice: @[u8],
+        rev_slice: @[u8],
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |verify_lib|::load_historical_construct_graph(root_slice, rev_slice) {
+            |hosted_graph|::HostedGraphBuildOutcome::Failed -> {
+                |stderr_console|::ErrorConsole::write_line("failed loading hosted graph");
+                1i32
+            },
+            |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
+                match blocks? |git_ops|::hosted_imports_read(root_slice, rev_slice, rev_slice.length > 0u64) {
+                    |git_ops|::BytesOutcome::Failed -> {
+                        |hosted_graph|::hosted_graph_close(move active_graph);
+                        |stderr_console|::ErrorConsole::write_line("failed reading hosted-imports.sources");
+                        1i32
+                    },
+                    |git_ops|::BytesOutcome::Ok { bytes as imports_text_buffer } -> {
+                        let imported_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_text_buffer.run);
+                        transition imports_text_buffer.length <= imported_backing.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move imports_text_buffer);
+                                |hosted_graph|::hosted_graph_close(move active_graph);
+                                1i32
+                            },
+                            true -> {
+                                let code: i32 = blocks? capture_and_emit_whole(
+                                    root_slice,
+                                    out_dir,
+                                    target_slice,
+                                    rev_slice,
+                                    @active_graph,
+                                    @imported_backing[0..imports_text_buffer.length],
+                                    options
+                                );
+                                |buffer_lib|::buffer_close(move imports_text_buffer);
+                                |hosted_graph|::hosted_graph_close(move active_graph);
+                                code
+                            }
+                        }
+                    }
+                }
+        }
+
+        machine capture_and_emit_whole(
+            root_slice: @[u8],
+            out_dir: @[u8],
+            target_slice: @[u8],
+            rev_slice: @[u8],
+            active_graph: @|hosted_graph|::HostedGraph,
+            imports_slice: @[u8],
+            options: @WholeOptions
+        ) -> i32
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            match blocks? |capture_lib|::capture_deployment_packet(
+                    root_slice,
+                    rev_slice,
+                    active_graph,
+                    target_slice,
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true,
+                    "",
+                    "entry_start",
+                    imports_slice
+                ) {
+                |capture_lib|::CapturePacketOutcome::Failed { packet as unused_pkt, detail } -> {
+                    |buffer_lib|::buffer_close(move unused_pkt);
+                    |cli_io|::stderr_write_buffer_line(@detail);
+                    |buffer_lib|::buffer_close(move detail);
+                    1i32
+                },
+                |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused_detail } -> {
+                    |buffer_lib|::buffer_close(move unused_detail);
+                    let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+                    transition packet.length <= packet_backing.length {
+                        false -> {
+                            |buffer_lib|::buffer_close(move packet);
+                            1i32
+                        },
+                        true -> {
+                            let emitted: i32 = blocks? emit_whole_directory_artifacts(
+                                root_slice,
+                                out_dir,
+                                target_slice,
+                                rev_slice,
+                                @packet_backing[0..packet.length],
+                                options
+                            );
+                            |buffer_lib|::buffer_close(move packet);
+                            emitted
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_whole_directory_artifacts(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        target_slice: @[u8],
+        rev_slice: @[u8],
+        packet_slice: @[u8],
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let omega_eps_init: |buffer_lib|::ByteBuffer = open_text("");
+        match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", move omega_eps_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |stderr_console|::ErrorConsole::write_line("failed packing omega_compiler.epsilon.sources");
+                1i32
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_lib_text_buffer } -> {
+                let eval_init: |buffer_lib|::ByteBuffer = open_text("");
+                match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", move eval_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::buffer_close(move omega_lib_text_buffer);
+                        |stderr_console|::ErrorConsole::write_line("failed packing epsilon_compiler.delta.sources");
+                        1i32
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as evaluator_buffer } -> {
+                        let code: i32 = blocks? pack_support_and_write(
+                            root_slice,
+                            out_dir,
+                            target_slice,
+                            rev_slice,
+                            packet_slice,
+                            @omega_lib_text_buffer,
+                            @evaluator_buffer,
+                            options
+                        );
+                        |buffer_lib|::buffer_close(move evaluator_buffer);
+                        |buffer_lib|::buffer_close(move omega_lib_text_buffer);
+                        code
+                    }
+                }
+            }
+        }
+    }
+
+    machine pack_support_and_write(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        target_slice: @[u8],
+        rev_slice: @[u8],
+        packet_slice: @[u8],
+        omega_lib_text_buffer: @|buffer_lib|::ByteBuffer,
+        evaluator_buffer: @|buffer_lib|::ByteBuffer,
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let sup_init: |buffer_lib|::ByteBuffer = open_text("");
+        match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/delta/compiler/support/support.gamma.sources", move sup_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |stderr_console|::ErrorConsole::write_line("failed packing support.gamma.sources");
+                1i32
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as support_contents_buffer } -> {
+                let code: i32 = blocks? write_all_whole_artifacts(
+                    root_slice,
+                    out_dir,
+                    target_slice,
+                    rev_slice,
+                    packet_slice,
+                    omega_lib_text_buffer,
+                    evaluator_buffer,
+                    @support_contents_buffer,
+                    options
+                );
+                |buffer_lib|::buffer_close(move support_contents_buffer);
+                code
+            }
+        }
+    }
+
+    machine write_all_whole_artifacts(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        target_slice: @[u8],
+        rev_slice: @[u8],
+        packet_slice: @[u8],
+        omega_lib_text_buffer: @|buffer_lib|::ByteBuffer,
+        evaluator_buffer: @|buffer_lib|::ByteBuffer,
+        support_contents_buffer: @|buffer_lib|::ByteBuffer,
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let omega_lib_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_lib_text_buffer.run);
+        let evaluator_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@evaluator_buffer.run);
+        let support_backing_alt: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_contents_buffer.run);
+        transition omega_lib_text_buffer.length <= omega_lib_backing.length && evaluator_buffer.length <= evaluator_backing.length && support_contents_buffer.length <= support_backing_alt.length {
+            false -> 1i32,
+            true -> {
+                let omega_lib_slice: @[u8] = @omega_lib_backing[0..omega_lib_text_buffer.length];
+                let eval_slice: @[u8] = @evaluator_backing[0..evaluator_buffer.length];
+                let support_slice: @[u8] = @support_backing_alt[0..support_contents_buffer.length];
+                match blocks? write_dir_file(out_dir, "product.bin", packet_slice) {
+                    false -> 1i32,
+                    true ->
+                        match blocks? write_dir_file(out_dir, "omega.epsilon", omega_lib_slice) {
+                            false -> 1i32,
+                            true ->
+                                match blocks? write_dir_file(out_dir, "evaluator.delta", eval_slice) {
+                                    false -> 1i32,
+                                    true ->
+                                        match blocks? write_dir_file(out_dir, "support.bin", support_slice) {
+                                            false -> 1i32,
+                                            true -> {
+                                                let manifest_buffer_init: |buffer_lib|::ByteBuffer = open_text("");
+                                                match |capture_lib|::format_packet_manifest_json(packet_slice, target_slice, move manifest_buffer_init) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |buffer_lib|::buffer_close(move kept);
+                                                        1i32
+                                                    },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as manifest_buffer } -> {
+                                                        let manifest_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_buffer.run);
+                                                        match manifest_buffer.length <= manifest_backing.length {
+                                                            false -> {
+                                                                |buffer_lib|::buffer_close(move manifest_buffer);
+                                                                1i32
+                                                            },
+                                                            true -> {
+                                                                let wrote_man: bool = blocks? write_dir_file(
+                                                                    out_dir,
+                                                                    "product.json",
+                                                                    @manifest_backing[0..manifest_buffer.length]
+                                                                );
+                                                                |buffer_lib|::buffer_close(move manifest_buffer);
+                                                                match wrote_man {
+                                                                    false -> 1i32,
+                                                                    true -> {
+                                                                        let guest_init: |buffer_lib|::ByteBuffer = open_text("");
+                                                                        match blocks? build_whole_guest(
+                                                                                root_slice,
+                                                                                rev_slice,
+                                                                                packet_slice,
+                                                                                omega_lib_slice,
+                                                                                options,
+                                                                                move guest_init
+                                                                            ) {
+                                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                                |buffer_lib|::buffer_close(move kept);
+                                                                                1i32
+                                                                            },
+                                                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as guest_source_buffer } -> {
+                                                                                let graph_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@guest_source_buffer.run);
+                                                                                match guest_source_buffer.length <= graph_backing.length {
+                                                                                    false -> {
+                                                                                        |buffer_lib|::buffer_close(move guest_source_buffer);
+                                                                                        1i32
+                                                                                    },
+                                                                                    true -> {
+                                                                                        let final_code: i32 = blocks? emit_dcreq_and_eereq(
+                                                                                            root_slice,
+                                                                                            out_dir,
+                                                                                            @graph_backing[0..guest_source_buffer.length],
+                                                                                            eval_slice,
+                                                                                            support_slice,
+                                                                                            packet_slice,
+                                                                                            options
+                                                                                        );
+                                                                                        |buffer_lib|::buffer_close(move guest_source_buffer);
+                                                                                        final_code
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_whole_guest(
+        root_slice: @[u8],
+        rev_slice: @[u8],
+        packet_slice: @[u8],
+        omega_lib_slice: @[u8],
+        options: @WholeOptions,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition rev_slice.length == 0u64 {
+            true -> blocks? append_construct_omega_source(root_slice, omega_lib_slice, move output),
+            false -> blocks? build_deployment_guest(root_slice, packet_slice, omega_lib_slice, options, move output)
+        }
+    }
+
+    machine append_construct_omega_source(
+        root_slice: @[u8],
+        omega_lib_slice: @[u8],
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let entry_path_init: |buffer_lib|::ByteBuffer = open_text("");
+        match |framing_lib|::join_path_segment(root_slice, "bootstrap/omega/construct_omega.epsilon", move entry_path_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                match blocks? read_buffer_path(@path_buffer) {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as entry_buffer } -> {
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        let entry_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_buffer.run);
+                        transition entry_buffer.length <= entry_backing.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move entry_buffer);
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            true ->
+                                match |buffer_lib|::buffer_push_slice(move output, omega_lib_slice) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move entry_buffer);
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept }
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_lib } -> {
+                                        let appended: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
+                                            move with_lib,
+                                            @entry_backing[0..entry_buffer.length]
+                                        );
+                                        |buffer_lib|::buffer_close(move entry_buffer);
+                                        move appended
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_deployment_guest(
+        root_slice: @[u8],
+        packet_slice: @[u8],
+        omega_lib_slice: @[u8],
+        options: @WholeOptions,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let ep_init: |buffer_lib|::ByteBuffer = open_text("");
+        match |framing_lib|::join_path_segment(root_slice, "bootstrap/omega/construct_omega.epsilon", move ep_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                match blocks? read_buffer_path(@path_buffer) {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as entry_buffer } -> {
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        let read_outcome: |buffer_lib|::BufferGrowOutcome = blocks? specialize_from_entry(
+                            root_slice,
+                            packet_slice,
+                            omega_lib_slice,
+                            @entry_buffer,
+                            options,
+                            move output
+                        );
+                        |buffer_lib|::buffer_close(move entry_buffer);
+                        move read_outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine specialize_from_entry(
+        root_slice: @[u8],
+        packet_slice: @[u8],
+        omega_lib_slice: @[u8],
+        entry_buffer: @|buffer_lib|::ByteBuffer,
+        options: @WholeOptions,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let entry_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_buffer.run);
+        let plan_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.plan_target.run);
+        let probe_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.probe_target.run);
+        transition entry_buffer.length <= entry_backing.length && options.plan_target.length <= plan_backing.length && options.probe_target.length <= probe_backing.length {
+            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
+            true -> {
+                let approved_init: |buffer_lib|::ByteBuffer = open_text("");
+                transition options.pack_spaces {
+                    true ->
+                        match |space_runs|::pack_space_runs(packet_slice, move approved_init) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as approved_buffer } ->
+                                blocks? embed_and_specialize(
+                                    root_slice,
+                                    omega_lib_slice,
+                                    @entry_backing[0..entry_buffer.length],
+                                    @plan_backing[0..options.plan_target.length],
+                                    @probe_backing[0..options.probe_target.length],
+                                    options,
+                                    move approved_buffer,
+                                    move output
+                                )
+                        },
+                    false ->
+                        match |buffer_lib|::buffer_push_slice(move approved_init, packet_slice) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as approved_buffer } ->
+                                blocks? embed_and_specialize(
+                                    root_slice,
+                                    omega_lib_slice,
+                                    @entry_backing[0..entry_buffer.length],
+                                    @plan_backing[0..options.plan_target.length],
+                                    @probe_backing[0..options.probe_target.length],
+                                    options,
+                                    move approved_buffer,
+                                    move output
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine embed_and_specialize(
+        root_slice: @[u8],
+        omega_lib_slice: @[u8],
+        entry_slice: @[u8],
+        plan_slice: @[u8],
+        probe_slice: @[u8],
+        options: @WholeOptions,
+        approved_buffer: |buffer_lib|::ByteBuffer,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let arg_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@approved_buffer.run);
+        transition approved_buffer.length <= arg_backing.length {
+            false -> {
+                |buffer_lib|::buffer_close(move approved_buffer);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            true -> {
+                let emb_init: |buffer_lib|::ByteBuffer = open_text("");
+                match |space_runs|::embed_deployment_source(omega_lib_slice, entry_slice, @arg_backing[0..approved_buffer.length], "", move emb_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move approved_buffer);
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as embedded_buffer } -> {
+                        |buffer_lib|::buffer_close(move approved_buffer);
+                        match options.has_plan_target {
+                            false -> {
+                                let tail_empty: |buffer_lib|::ByteBuffer = open_text("");
+                                specialize_with_tail(plan_slice, probe_slice, options, move embedded_buffer, move tail_empty, move output)
+                            },
+                            true -> {
+                                let tail_init: |buffer_lib|::ByteBuffer = open_text("");
+                                match blocks? read_deployment_plan_tail(root_slice, move tail_init) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        |buffer_lib|::buffer_close(move embedded_buffer);
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as tail_buffer } ->
+                                        specialize_with_tail(plan_slice, probe_slice, options, move embedded_buffer, move tail_buffer, move output)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine specialize_with_tail(
+        plan_slice: @[u8],
+        probe_slice: @[u8],
+        options: @WholeOptions,
+        embedded_buffer: |buffer_lib|::ByteBuffer,
+        tail_buffer: |buffer_lib|::ByteBuffer,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let emb_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@embedded_buffer.run);
+        let tail_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tail_buffer.run);
+        transition embedded_buffer.length <= emb_s.length && tail_buffer.length <= tail_s.length {
+            false -> {
+                |buffer_lib|::buffer_close(move tail_buffer);
+                |buffer_lib|::buffer_close(move embedded_buffer);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            true -> {
+                let spec_res: |buffer_lib|::BufferGrowOutcome = |space_runs|::specialize_deployment_constructor(
+                    @emb_s[0..embedded_buffer.length],
+                    plan_slice,
+                    options.has_plan_target,
+                    probe_slice,
+                    options.has_probe_target,
+                    options.pack_spaces,
+                    @tail_s[0..tail_buffer.length],
+                    move output
+                );
+                |buffer_lib|::buffer_close(move tail_buffer);
+                |buffer_lib|::buffer_close(move embedded_buffer);
+                move spec_res
+            }
+        }
+    }
+
+    machine read_deployment_plan_tail(
+        root_slice: @[u8],
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let path_buffer_init: |buffer_lib|::ByteBuffer = open_text("");
+        match |framing_lib|::join_path_segment(root_slice, "tests/bootstrap/independent/whole_request/deployment_plan.epsilon", move path_buffer_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                match blocks? read_buffer_path(@path_buffer) {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as data_buffer } -> {
+                        |buffer_lib|::buffer_close(move path_buffer);
+                        let deployment_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@data_buffer.run);
+                        transition data_buffer.length <= deployment_backing.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move data_buffer);
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            true -> {
+                                let read_outcome: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
+                                    move output,
+                                    @deployment_backing[0..data_buffer.length]
+                                );
+                                |buffer_lib|::buffer_close(move data_buffer);
+                                move read_outcome
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_dcreq_and_eereq(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        guest_slice: @[u8],
+        eval_slice: @[u8],
+        support_slice: @[u8],
+        packet_slice: @[u8],
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let comp_init: |buffer_lib|::ByteBuffer = open_text("");
+        match blocks? |framing_lib|::compose_compiler_parts(root_slice, "bootstrap/epsilon/compiler/compiler.parts", "", "", move comp_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                1i32
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as compiler_buffer } -> {
+                let compiler_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_buffer.run);
+                transition compiler_buffer.length <= compiler_backing.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move compiler_buffer);
+                        1i32
+                    },
+                    true -> {
+                        let req_init: |buffer_lib|::ByteBuffer = open_text("");
+                        match |framing_lib|::frame_delta_request(@compiler_backing[0..compiler_buffer.length], support_slice, 2u32, move req_init) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move compiler_buffer);
+                                |buffer_lib|::buffer_close(move kept);
+                                1i32
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
+                                |buffer_lib|::buffer_close(move compiler_buffer);
+                                let root_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                                transition request_buffer.length <= root_backing.length {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move request_buffer);
+                                        1i32
+                                    },
+                                    true -> {
+                                        let ok_comp: bool = blocks? write_dir_file(out_dir, "compiler.dcreq", @root_backing[0..request_buffer.length]);
+                                        |buffer_lib|::buffer_close(move request_buffer);
+                                        transition ok_comp {
+                                            false -> 1i32,
+                                            true ->
+                                                blocks? emit_eval_and_whole(root_slice, out_dir, guest_slice, eval_slice, support_slice, packet_slice, options)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine emit_eval_and_whole(
+            root_slice: @[u8],
+            out_dir: @[u8],
+            guest_slice: @[u8],
+            eval_slice: @[u8],
+            support_slice: @[u8],
+            packet_slice: @[u8],
+            options: @WholeOptions
+        ) -> i32
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            let interp_init: |buffer_lib|::ByteBuffer = open_text("");
+            match blocks? append_two(eval_slice, root_slice, "bootstrap/epsilon/interpreter.delta", move interp_init) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    1i32
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as interpreter_buffer } -> {
+                    let imports_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@interpreter_buffer.run);
+                    transition interpreter_buffer.length <= imports_backing.length {
+                        false -> {
+                            |buffer_lib|::buffer_close(move interpreter_buffer);
+                            1i32
+                        },
+                        true -> {
+                            let req_init: |buffer_lib|::ByteBuffer = open_text("");
+                            match |framing_lib|::frame_delta_request(@imports_backing[0..interpreter_buffer.length], support_slice, 2u32, move req_init) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer_lib|::buffer_close(move interpreter_buffer);
+                                    |buffer_lib|::buffer_close(move kept);
+                                    1i32
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
+                                    |buffer_lib|::buffer_close(move interpreter_buffer);
+                                    let root_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                                    transition request_buffer.length <= root_backing.length {
+                                        false -> {
+                                            |buffer_lib|::buffer_close(move request_buffer);
+                                            1i32
+                                        },
+                                        true -> {
+                                            let ok_eval: bool = blocks? write_dir_file(out_dir, "evaluator.dcreq", @root_backing[0..request_buffer.length]);
+                                            |buffer_lib|::buffer_close(move request_buffer);
+                                            match ok_eval {
+                                                false -> 1i32,
+                                                true ->
+                                                    match blocks? write_dir_file(out_dir, "whole.epsilon", guest_slice) {
+                                                        false -> 1i32,
+                                                        true -> {
+                                                            let ee_init: |buffer_lib|::ByteBuffer = open_text("");
+                                                            match |framing_lib|::frame_epsilon_request(eval_slice, guest_slice, packet_slice, move ee_init) {
+                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                    |buffer_lib|::buffer_close(move kept);
+                                                                    1i32
+                                                                },
+                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as eereq_buffer } -> {
+                                                                    let entry_epsilon_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eereq_buffer.run);
+                                                                    match eereq_buffer.length <= entry_epsilon_backing.length {
+                                                                        false -> {
+                                                                            |buffer_lib|::buffer_close(move eereq_buffer);
+                                                                            1i32
+                                                                        },
+                                                                        true -> {
+                                                                            let ok_ee: bool = blocks? write_dir_file(
+                                                                                out_dir,
+                                                                                "whole.eereq",
+                                                                                @entry_epsilon_backing[0..eereq_buffer.length]
+                                                                            );
+                                                                            |buffer_lib|::buffer_close(move eereq_buffer);
+                                                                            match ok_ee {
+                                                                                false -> 1i32,
+                                                                                true ->
+                                                                                    match options.receipt_path.length == 0u64 {
+                                                                                        true -> 0i32,
+                                                                                        false ->
+                                                                                            match blocks? emit_wide_receipt(root_slice, out_dir, options) {
+                                                                                                true -> 0i32,
+                                                                                                false -> 1i32
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_two(
+        first_slice: @[u8],
+        root_slice: @[u8],
+        second_rel: @[u8],
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let path_buffer_init: |buffer_lib|::ByteBuffer = open_text("");
+        match |framing_lib|::join_path_segment(root_slice, second_rel, move path_buffer_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                let read_res: |source_lib|::ReadFileOutcome = blocks? read_buffer_path(@path_buffer);
+                |buffer_lib|::buffer_close(move path_buffer);
+                match move read_res {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as second_buffer } -> {
+                        let read_outcome: |buffer_lib|::BufferGrowOutcome = append_two_buffers(first_slice, @second_buffer, move output);
+                        |buffer_lib|::buffer_close(move second_buffer);
+                        move read_outcome
+                    }
+                }
+            }
+        }
+
+        machine append_two_buffers(
+            first_slice: @[u8],
+            second_buffer: @|buffer_lib|::ByteBuffer,
+            output: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let support_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@second_buffer.run);
+            transition second_buffer.length <= support_backing.length {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
+                true ->
+                    match |buffer_lib|::buffer_push_slice(move output, first_slice) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_first } ->
+                            |buffer_lib|::buffer_push_slice(move with_first, @support_backing[0..second_buffer.length])
+                    }
+            }
+        }
+    }
+
+    machine emit_wide_receipt(
+        root_slice: @[u8],
+        out_dir: @[u8],
+        options: @WholeOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let rec_res: |source_lib|::ReadFileOutcome = blocks? read_buffer_path(@options.receipt_path);
+        match move rec_res {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as receipt_buffer } -> {
+                let adapter_buffer_init: |buffer_lib|::ByteBuffer = open_text("");
+                let adp_path_res: |buffer_lib|::BufferGrowOutcome = |framing_lib|::join_path_segment(
+                    root_slice,
+                    "bootstrap/delta/compiler/support/adapter.gamma",
+                    move adapter_buffer_init
+                );
+                match move adp_path_res {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::buffer_close(move receipt_buffer);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as adp_path } -> {
+                        let adp_res: |source_lib|::ReadFileOutcome = blocks? read_buffer_path(@adp_path);
+                        |buffer_lib|::buffer_close(move adp_path);
+                        match move adp_res {
+                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |buffer_lib|::buffer_close(move receipt_buffer);
+                                false
+                            },
+                            |source_lib|::ReadFileOutcome::Ok { buffer as adapter_buffer } -> {
+                                let ok_emit: bool = blocks? emit_wide_from_buffers(out_dir, @receipt_buffer, @adapter_buffer);
+                                |buffer_lib|::buffer_close(move adapter_buffer);
+                                |buffer_lib|::buffer_close(move receipt_buffer);
+                                ok_emit
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine emit_wide_from_buffers(
+            out_dir: @[u8],
+            receipt_buffer: @|buffer_lib|::ByteBuffer,
+            adapter_buffer: @|buffer_lib|::ByteBuffer
+        ) -> bool
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            let rr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@receipt_buffer.run);
+            let ar: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@adapter_buffer.run);
+            transition receipt_buffer.length <= rr.length && adapter_buffer.length <= ar.length {
+                false -> false,
+                true -> {
+                    let r_slice: @[u8] = @rr[0..receipt_buffer.length];
+                    let a_slice: @[u8] = @ar[0..adapter_buffer.length];
+                    let old_guard: @[u8] = "(lt 4194304 (input))";
+                    let new_guard: @[u8] = "(lt 8388608 (input))";
+                    let guard_count: u64 = |buffer_lib|::bytes_count(a_slice, old_guard);
+                    let adapter_count: u64 = |buffer_lib|::bytes_count(r_slice, a_slice);
+                    transition guard_count == 1u64 && adapter_count == 1u64 {
+                        false -> false,
+                        true -> {
+                            let wide_adp_init: |buffer_lib|::ByteBuffer = open_text("");
+                            match |buffer_lib|::buffer_replace_all(a_slice, old_guard, new_guard, move wide_adp_init) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer_lib|::buffer_close(move kept);
+                                    false
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as wide_adp } -> {
+                                    let replaced_res: |buffer_lib|::BufferGrowOutcome = replace_receipt_adapter(r_slice, a_slice, @wide_adp);
+                                    |buffer_lib|::buffer_close(move wide_adp);
+                                    match move replaced_res {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |buffer_lib|::buffer_close(move kept);
+                                            false
+                                        },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as out_gamma } -> {
+                                            let ogr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_gamma.run);
+                                            transition out_gamma.length <= ogr.length {
+                                                false -> {
+                                                    |buffer_lib|::buffer_close(move out_gamma);
+                                                    false
+                                                },
+                                                true -> {
+                                                    let w_ok: bool = blocks? write_dir_file(out_dir, "epsilon-8m.gamma", @ogr[0..out_gamma.length]);
+                                                    |buffer_lib|::buffer_close(move out_gamma);
+                                                    w_ok
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine replace_receipt_adapter(
+            r_slice: @[u8],
+            a_slice: @[u8],
+            wide_adp: @|buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let war: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@wide_adp.run);
+            let out_gamma_init: |buffer_lib|::ByteBuffer = open_text("");
+            transition wide_adp.length <= war.length {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move out_gamma_init },
+                true -> |buffer_lib|::buffer_replace_all(r_slice, a_slice, @war[0..wide_adp.length], move out_gamma_init)
+            }
+        }
+    }
+
+    machine handle_ocreq_request(
+        source_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let src_init: |buffer_lib|::ByteBuffer = open_text("");
+        match blocks? |process_lib|::read_host_file_exact(source_path, move src_init) {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |stderr_console|::ErrorConsole::write_line("failed reading --ocreq-source file");
+                1i32
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
+                let src_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+                let src_len: u64 = source_buffer.length;
+                let frame_init: |buffer_lib|::ByteBuffer = open_text("");
+                transition src_len <= src_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move frame_init);
+                        |buffer_lib|::buffer_close(move source_buffer);
+                        |stderr_console|::ErrorConsole::write_line("failed framing OCREQ request");
+                        1i32
+                    },
+                    true -> {
+                        let framed: |buffer_lib|::BufferGrowOutcome = |request_lib|::frame_ocreq_request(@src_storage[0..src_len], source_path, move frame_init);
+                        |buffer_lib|::buffer_close(move source_buffer);
+                        match framed {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |stderr_console|::ErrorConsole::write_line("failed framing OCREQ request");
+                                1i32
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as ocreq_buffer } -> {
+                                |cli_io|::stdout_write_buffer(@ocreq_buffer);
+                                |buffer_lib|::buffer_close(move ocreq_buffer);
+                                0i32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_deployment_inspection(
+        root_slice: @[u8],
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let target_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.target_package.run);
+        let target_len: u64 = options.target_package.length;
+        transition target_len <= target_storage.length {
+            false -> 1i32,
+            true -> {
+                let target_slice: @[u8] = @target_storage[0..target_len];
+                match blocks? |verify_lib|::load_historical_construct_graph(root_slice, "") {
+                    |hosted_graph|::HostedGraphBuildOutcome::Failed -> {
+                        |stderr_console|::ErrorConsole::write_line("failed loading construct.py graph");
+                        1i32
+                    },
+                    |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
+                        match blocks? |git_ops|::hosted_imports_read(root_slice, "", false) {
+                            |git_ops|::BytesOutcome::Failed -> {
+                                |hosted_graph|::hosted_graph_close(move active_graph);
+                                |stderr_console|::ErrorConsole::write_line("failed reading hosted-imports.sources");
+                                1i32
+                            },
+                            |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
+                                let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                                let imp_len: u64 = imports_buffer.length;
+                                transition imp_len <= imp_storage.length {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        |hosted_graph|::hosted_graph_close(move active_graph);
+                                        1i32
+                                    },
+                                    true -> {
+                                        let code: i32 = blocks? capture_and_verify_whole(
+                                            root_slice,
+                                            @active_graph,
+                                            target_slice,
+                                            @imp_storage[0..imp_len],
+                                            options
+                                        );
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        |hosted_graph|::hosted_graph_close(move active_graph);
+                                        code
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine capture_and_verify_whole(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        target_slice: @[u8],
+        imports_slice: @[u8],
+        options: @WholeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |capture_lib|::capture_deployment_packet(
+                root_slice,
+                "",
+                active_graph,
+                target_slice,
+                |wire_v2|::PURPOSE_EXECUTABLE,
+                true,
+                "",
+                "entry_start",
+                imports_slice
+            ) {
+            |capture_lib|::CapturePacketOutcome::Failed { packet as unused_pkt, detail } -> {
+                |buffer_lib|::buffer_close(move unused_pkt);
+                |cli_io|::stderr_write_buffer_line(@detail);
+                |buffer_lib|::buffer_close(move detail);
+                1i32
+            },
+            |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused_detail } -> {
+                |buffer_lib|::buffer_close(move unused_detail);
+                let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+                let pkt_len: u64 = packet.length;
+                let pkt_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.packet_path.run);
+                let pkt_path_len: u64 = options.packet_path.length;
+                let eps_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.epsilon_path.run);
+                let eps_len: u64 = options.epsilon_path.length;
+                transition pkt_len <= pkt_storage.length && pkt_path_len <= pkt_path_storage.length && eps_len <= eps_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move packet);
+                        1i32
+                    },
+                    true -> {
+                        let exit_code: i32 = blocks? emit_whole_outputs(
+                            root_slice,
+                            @pkt_storage[0..pkt_len],
+                            target_slice,
+                            @pkt_path_storage[0..pkt_path_len],
+                            @eps_storage[0..eps_len]
+                        );
+                        |buffer_lib|::buffer_close(move packet);
+                        exit_code
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_whole_outputs(
+        root_slice: @[u8],
+        pkt_slice: @[u8],
+        target_slice: @[u8],
+        packet_out_path: @[u8],
+        epsilon_out_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition packet_out_path.length > 0u64 {
+            true ->
+                match blocks? |git_ops|::write_host_file_exact(packet_out_path, pkt_slice) {
+                    false -> {
+                        |stderr_console|::ErrorConsole::write_line("failed writing whole_request outputs");
+                        1i32
+                    },
+                    true -> blocks? emit_eps_and_manifest(root_slice, pkt_slice, target_slice, epsilon_out_path)
+                },
+            false -> blocks? emit_eps_and_manifest(root_slice, pkt_slice, target_slice, epsilon_out_path)
+        }
+
+        machine emit_eps_and_manifest(
+            root_slice: @[u8],
+            pkt_slice: @[u8],
+            target_slice: @[u8],
+            epsilon_out_path: @[u8]
+        ) -> i32
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            transition epsilon_out_path.length > 0u64 {
+                true ->
+                    match blocks? write_standalone_epsilon_source(root_slice, epsilon_out_path) {
+                        false -> {
+                            |stderr_console|::ErrorConsole::write_line("failed writing whole_request outputs");
+                            1i32
+                        },
+                        true -> emit_manifest_json_stdout(pkt_slice, target_slice)
+                    },
+                false -> emit_manifest_json_stdout(pkt_slice, target_slice)
+            }
+        }
+
+        machine write_standalone_epsilon_source(
+            root_slice: @[u8],
+            epsilon_out_path: @[u8]
+        ) -> bool
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            let omega_lib_init: |buffer_lib|::ByteBuffer = open_text("");
+            match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", move omega_lib_init) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    false
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_lib_buffer } -> {
+                    let omega_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_lib_buffer.run);
+                    let omega_len: u64 = omega_lib_buffer.length;
+                    let guest_ok: bool = match omega_len <= omega_backing.length {
+                        false -> false,
+                        true -> {
+                            let guest_init: |buffer_lib|::ByteBuffer = open_text("");
+                            match blocks? append_construct_omega_source(root_slice, @omega_backing[0..omega_len], move guest_init) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer_lib|::buffer_close(move kept);
+                                    false
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as guest_buffer } -> {
+                                    let guest_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@guest_buffer.run);
+                                    let wrote: bool = match guest_buffer.length <= guest_backing.length {
+                                        true -> blocks? |git_ops|::write_host_file_exact(epsilon_out_path, @guest_backing[0..guest_buffer.length]),
+                                        false -> false
+                                    };
+                                    |buffer_lib|::buffer_close(move guest_buffer);
+                                    wrote
+                                }
+                            }
+                        }
+                    };
+                    |buffer_lib|::buffer_close(move omega_lib_buffer);
+                    guest_ok
+                }
+            }
+        }
+
+        machine emit_manifest_json_stdout(
+            pkt_slice: @[u8],
+            target_slice: @[u8]
+        ) -> i32
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+            crashes? Trap
+            crashes? Abort {
+            let json_init: |buffer_lib|::ByteBuffer = open_text("");
+            transition |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, move json_init) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    1i32
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
+                    |cli_io|::stdout_write_buffer(@json_buffer);
+                    |buffer_lib|::buffer_close(move json_buffer);
+                    0i32
+                }
+            }
+        }
+    }
+}

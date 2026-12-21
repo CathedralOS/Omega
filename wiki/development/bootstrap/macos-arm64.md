@@ -287,7 +287,7 @@ Its 33,921,955 bytes hashed to
 The Epsilon plan check returned guest exit 42 with empty stdout after
 1,287.04 seconds. A one-byte truncation returned guest exit 3.
 
-The [native planner replay](../../../tests/bootstrap/independent/replay_hosted_build.py)
+The [native planner replay](../../../tests/bootstrap/independent/replay_hosted_build/cli/build.omg)
 used the Omega source-row reader and planner executable with SHA-256
 `2a11d31905c0cd460eb6abe3dcb9ec2c04ab898e2c48ca339620329817ee3d10`.
 The reference and frozen trees produced identical bytes for all 765 plan

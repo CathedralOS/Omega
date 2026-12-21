@@ -1,0 +1,1646 @@
+use {compiled_bootstrap}/requests.omg as requests_lib;
+use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/fixtures.omg as fixtures_lib;
+use {compiler_cases}/runner.omg as case_runner;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/cli_io.omg;
+use {construct_host}/git_ops.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {services_host}/runner.omg;
+use {services_lib}/deployment_suites.omg as suites;
+use {services_lib}/packet_helpers.omg as helpers;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Native CLI for `service_reach.py`: validates all CLI flags and `--case`
+// names before creating `OUTPUT`, emits `.input` files for programmatic and
+// authored suites, supports repeatable `--case NAME`, `--seconds N`, `--list`,
+// `--constructor`, and `--evaluator` with Alpha execution & refusal checks.
+data ServiceReachOptions [linear] {
+    valid: bool;
+    show_help: bool;
+    list_cases: bool;
+    use_constructor: bool;
+    use_evaluator: bool;
+    timeout_seconds: u64;
+    output_dir: |buffer_lib|::ByteBuffer;
+    case_filter: |buffer_lib|::ByteBuffer;
+    runner_path: |buffer_lib|::ByteBuffer;
+    repo_root: |buffer_lib|::ByteBuffer;
+    error_message: |buffer_lib|::ByteBuffer;
+}
+
+data AuthoredLoadOutcome [linear] {
+    ok: bool;
+    store: |case_runner|::CaseStore;
+}
+
+data LoopRunOutcome [linear] {
+    ok: bool;
+    cache: |stamp_lib|::SeedCache;
+}
+
+machine close_options(
+    options: ServiceReachOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ServiceReachOptions {
+        valid as _,
+        show_help as _,
+        list_cases as _,
+        use_constructor as _,
+        use_evaluator as _,
+        timeout_seconds as _,
+        output_dir,
+        case_filter,
+        runner_path,
+        repo_root,
+        error_message
+    } = move options;
+    |buffer_lib|::buffer_close(move output_dir);
+    |buffer_lib|::buffer_close(move case_filter);
+    |buffer_lib|::buffer_close(move runner_path);
+    |buffer_lib|::buffer_close(move repo_root);
+    |buffer_lib|::buffer_close(move error_message);
+}
+
+machine replace_text(
+    target: |buffer_lib|::ByteBuffer,
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable active: |buffer_lib|::ByteBuffer = move target;
+    |buffer_lib|::buffer_clear(@mutable active);
+    transition |buffer_lib|::buffer_push_slice(move active, text) {
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+    }
+}
+
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |cli_io|::collect_all_arguments() {
+        |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
+            |cli_io|::argument_table_close(move table);
+            |stderr_console|::ErrorConsole::write_line("failed reading CLI arguments");
+            |process_exit|::ProcessExit::exit_process(2)
+        },
+        |cli_io|::ArgumentCollectOutcome::Ok { table } -> {
+            let init_opts: ServiceReachOptions = ServiceReachOptions {
+                valid: true,
+                show_help: false,
+                list_cases: false,
+                use_constructor: false,
+                use_evaluator: false,
+                timeout_seconds: 120u64,
+                output_dir: |helpers|::open_buffer_from_slice(""),
+                case_filter: |helpers|::open_buffer_from_slice(""),
+                runner_path: |helpers|::open_buffer_from_slice(""),
+                repo_root: |helpers|::open_buffer_from_slice(""),
+                error_message: |helpers|::open_buffer_from_slice("")
+            };
+            let arg_total: u64 = |cli_io|::argument_table_count(@table);
+            let parsed: ServiceReachOptions = parse_args(@table, 0u64, arg_total, move init_opts);
+            |cli_io|::argument_table_close(move table);
+            blocks? dispatch(move parsed)
+        }
+    }
+
+    machine parse_args(
+        table: @|cli_io|::ArgumentTable,
+        arg_index: u64,
+        arg_total: u64,
+        options: ServiceReachOptions
+    ) -> ServiceReachOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
+        transition arg_index == arg_total || !options.valid || options.show_help {
+            true -> finalize_validation(move options),
+            false -> {
+                let scratch: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                match |cli_io|::argument_table_copy_at(table, arg_index, move scratch) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_option(move options, "failed copying CLI argument")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> {
+                        let flag_consumed: bool = is_two_token_flag(@argument_buffer);
+                        let next_opts: ServiceReachOptions = consume_single_arg(table, arg_index, arg_total, @argument_buffer, move options);
+                        |buffer_lib|::buffer_close(move argument_buffer);
+                        let remaining: u64 = arg_total - arg_index;
+                        let step_two: bool = flag_consumed && next_opts.valid && remaining >= 2u64;
+                        match step_two && remaining >= 2u64 {
+                            true -> parse_args(table, arg_index + 2u64, arg_total, move next_opts),
+                            false -> parse_args(table, arg_index + 1u64, arg_total, move next_opts)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_case_filter(
+        target: |buffer_lib|::ByteBuffer,
+        case_name: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition target.length == 0u64 {
+            true -> replace_text(move target, case_name),
+            false -> {
+                match |buffer_lib|::buffer_push_byte(move target, 0u8) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as separated } ->
+                        match |buffer_lib|::buffer_push_slice(move separated, case_name) {
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_positive_u64(
+        text: @[u8]
+    ) -> u64
+        reaches none {
+        transition text.length == 0u64 {
+            true -> 0u64,
+            false -> accumulate_digits(text, 0u64, 0u64)
+        }
+
+        machine accumulate_digits(
+            digits: @[u8],
+            cursor: u64,
+            accumulated: u64
+        ) -> u64
+            requires cursor <= digits.length
+            reaches none
+            terminates by digits.length - cursor {
+            transition cursor == digits.length {
+                true -> accumulated,
+                false -> {
+                    let byte_value: u8 = digits[cursor];
+                    match byte_value >= 48u8 && byte_value <= 57u8 {
+                        false -> 0u64,
+                        true -> {
+                            let digit_value: u64 = (byte_value - 48u8) as u64;
+                            let maximum_before_multiply: u64 = (18446744073709551615u64 - digit_value) / 10u64;
+                            match accumulated <= maximum_before_multiply {
+                                false -> 0u64,
+                                true -> accumulate_digits(digits, cursor + 1u64, (accumulated *| 10u64) +| digit_value)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_two_token_flag(
+        argument_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        reaches none {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
+        let argument_length: u64 = argument_buffer.length;
+        transition argument_length <= storage.length {
+            false -> false,
+            true -> {
+                let flag_slice: @[u8] = @storage[0..argument_length];
+                |buffer_lib|::bytes_equal(flag_slice, "--case") || |buffer_lib|::bytes_equal(flag_slice, "--constructor") || |buffer_lib|::bytes_equal(
+                    flag_slice,
+                    "--evaluator"
+                ) || |buffer_lib|::bytes_equal(flag_slice, "--repo-root") || |buffer_lib|::bytes_equal(flag_slice, "--seconds")
+            }
+        }
+    }
+
+    machine finalize_validation(
+        options: ServiceReachOptions
+    ) -> ServiceReachOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let missing_out: bool = options.valid && !options.show_help && !options.list_cases && options.output_dir.length == 0u64;
+        let both_runners: bool = options.valid && options.use_constructor && options.use_evaluator;
+        transition both_runners {
+            true -> fail_option(move options, "--constructor and --evaluator are mutually exclusive"),
+            false ->
+                match missing_out {
+                    true -> fail_option(move options, "output directory argument is required"),
+                    false -> move options
+                }
+        }
+    }
+
+    machine fail_option(
+        options: ServiceReachOptions,
+        message: @[u8]
+    ) -> ServiceReachOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ServiceReachOptions {
+            valid as _,
+            show_help,
+            list_cases,
+            use_constructor,
+            use_evaluator,
+            timeout_seconds,
+            output_dir,
+            case_filter,
+            runner_path,
+            repo_root,
+            error_message
+        } = move options;
+        ServiceReachOptions {
+            valid: false,
+            show_help: show_help,
+            list_cases: list_cases,
+            use_constructor: use_constructor,
+            use_evaluator: use_evaluator,
+            timeout_seconds: timeout_seconds,
+            output_dir: move output_dir,
+            case_filter: move case_filter,
+            runner_path: move runner_path,
+            repo_root: move repo_root,
+            error_message: replace_text(move error_message, message)
+        }
+    }
+
+    machine consume_single_arg(
+        table: @|cli_io|::ArgumentTable,
+        arg_index: u64,
+        arg_total: u64,
+        argument_buffer: @|buffer_lib|::ByteBuffer,
+        options: ServiceReachOptions
+    ) -> ServiceReachOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
+        let len_value: u64 = argument_buffer.length;
+        transition len_value <= storage.length {
+            false -> fail_option(move options, "corrupt CLI argument slice"),
+            true -> {
+                let arg: @[u8] = @storage[0..len_value];
+                match |buffer_lib|::bytes_equal(arg, "-h") || |buffer_lib|::bytes_equal(arg, "--help") {
+                    true -> set_flag_mode(move options, true, false),
+                    false ->
+                        match |buffer_lib|::bytes_equal(arg, "--list") {
+                            true -> set_flag_mode(move options, false, true),
+                            false ->
+                                match arg.length > 0u64 && arg[0] == 45u8 {
+                                    true -> parse_value_flag(table, arg_index, arg_total, arg, move options),
+                                    false ->
+                                        match options.output_dir.length == 0u64 {
+                                            true -> set_output_dir(move options, arg),
+                                            false -> fail_option(move options, "unexpected extra positional argument")
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_value_flag(
+        table: @|cli_io|::ArgumentTable,
+        arg_index: u64,
+        arg_total: u64,
+        flag: @[u8],
+        options: ServiceReachOptions
+    ) -> ServiceReachOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let has_next: bool = arg_index +| 1u64 < arg_total;
+        transition has_next {
+            false -> fail_option(move options, "unrecognized or incomplete CLI flag"),
+            true -> {
+                let value_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                match |cli_io|::argument_table_copy_at(table, arg_index +| 1u64, move value_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_option(move options, "failed copying flag value")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as value_buffer } -> {
+                        let updated: ServiceReachOptions = apply_flag_value(flag, @value_buffer, move options);
+                        |buffer_lib|::buffer_close(move value_buffer);
+                        move updated
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_flag_value(
+        flag: @[u8],
+        value_buffer: @|buffer_lib|::ByteBuffer,
+        options: ServiceReachOptions
+    ) -> ServiceReachOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@value_buffer.run);
+        let len_value: u64 = value_buffer.length;
+        transition len_value <= storage.length {
+            false -> fail_option(move options, "corrupt CLI value slice"),
+            true -> {
+                let value: @[u8] = @storage[0..len_value];
+                let ServiceReachOptions {
+                    valid,
+                    show_help,
+                    list_cases,
+                    use_constructor,
+                    use_evaluator,
+                    timeout_seconds,
+                    output_dir,
+                    case_filter,
+                    runner_path,
+                    repo_root,
+                    error_message
+                } = move options;
+                match |buffer_lib|::bytes_equal(flag, "--case") {
+                    true ->
+                        match value.length == 0u64 {
+                            true ->
+                                ServiceReachOptions {
+                                    valid: false,
+                                    show_help: show_help,
+                                    list_cases: list_cases,
+                                    use_constructor: use_constructor,
+                                    use_evaluator: use_evaluator,
+                                    timeout_seconds: timeout_seconds,
+                                    output_dir: move output_dir,
+                                    case_filter: move case_filter,
+                                    runner_path: move runner_path,
+                                    repo_root: move repo_root,
+                                    error_message: replace_text(move error_message, "--case name must not be empty")
+                                },
+                            false ->
+                                ServiceReachOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    list_cases: list_cases,
+                                    use_constructor: use_constructor,
+                                    use_evaluator: use_evaluator,
+                                    timeout_seconds: timeout_seconds,
+                                    output_dir: move output_dir,
+                                    case_filter: append_case_filter(move case_filter, value),
+                                    runner_path: move runner_path,
+                                    repo_root: move repo_root,
+                                    error_message: move error_message
+                                }
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(flag, "--constructor") {
+                            true ->
+                                ServiceReachOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    list_cases: list_cases,
+                                    use_constructor: true,
+                                    use_evaluator: use_evaluator,
+                                    timeout_seconds: timeout_seconds,
+                                    output_dir: move output_dir,
+                                    case_filter: move case_filter,
+                                    runner_path: replace_text(move runner_path, value),
+                                    repo_root: move repo_root,
+                                    error_message: move error_message
+                                },
+                            false ->
+                                match |buffer_lib|::bytes_equal(flag, "--evaluator") {
+                                    true ->
+                                        ServiceReachOptions {
+                                            valid: valid,
+                                            show_help: show_help,
+                                            list_cases: list_cases,
+                                            use_constructor: use_constructor,
+                                            use_evaluator: true,
+                                            timeout_seconds: timeout_seconds,
+                                            output_dir: move output_dir,
+                                            case_filter: move case_filter,
+                                            runner_path: replace_text(move runner_path, value),
+                                            repo_root: move repo_root,
+                                            error_message: move error_message
+                                        },
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(flag, "--repo-root") {
+                                            true ->
+                                                ServiceReachOptions {
+                                                    valid: valid,
+                                                    show_help: show_help,
+                                                    list_cases: list_cases,
+                                                    use_constructor: use_constructor,
+                                                    use_evaluator: use_evaluator,
+                                                    timeout_seconds: timeout_seconds,
+                                                    output_dir: move output_dir,
+                                                    case_filter: move case_filter,
+                                                    runner_path: move runner_path,
+                                                    repo_root: replace_text(move repo_root, value),
+                                                    error_message: move error_message
+                                                },
+                                            false ->
+                                                match |buffer_lib|::bytes_equal(flag, "--seconds") {
+                                                    true -> {
+                                                        let parsed_seconds: u64 = parse_positive_u64(value);
+                                                        match parsed_seconds == 0u64 {
+                                                            true ->
+                                                                ServiceReachOptions {
+                                                                    valid: false,
+                                                                    show_help: show_help,
+                                                                    list_cases: list_cases,
+                                                                    use_constructor: use_constructor,
+                                                                    use_evaluator: use_evaluator,
+                                                                    timeout_seconds: timeout_seconds,
+                                                                    output_dir: move output_dir,
+                                                                    case_filter: move case_filter,
+                                                                    runner_path: move runner_path,
+                                                                    repo_root: move repo_root,
+                                                                    error_message: replace_text(move error_message, "invalid --seconds value")
+                                                                },
+                                                            false ->
+                                                                ServiceReachOptions {
+                                                                    valid: valid,
+                                                                    show_help: show_help,
+                                                                    list_cases: list_cases,
+                                                                    use_constructor: use_constructor,
+                                                                    use_evaluator: use_evaluator,
+                                                                    timeout_seconds: parsed_seconds,
+                                                                    output_dir: move output_dir,
+                                                                    case_filter: move case_filter,
+                                                                    runner_path: move runner_path,
+                                                                    repo_root: move repo_root,
+                                                                    error_message: move error_message
+                                                                }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        ServiceReachOptions {
+                                                            valid: false,
+                                                            show_help: show_help,
+                                                            list_cases: list_cases,
+                                                            use_constructor: use_constructor,
+                                                            use_evaluator: use_evaluator,
+                                                            timeout_seconds: timeout_seconds,
+                                                            output_dir: move output_dir,
+                                                            case_filter: move case_filter,
+                                                            runner_path: move runner_path,
+                                                            repo_root: move repo_root,
+                                                            error_message: replace_text(move error_message, "unrecognized CLI flag")
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine set_flag_mode(
+        options: ServiceReachOptions,
+        help_mode: bool,
+        list_mode: bool
+    ) -> ServiceReachOptions
+        reaches none {
+        let ServiceReachOptions {
+            valid,
+            show_help,
+            list_cases,
+            use_constructor,
+            use_evaluator,
+            timeout_seconds,
+            output_dir,
+            case_filter,
+            runner_path,
+            repo_root,
+            error_message
+        } = move options;
+        ServiceReachOptions {
+            valid: valid,
+            show_help: show_help || help_mode,
+            list_cases: list_cases || list_mode,
+            use_constructor: use_constructor,
+            use_evaluator: use_evaluator,
+            timeout_seconds: timeout_seconds,
+            output_dir: move output_dir,
+            case_filter: move case_filter,
+            runner_path: move runner_path,
+            repo_root: move repo_root,
+            error_message: move error_message
+        }
+    }
+
+    machine set_output_dir(
+        options: ServiceReachOptions,
+        path: @[u8]
+    ) -> ServiceReachOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ServiceReachOptions {
+            valid,
+            show_help,
+            list_cases,
+            use_constructor,
+            use_evaluator,
+            timeout_seconds,
+            output_dir,
+            case_filter,
+            runner_path,
+            repo_root,
+            error_message
+        } = move options;
+        ServiceReachOptions {
+            valid: valid,
+            show_help: show_help,
+            list_cases: list_cases,
+            use_constructor: use_constructor,
+            use_evaluator: use_evaluator,
+            timeout_seconds: timeout_seconds,
+            output_dir: replace_text(move output_dir, path),
+            case_filter: move case_filter,
+            runner_path: move runner_path,
+            repo_root: move repo_root,
+            error_message: move error_message
+        }
+    }
+
+    machine dispatch(
+        options: ServiceReachOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition options.show_help {
+            true -> {
+                close_options(move options);
+                |console|::Console::write_line("usage: service_reach OUTPUT [--case NAME]... [--constructor EXE | --evaluator EXE] [--seconds N] [--repo-root PATH] [--list]");
+                |process_exit|::ProcessExit::exit_process(0)
+            },
+            false ->
+                match options.valid {
+                    false -> {
+                        |cli_io|::stderr_write_buffer_line(@options.error_message);
+                        close_options(move options);
+                        |process_exit|::ProcessExit::exit_process(2)
+                    },
+                    true -> blocks? execute_reach(move options)
+                }
+        }
+    }
+
+    machine execute_reach(
+        options: ServiceReachOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+        let explicit_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+        let explicit_len: u64 = options.repo_root.length;
+        transition explicit_len <= explicit_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move root_init);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed reading repo root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            true -> blocks? run_with_resolved_root(blocks? |cli_io|::resolve_repo_root_buffer(@explicit_storage[0..explicit_len], move root_init), move options)
+        }
+    }
+
+    machine run_with_resolved_root(
+        root_res: |source_lib|::RootOutcome,
+        options: ServiceReachOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match move root_res {
+            |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("cannot locate Omega repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+                let exit_code: i32 = blocks? execute_in_root(@root_buffer, @options);
+                |buffer_lib|::buffer_close(move root_buffer);
+                close_options(move options);
+                |process_exit|::ProcessExit::exit_process(exit_code)
+            }
+        }
+    }
+
+    machine execute_in_root(
+        root_buffer: @|buffer_lib|::ByteBuffer,
+        options: @ServiceReachOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let case_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.case_filter.run);
+        let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_dir.run);
+        let run_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.runner_path.run);
+        let root_len: u64 = root_buffer.length;
+        let case_len: u64 = options.case_filter.length;
+        let out_len: u64 = options.output_dir.length;
+        let run_len: u64 = options.runner_path.length;
+        let bounds_ok: bool = root_len <= root_storage.length && case_len <= case_storage.length && out_len <= out_storage.length && run_len <= run_storage.length;
+        transition bounds_ok {
+            false -> 1i32,
+            true ->
+                blocks? perform_reach_cases(
+                    @root_storage[0..root_len],
+                    @case_storage[0..case_len],
+                    @out_storage[0..out_len],
+                    @run_storage[0..run_len],
+                    options.list_cases,
+                    options.use_constructor,
+                    options.use_evaluator,
+                    options.timeout_seconds
+                )
+        }
+    }
+
+    machine perform_reach_cases(
+        repo_root: @[u8],
+        case_filter: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        list_cases: bool,
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let bank: |runner|::HostFixtureBank = blocks? |runner|::load_services_fixture_bank(repo_root);
+        let authored_load: AuthoredLoadOutcome = blocks? load_all_authored_suites(repo_root);
+        let { ok as authored_ok, store as authored_store } = move authored_load;
+        let exit_code: i32 = match authored_ok {
+            false -> 1i32,
+            true -> {
+                let total_programmatic: u64 = |runner|::total_deployment_case_count();
+                match list_cases {
+                    true -> {
+                        print_list(@bank, 0u64, total_programmatic);
+                        print_authored_list(@authored_store, 0u64, authored_store.count);
+                        0i32
+                    },
+                    false ->
+                        blocks? emit_cases(
+                            repo_root,
+                            @bank,
+                            @authored_store,
+                            case_filter,
+                            out_dir,
+                            runner_path,
+                            use_constructor,
+                            use_evaluator,
+                            timeout_seconds,
+                            total_programmatic
+                        )
+                }
+            }
+        };
+        |case_runner|::case_store_close(move authored_store);
+        |runner|::host_fixture_bank_close(move bank);
+        exit_code
+
+        machine load_all_authored_suites(
+            repo_root: @[u8]
+        ) -> AuthoredLoadOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+            crashes? Trap
+            crashes? Abort {
+            transition |case_runner|::case_store_open() {
+                |case_runner|::CaseStoreOutcome::Failed -> AuthoredLoadOutcome { ok: false, store: empty_dummy_store_panic_free() },
+                |case_runner|::CaseStoreOutcome::Ok { store as store_init } -> {
+                    let first_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
+                        repo_root,
+                        "tests/fixtures/bootstrap/compiler_cases/service_identity",
+                        0u32,
+                        move store_init
+                    );
+                    match move first_load {
+                        |fixtures_lib|::LoadSuiteOutcome::Failed { store } -> AuthoredLoadOutcome { ok: false, store: move store },
+                        |fixtures_lib|::LoadSuiteOutcome::Ok { store as store_one } -> {
+                            let second_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
+                                repo_root,
+                                "tests/fixtures/bootstrap/compiler_cases/terminal_call_arguments",
+                                0u32,
+                                move store_one
+                            );
+                            match move second_load {
+                                |fixtures_lib|::LoadSuiteOutcome::Failed { store } -> AuthoredLoadOutcome { ok: false, store: move store },
+                                |fixtures_lib|::LoadSuiteOutcome::Ok { store as store_two } -> {
+                                    let third_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
+                                        repo_root,
+                                        "tests/fixtures/bootstrap/compiler_cases/byte_conversion_refusals",
+                                        0u32,
+                                        move store_two
+                                    );
+                                    match move third_load {
+                                        |fixtures_lib|::LoadSuiteOutcome::Failed { store } -> AuthoredLoadOutcome { ok: false, store: move store },
+                                        |fixtures_lib|::LoadSuiteOutcome::Ok { store as final_store } ->
+                                            AuthoredLoadOutcome { ok: true, store: move final_store }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine empty_dummy_store_panic_free(
+        ) -> |case_runner|::CaseStore
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            |case_runner|::CaseStore {
+                names: |helpers|::open_buffer_from_slice(""),
+                packets: |helpers|::open_buffer_from_slice(""),
+                records: |helpers|::open_buffer_from_slice(""),
+                count: 0u64
+            }
+        }
+
+        machine print_list(
+            bank: @|runner|::HostFixtureBank,
+            index: u64,
+            total: u64
+        )
+            requires index <= total
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+            crashes? Trap
+            crashes? Abort
+            terminates by total - index {
+            transition index == total {
+                true -> {},
+                false -> {
+                    let entry: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, index);
+                    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry.case_name.run);
+                    let name_length: u64 = entry.case_name.length;
+                    match name_length <= storage.length {
+                        false -> {},
+                        true -> |console|::Console::write_line(@storage[0..name_length])
+                    };
+                    |suites|::deployment_case_close(move entry);
+                    print_list(bank, index + 1u64, total)
+                }
+            }
+        }
+
+        machine print_authored_list(
+            store: @|case_runner|::CaseStore,
+            index: u64,
+            total: u64
+        )
+            requires index <= total
+            reaches |process_auth|::StandardOutput
+            terminates by total - index {
+            transition index == total {
+                true -> {},
+                false -> {
+                    let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
+                    let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@store.names.run);
+                    let end_offset: u64 = view.name_start +| view.name_len;
+                    match view.ok && view.name_start <= end_offset && end_offset <= names_storage.length {
+                        false -> {},
+                        true -> |console|::Console::write_line(@names_storage[view.name_start..end_offset])
+                    };
+                    print_authored_list(store, index + 1u64, total)
+                }
+            }
+        }
+    }
+
+    machine find_zero_byte(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor {
+        transition cursor == bytes.length {
+            true -> cursor,
+            false ->
+                match bytes[cursor] == 0u8 {
+                    true -> cursor,
+                    false -> find_zero_byte(bytes, cursor + 1u64)
+                }
+        }
+    }
+
+    machine authored_store_contains(
+        store: @|case_runner|::CaseStore,
+        target_name: @[u8],
+        index: u64,
+        total: u64
+    ) -> bool
+        requires index <= total
+        reaches none
+        terminates by total - index {
+        transition index == total {
+            true -> false,
+            false -> {
+                let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
+                let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@store.names.run);
+                let end_offset: u64 = view.name_start +| view.name_len;
+                let matched: bool = view.ok && view.name_start <= end_offset && end_offset <= names_storage.length && |buffer_lib|::bytes_equal(
+                    @names_storage[view.name_start..end_offset],
+                    target_name
+                );
+                transition matched {
+                    true -> true,
+                    false -> authored_store_contains(store, target_name, index + 1u64, total)
+                }
+            }
+        }
+    }
+
+    machine all_filters_exist(
+        bank: @|runner|::HostFixtureBank,
+        store: @|case_runner|::CaseStore,
+        filter_bytes: @[u8],
+        cursor: u64
+    ) -> bool
+        requires cursor <= filter_bytes.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by filter_bytes.length - cursor {
+        transition cursor == filter_bytes.length {
+            true -> true,
+            false -> {
+                let token_end: u64 = find_zero_byte(filter_bytes, cursor);
+                let next_cursor: u64 = match token_end < filter_bytes.length {
+                    true -> token_end + 1u64,
+                    false -> token_end
+                };
+                match cursor < token_end && token_end <= filter_bytes.length {
+                    false -> all_filters_exist(bank, store, filter_bytes, next_cursor),
+                    true -> {
+                        let token: @[u8] = @filter_bytes[cursor..token_end];
+                        let probe: |suites|::DeploymentCase = |runner|::find_case_by_name(bank, token);
+                        let found_prog: bool = probe.valid;
+                        |suites|::deployment_case_close(move probe);
+                        let found: bool = found_prog || authored_store_contains(store, token, 0u64, store.count);
+                        transition found {
+                            false -> false,
+                            true -> all_filters_exist(bank, store, filter_bytes, next_cursor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_cases(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        store: @|case_runner|::CaseStore,
+        case_filter: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64,
+        total_programmatic: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        // Validate every `--case` filter BEFORE creating output directory!
+        let filter_ok: bool = match case_filter.length == 0u64 {
+            true -> true,
+            false -> all_filters_exist(bank, store, case_filter, 0u64)
+        };
+        transition filter_ok {
+            false -> {
+                |stderr_console|::ErrorConsole::write_line("unknown --case name");
+                2i32
+            },
+            true -> {
+                transition blocks? |source_lib|::host_ensure_dir(out_dir) {
+                    false -> {
+                        |stderr_console|::ErrorConsole::write_line("failed creating output directory");
+                        1i32
+                    },
+                    true ->
+                        blocks? emit_after_dir(
+                            repo_root,
+                            bank,
+                            store,
+                            case_filter,
+                            out_dir,
+                            runner_path,
+                            use_constructor,
+                            use_evaluator,
+                            timeout_seconds,
+                            total_programmatic
+                        )
+                }
+            }
+        }
+    }
+
+    machine emit_after_dir(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        store: @|case_runner|::CaseStore,
+        case_filter: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64,
+        total_programmatic: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match use_evaluator {
+            false ->
+                blocks? run_loops_with_packs(
+                    repo_root,
+                    bank,
+                    store,
+                    case_filter,
+                    out_dir,
+                    runner_path,
+                    use_constructor,
+                    false,
+                    "",
+                    "",
+                    timeout_seconds,
+                    total_programmatic
+                ),
+            true -> {
+                match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources") {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        1i32
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as evaluator_buffer } -> {
+                        let next_exit: i32 = match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources") {
+                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                1i32
+                            },
+                            |source_lib|::ReadFileOutcome::Ok { buffer as omega_buffer } -> {
+                                let inner_exit: i32 = blocks? prepare_evaluator_slices_and_run(
+                                    repo_root,
+                                    bank,
+                                    store,
+                                    case_filter,
+                                    out_dir,
+                                    runner_path,
+                                    timeout_seconds,
+                                    total_programmatic,
+                                    @evaluator_buffer,
+                                    @omega_buffer
+                                );
+                                |buffer_lib|::buffer_close(move omega_buffer);
+                                inner_exit
+                            }
+                        };
+                        |buffer_lib|::buffer_close(move evaluator_buffer);
+                        next_exit
+                    }
+                }
+            }
+        }
+    }
+
+    machine prepare_evaluator_slices_and_run(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        store: @|case_runner|::CaseStore,
+        case_filter: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        timeout_seconds: u64,
+        total_programmatic: u64,
+        evaluator_buffer: @|buffer_lib|::ByteBuffer,
+        omega_buffer: @|buffer_lib|::ByteBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let eval_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@evaluator_buffer.run);
+        let eval_length: u64 = evaluator_buffer.length;
+        let omega_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_buffer.run);
+        let omega_length: u64 = omega_buffer.length;
+        let construct_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.construct_omega_epsilon.run);
+        let construct_length: u64 = bank.construct_omega_epsilon.length;
+        transition eval_length <= eval_storage.length && omega_length <= omega_storage.length && construct_length <= construct_storage.length {
+            false -> 1i32,
+            true -> {
+                let eval_slice: @[u8] = @eval_storage[0..eval_length];
+                let omega_slice: @[u8] = @omega_storage[0..omega_length];
+                let construct_slice: @[u8] = @construct_storage[0..construct_length];
+                let wrote_eval: bool = blocks? write_case_suffixed_file(out_dir, "evaluator", ".delta", eval_slice);
+                let wrote_omega: bool = blocks? write_case_suffixed_file(out_dir, "omega", ".epsilon", omega_slice);
+                transition wrote_eval && wrote_omega {
+                    false -> 1i32,
+                    true ->
+                        match |runner|::build_omega_construct_driver(omega_slice, construct_slice) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                1i32
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as driver_buffer } -> {
+                                let driver_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@driver_buffer.run);
+                                let driver_length: u64 = driver_buffer.length;
+                                let run_exit: i32 = match driver_length <= driver_storage.length {
+                                    false -> 1i32,
+                                    true ->
+                                        blocks? run_loops_with_packs(
+                                            repo_root,
+                                            bank,
+                                            store,
+                                            case_filter,
+                                            out_dir,
+                                            runner_path,
+                                            false,
+                                            true,
+                                            eval_slice,
+                                            @driver_storage[0..driver_length],
+                                            timeout_seconds,
+                                            total_programmatic
+                                        )
+                                };
+                                |buffer_lib|::buffer_close(move driver_buffer);
+                                run_exit
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine run_loops_with_packs(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        store: @|case_runner|::CaseStore,
+        case_filter: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        evaluator_bytes: @[u8],
+        compiler_driver_bytes: @[u8],
+        timeout_seconds: u64,
+        total_programmatic: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match |stamp_lib|::seed_cache_open() {
+            |stamp_lib|::SeedCacheOutcome::Failed -> 1i32,
+            |stamp_lib|::SeedCacheOutcome::Ok { cache as seed_cache } -> {
+                let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
+                let programmatic_outcome: LoopRunOutcome = blocks? loop_emit_programmatic(
+                    repo_root,
+                    bank,
+                    case_filter,
+                    out_dir,
+                    runner_path,
+                    use_constructor,
+                    use_evaluator,
+                    evaluator_bytes,
+                    compiler_driver_bytes,
+                    target_kind,
+                    timeout_seconds,
+                    0u64,
+                    total_programmatic,
+                    move seed_cache
+                );
+                let { ok as prog_ok, cache as cache_after_prog } = move programmatic_outcome;
+                transition prog_ok {
+                    false -> {
+                        |stamp_lib|::seed_cache_close(move cache_after_prog);
+                        1i32
+                    },
+                    true -> {
+                        let authored_outcome: LoopRunOutcome = blocks? loop_emit_authored(
+                            repo_root,
+                            store,
+                            case_filter,
+                            out_dir,
+                            runner_path,
+                            use_constructor,
+                            use_evaluator,
+                            evaluator_bytes,
+                            compiler_driver_bytes,
+                            target_kind,
+                            timeout_seconds,
+                            0u64,
+                            store.count,
+                            move cache_after_prog
+                        );
+                        let { ok as auth_ok, cache as final_cache } = move authored_outcome;
+                        |stamp_lib|::seed_cache_close(move final_cache);
+                        match auth_ok {
+                            false -> 1i32,
+                            true -> {
+                                |console|::Console::write_line("ok");
+                                0i32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine loop_emit_programmatic(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        case_filter: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        evaluator_bytes: @[u8],
+        compiler_driver_bytes: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        index: u64,
+        total: u64,
+        seed_cache: |stamp_lib|::SeedCache
+    ) -> LoopRunOutcome
+        requires index <= total
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition index == total {
+            true -> LoopRunOutcome { ok: true, cache: move seed_cache },
+            false -> {
+                let entry: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, index);
+                let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry.case_name.run);
+                let packet_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry.wire_packet.run);
+                let expected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry.expected_bytes.run);
+                let name_length: u64 = entry.case_name.length;
+                let packet_length: u64 = entry.wire_packet.length;
+                let expected_length: u64 = entry.expected_bytes.length;
+                let step_outcome: LoopRunOutcome = match name_length <= name_storage.length && packet_length <= packet_storage.length && expected_length <= expected_storage.length {
+                    false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                    true -> {
+                        let case_name: @[u8] = @name_storage[0..name_length];
+                        match matches_filter_list(case_filter, case_name) {
+                            false -> LoopRunOutcome { ok: true, cache: move seed_cache },
+                            true ->
+                                blocks? run_single_case_artifacts(
+                                    repo_root,
+                                    out_dir,
+                                    runner_path,
+                                    use_constructor,
+                                    use_evaluator,
+                                    evaluator_bytes,
+                                    compiler_driver_bytes,
+                                    target_kind,
+                                    timeout_seconds,
+                                    case_name,
+                                    @packet_storage[0..packet_length],
+                                    entry.expected_kind,
+                                    entry.expected_exit,
+                                    @expected_storage[0..expected_length],
+                                    move seed_cache
+                                )
+                        }
+                    }
+                };
+                |suites|::deployment_case_close(move entry);
+                let { ok as step_ok, cache as next_cache } = move step_outcome;
+                transition step_ok {
+                    false -> LoopRunOutcome { ok: false, cache: move next_cache },
+                    true ->
+                        blocks? loop_emit_programmatic(
+                            repo_root,
+                            bank,
+                            case_filter,
+                            out_dir,
+                            runner_path,
+                            use_constructor,
+                            use_evaluator,
+                            evaluator_bytes,
+                            compiler_driver_bytes,
+                            target_kind,
+                            timeout_seconds,
+                            index + 1u64,
+                            total,
+                            move next_cache
+                        )
+                }
+            }
+        }
+    }
+
+    machine loop_emit_authored(
+        repo_root: @[u8],
+        store: @|case_runner|::CaseStore,
+        case_filter: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        evaluator_bytes: @[u8],
+        compiler_driver_bytes: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        index: u64,
+        total: u64,
+        seed_cache: |stamp_lib|::SeedCache
+    ) -> LoopRunOutcome
+        requires index <= total
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition index == total {
+            true -> LoopRunOutcome { ok: true, cache: move seed_cache },
+            false -> {
+                let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
+                let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@store.names.run);
+                let packets_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@store.packets.run);
+                let name_end: u64 = view.name_start +| view.name_len;
+                let packet_end: u64 = view.packet_start +| view.packet_len;
+                let bounds_ok: bool = view.ok && view.name_start <= name_end && name_end <= names_storage.length && view.packet_start <= packet_end
+                    && packet_end <= packets_storage.length;
+                let step_outcome: LoopRunOutcome = match bounds_ok {
+                    false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                    true -> {
+                        let case_name: @[u8] = @names_storage[view.name_start..name_end];
+                        let packet_slice: @[u8] = @packets_storage[view.packet_start..packet_end];
+                        match matches_filter_list(case_filter, case_name) {
+                            false -> LoopRunOutcome { ok: true, cache: move seed_cache },
+                            true ->
+                                match view.outcome == |case_runner|::OUTCOME_REFUSE {
+                                    false -> {
+                                        let decoded_exit: i32 = |convert|::narrow_u32_to_i32_wrapping(|convert|::narrow_u64_to_u32_wrapping(view.coord_or_exit));
+                                        blocks? run_single_case_artifacts(
+                                            repo_root,
+                                            out_dir,
+                                            runner_path,
+                                            use_constructor,
+                                            use_evaluator,
+                                            evaluator_bytes,
+                                            compiler_driver_bytes,
+                                            target_kind,
+                                            timeout_seconds,
+                                            case_name,
+                                            packet_slice,
+                                            |suites|::EXPECT_EXIT,
+                                            decoded_exit,
+                                            "",
+                                            move seed_cache
+                                        )
+                                    },
+                                    true -> {
+                                        mutable refusal_expected: [u8; 9] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                                        let status_bits: u32 = |convert|::narrow_i32_to_u32_wrapping(view.status);
+                                        refusal_expected[1] = (status_bits & 255u32) as u8;
+                                        refusal_expected[2] = ((status_bits >> 8u32) & 255u32) as u8;
+                                        refusal_expected[3] = ((status_bits >> 16u32) & 255u32) as u8;
+                                        refusal_expected[4] = ((status_bits >> 24u32) & 255u32) as u8;
+                                        let coord_bits: u32 = |convert|::narrow_u64_to_u32_wrapping(view.coord_or_exit);
+                                        refusal_expected[5] = (coord_bits & 255u32) as u8;
+                                        refusal_expected[6] = ((coord_bits >> 8u32) & 255u32) as u8;
+                                        refusal_expected[7] = ((coord_bits >> 16u32) & 255u32) as u8;
+                                        refusal_expected[8] = ((coord_bits >> 24u32) & 255u32) as u8;
+                                        let expected_len: u64 = match view.frame_only {
+                                            true -> 5u64,
+                                            false -> 9u64
+                                        };
+                                        blocks? run_single_case_artifacts(
+                                            repo_root,
+                                            out_dir,
+                                            runner_path,
+                                            use_constructor,
+                                            use_evaluator,
+                                            evaluator_bytes,
+                                            compiler_driver_bytes,
+                                            target_kind,
+                                            timeout_seconds,
+                                            case_name,
+                                            packet_slice,
+                                            |suites|::EXPECT_REFUSAL,
+                                            0i32,
+                                            @refusal_expected[0..expected_len],
+                                            move seed_cache
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                };
+                let { ok as step_ok, cache as next_cache } = move step_outcome;
+                transition step_ok {
+                    false -> LoopRunOutcome { ok: false, cache: move next_cache },
+                    true ->
+                        blocks? loop_emit_authored(
+                            repo_root,
+                            store,
+                            case_filter,
+                            out_dir,
+                            runner_path,
+                            use_constructor,
+                            use_evaluator,
+                            evaluator_bytes,
+                            compiler_driver_bytes,
+                            target_kind,
+                            timeout_seconds,
+                            index + 1u64,
+                            total,
+                            move next_cache
+                        )
+                }
+            }
+        }
+    }
+
+    machine matches_filter_list(
+        filter_bytes: @[u8],
+        case_name: @[u8]
+    ) -> bool
+        reaches none {
+        transition filter_bytes.length == 0u64 {
+            true -> true,
+            false -> scan_filter_tokens(filter_bytes, case_name, 0u64)
+        }
+
+        machine scan_filter_tokens(
+            filter_bytes: @[u8],
+            case_name: @[u8],
+            cursor: u64
+        ) -> bool
+            requires cursor <= filter_bytes.length
+            reaches none
+            terminates by filter_bytes.length - cursor {
+            transition cursor == filter_bytes.length {
+                true -> false,
+                false -> {
+                    let token_end: u64 = find_zero_byte(filter_bytes, cursor);
+                    let next_cursor: u64 = match token_end < filter_bytes.length {
+                        true -> token_end + 1u64,
+                        false -> token_end
+                    };
+                    let token_match: bool = cursor < token_end && token_end <= filter_bytes.length && |buffer_lib|::bytes_equal(
+                        @filter_bytes[cursor..token_end],
+                        case_name
+                    );
+                    transition token_match {
+                        true -> true,
+                        false -> scan_filter_tokens(filter_bytes, case_name, next_cursor)
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_single_case_artifacts(
+        repo_root: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        evaluator_bytes: @[u8],
+        compiler_driver_bytes: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        case_name: @[u8],
+        packet_bytes: @[u8],
+        expected_kind: u32,
+        expected_exit: i32,
+        expected_bytes: @[u8],
+        seed_cache: |stamp_lib|::SeedCache
+    ) -> LoopRunOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let wrote_input: bool = blocks? write_case_suffixed_file(out_dir, case_name, ".input", packet_bytes);
+        transition wrote_input && (use_constructor || use_evaluator) {
+            false -> LoopRunOutcome { ok: wrote_input, cache: move seed_cache },
+            true -> {
+                let wrote_eereq: bool = match use_evaluator {
+                    false -> true,
+                    true -> blocks? emit_eereq_file(out_dir, case_name, evaluator_bytes, compiler_driver_bytes, packet_bytes)
+                };
+                match wrote_eereq {
+                    false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                    true -> {
+                        let invocation: |runner|::RunnerInvocationOutcome = blocks? |runner|::invoke_runner_bytes(
+                            runner_path,
+                            use_evaluator,
+                            evaluator_bytes,
+                            compiler_driver_bytes,
+                            packet_bytes,
+                            timeout_seconds
+                        );
+                        let { ok as invoke_ok, stdout_buffer } = move invocation;
+                        let next_outcome: LoopRunOutcome = match invoke_ok {
+                            false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                            true ->
+                                blocks? verify_case_stdout_buffer(
+                                    repo_root,
+                                    out_dir,
+                                    target_kind,
+                                    timeout_seconds,
+                                    case_name,
+                                    @stdout_buffer,
+                                    expected_kind,
+                                    expected_exit,
+                                    expected_bytes,
+                                    move seed_cache
+                                )
+                        };
+                        |buffer_lib|::buffer_close(move stdout_buffer);
+                        next_outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_case_stdout_buffer(
+        repo_root: @[u8],
+        out_dir: @[u8],
+        target_kind: u8,
+        timeout_seconds: u64,
+        case_name: @[u8],
+        stdout_buffer: @|buffer_lib|::ByteBuffer,
+        expected_kind: u32,
+        expected_exit: i32,
+        expected_bytes: @[u8],
+        seed_cache: |stamp_lib|::SeedCache
+    ) -> LoopRunOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+        let obs_length: u64 = stdout_buffer.length;
+        transition obs_length <= obs_storage.length {
+            false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+            true -> {
+                let observed_slice: @[u8] = @obs_storage[0..obs_length];
+                let wrote_output: bool = blocks? write_case_suffixed_file(out_dir, case_name, ".output", observed_slice);
+                let wrote_tape: bool = match expected_kind != |suites|::EXPECT_REFUSAL && observed_slice.length > 5u64 {
+                    true -> blocks? write_case_suffixed_file(out_dir, case_name, ".tape", @observed_slice[5..observed_slice.length]),
+                    false -> true
+                };
+                let verified_outcome: |runner|::TapeVerifyOutcome = blocks? |runner|::verify_compiled_output_with_cache(
+                    repo_root,
+                    out_dir,
+                    target_kind,
+                    move seed_cache,
+                    observed_slice,
+                    expected_kind,
+                    expected_exit,
+                    expected_bytes,
+                    timeout_seconds
+                );
+                let { passed, cache as next_cache } = move verified_outcome;
+                LoopRunOutcome {
+                    ok: wrote_output && wrote_tape && passed,
+                    cache: move next_cache
+                }
+            }
+        }
+    }
+
+    machine emit_eereq_file(
+        out_dir: @[u8],
+        case_name: @[u8],
+        evaluator_bytes: @[u8],
+        compiler_driver_bytes: @[u8],
+        packet_bytes: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let request_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+        match |requests_lib|::frame_epsilon_request(evaluator_bytes, compiler_driver_bytes, packet_bytes, move request_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
+                let req_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                let req_length: u64 = request_buffer.length;
+                let wrote: bool = match req_length <= req_storage.length {
+                    false -> false,
+                    true -> blocks? write_case_suffixed_file(out_dir, case_name, ".eereq", @req_storage[0..req_length])
+                };
+                |buffer_lib|::buffer_close(move request_buffer);
+                wrote
+            }
+        }
+    }
+
+    machine write_case_suffixed_file(
+        out_dir: @[u8],
+        case_name: @[u8],
+        suffix: @[u8],
+        contents: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let file_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(case_name);
+        match |buffer_lib|::buffer_push_slice(move file_init, suffix) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as file_name_buffer } -> {
+                let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_name_buffer.run);
+                let name_length: u64 = file_name_buffer.length;
+                let wrote_ok: bool = match name_length <= name_storage.length {
+                    false -> false,
+                    true -> {
+                        let path_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                        match |source_lib|::join_path(out_dir, @name_storage[0..name_length], move path_init) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                false
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                                let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                                let path_length: u64 = full_path.length;
+                                let wrote: bool = match path_length <= path_storage.length {
+                                    false -> false,
+                                    true -> blocks? |git_ops|::write_host_file_exact(@path_storage[0..path_length], contents)
+                                };
+                                |buffer_lib|::buffer_close(move full_path);
+                                wrote
+                            }
+                        }
+                    }
+                };
+                |buffer_lib|::buffer_close(move file_name_buffer);
+                wrote_ok
+            }
+        }
+    }
+}

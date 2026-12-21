@@ -1,0 +1,62 @@
+use dependency_tail_suites.omg as dependency_tail;
+use deployment_suites.omg as suites;
+use extended_suites.omg as extended;
+use packet_helpers.omg as helpers;
+use reach_suites.omg as reach;
+use reach_tail_suites.omg as reach_tail;
+
+// Pure `reaches none` unit tests for `services_lib`, runnable directly via
+// `omega run --tests` on the Psi interpreter without OS filesystem/process access.
+public trait ServicesTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_refusal_envelope_encoding()
+    satisfies ServicesTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    mutable encoded: [u8; 9];
+    |helpers|::fill_refusal_bytes(2u32, 0x12345678u32, @mutable encoded);
+    require_true(encoded[0] == 0u8);
+    require_true(encoded[1] == 2u8 && encoded[2] == 0u8 && encoded[3] == 0u8 && encoded[4] == 0u8);
+    require_true(encoded[5] == 0x78u8 && encoded[6] == 0x56u8 && encoded[7] == 0x34u8 && encoded[8] == 0x12u8);
+}
+
+public machine test_substring_and_suite_counts()
+    satisfies ServicesTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    let sample: @[u8] = "machine alpha() {} machine alpha_two() {}";
+    require_true(|helpers|::find_substring_index(sample, "alpha") == 8i64);
+    require_true(|helpers|::find_last_substring_index(sample, "alpha") == 27i64);
+    require_true(|helpers|::find_substring_index(sample, "absent") == -1i64);
+    require_true(|suites|::suite_ordinary_test_requirements_count() == 8u64);
+    require_true(|suites|::suite_fixture_satisfactions_count() == 4u64);
+    require_true(|suites|::suite_build_designators_count() == 28u64);
+    require_true(|suites|::suite_sealed_providers_count() == 6u64);
+    require_true(|suites|::suite_stream_primitives_count() == 6u64);
+    require_true(|suites|::suite_byte_input_count() == 31u64);
+    require_true(|extended|::suite_terminal_provider_selection_count() == 13u64);
+    require_true(|extended|::suite_build_dependencies_count() == 189u64);
+    require_true(|dependency_tail|::suite_dependency_tail_count() == 139u64);
+    require_true(|reach|::suite_service_reach_count() == 256u64);
+    require_true(|reach_tail|::suite_reach_tail_count() == 213u64);
+}

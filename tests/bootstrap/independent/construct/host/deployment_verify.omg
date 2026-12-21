@@ -1,0 +1,2550 @@
+use git_ops.omg;
+use package_inventory.omg;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {construct_lib}/hosted_graph.omg;
+use {construct_lib}/literal_parser.omg;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Closed-set `DRW2` packet parser, deployment origin verifier (committed Git
+// revisions and working trees), and historical `construct.py` graph loader.
+public data PacketView [copy] {
+    valid: bool;
+    purpose: u32;
+    version: u32;
+    package_count: u64;
+    edge_count: u64;
+    unit_count: u64;
+    build_source_count: u64;
+    entry_unit: u32;
+    entry_start: u32;
+    entry_end: u32;
+    package_offset: u64;
+    edge_offset: u64;
+    unit_offset: u64;
+    build_entry_offset: u64;
+    build_source_offset: u64;
+    arena_offset: u64;
+    arena_length: u64;
+}
+
+public data VerifyOutcome [linear] {
+    passed: bool;
+    detail: |buffer_lib|::ByteBuffer;
+}
+
+public machine verify_outcome_close(
+    outcome: VerifyOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let VerifyOutcome { passed as _, detail } = move outcome;
+    |buffer_lib|::buffer_close(move detail);
+}
+
+public machine invalid_packet_view(
+) -> PacketView
+    reaches none {
+    PacketView {
+        valid: false,
+        purpose: 0u32,
+        version: 0u32,
+        package_count: 0u64,
+        edge_count: 0u64,
+        unit_count: 0u64,
+        build_source_count: 0u64,
+        entry_unit: 0u32,
+        entry_start: 0u32,
+        entry_end: 0u32,
+        package_offset: 0u64,
+        edge_offset: 0u64,
+        unit_offset: 0u64,
+        build_entry_offset: 0u64,
+        build_source_offset: 0u64,
+        arena_offset: 0u64,
+        arena_length: 0u64
+    }
+}
+
+public machine make_verify_outcome(
+    passed: bool,
+    message: @[u8]
+) -> VerifyOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(256u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as initial_detail } ->
+            match |buffer_lib|::buffer_push_slice(move initial_detail, message) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_detail } -> VerifyOutcome { passed: false, detail: move kept_detail },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_detail } -> VerifyOutcome { passed: passed, detail: move full_detail }
+            }
+    }
+}
+
+public machine parse_packet_view(
+    packet: @[u8]
+) -> PacketView
+    reaches none {
+    let packet_length: u64 = packet.length;
+    transition packet_length < 36u64 {
+        true -> invalid_packet_view(),
+        false -> {
+            let purpose: u32 = |buffer_lib|::read_u32_le(packet, 0u64);
+            let version: u32 = |buffer_lib|::read_u32_le(packet, 4u64);
+            let package_count: u64 = |buffer_lib|::read_u32_le(packet, 8u64) as u64;
+            let edge_count: u64 = |buffer_lib|::read_u32_le(packet, 12u64) as u64;
+            let unit_count: u64 = |buffer_lib|::read_u32_le(packet, 16u64) as u64;
+            let entry_unit: u32 = |buffer_lib|::read_u32_le(packet, 20u64);
+            let entry_start: u32 = |buffer_lib|::read_u32_le(packet, 24u64);
+            let entry_end: u32 = |buffer_lib|::read_u32_le(packet, 28u64);
+            let arena_length: u64 = |buffer_lib|::read_u32_le(packet, 32u64) as u64;
+            let valid_purpose: bool = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
+            let valid_version: bool = version == 1u32 || version == 2u32;
+            let within_caps: bool = package_count <= |wire_v2|::MAX_PACKAGES && edge_count <= |wire_v2|::MAX_EDGES && unit_count <= |wire_v2|::MAX_TOTAL_UNITS;
+            transition valid_purpose && valid_version && within_caps {
+                false -> invalid_packet_view(),
+                true ->
+                    check_version_tail(
+                        packet,
+                        packet_length,
+                        purpose,
+                        version,
+                        package_count,
+                        edge_count,
+                        unit_count,
+                        entry_unit,
+                        entry_start,
+                        entry_end,
+                        arena_length
+                    )
+            }
+        }
+    }
+
+    machine check_version_tail(
+        packet: @[u8],
+        packet_length: u64,
+        purpose: u32,
+        version: u32,
+        package_count: u64,
+        edge_count: u64,
+        unit_count: u64,
+        entry_unit: u32,
+        entry_start: u32,
+        entry_end: u32,
+        arena_length: u64
+    ) -> PacketView
+        requires packet_length == packet.length
+            && package_count <= |wire_v2|::MAX_PACKAGES
+            && edge_count <= |wire_v2|::MAX_EDGES
+            && unit_count <= |wire_v2|::MAX_TOTAL_UNITS
+        reaches none {
+        transition version == 2u32 {
+            false -> {
+                transition packet_length < 36u64 {
+                    true -> invalid_packet_view(),
+                    false ->
+                        check_layout(
+                            packet,
+                            packet_length,
+                            36u64,
+                            purpose,
+                            version,
+                            package_count,
+                            edge_count,
+                            unit_count,
+                            0u64,
+                            entry_unit,
+                            entry_start,
+                            entry_end,
+                            arena_length
+                        )
+                }
+            },
+            true -> {
+                transition packet_length < 40u64 {
+                    true -> invalid_packet_view(),
+                    false -> {
+                        let build_source_count: u64 = |buffer_lib|::read_u32_le(packet, 36u64) as u64;
+                        transition build_source_count <= |wire_v2|::MAX_BUILD_UNITS {
+                            false -> invalid_packet_view(),
+                            true ->
+                                check_layout(
+                                    packet,
+                                    packet_length,
+                                    40u64,
+                                    purpose,
+                                    version,
+                                    package_count,
+                                    edge_count,
+                                    unit_count,
+                                    build_source_count,
+                                    entry_unit,
+                                    entry_start,
+                                    entry_end,
+                                    arena_length
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_layout(
+        packet: @[u8],
+        packet_length: u64,
+        header_bytes: u64,
+        purpose: u32,
+        version: u32,
+        package_count: u64,
+        edge_count: u64,
+        unit_count: u64,
+        build_source_count: u64,
+        entry_unit: u32,
+        entry_start: u32,
+        entry_end: u32,
+        arena_length: u64
+    ) -> PacketView
+        requires packet_length == packet.length
+            && header_bytes <= 40u64
+            && package_count <= |wire_v2|::MAX_PACKAGES
+            && edge_count <= |wire_v2|::MAX_EDGES
+            && unit_count <= |wire_v2|::MAX_TOTAL_UNITS
+            && build_source_count <= |wire_v2|::MAX_BUILD_UNITS
+        reaches none {
+        let package_bytes: u64 = package_count * |wire_v2|::PACKAGE_ROW_BYTES;
+        let edge_bytes: u64 = edge_count * |wire_v2|::EDGE_ROW_BYTES;
+        let unit_bytes: u64 = unit_count * |wire_v2|::UNIT_ROW_BYTES;
+        let build_entry_bytes: u64 = match version == 2u32 {
+            true -> package_count * |wire_v2|::BUILD_ENTRY_ROW_BYTES,
+            false -> 0u64
+        };
+        let build_source_bytes: u64 = match version == 2u32 {
+            true -> build_source_count * |wire_v2|::BUILD_SOURCE_ROW_BYTES,
+            false -> 0u64
+        };
+        let package_offset: u64 = header_bytes;
+        let edge_offset: u64 = package_offset + package_bytes;
+        let unit_offset: u64 = edge_offset + edge_bytes;
+        let build_entry_offset: u64 = unit_offset + unit_bytes;
+        let build_source_offset: u64 = build_entry_offset + build_entry_bytes;
+        let arena_offset: u64 = build_source_offset + build_source_bytes;
+        let expected_length: u64 = arena_offset +| arena_length;
+        let entry_span_ok: bool = (entry_start as u64) <= (entry_end as u64) && (entry_end as u64) <= arena_length;
+        let entry_unit_ok: bool = match purpose == |wire_v2|::PURPOSE_EXECUTABLE {
+            true -> unit_count > 0u64 && (entry_unit as u64) < unit_count,
+            false ->
+                match unit_count > 0u64 {
+                    true -> (entry_unit as u64) < unit_count,
+                    false -> entry_unit == 0u32
+                }
+        };
+        let view_ok: bool = expected_length == packet_length && entry_span_ok && entry_unit_ok && arena_length <= |wire_v2|::MAX_WIRE_WORD;
+        transition view_ok {
+            false -> invalid_packet_view(),
+            true -> {
+                let candidate: PacketView = PacketView {
+                    valid: true,
+                    purpose: purpose,
+                    version: version,
+                    package_count: package_count,
+                    edge_count: edge_count,
+                    unit_count: unit_count,
+                    build_source_count: build_source_count,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    package_offset: package_offset,
+                    edge_offset: edge_offset,
+                    unit_offset: unit_offset,
+                    build_entry_offset: build_entry_offset,
+                    build_source_offset: build_source_offset,
+                    arena_offset: arena_offset,
+                    arena_length: arena_length
+                };
+                let structural_ok: bool = validate_packet_tables(packet, candidate);
+                transition structural_ok {
+                    false -> invalid_packet_view(),
+                    true -> candidate
+                }
+            }
+        }
+    }
+
+    machine validate_packet_tables(
+        packet: @[u8],
+        view: PacketView
+    ) -> bool
+        requires view.package_count <= |wire_v2|::MAX_PACKAGES
+            && view.edge_count <= |wire_v2|::MAX_EDGES
+            && view.unit_count <= |wire_v2|::MAX_TOTAL_UNITS
+            && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
+        reaches none {
+        let packages_ok: bool = validate_package_rows(packet, view, 0u64, 0u64);
+        let edges_ok: bool = validate_edge_rows(packet, view, 0u64);
+        let units_ok: bool = validate_unit_rows(packet, view, 0u64);
+        let v2_ok: bool = match view.version == 2u32 {
+            false -> true,
+            true -> validate_v2_tables(packet, view)
+        };
+        packages_ok && edges_ok && units_ok && v2_ok
+    }
+
+    machine validate_package_rows(
+        packet: @[u8],
+        view: PacketView,
+        package_index: u64,
+        core_count: u64
+    ) -> bool
+        requires package_index <= view.package_count && view.package_count <= |wire_v2|::MAX_PACKAGES && core_count <= package_index
+        reaches none
+        terminates by view.package_count - package_index {
+        transition package_index == view.package_count {
+            true -> core_count <= 1u64,
+            false -> {
+                let row_offset: u64 = view.package_offset +| (package_index *| |wire_v2|::PACKAGE_ROW_BYTES);
+                transition packet.length >= 12u64 && row_offset <= packet.length - 12u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> false,
+                    true -> {
+                        let name_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                        let name_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64;
+                        let role: u32 = |buffer_lib|::read_u32_le(packet, row_offset + 8u64);
+                        let valid_role: bool = role <= |wire_v2|::ROLE_PRODUCT;
+                        let next_core: u64 = match role == |wire_v2|::ROLE_CORE {
+                            true -> core_count + 1u64,
+                            false -> core_count
+                        };
+                        transition valid_role && name_start < name_end && name_end <= view.arena_length {
+                            false -> false,
+                            true -> validate_package_rows(packet, view, package_index + 1u64, next_core)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_edge_rows(
+        packet: @[u8],
+        view: PacketView,
+        edge_index: u64
+    ) -> bool
+        requires edge_index <= view.edge_count && view.edge_count <= |wire_v2|::MAX_EDGES
+        reaches none
+        terminates by view.edge_count - edge_index {
+        transition edge_index == view.edge_count {
+            true -> true,
+            false -> {
+                let row_offset: u64 = view.edge_offset +| (edge_index *| |wire_v2|::EDGE_ROW_BYTES);
+                transition packet.length >= 16u64 && row_offset <= packet.length - 16u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> false,
+                    true -> {
+                        let requester: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                        let target: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64;
+                        let alias_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 8u64) as u64;
+                        let alias_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 12u64) as u64;
+                        transition requester < view.package_count && target < view.package_count && alias_start < alias_end && alias_end <= view.arena_length {
+                            false -> false,
+                            true -> validate_edge_rows(packet, view, edge_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_unit_rows(
+        packet: @[u8],
+        view: PacketView,
+        unit_index: u64
+    ) -> bool
+        requires unit_index <= view.unit_count && view.unit_count <= |wire_v2|::MAX_TOTAL_UNITS
+        reaches none
+        terminates by view.unit_count - unit_index {
+        transition unit_index == view.unit_count {
+            true -> true,
+            false -> {
+                let row_offset: u64 = view.unit_offset +| (unit_index *| |wire_v2|::UNIT_ROW_BYTES);
+                transition packet.length >= 20u64 && row_offset <= packet.length - 20u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> false,
+                    true -> {
+                        let owner: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                        let source_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64;
+                        let source_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 8u64) as u64;
+                        let path_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 12u64) as u64;
+                        let path_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 16u64) as u64;
+                        let packet_length_value: u64 = packet.length;
+                        let abs_path_start: u64 = view.arena_offset +| path_start;
+                        let abs_path_end: u64 = view.arena_offset +| path_end;
+                        let bounds_ok: bool = owner < view.package_count && source_start <= source_end && source_end <= view.arena_length && path_start < path_end
+                            && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value && abs_path_start <= abs_path_end
+                            && abs_path_end <= packet_length_value;
+                        transition bounds_ok {
+                            false -> false,
+                            true -> {
+                                let path_slice: @[u8] = @packet[abs_path_start..abs_path_end];
+                                transition |wire_v2|::is_canonical_relative_path(path_slice) {
+                                    false -> false,
+                                    true -> validate_unit_rows(packet, view, unit_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_v2_tables(
+        packet: @[u8],
+        view: PacketView
+    ) -> bool
+        requires view.package_count <= |wire_v2|::MAX_PACKAGES && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
+        reaches none {
+        let sources_ok: bool = validate_build_source_rows(packet, view, 0u64);
+        let entries_ok: bool = validate_build_entry_rows(packet, view, 0u64);
+        sources_ok && entries_ok
+    }
+
+    machine validate_build_source_rows(
+        packet: @[u8],
+        view: PacketView,
+        row_index: u64
+    ) -> bool
+        requires row_index <= view.build_source_count && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
+        reaches none
+        terminates by view.build_source_count - row_index {
+        transition row_index == view.build_source_count {
+            true -> true,
+            false -> {
+                let row_offset: u64 = view.build_source_offset +| (row_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
+                transition packet.length >= 20u64 && row_offset <= packet.length - 20u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> false,
+                    true -> {
+                        let supplier: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                        let source_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64;
+                        let source_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 8u64) as u64;
+                        let path_start: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 12u64) as u64;
+                        let path_end: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 16u64) as u64;
+                        let packet_length_value: u64 = packet.length;
+                        let abs_path_start: u64 = view.arena_offset +| path_start;
+                        let abs_path_end: u64 = view.arena_offset +| path_end;
+                        let bounds_ok: bool = supplier < view.package_count && source_start <= source_end && source_end <= view.arena_length && path_start < path_end
+                            && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value && abs_path_start <= abs_path_end
+                            && abs_path_end <= packet_length_value;
+                        transition bounds_ok {
+                            false -> false,
+                            true -> {
+                                let path_slice: @[u8] = @packet[abs_path_start..abs_path_end];
+                                transition |wire_v2|::is_canonical_relative_path(path_slice) {
+                                    false -> false,
+                                    true -> validate_build_source_rows(packet, view, row_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_build_entry_rows(
+        packet: @[u8],
+        view: PacketView,
+        row_index: u64
+    ) -> bool
+        requires row_index <= view.package_count && view.package_count <= |wire_v2|::MAX_PACKAGES && view.build_source_count <= |wire_v2|::MAX_BUILD_UNITS
+        reaches none
+        terminates by view.package_count - row_index {
+        transition row_index == view.package_count {
+            true -> true,
+            false -> {
+                let row_offset: u64 = view.build_entry_offset +| (row_index *| |wire_v2|::BUILD_ENTRY_ROW_BYTES);
+                transition packet.length >= 8u64 && row_offset <= packet.length - 8u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> false,
+                    true -> {
+                        let requester: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                        let build_source_index: u64 = |buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64;
+                        transition requester == row_index && build_source_index < view.build_source_count {
+                            false -> false,
+                            true -> {
+                                let source_row_offset: u64 = view.build_source_offset +| (build_source_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
+                                transition packet.length >= 20u64 && source_row_offset <= packet.length - 20u64 && source_row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                                    false -> false,
+                                    true -> {
+                                        let owner_pkg: u64 = |buffer_lib|::read_u32_le(packet, source_row_offset) as u64;
+                                        let path_start: u64 = |buffer_lib|::read_u32_le(packet, source_row_offset + 12u64) as u64;
+                                        let path_end: u64 = |buffer_lib|::read_u32_le(packet, source_row_offset + 16u64) as u64;
+                                        let packet_length_value: u64 = packet.length;
+                                        let abs_path_start: u64 = view.arena_offset +| path_start;
+                                        let abs_path_end: u64 = view.arena_offset +| path_end;
+                                        let bounds_ok: bool = path_start < path_end && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value
+                                            && abs_path_start <= abs_path_end && abs_path_end <= packet_length_value;
+                                        transition bounds_ok {
+                                            false -> false,
+                                            true -> {
+                                                let build_path: @[u8] = @packet[abs_path_start..abs_path_end];
+                                                transition build_entry_target_valid(packet, view, requester, owner_pkg, build_path) {
+                                                    false -> false,
+                                                    true -> validate_build_entry_rows(packet, view, row_index + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine build_entry_target_valid(
+            packet: @[u8],
+            view: PacketView,
+            requester: u64,
+            owner_pkg: u64,
+            build_path: @[u8]
+        ) -> bool
+            reaches none {
+            transition owner_pkg == requester {
+                true ->
+                    match |buffer_lib|::bytes_equal(build_path, "build.omg") {
+                        true -> true,
+                        false -> check_core_default_entry(packet, view, owner_pkg, build_path)
+                    },
+                false -> check_core_default_entry(packet, view, owner_pkg, build_path)
+            }
+        }
+
+        machine check_core_default_entry(
+            packet: @[u8],
+            view: PacketView,
+            owner_pkg: u64,
+            build_path: @[u8]
+        ) -> bool
+            reaches none {
+            transition |buffer_lib|::bytes_equal(build_path, "defaults/build.omg") {
+                false -> false,
+                true ->
+                    match owner_pkg < view.package_count {
+                        false -> false,
+                        true -> {
+                            let owner_pkg_row: u64 = view.package_offset +| (owner_pkg *| |wire_v2|::PACKAGE_ROW_BYTES);
+                            let role_offset: u64 = owner_pkg_row +| 8u64;
+                            transition packet.length >= 12u64 && owner_pkg_row <= packet.length - 12u64 && role_offset <= packet.length - 4u64 {
+                                false -> false,
+                                true -> |buffer_lib|::read_u32_le(packet, role_offset) == |wire_v2|::ROLE_CORE
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_deployment_packet_with_roots(
+    packet: @[u8],
+    repo_root: @[u8],
+    revision: @[u8],
+    roots: @[@[u8]],
+    has_imports_override: bool,
+    imports_override: @[u8]
+) -> VerifyOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let view: PacketView = parse_packet_view(packet);
+    transition view.valid {
+        false -> make_verify_outcome(false, "invalid or truncated deployment packet"),
+        true -> {
+            transition roots.length == view.package_count {
+                false -> make_verify_outcome(false, "package roots differ from the deployment package count"),
+                true -> blocks? verify_from_explicit_roots(packet, view, repo_root, revision, roots, has_imports_override, imports_override)
+            }
+        }
+    }
+
+    machine verify_from_explicit_roots(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        roots: @[@[u8]],
+        has_imports_override: bool,
+        imports_override: @[u8]
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(4096u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> make_verify_outcome(false, "failed allocating root arena"),
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as arena_init } ->
+                match |buffer_lib|::buffer_open(512u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move arena_init);
+                        make_verify_outcome(false, "failed allocating root spans")
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as spans_init } ->
+                        blocks? pack_and_verify_explicit_roots(
+                            packet,
+                            view,
+                            repo_root,
+                            revision,
+                            roots,
+                            0u64,
+                            move arena_init,
+                            move spans_init,
+                            has_imports_override,
+                            imports_override
+                        )
+                }
+        }
+    }
+
+    machine pack_and_verify_explicit_roots(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        roots: @[@[u8]],
+        root_index: u64,
+        root_arena: |buffer_lib|::ByteBuffer,
+        root_spans: |buffer_lib|::ByteBuffer,
+        has_imports_override: bool,
+        imports_override: @[u8]
+    ) -> VerifyOutcome
+        requires root_index <= roots.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition root_index == roots.length {
+            true -> {
+                let final_outcome: VerifyOutcome = blocks? verify_using_root_table(
+                    packet,
+                    view,
+                    repo_root,
+                    revision,
+                    @root_arena,
+                    @root_spans,
+                    has_imports_override,
+                    imports_override
+                );
+                |buffer_lib|::buffer_close(move root_arena);
+                |buffer_lib|::buffer_close(move root_spans);
+                move final_outcome
+            },
+            false -> {
+                let root_bytes: @[u8] = roots[root_index];
+                transition |wire_v2|::is_canonical_relative_path(root_bytes) {
+                    false -> {
+                        |buffer_lib|::buffer_close(move root_arena);
+                        |buffer_lib|::buffer_close(move root_spans);
+                        make_verify_outcome(false, "package roots must be distinct canonical relative paths")
+                    },
+                    true ->
+                        match append_root_entry(move root_arena, move root_spans, root_bytes) {
+                            RootBuildOutcome::Failed { arena as bad_a, spans as bad_s } -> {
+                                |buffer_lib|::buffer_close(move bad_a);
+                                |buffer_lib|::buffer_close(move bad_s);
+                                make_verify_outcome(false, "failed packing package roots")
+                            },
+                            RootBuildOutcome::Ok { arena as next_a, spans as next_s } ->
+                                blocks? pack_and_verify_explicit_roots(
+                                    packet,
+                                    view,
+                                    repo_root,
+                                    revision,
+                                    roots,
+                                    root_index + 1u64,
+                                    move next_a,
+                                    move next_s,
+                                    has_imports_override,
+                                    imports_override
+                                )
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_deployment_packet_with_nul_roots(
+    packet: @[u8],
+    repo_root: @[u8],
+    revision: @[u8],
+    roots_nul: @[u8],
+    has_imports_override: bool,
+    imports_override: @[u8]
+) -> VerifyOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let view: PacketView = parse_packet_view(packet);
+    transition view.valid {
+        false -> make_verify_outcome(false, "invalid or truncated deployment packet"),
+        true ->
+            match |buffer_lib|::buffer_open(4096u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> make_verify_outcome(false, "failed allocating root arena"),
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as arena_init } ->
+                    match |buffer_lib|::buffer_open(512u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move arena_init);
+                            make_verify_outcome(false, "failed allocating root spans")
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as spans_init } ->
+                            blocks? scan_nul_roots(
+                                packet,
+                                view,
+                                repo_root,
+                                revision,
+                                roots_nul,
+                                0u64,
+                                0u64,
+                                move arena_init,
+                                move spans_init,
+                                has_imports_override,
+                                imports_override
+                            )
+                    }
+            }
+    }
+
+    machine find_nul_end(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor {
+        transition cursor == bytes.length {
+            true -> cursor,
+            false ->
+                match bytes[cursor] == 0u8 {
+                    true -> cursor,
+                    false -> find_nul_end(bytes, cursor + 1u64)
+                }
+        }
+    }
+
+    machine scan_nul_roots(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        roots_nul: @[u8],
+        cursor: u64,
+        parsed_count: u64,
+        root_arena: |buffer_lib|::ByteBuffer,
+        root_spans: |buffer_lib|::ByteBuffer,
+        has_imports_override: bool,
+        imports_override: @[u8]
+    ) -> VerifyOutcome
+        requires cursor <= roots_nul.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == roots_nul.length {
+            true -> {
+                transition parsed_count == view.package_count {
+                    false -> {
+                        |buffer_lib|::buffer_close(move root_arena);
+                        |buffer_lib|::buffer_close(move root_spans);
+                        make_verify_outcome(false, "package roots differ from the deployment package count")
+                    },
+                    true -> {
+                        let outcome: VerifyOutcome = blocks? verify_using_root_table(
+                            packet,
+                            view,
+                            repo_root,
+                            revision,
+                            @root_arena,
+                            @root_spans,
+                            has_imports_override,
+                            imports_override
+                        );
+                        |buffer_lib|::buffer_close(move root_arena);
+                        |buffer_lib|::buffer_close(move root_spans);
+                        move outcome
+                    }
+                }
+            },
+            false -> {
+                let end_pos: u64 = find_nul_end(roots_nul, cursor);
+                let next_cursor: u64 = match end_pos < roots_nul.length {
+                    true -> end_pos + 1u64,
+                    false -> end_pos
+                };
+                let root_bytes: @[u8] = @roots_nul[cursor..end_pos];
+                transition |wire_v2|::is_canonical_relative_path(root_bytes) {
+                    false -> {
+                        |buffer_lib|::buffer_close(move root_arena);
+                        |buffer_lib|::buffer_close(move root_spans);
+                        make_verify_outcome(false, "package roots must be distinct canonical relative paths")
+                    },
+                    true ->
+                        match append_root_entry(move root_arena, move root_spans, root_bytes) {
+                            RootBuildOutcome::Failed { arena as bad_a, spans as bad_s } -> {
+                                |buffer_lib|::buffer_close(move bad_a);
+                                |buffer_lib|::buffer_close(move bad_s);
+                                make_verify_outcome(false, "failed packing package roots")
+                            },
+                            RootBuildOutcome::Ok { arena as next_a, spans as next_s } ->
+                                blocks? scan_nul_roots(
+                                    packet,
+                                    view,
+                                    repo_root,
+                                    revision,
+                                    roots_nul,
+                                    next_cursor,
+                                    parsed_count +| 1u64,
+                                    move next_a,
+                                    move next_s,
+                                    has_imports_override,
+                                    imports_override
+                                )
+                        }
+                }
+            }
+        }
+    }
+}
+
+data RootBuildOutcome {
+    case Ok(arena: |buffer_lib|::ByteBuffer, spans: |buffer_lib|::ByteBuffer);
+    case Failed(arena: |buffer_lib|::ByteBuffer, spans: |buffer_lib|::ByteBuffer);
+}
+
+machine append_root_entry(
+    arena: |buffer_lib|::ByteBuffer,
+    spans: |buffer_lib|::ByteBuffer,
+    root_bytes: @[u8]
+) -> RootBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let start_pos: u64 = arena.length;
+    let end_pos: u64 = start_pos +| root_bytes.length;
+    transition end_pos < start_pos {
+        true -> RootBuildOutcome::Failed { arena: move arena, spans: move spans },
+        false ->
+            match |buffer_lib|::buffer_push_slice(move arena, root_bytes) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_a } -> RootBuildOutcome::Failed { arena: move kept_a, spans: move spans },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_a } ->
+                    match |buffer_lib|::buffer_push_u64_le(move spans, start_pos) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_s } -> RootBuildOutcome::Failed { arena: move next_a, spans: move kept_s },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid_s } ->
+                            match |buffer_lib|::buffer_push_u64_le(move mid_s, end_pos) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_s2 } ->
+                                    RootBuildOutcome::Failed { arena: move next_a, spans: move kept_s2 },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_s } -> RootBuildOutcome::Ok { arena: move next_a, spans: move next_s }
+                            }
+                    }
+            }
+    }
+}
+
+public machine verify_deployment_packet(
+    packet: @[u8],
+    repo_root: @[u8],
+    revision: @[u8],
+    has_imports_override: bool,
+    imports_override: @[u8],
+    has_graph_override: bool,
+    graph_override: @|hosted_graph|::HostedGraph
+) -> VerifyOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let view: PacketView = parse_packet_view(packet);
+    transition view.valid {
+        false -> make_verify_outcome(false, "invalid or truncated deployment packet"),
+        true -> blocks? ensure_graph_and_verify(packet, view, repo_root, revision, has_imports_override, imports_override, has_graph_override, graph_override)
+    }
+
+    machine ensure_graph_and_verify(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        has_imports_override: bool,
+        imports_override: @[u8],
+        has_graph_override: bool,
+        graph_override: @|hosted_graph|::HostedGraph
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition has_graph_override {
+            true -> blocks? build_roots_from_graph_and_verify(packet, view, repo_root, revision, has_imports_override, imports_override, graph_override),
+            false ->
+                match blocks? load_historical_construct_graph(repo_root, revision) {
+                    |hosted_graph|::HostedGraphBuildOutcome::Failed -> make_verify_outcome(false, "failed loading hosted package graph from construct.py"),
+                    |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as loaded_graph } -> {
+                        let outcome: VerifyOutcome = blocks? build_roots_from_graph_and_verify(
+                            packet,
+                            view,
+                            repo_root,
+                            revision,
+                            has_imports_override,
+                            imports_override,
+                            @loaded_graph
+                        );
+                        |hosted_graph|::hosted_graph_close(move loaded_graph);
+                        move outcome
+                    }
+                }
+        }
+    }
+
+    machine build_roots_from_graph_and_verify(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        has_imports_override: bool,
+        imports_override: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(4096u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> make_verify_outcome(false, "failed allocating root arena"),
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as arena_init } ->
+                match |buffer_lib|::buffer_open(512u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move arena_init);
+                        make_verify_outcome(false, "failed allocating root spans")
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as spans_init } ->
+                        blocks? collect_graph_roots_loop(
+                            packet,
+                            view,
+                            repo_root,
+                            revision,
+                            has_imports_override,
+                            imports_override,
+                            active_graph,
+                            0u64,
+                            move arena_init,
+                            move spans_init
+                        )
+                }
+        }
+    }
+
+    machine collect_graph_roots_loop(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        has_imports_override: bool,
+        imports_override: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        package_index: u64,
+        root_arena: |buffer_lib|::ByteBuffer,
+        root_spans: |buffer_lib|::ByteBuffer
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition package_index >= view.package_count {
+            true -> {
+                let outcome: VerifyOutcome = blocks? verify_using_root_table(
+                    packet,
+                    view,
+                    repo_root,
+                    revision,
+                    @root_arena,
+                    @root_spans,
+                    has_imports_override,
+                    imports_override
+                );
+                |buffer_lib|::buffer_close(move root_arena);
+                |buffer_lib|::buffer_close(move root_spans);
+                move outcome
+            },
+            false -> {
+                let row_offset: u64 = view.package_offset +| (package_index *| |wire_v2|::PACKAGE_ROW_BYTES);
+                transition packet.length >= 12u64 && row_offset <= packet.length - 12u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> {
+                        |buffer_lib|::buffer_close(move root_arena);
+                        |buffer_lib|::buffer_close(move root_spans);
+                        make_verify_outcome(false, "package row out of bounds")
+                    },
+                    true -> {
+                        let name_start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, row_offset) as u64);
+                        let name_end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64);
+                        transition name_start <= name_end && name_end <= packet.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move root_arena);
+                                |buffer_lib|::buffer_close(move root_spans);
+                                make_verify_outcome(false, "package name slice out of bounds")
+                            },
+                            true -> {
+                                let pkg_name: @[u8] = @packet[name_start..name_end];
+                                let found_index: i64 = |hosted_graph|::hosted_graph_find_package(active_graph, pkg_name);
+                                transition found_index < 0i64 {
+                                    true -> {
+                                        |buffer_lib|::buffer_close(move root_arena);
+                                        |buffer_lib|::buffer_close(move root_spans);
+                                        make_verify_outcome(false, "unknown hosted package root")
+                                    },
+                                    false ->
+                                        match |buffer_lib|::buffer_open(256u64) {
+                                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                                |buffer_lib|::buffer_close(move root_arena);
+                                                |buffer_lib|::buffer_close(move root_spans);
+                                                make_verify_outcome(false, "failed allocating package root buffer")
+                                            },
+                                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as tmp_root } ->
+                                                match |hosted_graph|::hosted_graph_copy_package_root(active_graph, found_index as u64, move tmp_root) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |buffer_lib|::buffer_close(move kept);
+                                                        |buffer_lib|::buffer_close(move root_arena);
+                                                        |buffer_lib|::buffer_close(move root_spans);
+                                                        make_verify_outcome(false, "failed copying package root")
+                                                    },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_text_buffer } -> {
+                                                        let r_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_text_buffer.run);
+                                                        let relative_length: u64 = root_text_buffer.length;
+                                                        transition relative_length > 0u64 && relative_length <= r_slice.length {
+                                                            false -> {
+                                                                |buffer_lib|::buffer_close(move root_text_buffer);
+                                                                |buffer_lib|::buffer_close(move root_arena);
+                                                                |buffer_lib|::buffer_close(move root_spans);
+                                                                make_verify_outcome(false, "empty graph package root")
+                                                            },
+                                                            true -> {
+                                                                let push_res: RootBuildOutcome = append_root_entry(
+                                                                    move root_arena,
+                                                                    move root_spans,
+                                                                    @r_slice[0..relative_length]
+                                                                );
+                                                                |buffer_lib|::buffer_close(move root_text_buffer);
+                                                                match push_res {
+                                                                    RootBuildOutcome::Failed { arena as bad_a, spans as bad_s } -> {
+                                                                        |buffer_lib|::buffer_close(move bad_a);
+                                                                        |buffer_lib|::buffer_close(move bad_s);
+                                                                        make_verify_outcome(false, "failed appending graph package root")
+                                                                    },
+                                                                    RootBuildOutcome::Ok { arena as next_a, spans as next_s } ->
+                                                                        blocks? collect_graph_roots_loop(
+                                                                            packet,
+                                                                            view,
+                                                                            repo_root,
+                                                                            revision,
+                                                                            has_imports_override,
+                                                                            imports_override,
+                                                                            active_graph,
+                                                                            package_index + 1u64,
+                                                                            move next_a,
+                                                                            move next_s
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ClaimResult [linear] {
+    ok: bool;
+    claimed_arena: |buffer_lib|::ByteBuffer;
+    claimed_spans: |buffer_lib|::ByteBuffer;
+}
+
+machine verify_using_root_table(
+    packet: @[u8],
+    view: PacketView,
+    repo_root: @[u8],
+    revision: @[u8],
+    root_arena: @|buffer_lib|::ByteBuffer,
+    root_spans: @|buffer_lib|::ByteBuffer,
+    has_imports_override: bool,
+    imports_override: @[u8]
+) -> VerifyOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let ra_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_arena.run);
+    let rs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_spans.run);
+    let ra_len: u64 = root_arena.length;
+    let rs_len: u64 = root_spans.length;
+    transition ra_len <= ra_storage.length && rs_len <= rs_storage.length && rs_len == view.package_count *| 16u64 {
+        false -> make_verify_outcome(false, "package roots differ from the deployment package count"),
+        true -> {
+            let root_arena_slice: @[u8] = @ra_storage[0..ra_len];
+            let root_spans_slice: @[u8] = @rs_storage[0..rs_len];
+            transition check_roots_distinct(root_arena_slice, root_spans_slice, view.package_count, 0u64) {
+                false -> make_verify_outcome(false, "package roots must be distinct canonical relative paths"),
+                true -> {
+                    let units_dup_outcome: VerifyOutcome = check_table_unique_and_build_rules(packet, view, root_arena_slice, root_spans_slice, false);
+                    let units_ok: bool = units_dup_outcome.passed;
+                    transition units_ok {
+                        false -> move units_dup_outcome,
+                        true -> {
+                            verify_outcome_close(move units_dup_outcome);
+                            transition view.version == 2u32 {
+                                false ->
+                                    blocks? check_imports_and_all_packages(
+                                        packet,
+                                        view,
+                                        repo_root,
+                                        revision,
+                                        root_arena_slice,
+                                        root_spans_slice,
+                                        has_imports_override,
+                                        imports_override
+                                    ),
+                                true -> {
+                                    let builds_dup_outcome: VerifyOutcome = check_table_unique_and_build_rules(
+                                        packet,
+                                        view,
+                                        root_arena_slice,
+                                        root_spans_slice,
+                                        true
+                                    );
+                                    transition builds_dup_outcome.passed {
+                                        false -> move builds_dup_outcome,
+                                        true -> {
+                                            verify_outcome_close(move builds_dup_outcome);
+                                            blocks? check_imports_and_all_packages(
+                                                packet,
+                                                view,
+                                                repo_root,
+                                                revision,
+                                                root_arena_slice,
+                                                root_spans_slice,
+                                                has_imports_override,
+                                                imports_override
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_root_at(
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        package_index: u64
+    ) -> @[u8]
+        reaches none {
+        let off: u64 = package_index *| 16u64;
+        transition root_spans_slice.length >= 16u64 && off <= root_spans_slice.length - 16u64 {
+            false -> "",
+            true -> {
+                let start_pos: u64 = |buffer_lib|::read_u64_le(root_spans_slice, off);
+                let end_off: u64 = off +| 8u64;
+                transition root_spans_slice.length >= 8u64 && end_off <= root_spans_slice.length - 8u64 {
+                    false -> "",
+                    true -> {
+                        let end_pos: u64 = |buffer_lib|::read_u64_le(root_spans_slice, end_off);
+                        transition start_pos <= end_pos && end_pos <= root_arena_slice.length {
+                            false -> "",
+                            true -> @root_arena_slice[start_pos..end_pos]
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_roots_distinct(
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        package_count: u64,
+        package_index: u64
+    ) -> bool
+        requires package_index <= package_count
+        reaches none
+        terminates by package_count - package_index {
+        transition package_index == package_count {
+            true -> true,
+            false -> {
+                let current_root: @[u8] = read_root_at(root_arena_slice, root_spans_slice, package_index);
+                transition |wire_v2|::is_canonical_relative_path(current_root) && !root_exists_before(
+                        root_arena_slice,
+                        root_spans_slice,
+                        package_index,
+                        current_root,
+                        0u64
+                    ) {
+                    false -> false,
+                    true -> check_roots_distinct(root_arena_slice, root_spans_slice, package_count, package_index + 1u64)
+                }
+            }
+        }
+
+        machine root_exists_before(
+            root_arena_slice: @[u8],
+            root_spans_slice: @[u8],
+            limit_index: u64,
+            target_root: @[u8],
+            scan_index: u64
+        ) -> bool
+            requires scan_index <= limit_index
+            reaches none
+            terminates by limit_index - scan_index {
+            transition scan_index == limit_index {
+                true -> false,
+                false ->
+                    match |buffer_lib|::bytes_equal(read_root_at(root_arena_slice, root_spans_slice, scan_index), target_root) {
+                        true -> true,
+                        false -> root_exists_before(root_arena_slice, root_spans_slice, limit_index, target_root, scan_index + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine is_required_build_file(
+        package_root: @[u8],
+        rel_path: @[u8]
+    ) -> bool
+        reaches none {
+        |buffer_lib|::bytes_equal(rel_path, "build.omg") || (|buffer_lib|::bytes_equal(package_root, "source/library/core") && |buffer_lib|::bytes_equal(
+            rel_path,
+            "defaults/build.omg"
+        )) || (|buffer_lib|::bytes_equal(package_root, "source/application") && |buffer_lib|::bytes_equal(rel_path, "product.omg"))
+    }
+
+    machine check_table_unique_and_build_rules(
+        packet: @[u8],
+        view: PacketView,
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        is_build_table: bool
+    ) -> VerifyOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let rows_start: u64 = match is_build_table {
+            false -> view.unit_offset,
+            true -> view.build_source_offset
+        };
+        let row_count: u64 = match is_build_table {
+            false -> view.unit_count,
+            true -> view.build_source_count
+        };
+        check_row_loop(packet, view, root_arena_slice, root_spans_slice, is_build_table, rows_start, row_count, 0u64)
+
+        machine check_row_loop(
+            packet: @[u8],
+            view: PacketView,
+            root_arena_slice: @[u8],
+            root_spans_slice: @[u8],
+            is_build_table: bool,
+            rows_start: u64,
+            row_count: u64,
+            row_index: u64
+        ) -> VerifyOutcome
+            requires row_index <= row_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by row_count - row_index {
+            transition row_index == row_count {
+                true -> make_verify_outcome(true, "ok"),
+                false -> {
+                    let row_offset: u64 = rows_start +| (row_index *| |wire_v2|::UNIT_ROW_BYTES);
+                    transition packet.length >= 20u64 && row_offset <= packet.length - 20u64 {
+                        false -> make_verify_outcome(false, "unit row out of bounds"),
+                        true -> {
+                            let off12: u64 = row_offset +| 12u64;
+                            let off16: u64 = row_offset +| 16u64;
+                            transition off12 <= packet.length - 4u64 && off16 <= packet.length - 4u64 {
+                                false -> make_verify_outcome(false, "unit row out of bounds"),
+                                true -> {
+                                    let owner: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                                    let path_start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, off12) as u64);
+                                    let path_end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, off16) as u64);
+                                    transition owner < view.package_count && path_start < path_end && path_end <= packet.length {
+                                        false -> make_verify_outcome(false, "unit row owner or path out of bounds"),
+                                        true -> {
+                                            let row_path: @[u8] = @packet[path_start..path_end];
+                                            let owner_root: @[u8] = read_root_at(root_arena_slice, root_spans_slice, owner);
+                                            transition !is_build_table && is_required_build_file(owner_root, row_path) {
+                                                true -> make_verify_outcome(false, "authored Build file appeared among Product sources"),
+                                                false -> {
+                                                    transition has_earlier_duplicate(packet, view.arena_offset, rows_start, owner, row_path, row_index, 0u64) {
+                                                        true -> make_verify_outcome(false, "duplicate or invalid package source path"),
+                                                        false ->
+                                                            check_row_loop(
+                                                                packet,
+                                                                view,
+                                                                root_arena_slice,
+                                                                root_spans_slice,
+                                                                is_build_table,
+                                                                rows_start,
+                                                                row_count,
+                                                                row_index + 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine has_earlier_duplicate(
+            packet: @[u8],
+            arena_offset: u64,
+            rows_start: u64,
+            target_owner: u64,
+            target_path: @[u8],
+            limit_index: u64,
+            scan_index: u64
+        ) -> bool
+            requires scan_index <= limit_index
+            reaches none
+            terminates by limit_index - scan_index {
+            transition scan_index == limit_index {
+                true -> false,
+                false -> {
+                    let row_offset: u64 = rows_start +| (scan_index *| |wire_v2|::UNIT_ROW_BYTES);
+                    transition packet.length >= 20u64 && row_offset <= packet.length - 20u64 {
+                        false -> true,
+                        true -> {
+                            let earlier_owner: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                            transition earlier_owner == target_owner {
+                                false -> has_earlier_duplicate(packet, arena_offset, rows_start, target_owner, target_path, limit_index, scan_index + 1u64),
+                                true -> {
+                                    let off12: u64 = row_offset +| 12u64;
+                                    let off16: u64 = row_offset +| 16u64;
+                                    transition off12 <= packet.length - 4u64 && off16 <= packet.length - 4u64 {
+                                        false -> true,
+                                        true -> {
+                                            let p_start: u64 = arena_offset +| (|buffer_lib|::read_u32_le(packet, off12) as u64);
+                                            let p_end: u64 = arena_offset +| (|buffer_lib|::read_u32_le(packet, off16) as u64);
+                                            transition p_start <= p_end && p_end <= packet.length {
+                                                false -> true,
+                                                true ->
+                                                    match |buffer_lib|::bytes_equal(@packet[p_start..p_end], target_path) {
+                                                        true -> true,
+                                                        false ->
+                                                            has_earlier_duplicate(
+                                                                packet,
+                                                                arena_offset,
+                                                                rows_start,
+                                                                target_owner,
+                                                                target_path,
+                                                                limit_index,
+                                                                scan_index + 1u64
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_imports_and_all_packages(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        has_imports_override: bool,
+        imports_override: @[u8]
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let rev_ok: bool = match revision.length > 0u64 {
+            false -> true,
+            true -> blocks? |git_ops|::check_revision(repo_root, revision)
+        };
+        transition rev_ok {
+            false -> make_verify_outcome(false, "deployment revision must name a commit"),
+            true -> {
+                let first_is_app: bool = view.package_count > 0u64 && |buffer_lib|::bytes_equal(
+                    read_root_at(root_arena_slice, root_spans_slice, 0u64),
+                    "source/application"
+                );
+                transition has_imports_override || !first_is_app {
+                    true -> {
+                        transition has_imports_override {
+                            true ->
+                                blocks? verify_imports_then_packages(packet, view, repo_root, revision, root_arena_slice, root_spans_slice, imports_override),
+                            false -> blocks? verify_imports_then_packages(packet, view, repo_root, revision, root_arena_slice, root_spans_slice, "")
+                        }
+                    },
+                    false ->
+                        match blocks? |git_ops|::hosted_imports_read(repo_root, revision, revision.length > 0u64) {
+                            |git_ops|::BytesOutcome::Failed -> make_verify_outcome(false, "cannot read hosted-imports.sources"),
+                            |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
+                                let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                                let imp_len: u64 = imports_buffer.length;
+                                transition imp_len <= imp_storage.length {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        make_verify_outcome(false, "invalid imports buffer length")
+                                    },
+                                    true -> {
+                                        let outcome: VerifyOutcome = blocks? verify_imports_then_packages(
+                                            packet,
+                                            view,
+                                            repo_root,
+                                            revision,
+                                            root_arena_slice,
+                                            root_spans_slice,
+                                            @imp_storage[0..imp_len]
+                                        );
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        move outcome
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine verify_imports_then_packages(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        imports_tsv: @[u8]
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition imports_roots_all_present(imports_tsv, 0u64, root_arena_slice, root_spans_slice, view.package_count) {
+            false -> make_verify_outcome(false, "explicit hosted import belongs to an absent package"),
+            true -> {
+                transition revision.length > 0u64 {
+                    true -> {
+                        let rev_cache: |package_inventory|::RevisionSourceCache = blocks? |package_inventory|::revision_source_cache_build_for_roots(
+                            repo_root,
+                            revision,
+                            root_arena_slice,
+                            root_spans_slice
+                        );
+                        transition rev_cache.valid {
+                            false -> {
+                                |package_inventory|::revision_source_cache_close(move rev_cache);
+                                make_verify_outcome(false, "failed building revision source cache")
+                            },
+                            true ->
+                                blocks? run_verified_loop_with_cache(
+                                    packet,
+                                    view,
+                                    repo_root,
+                                    revision,
+                                    true,
+                                    move rev_cache,
+                                    root_arena_slice,
+                                    root_spans_slice,
+                                    imports_tsv
+                                )
+                        }
+                    },
+                    false -> {
+                        let empty_cache: |package_inventory|::RevisionSourceCache = |package_inventory|::revision_source_cache_empty();
+                        blocks? run_verified_loop_with_cache(
+                            packet,
+                            view,
+                            repo_root,
+                            revision,
+                            false,
+                            move empty_cache,
+                            root_arena_slice,
+                            root_spans_slice,
+                            imports_tsv
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_verified_loop_with_cache(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        has_revision: bool,
+        rev_cache: |package_inventory|::RevisionSourceCache,
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        imports_tsv: @[u8]
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        match |buffer_lib|::buffer_open(32768u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                |package_inventory|::revision_source_cache_close(move rev_cache);
+                make_verify_outcome(false, "failed allocating claimed paths buffer")
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as claimed_arena_init } ->
+                match |buffer_lib|::buffer_open(8192u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move claimed_arena_init);
+                        |package_inventory|::revision_source_cache_close(move rev_cache);
+                        make_verify_outcome(false, "failed allocating claimed spans buffer")
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as claimed_spans_init } -> {
+                        let final_res: VerifyOutcome = blocks? verify_all_packages_loop(
+                            packet,
+                            view,
+                            repo_root,
+                            revision,
+                            has_revision,
+                            @rev_cache,
+                            root_arena_slice,
+                            root_spans_slice,
+                            imports_tsv,
+                            0u64,
+                            move claimed_arena_init,
+                            move claimed_spans_init
+                        );
+                        |package_inventory|::revision_source_cache_close(move rev_cache);
+                        move final_res
+                    }
+                }
+        }
+    }
+
+    machine imports_roots_all_present(
+        imports_tsv: @[u8],
+        cursor: u64,
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        package_count: u64
+    ) -> bool
+        requires cursor <= imports_tsv.length
+        reaches none
+        terminates by imports_tsv.length - cursor {
+        transition cursor == imports_tsv.length {
+            true -> true,
+            false -> {
+                let line_end: u64 = find_byte(imports_tsv, cursor, 10u8);
+                let line: @[u8] = @imports_tsv[cursor..line_end];
+                let next_cursor: u64 = match line_end < imports_tsv.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let trimmed_len: u64 = trim_line_end_spaces(line, line.length);
+                transition trimmed_len == 0u64 {
+                    true -> imports_roots_all_present(imports_tsv, next_cursor, root_arena_slice, root_spans_slice, package_count),
+                    false -> {
+                        let sep_pos: u64 = find_first_ws(@line[0..trimmed_len], 0u64);
+                        transition sep_pos == 0u64 || sep_pos >= trimmed_len || sep_pos > line.length {
+                            true -> false,
+                            false -> {
+                                let imp_root: @[u8] = @line[0..sep_pos];
+                                transition has_root_in_table(root_arena_slice, root_spans_slice, package_count, imp_root, 0u64) {
+                                    false -> false,
+                                    true -> imports_roots_all_present(imports_tsv, next_cursor, root_arena_slice, root_spans_slice, package_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_byte(
+            bytes: @[u8],
+            cursor: u64,
+            target: u8
+        ) -> u64
+            requires cursor <= bytes.length
+            ensures result >= cursor && result <= bytes.length
+            reaches none
+            terminates by bytes.length - cursor {
+            transition cursor == bytes.length {
+                true -> cursor,
+                false ->
+                    match bytes[cursor] == target {
+                        true -> cursor,
+                        false -> find_byte(bytes, cursor + 1u64, target)
+                    }
+            }
+        }
+
+        machine trim_line_end_spaces(
+            bytes: @[u8],
+            end_pos: u64
+        ) -> u64
+            requires end_pos <= bytes.length
+            ensures result <= bytes.length
+            reaches none
+            terminates by end_pos {
+            transition end_pos == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let tail_byte: u8 = bytes[end_pos - 1u64];
+                    match tail_byte == 32u8 || tail_byte == 9u8 || tail_byte == 13u8 {
+                        true -> trim_line_end_spaces(bytes, end_pos - 1u64),
+                        false -> end_pos
+                    }
+                }
+            }
+        }
+
+        machine find_first_ws(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            ensures result >= cursor && result <= bytes.length
+            reaches none
+            terminates by bytes.length - cursor {
+            transition cursor == bytes.length {
+                true -> cursor,
+                false -> {
+                    let byte_entry_value: u8 = bytes[cursor];
+                    match byte_entry_value == 32u8 || byte_entry_value == 9u8 {
+                        true -> cursor,
+                        false -> find_first_ws(bytes, cursor + 1u64)
+                    }
+                }
+            }
+        }
+
+        machine has_root_in_table(
+            root_arena_slice: @[u8],
+            root_spans_slice: @[u8],
+            package_count: u64,
+            target_root: @[u8],
+            scan_index: u64
+        ) -> bool
+            requires scan_index <= package_count
+            reaches none
+            terminates by package_count - scan_index {
+            transition scan_index == package_count {
+                true -> false,
+                false ->
+                    match |buffer_lib|::bytes_equal(read_root_at(root_arena_slice, root_spans_slice, scan_index), target_root) {
+                        true -> true,
+                        false -> has_root_in_table(root_arena_slice, root_spans_slice, package_count, target_root, scan_index + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine is_nested_root(
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        package_count: u64,
+        self_index: u64,
+        self_root: @[u8],
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= package_count
+        reaches none
+        terminates by package_count - scan_index {
+        transition scan_index == package_count {
+            true -> false,
+            false -> {
+                transition scan_index == self_index {
+                    true -> is_nested_root(root_arena_slice, root_spans_slice, package_count, self_index, self_root, scan_index + 1u64),
+                    false -> {
+                        let parent_root: @[u8] = read_root_at(root_arena_slice, root_spans_slice, scan_index);
+                        let min_child_len: u64 = parent_root.length +| 1u64;
+                        let is_parent: bool = parent_root.length < self_root.length && self_root.length > min_child_len && |buffer_lib|::bytes_starts_with(
+                            self_root,
+                            parent_root
+                        ) && self_root[parent_root.length] == 47u8;
+                        match is_parent {
+                            true -> true,
+                            false -> is_nested_root(root_arena_slice, root_spans_slice, package_count, self_index, self_root, scan_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine inventory_has_path(
+        rows_buffer: @|buffer_lib|::ByteBuffer,
+        paths_buffer: @|buffer_lib|::ByteBuffer,
+        target_path: @[u8]
+    ) -> bool
+        reaches none {
+        let rows_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+        let paths_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+        let relative_length: u64 = rows_buffer.length;
+        let p_len: u64 = paths_buffer.length;
+        transition relative_length <= rows_s.length && p_len <= paths_s.length {
+            false -> false,
+            true -> scan_rows_for_path(@rows_s[0..relative_length], @paths_s[0..p_len], 0u64, target_path)
+        }
+
+        machine scan_rows_for_path(
+            rows_slice: @[u8],
+            paths_slice: @[u8],
+            offset: u64,
+            target_path: @[u8]
+        ) -> bool
+            requires offset <= rows_slice.length
+            reaches none
+            terminates by rows_slice.length - offset {
+            transition offset == rows_slice.length {
+                true -> false,
+                false -> {
+                    let next_off: u64 = offset +| |git_ops|::SOURCE_ROW_BYTES;
+                    transition next_off > offset && next_off <= rows_slice.length && rows_slice.length >= 16u64 && offset <= rows_slice.length - 16u64 {
+                        false -> false,
+                        true -> {
+                            let p_start: u64 = |buffer_lib|::read_u64_le(rows_slice, offset);
+                            let p_end: u64 = |buffer_lib|::read_u64_le(rows_slice, offset + 8u64);
+                            transition p_start <= p_end && p_end <= paths_slice.length {
+                                false -> false,
+                                true ->
+                                    match |buffer_lib|::bytes_equal(@paths_slice[p_start..p_end], target_path) {
+                                        true -> true,
+                                        false -> scan_rows_for_path(rows_slice, paths_slice, next_off, target_path)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_package_claimed_paths(
+        claimed_arena: |buffer_lib|::ByteBuffer,
+        claimed_spans: |buffer_lib|::ByteBuffer,
+        package_root: @[u8],
+        rows_buffer: @|buffer_lib|::ByteBuffer,
+        paths_buffer: @|buffer_lib|::ByteBuffer
+    ) -> ClaimResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let rows_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+        let paths_s: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+        let relative_length: u64 = rows_buffer.length;
+        let p_len: u64 = paths_buffer.length;
+        transition relative_length <= rows_s.length && p_len <= paths_s.length {
+            false -> ClaimResult {
+                    ok: false,
+                    claimed_arena: move claimed_arena,
+                    claimed_spans: move claimed_spans
+                },
+            true -> claim_rows_loop(move claimed_arena, move claimed_spans, package_root, @rows_s[0..relative_length], @paths_s[0..p_len], 0u64)
+        }
+
+        machine claim_rows_loop(
+            claimed_arena: |buffer_lib|::ByteBuffer,
+            claimed_spans: |buffer_lib|::ByteBuffer,
+            package_root: @[u8],
+            rows_slice: @[u8],
+            paths_slice: @[u8],
+            row_offset: u64
+        ) -> ClaimResult
+            requires row_offset <= rows_slice.length
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by rows_slice.length - row_offset {
+            transition row_offset == rows_slice.length {
+                true -> ClaimResult {
+                        ok: true,
+                        claimed_arena: move claimed_arena,
+                        claimed_spans: move claimed_spans
+                    },
+                false -> {
+                    let next_off: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
+                    transition next_off > row_offset && next_off <= rows_slice.length && rows_slice.length >= 16u64 && row_offset <= rows_slice.length - 16u64 {
+                        false -> ClaimResult {
+                                ok: false,
+                                claimed_arena: move claimed_arena,
+                                claimed_spans: move claimed_spans
+                            },
+                        true -> {
+                            let p_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset);
+                            let p_end: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset + 8u64);
+                            transition p_start <= p_end && p_end <= paths_slice.length {
+                                false -> ClaimResult {
+                                        ok: false,
+                                        claimed_arena: move claimed_arena,
+                                        claimed_spans: move claimed_spans
+                                    },
+                                true -> {
+                                    let rel_path: @[u8] = @paths_slice[p_start..p_end];
+                                    let overlap: bool = check_claimed_overlap(@claimed_arena, @claimed_spans, package_root, rel_path);
+                                    transition overlap {
+                                        true -> ClaimResult {
+                                                ok: false,
+                                                claimed_arena: move claimed_arena,
+                                                claimed_spans: move claimed_spans
+                                            },
+                                        false -> {
+                                            let start_pos: u64 = claimed_arena.length;
+                                            match |buffer_lib|::buffer_push_two(move claimed_arena, package_root, "/") {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                    ClaimResult {
+                                                        ok: false,
+                                                        claimed_arena: move kept,
+                                                        claimed_spans: move claimed_spans
+                                                    },
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_slash } ->
+                                                    match |buffer_lib|::buffer_push_slice(move with_slash, rel_path) {
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept2 } ->
+                                                            ClaimResult {
+                                                                ok: false,
+                                                                claimed_arena: move kept2,
+                                                                claimed_spans: move claimed_spans
+                                                            },
+                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_claimed } -> {
+                                                            let end_pos: u64 = next_claimed.length;
+                                                            match |buffer_lib|::buffer_push_u64_le(move claimed_spans, start_pos) {
+                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as key_slice_first } ->
+                                                                    ClaimResult {
+                                                                        ok: false,
+                                                                        claimed_arena: move next_claimed,
+                                                                        claimed_spans: move key_slice_first
+                                                                    },
+                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid_spans } ->
+                                                                    match |buffer_lib|::buffer_push_u64_le(move mid_spans, end_pos) {
+                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as key_slice_second } ->
+                                                                            ClaimResult {
+                                                                                ok: false,
+                                                                                claimed_arena: move next_claimed,
+                                                                                claimed_spans: move key_slice_second
+                                                                            },
+                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_spans } ->
+                                                                            claim_rows_loop(
+                                                                                move next_claimed,
+                                                                                move next_spans,
+                                                                                package_root,
+                                                                                rows_slice,
+                                                                                paths_slice,
+                                                                                next_off
+                                                                            )
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_claimed_overlap(
+            claimed_arena: @|buffer_lib|::ByteBuffer,
+            claimed_spans: @|buffer_lib|::ByteBuffer,
+            package_root: @[u8],
+            rel_path: @[u8]
+        ) -> bool
+            reaches none {
+            let contents_arena_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@claimed_arena.run);
+            let child_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@claimed_spans.run);
+            let ca_len: u64 = claimed_arena.length;
+            let cs_len: u64 = claimed_spans.length;
+            let expected_len: u64 = package_root.length +| 1u64 +| rel_path.length;
+            transition ca_len <= contents_arena_slice.length && cs_len <= child_slice.length {
+                false -> true,
+                true -> scan_claimed(@contents_arena_slice[0..ca_len], @child_slice[0..cs_len], 0u64, package_root, rel_path, expected_len)
+            }
+
+            machine scan_claimed(
+                arena_slice: @[u8],
+                spans_slice: @[u8],
+                offset: u64,
+                package_root: @[u8],
+                rel_path: @[u8],
+                expected_len: u64
+            ) -> bool
+                requires offset <= spans_slice.length
+                reaches none
+                terminates by spans_slice.length - offset {
+                transition offset == spans_slice.length {
+                    true -> false,
+                    false -> {
+                        let next_off: u64 = offset +| 16u64;
+                        transition next_off > offset && next_off <= spans_slice.length && spans_slice.length >= 16u64 && offset <= spans_slice.length - 16u64 {
+                            false -> true,
+                            true -> {
+                                let c_start: u64 = |buffer_lib|::read_u64_le(spans_slice, offset);
+                                let c_end: u64 = |buffer_lib|::read_u64_le(spans_slice, offset + 8u64);
+                                transition c_start <= c_end && c_end <= arena_slice.length {
+                                    false -> true,
+                                    true -> {
+                                        let candidate: @[u8] = @arena_slice[c_start..c_end];
+                                        let sep_pos: u64 = package_root.length;
+                                        let rel_start: u64 = sep_pos +| 1u64;
+                                        let matches_here: bool = candidate.length == expected_len && sep_pos < candidate.length && rel_start <= candidate.length
+                                            && |buffer_lib|::bytes_starts_with(candidate, package_root) && candidate[sep_pos] == 47u8 && |buffer_lib|::bytes_equal(
+                                            @candidate[rel_start..candidate.length],
+                                            rel_path
+                                        );
+                                        match matches_here {
+                                            true -> true,
+                                            false -> scan_claimed(arena_slice, spans_slice, next_off, package_root, rel_path, expected_len)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_all_packages_loop(
+        packet: @[u8],
+        view: PacketView,
+        repo_root: @[u8],
+        revision: @[u8],
+        has_revision: bool,
+        rev_cache: @|package_inventory|::RevisionSourceCache,
+        root_arena_slice: @[u8],
+        root_spans_slice: @[u8],
+        imports_tsv: @[u8],
+        package_index: u64,
+        claimed_arena: |buffer_lib|::ByteBuffer,
+        claimed_spans: |buffer_lib|::ByteBuffer
+    ) -> VerifyOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition package_index >= view.package_count {
+            true -> {
+                |buffer_lib|::buffer_close(move claimed_arena);
+                |buffer_lib|::buffer_close(move claimed_spans);
+                make_verify_outcome(true, "ok")
+            },
+            false -> {
+                let row_offset: u64 = view.package_offset +| (package_index *| |wire_v2|::PACKAGE_ROW_BYTES);
+                transition packet.length >= 12u64 && row_offset <= packet.length - 12u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> {
+                        |buffer_lib|::buffer_close(move claimed_arena);
+                        |buffer_lib|::buffer_close(move claimed_spans);
+                        make_verify_outcome(false, "package row out of bounds")
+                    },
+                    true -> {
+                        let name_start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, row_offset) as u64);
+                        let name_end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, row_offset + 4u64) as u64);
+                        transition name_start <= name_end && name_end <= packet.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move claimed_arena);
+                                |buffer_lib|::buffer_close(move claimed_spans);
+                                make_verify_outcome(false, "package name slice out of bounds")
+                            },
+                            true -> {
+                                let package_name: @[u8] = @packet[name_start..name_end];
+                                let package_root: @[u8] = read_root_at(root_arena_slice, root_spans_slice, package_index);
+                                transition blocks? |package_inventory|::collect_package_sources_cached(
+                                        repo_root,
+                                        revision,
+                                        has_revision,
+                                        has_revision,
+                                        rev_cache,
+                                        package_root,
+                                        imports_tsv
+                                    ) {
+                                    |git_ops|::CollectedSourcesOutcome::Failed -> {
+                                        |buffer_lib|::buffer_close(move claimed_arena);
+                                        |buffer_lib|::buffer_close(move claimed_spans);
+                                        make_verify_outcome(false, "failed collecting expected package sources (or symlink detected)")
+                                    },
+                                    |git_ops|::CollectedSourcesOutcome::Ok { paths_arena, contents_arena, source_rows } -> {
+                                        let nested_needed: bool = is_nested_root(
+                                            root_arena_slice,
+                                            root_spans_slice,
+                                            view.package_count,
+                                            package_index,
+                                            package_root,
+                                            0u64
+                                        );
+                                        let nested_ok: bool = !nested_needed || inventory_has_path(@source_rows, @paths_arena, "build.omg");
+                                        transition nested_ok {
+                                            false -> {
+                                                |buffer_lib|::buffer_close(move paths_arena);
+                                                |buffer_lib|::buffer_close(move contents_arena);
+                                                |buffer_lib|::buffer_close(move source_rows);
+                                                |buffer_lib|::buffer_close(move claimed_arena);
+                                                |buffer_lib|::buffer_close(move claimed_spans);
+                                                make_verify_outcome(false, "nested package lacks an independent Build")
+                                            },
+                                            true -> {
+                                                let claim_res: ClaimResult = record_package_claimed_paths(
+                                                    move claimed_arena,
+                                                    move claimed_spans,
+                                                    package_root,
+                                                    @source_rows,
+                                                    @paths_arena
+                                                );
+                                                let ClaimResult {
+                                                    ok as claim_ok,
+                                                    claimed_arena as next_claimed_arena,
+                                                    claimed_spans as next_claimed_spans
+                                                } = move claim_res;
+                                                transition claim_ok {
+                                                    false -> {
+                                                        |buffer_lib|::buffer_close(move paths_arena);
+                                                        |buffer_lib|::buffer_close(move contents_arena);
+                                                        |buffer_lib|::buffer_close(move source_rows);
+                                                        |buffer_lib|::buffer_close(move next_claimed_arena);
+                                                        |buffer_lib|::buffer_close(move next_claimed_spans);
+                                                        make_verify_outcome(false, "package inventories overlap")
+                                                    },
+                                                    true -> {
+                                                        let outcome: VerifyOutcome = compare_inventory_against_packet(
+                                                            packet,
+                                                            view,
+                                                            package_index,
+                                                            package_name,
+                                                            @source_rows,
+                                                            @paths_arena,
+                                                            @contents_arena
+                                                        );
+                                                        |buffer_lib|::buffer_close(move paths_arena);
+                                                        |buffer_lib|::buffer_close(move contents_arena);
+                                                        |buffer_lib|::buffer_close(move source_rows);
+                                                        let VerifyOutcome { passed as single_passed, detail as single_detail } = move outcome;
+                                                        transition single_passed {
+                                                            false -> {
+                                                                |buffer_lib|::buffer_close(move next_claimed_arena);
+                                                                |buffer_lib|::buffer_close(move next_claimed_spans);
+                                                                VerifyOutcome { passed: false, detail: move single_detail }
+                                                            },
+                                                            true -> {
+                                                                |buffer_lib|::buffer_close(move single_detail);
+                                                                blocks? verify_all_packages_loop(
+                                                                    packet,
+                                                                    view,
+                                                                    repo_root,
+                                                                    revision,
+                                                                    has_revision,
+                                                                    rev_cache,
+                                                                    root_arena_slice,
+                                                                    root_spans_slice,
+                                                                    imports_tsv,
+                                                                    package_index + 1u64,
+                                                                    move next_claimed_arena,
+                                                                    move next_claimed_spans
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compare_inventory_against_packet(
+        packet: @[u8],
+        view: PacketView,
+        package_index: u64,
+        package_name: @[u8],
+        source_rows: @|buffer_lib|::ByteBuffer,
+        paths_arena: @|buffer_lib|::ByteBuffer,
+        contents_arena: @|buffer_lib|::ByteBuffer
+    ) -> VerifyOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_rows.run);
+        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+        let contents_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@contents_arena.run);
+        let rows_cap: u64 = rows_storage.length;
+        let paths_cap: u64 = paths_storage.length;
+        let contents_cap: u64 = contents_storage.length;
+        let rows_len: u64 = source_rows.length;
+        let paths_len: u64 = paths_arena.length;
+        let contents_len: u64 = contents_arena.length;
+        transition rows_len <= rows_cap && paths_len <= paths_cap && contents_len <= contents_cap {
+            false -> make_verify_outcome(false, "inventory storage corrupted"),
+            true ->
+                compare_both_tables(
+                    packet,
+                    view,
+                    package_index,
+                    package_name,
+                    @rows_storage[0..rows_len],
+                    @paths_storage[0..paths_len],
+                    @contents_storage[0..contents_len]
+                )
+        }
+    }
+
+    machine compare_both_tables(
+        packet: @[u8],
+        view: PacketView,
+        package_index: u64,
+        package_name: @[u8],
+        rows_slice: @[u8],
+        paths_slice: @[u8],
+        contents_slice: @[u8]
+    ) -> VerifyOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let expected_total: u64 = rows_slice.length / |git_ops|::SOURCE_ROW_BYTES;
+        let unit_res: VerifyOutcome = compare_kind(packet, view, package_index, package_name, false, rows_slice, paths_slice, contents_slice, expected_total);
+        let unit_ok: bool = unit_res.passed;
+        let VerifyOutcome { passed as _, detail as unit_detail } = move unit_res;
+        transition unit_ok {
+            false -> VerifyOutcome { passed: false, detail: move unit_detail },
+            true -> {
+                |buffer_lib|::buffer_close(move unit_detail);
+                match view.version == 2u32 {
+                    false -> make_verify_outcome(true, "ok"),
+                    true -> compare_kind(packet, view, package_index, package_name, true, rows_slice, paths_slice, contents_slice, expected_total)
+                }
+            }
+        }
+    }
+
+    machine compare_kind(
+        packet: @[u8],
+        view: PacketView,
+        package_index: u64,
+        package_name: @[u8],
+        check_build: bool,
+        rows_slice: @[u8],
+        paths_slice: @[u8],
+        contents_slice: @[u8],
+        expected_total: u64
+    ) -> VerifyOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let packet_rows_start: u64 = match check_build {
+            false -> view.unit_offset,
+            true -> view.build_source_offset
+        };
+        let packet_rows_count: u64 = match check_build {
+            false -> view.unit_count,
+            true -> view.build_source_count
+        };
+        match_step(
+            packet,
+            view,
+            package_index,
+            package_name,
+            check_build,
+            rows_slice,
+            paths_slice,
+            contents_slice,
+            expected_total,
+            0u64,
+            packet_rows_start,
+            packet_rows_count,
+            0u64
+        )
+    }
+
+    machine match_step(
+        packet: @[u8],
+        view: PacketView,
+        package_index: u64,
+        package_name: @[u8],
+        check_build: bool,
+        rows_slice: @[u8],
+        paths_slice: @[u8],
+        contents_slice: @[u8],
+        expected_total: u64,
+        expected_index: u64,
+        packet_rows_start: u64,
+        packet_rows_count: u64,
+        packet_index: u64
+    ) -> VerifyOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let next_expected: u64 = match expected_index <= expected_total {
+            false -> expected_total,
+            true -> advance_expected_index(rows_slice, paths_slice, check_build, expected_total, expected_index)
+        };
+        let next_packet: u64 = match packet_index <= packet_rows_count {
+            false -> packet_rows_count,
+            true -> advance_packet_index(packet, package_index, packet_rows_start, packet_rows_count, packet_index)
+        };
+        transition next_expected >= expected_total && next_packet >= packet_rows_count {
+            true -> make_verify_outcome(true, "ok"),
+            false -> {
+                transition next_expected >= expected_total || next_packet >= packet_rows_count {
+                    true -> make_verify_outcome(false, "unit or build source count mismatch"),
+                    false -> {
+                        let expected_offset: u64 = next_expected *| |git_ops|::SOURCE_ROW_BYTES;
+                        let packet_offset: u64 = packet_rows_start +| (next_packet *| |wire_v2|::UNIT_ROW_BYTES);
+                        let exp_bounds_ok: bool = rows_slice.length >= 32u64 && expected_offset <= rows_slice.length - 32u64;
+                        let pkt_bounds_ok: bool = packet.length >= 20u64 && packet_offset <= packet.length - 20u64;
+                        transition exp_bounds_ok && pkt_bounds_ok {
+                            false -> make_verify_outcome(false, "row slice out of bounds"),
+                            true ->
+                                compare_row_pair(
+                                    packet,
+                                    view,
+                                    package_index,
+                                    package_name,
+                                    check_build,
+                                    rows_slice,
+                                    paths_slice,
+                                    contents_slice,
+                                    expected_total,
+                                    next_expected,
+                                    expected_offset,
+                                    packet_rows_start,
+                                    packet_rows_count,
+                                    next_packet,
+                                    packet_offset
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine advance_expected_index(
+        rows_slice: @[u8],
+        paths_slice: @[u8],
+        want_build: bool,
+        expected_total: u64,
+        scan_index: u64
+    ) -> u64
+        requires scan_index <= expected_total
+        reaches none
+        terminates by expected_total - scan_index {
+        transition scan_index >= expected_total {
+            true -> expected_total,
+            false -> {
+                let row_offset: u64 = scan_index *| |git_ops|::SOURCE_ROW_BYTES;
+                let end_offset: u64 = row_offset +| 8u64;
+                transition rows_slice.length >= 32u64 && row_offset <= rows_slice.length - 32u64 && end_offset <= rows_slice.length - 8u64 {
+                    false -> expected_total,
+                    true -> {
+                        let path_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset);
+                        let path_end: u64 = |buffer_lib|::read_u64_le(rows_slice, end_offset);
+                        transition path_start <= path_end && path_end <= paths_slice.length {
+                            false -> expected_total,
+                            true -> {
+                                let row_path: @[u8] = @paths_slice[path_start..path_end];
+                                let is_build_row: bool = |package_inventory|::is_build_file_path(row_path);
+                                transition is_build_row == want_build {
+                                    true -> scan_index,
+                                    false -> advance_expected_index(rows_slice, paths_slice, want_build, expected_total, scan_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine advance_packet_index(
+        packet: @[u8],
+        package_index: u64,
+        packet_rows_start: u64,
+        packet_rows_count: u64,
+        scan_index: u64
+    ) -> u64
+        requires scan_index <= packet_rows_count
+        reaches none
+        terminates by packet_rows_count - scan_index {
+        transition scan_index >= packet_rows_count {
+            true -> packet_rows_count,
+            false -> {
+                let row_offset: u64 = packet_rows_start +| (scan_index *| |wire_v2|::UNIT_ROW_BYTES);
+                transition packet.length >= 20u64 && row_offset <= packet.length - 20u64 {
+                    false -> packet_rows_count,
+                    true -> {
+                        let owner: u64 = |buffer_lib|::read_u32_le(packet, row_offset) as u64;
+                        transition owner == package_index {
+                            true -> scan_index,
+                            false -> advance_packet_index(packet, package_index, packet_rows_start, packet_rows_count, scan_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compare_row_pair(
+        packet: @[u8],
+        view: PacketView,
+        package_index: u64,
+        package_name: @[u8],
+        check_build: bool,
+        rows_slice: @[u8],
+        paths_slice: @[u8],
+        contents_slice: @[u8],
+        expected_total: u64,
+        expected_index: u64,
+        expected_offset: u64,
+        packet_rows_start: u64,
+        packet_rows_count: u64,
+        packet_index: u64,
+        packet_offset: u64
+    ) -> VerifyOutcome
+        requires rows_slice.length >= 32u64 && expected_offset <= rows_slice.length - 32u64 && packet.length >= 20u64 && packet_offset <= packet.length - 20u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let exp_path_start: u64 = |buffer_lib|::read_u64_le(rows_slice, expected_offset);
+        let exp_path_end: u64 = |buffer_lib|::read_u64_le(rows_slice, expected_offset + 8u64);
+        let exp_data_start: u64 = |buffer_lib|::read_u64_le(rows_slice, expected_offset + 16u64);
+        let exp_data_end: u64 = |buffer_lib|::read_u64_le(rows_slice, expected_offset + 24u64);
+        let paths_length_value: u64 = paths_slice.length;
+        let contents_length_value: u64 = contents_slice.length;
+        let pkt_path_start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, packet_offset + 12u64) as u64);
+        let pkt_path_end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, packet_offset + 16u64) as u64);
+        let pkt_data_start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, packet_offset + 4u64) as u64);
+        let pkt_data_end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(packet, packet_offset + 8u64) as u64);
+        let packet_length_value: u64 = packet.length;
+        let exp_bounds_ok: bool = exp_path_start <= exp_path_end && exp_path_end <= paths_length_value && exp_data_start <= exp_data_end && exp_data_end <= contents_length_value
+            && pkt_path_start <= pkt_path_end && pkt_path_end <= packet_length_value && pkt_data_start <= pkt_data_end && pkt_data_end <= packet_length_value;
+        transition exp_bounds_ok {
+            false -> make_verify_outcome(false, "expected or packet inventory offset out of bounds"),
+            true -> {
+                let exp_path: @[u8] = @paths_slice[exp_path_start..exp_path_end];
+                let pkt_path: @[u8] = @packet[pkt_path_start..pkt_path_end];
+                transition |buffer_lib|::bytes_equal(exp_path, pkt_path) {
+                    false -> make_verify_outcome(false, "source path mismatch against repository"),
+                    true -> {
+                        let exp_data: @[u8] = @contents_slice[exp_data_start..exp_data_end];
+                        let pkt_data: @[u8] = @packet[pkt_data_start..pkt_data_end];
+                        transition |buffer_lib|::bytes_equal(exp_data, pkt_data) {
+                            false -> make_verify_outcome(false, "source content mismatch against repository"),
+                            true ->
+                                match_step(
+                                    packet,
+                                    view,
+                                    package_index,
+                                    package_name,
+                                    check_build,
+                                    rows_slice,
+                                    paths_slice,
+                                    contents_slice,
+                                    expected_total,
+                                    expected_index +| 1u64,
+                                    packet_rows_start,
+                                    packet_rows_count,
+                                    packet_index +| 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine load_historical_construct_graph(
+    repo_root: @[u8],
+    revision: @[u8]
+) -> |hosted_graph|::HostedGraphBuildOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let construct_rel: @[u8] = "tests/bootstrap/independent/construct.py";
+    transition blocks? |git_ops|::snapshot_file(repo_root, revision, construct_rel) {
+        |git_ops|::BytesOutcome::Failed -> |hosted_graph|::HostedGraphBuildOutcome::Failed,
+        |git_ops|::BytesOutcome::Ok { bytes as script_buffer } -> {
+            let script_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@script_buffer.run);
+            let script_capacity: u64 = script_storage.length;
+            let script_length: u64 = script_buffer.length;
+            transition script_length <= script_capacity {
+                false -> {
+                    |buffer_lib|::buffer_close(move script_buffer);
+                    |hosted_graph|::HostedGraphBuildOutcome::Failed
+                },
+                true -> {
+                    let outcome: |hosted_graph|::HostedGraphBuildOutcome = blocks? build_graph_from_parsed_script(
+                        repo_root,
+                        revision,
+                        @script_storage[0..script_length]
+                    );
+                    |buffer_lib|::buffer_close(move script_buffer);
+                    move outcome
+                }
+            }
+        }
+    }
+
+    machine build_graph_from_parsed_script(
+        repo_root: @[u8],
+        revision: @[u8],
+        script_slice: @[u8]
+    ) -> |hosted_graph|::HostedGraphBuildOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let parsed_script: |literal_parser|::ConstructGraphParseOutcome = |literal_parser|::parse_construct_graph_source(script_slice);
+        transition move parsed_script {
+            |literal_parser|::ConstructGraphParseOutcome::Failed -> |hosted_graph|::HostedGraphBuildOutcome::Failed,
+            |literal_parser|::ConstructGraphParseOutcome::Historical { packages_tsv, dependencies_tsv } -> {
+                let pkg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packages_tsv.run);
+                let dep_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@dependencies_tsv.run);
+                let pkg_length: u64 = packages_tsv.length;
+                let dep_length: u64 = dependencies_tsv.length;
+                transition pkg_length <= pkg_storage.length && dep_length <= dep_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move packages_tsv);
+                        |buffer_lib|::buffer_close(move dependencies_tsv);
+                        |hosted_graph|::HostedGraphBuildOutcome::Failed
+                    },
+                    true -> {
+                        let graph_outcome: |hosted_graph|::HostedGraphBuildOutcome = |hosted_graph|::hosted_graph_from_tsv(
+                            @pkg_storage[0..pkg_length],
+                            @dep_storage[0..dep_length]
+                        );
+                        |buffer_lib|::buffer_close(move packages_tsv);
+                        |buffer_lib|::buffer_close(move dependencies_tsv);
+                        move graph_outcome
+                    }
+                }
+            },
+            |literal_parser|::ConstructGraphParseOutcome::Observed { inputs_tsv } -> {
+                let inputs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@inputs_tsv.run);
+                let inputs_length: u64 = inputs_tsv.length;
+                transition inputs_length <= inputs_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move inputs_tsv);
+                        |hosted_graph|::HostedGraphBuildOutcome::Failed
+                    },
+                    true -> {
+                        let graph_outcome: |hosted_graph|::HostedGraphBuildOutcome = blocks? load_observed_product_rows(
+                            repo_root,
+                            revision,
+                            @inputs_storage[0..inputs_length]
+                        );
+                        |buffer_lib|::buffer_close(move inputs_tsv);
+                        move graph_outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_observed_product_rows(
+        repo_root: @[u8],
+        revision: @[u8],
+        inputs_slice: @[u8]
+    ) -> |hosted_graph|::HostedGraphBuildOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let product_rows_rel: @[u8] = "tests/bootstrap/independent/hosted-product.sources";
+        transition blocks? |git_ops|::snapshot_file(repo_root, revision, product_rows_rel) {
+            |git_ops|::BytesOutcome::Failed -> |hosted_graph|::HostedGraphBuildOutcome::Failed,
+            |git_ops|::BytesOutcome::Ok { bytes as rows_buffer } -> {
+                let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+                let rows_length: u64 = rows_buffer.length;
+                transition rows_length <= rows_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move rows_buffer);
+                        |hosted_graph|::HostedGraphBuildOutcome::Failed
+                    },
+                    true -> {
+                        let graph_outcome: |hosted_graph|::HostedGraphBuildOutcome = |hosted_graph|::hosted_graph_from_observed_product(
+                            @rows_storage[0..rows_length],
+                            inputs_slice
+                        );
+                        |buffer_lib|::buffer_close(move rows_buffer);
+                        move graph_outcome
+                    }
+                }
+            }
+        }
+    }
+}

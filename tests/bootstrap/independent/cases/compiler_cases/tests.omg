@@ -1,7 +1,8 @@
 use alpha_stamp.omg as stamp_mod;
-use buffer.omg as buf;
+use buffer.omg as buffer_lib;
 use packages_json_syntax.omg as pj;
 use runner.omg as run;
+use sha256_stream.omg as sha256;
 use sources.omg as src;
 use wire.omg;
 use {omega}/language/core/memory/run.omg as run_mod;
@@ -46,7 +47,7 @@ public machine test_wire_encode_single_and_multi()
                     crash Trap;
                 },
                 |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-                    let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+                    let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ready.packet.run);
                     match ready.packet.length <= pkt_raw.length {
                         false -> {
                             crash Trap;
@@ -60,15 +61,15 @@ public machine test_wire_encode_single_and_multi()
                                     crash Trap;
                                 },
                                 true -> {
-                                    require_true(|buf|::read_u32_le(pkt, 0u64) == 0u32);
-                                    require_true(|buf|::read_u32_le(pkt, 4u64) == 1u32);
-                                    require_true(|buf|::read_u32_le(pkt, 8u64) == 1u32);
-                                    require_true(|buf|::read_u32_le(pkt, 12u64) == 0u32);
-                                    require_true(|buf|::read_u32_le(pkt, 16u64) == 1u32);
-                                    require_true(|buf|::read_u32_le(pkt, 20u64) == 0u32);
-                                    require_true(|buf|::read_u32_le(pkt, 24u64) == 3u32);
-                                    require_true(|buf|::read_u32_le(pkt, 28u64) == 7u32);
-                                    require_true(|buf|::read_u32_le(pkt, 32u64) == 37u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 0u64) == 0u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 4u64) == 1u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 8u64) == 1u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 12u64) == 0u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 16u64) == 1u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 20u64) == 0u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 24u64) == 3u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 28u64) == 7u32);
+                                    require_true(|buffer_lib|::read_u32_le(pkt, 32u64) == 37u32);
                                 }
                             };
                         }
@@ -140,18 +141,18 @@ public machine test_buffer_grow_and_sha256()
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |buf|::buffer_open(4096u64) {
-        |buf|::BufferOpenOutcome::Failed -> {
+    match |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
-        |buf|::BufferOpenOutcome::Ok { buffer } -> {
-            match |buf|::buffer_push_repeat(move buffer, 32u8, 65536u64) {
-                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                    |buf|::buffer_close(move kept_buffer);
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> {
+            match |buffer_lib|::buffer_push_repeat(move buffer, 32u8, 65536u64) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |buffer_lib|::buffer_close(move kept_buffer);
                     crash Trap;
                 },
-                |buf|::BufferGrowOutcome::Ok { buffer as big } -> {
-                    let raw_big: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@big.run);
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as big } -> {
+                    let raw_big: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@big.run);
                     match big.length <= raw_big.length {
                         false -> {
                             crash Trap;
@@ -161,7 +162,7 @@ public machine test_buffer_grow_and_sha256()
                             require_true(slice_bytes.length == 65536u64 && slice_bytes[0] == 32u8 && slice_bytes[65535] == 32u8);
                         }
                     };
-                    |buf|::buffer_close(move big);
+                    |buffer_lib|::buffer_close(move big);
                 }
             };
         }
@@ -169,7 +170,7 @@ public machine test_buffer_grow_and_sha256()
 
     mutable hex_abc: [u8; 64];
     require_true(|stamp_mod|::compute_sha256_hex("abc", @mutable hex_abc));
-    require_true(|buf|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    require_true(|buffer_lib|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
 
     let decl_src: @[u8] = "const A:u8=1;\npublic data Carrier [copy] {\n  x: u8;\n}\nconst B:u8=2;\n";
     let sp: |src|::Span = |src|::declaration_span(decl_src, "public data Carrier ");
@@ -189,8 +190,8 @@ public machine test_case_store_1200_cases()
         |run|::CaseStoreOutcome::Ok { store } -> {
             let filled: |run|::StoreAddOutcome = add_many(move store, 0u64, 1200u64);
             match filled {
-                |run|::StoreAddOutcome::Failed { store as ks } -> {
-                    |run|::case_store_close(move ks);
+                |run|::StoreAddOutcome::Failed { store as key_storage } -> {
+                    |run|::case_store_close(move key_storage);
                     crash Trap;
                 },
                 |run|::StoreAddOutcome::Ok { store as ready } -> {
@@ -245,27 +246,27 @@ public machine test_process_exit_and_validation_rules()
     require_true(!|run|::is_valid_cases_tsv_syntax("\n"));
 
     // 3. Repeated --case accumulation and fail-closed unknown case checking.
-    match |buf|::buffer_open(4096u64) {
-        |buf|::BufferOpenOutcome::Failed -> {
+    match |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
-        |buf|::BufferOpenOutcome::Ok { buffer as filter_empty } ->
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as filter_empty } ->
             match |run|::filter_push_case(move filter_empty, "alpha") {
-                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                    |buf|::buffer_close(move kept_buffer);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |buffer_lib|::buffer_close(move kept_buffer);
                     crash Trap;
                 },
-                |buf|::BufferGrowOutcome::Ok { buffer as filter_one } ->
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as filter_one } ->
                     match |run|::filter_push_case(move filter_one, "beta") {
-                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                            |buf|::buffer_close(move kept_buffer);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buffer_lib|::buffer_close(move kept_buffer);
                             crash Trap;
                         },
-                        |buf|::BufferGrowOutcome::Ok { buffer as filters } -> {
-                            let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@filters.run);
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as filters } -> {
+                            let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@filters.run);
                             match filters.length <= f_raw.length {
                                 false -> {
-                                    |buf|::buffer_close(move filters);
+                                    |buffer_lib|::buffer_close(move filters);
                                     crash Trap;
                                 },
                                 true -> {
@@ -275,36 +276,36 @@ public machine test_process_exit_and_validation_rules()
                                     require_true(!|run|::filter_matches_case(f_bytes, "gamma"));
                                     match |run|::case_store_open() {
                                         |run|::CaseStoreOutcome::Failed -> {
-                                            |buf|::buffer_close(move filters);
+                                            |buffer_lib|::buffer_close(move filters);
                                             crash Trap;
                                         },
                                         |run|::CaseStoreOutcome::Ok { store } ->
                                             match |run|::case_store_add_exit(move store, "alpha", "pkt1", 0i32) {
                                                 |run|::StoreAddOutcome::Failed { store as kept_store } -> {
                                                     |run|::case_store_close(move kept_store);
-                                                    |buf|::buffer_close(move filters);
+                                                    |buffer_lib|::buffer_close(move filters);
                                                     crash Trap;
                                                 },
                                                 |run|::StoreAddOutcome::Ok { store as store_with_alpha } ->
                                                     match |run|::case_store_add_exit(move store_with_alpha, "beta", "pkt2", 0i32) {
                                                         |run|::StoreAddOutcome::Failed { store as kept_store } -> {
                                                             |run|::case_store_close(move kept_store);
-                                                            |buf|::buffer_close(move filters);
+                                                            |buffer_lib|::buffer_close(move filters);
                                                             crash Trap;
                                                         },
                                                         |run|::StoreAddOutcome::Ok { store as store_both } -> {
                                                             require_true(|run|::filter_all_exist_in_store(@store_both, f_bytes));
                                                             match |run|::filter_push_case(move filters, "missing") {
-                                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                                                    |buf|::buffer_close(move kept_buffer);
+                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                                    |buffer_lib|::buffer_close(move kept_buffer);
                                                                     |run|::case_store_close(move store_both);
                                                                     crash Trap;
                                                                 },
-                                                                |buf|::BufferGrowOutcome::Ok { buffer as filters_with_missing } -> {
-                                                                    let fm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@filters_with_missing.run);
+                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as filters_with_missing } -> {
+                                                                    let fm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@filters_with_missing.run);
                                                                     match filters_with_missing.length <= fm_raw.length {
                                                                         false -> {
-                                                                            |buf|::buffer_close(move filters_with_missing);
+                                                                            |buffer_lib|::buffer_close(move filters_with_missing);
                                                                             |run|::case_store_close(move store_both);
                                                                             crash Trap;
                                                                         },
@@ -313,7 +314,7 @@ public machine test_process_exit_and_validation_rules()
                                                                                 @store_both,
                                                                                 @fm_raw[0..filters_with_missing.length]
                                                                             ));
-                                                                            |buf|::buffer_close(move filters_with_missing);
+                                                                            |buffer_lib|::buffer_close(move filters_with_missing);
                                                                             |run|::case_store_close(move store_both);
                                                                         }
                                                                     };
@@ -342,4 +343,125 @@ public machine test_process_exit_and_validation_rules()
     require_true(!|pj|::validate_packages_json_syntax("[{\"name\":\"app\",\"files\":[\"/main.omg\"]}]"));
     require_true(!|pj|::validate_packages_json_syntax("[{\"name\":\"app\",\"root\":\"../src\",\"files\":[\"main.omg\"]}]"));
     require_true(!|pj|::validate_packages_json_syntax("[{\"name\":\"app\",\"root\":\"/src\",\"files\":[\"main.omg\"]}]"));
+}
+
+public machine test_sha256_stream_vectors()
+    satisfies CompilerCasesTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable hex_empty: [u8; 64];
+    |sha256|::sha256_hex_slice("", @mutable hex_empty);
+    require_true(|buffer_lib|::bytes_equal(@hex_empty[..], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+
+    mutable hex_abc: [u8; 64];
+    |sha256|::sha256_hex_slice("abc", @mutable hex_abc);
+    require_true(|buffer_lib|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+    // Boundary lengths around 56 and 64 bytes (single vs two-block padding).
+    mutable hex_56: [u8; 64];
+    |sha256|::sha256_hex_slice("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", @mutable hex_56);
+    require_true(|buffer_lib|::bytes_equal(@hex_56[..], "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+
+    // Streaming incremental chunks across > 8,192 bytes vs single-slice digest.
+    match |buffer_lib|::buffer_open(12288u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as big_empty } -> {
+            mutable chunk: [u8; 100];
+            fill_chunk_pattern(@mutable chunk, 0u64);
+            chunk[0] = 98u8;
+            chunk[63] = 99u8;
+            let large_buffer: |buffer_lib|::ByteBuffer = append_chunks_repeated(move big_empty, @chunk[..], 100u64);
+            let big_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@large_buffer.run);
+            match large_buffer.length <= big_raw.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move large_buffer);
+                    crash Trap;
+                },
+                true -> {
+                    let full_slice: @[u8] = @big_raw[0..large_buffer.length];
+                    mutable full_digest: [u8; 32];
+                    |sha256|::sha256_digest_slice(full_slice, @mutable full_digest);
+
+                    // Stream in odd-sized chunks (73 bytes) and verify identical digest.
+                    mutable stream_state: |sha256|::Sha256Stream = |sha256|::sha256_stream_open();
+                    stream_odd_chunks(@mutable stream_state, full_slice, 0u64);
+                    |sha256|::sha256_finish(@mutable stream_state);
+                    require_true(|sha256|::digests_equal(@full_digest, @stream_state.out32));
+                    |buffer_lib|::buffer_close(move large_buffer);
+                }
+            };
+        }
+    };
+
+    machine fill_chunk_pattern(
+        chunk: @mutable [u8; 100],
+        offset: u64
+    )
+        requires offset <= 100u64
+        terminates by 100u64 - offset {
+        transition offset < 100u64 {
+            true -> {
+                chunk[offset] = 97u8;
+                transition {
+                    _ -> fill_chunk_pattern(chunk, offset + 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine append_chunks_repeated(
+        target: |buffer_lib|::ByteBuffer,
+        chunk: @[u8],
+        remaining: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by remaining {
+        transition remaining > 0u64 {
+            true -> {
+                match |buffer_lib|::buffer_push_slice(move target, chunk) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        crash Trap;
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> {
+                        transition {
+                            _ -> append_chunks_repeated(move grown, chunk, remaining - 1u64)
+                        }
+                    }
+                }
+            },
+            false -> target
+        }
+    }
+
+    machine stream_odd_chunks(
+        state: @mutable |sha256|::Sha256Stream,
+        bytes: @[u8],
+        offset: u64
+    )
+        requires offset <= bytes.length
+        terminates by bytes.length - offset {
+        transition offset < bytes.length {
+            true -> {
+                let left: u64 = bytes.length - offset;
+                let step: u64 = match left < 73u64 {
+                    true -> left,
+                    false -> 73u64
+                };
+                let end_offset: u64 = offset + step;
+                |sha256|::sha256_update(state, @bytes[offset..end_offset]);
+                transition {
+                    _ -> stream_odd_chunks(state, bytes, end_offset)
+                }
+            },
+            false -> {}
+        }
+    }
 }

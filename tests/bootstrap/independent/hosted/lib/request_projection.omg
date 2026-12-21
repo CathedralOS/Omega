@@ -1,0 +1,397 @@
+use packet_projection.omg;
+use stage_checks.omg;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {services_lib}/packet_helpers.omg as helpers;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure packet header parsing, stage observer driver hook splicing, and
+// binary observation header verification (`reaches` only `OsPageMemory`).
+public machine parse_source_arena_start(
+    packet_bytes: @[u8]
+) -> u64
+    reaches none {
+    transition packet_bytes.length < 36u64 {
+        true -> packet_bytes.length +| 1u64,
+        false -> {
+            let arena_size: u64 = |stage_checks|::read_u32_le_safe(packet_bytes, 32u64) as u64;
+            match arena_size > packet_bytes.length {
+                true -> packet_bytes.length +| 1u64,
+                false -> packet_bytes.length - arena_size
+            }
+        }
+    }
+}
+
+public machine count_substring_occurrences(
+    haystack: @[u8],
+    needle: @[u8]
+) -> u64
+    reaches none {
+    transition needle.length == 0u64 || haystack.length < needle.length {
+        true -> 0u64,
+        false -> count_from(haystack, needle, 0u64, 0u64)
+    }
+
+    machine count_from(
+        haystack: @[u8],
+        needle: @[u8],
+        cursor: u64,
+        total_found: u64
+    ) -> u64
+        requires needle.length >= 1u64
+        requires haystack.length >= needle.length
+        requires cursor <= haystack.length
+        requires total_found <= cursor
+        reaches none
+        terminates by haystack.length - cursor {
+        transition cursor > haystack.length - needle.length {
+            true -> total_found,
+            false -> {
+                let candidate: @[u8] = @haystack[cursor..cursor + needle.length];
+                let next_total: u64 = match |buffer_lib|::bytes_equal(candidate, needle) {
+                    true -> total_found + 1u64,
+                    false -> total_found
+                };
+                count_from(haystack, needle, cursor + 1u64, next_total)
+            }
+        }
+    }
+}
+
+public machine splice_unique_driver_hook(
+    library_bytes: @[u8],
+    entry_bytes: @[u8],
+    hook_target: @[u8],
+    hook_replacement: @[u8],
+    stage_epsilon: @[u8],
+    extra_epsilon_one: @[u8],
+    extra_epsilon_two: @[u8]
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let empty_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    transition count_substring_occurrences(entry_bytes, hook_target) != 1u64 {
+        true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move empty_buffer },
+        false -> {
+            let found_offset: i64 = |helpers|::find_substring_index(entry_bytes, hook_target);
+            transition found_offset < 0i64 {
+                true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move empty_buffer },
+                false -> {
+                    let split_offset: u64 = found_offset as u64;
+                    let tail_start: u64 = split_offset +| hook_target.length;
+                    transition split_offset <= entry_bytes.length && hook_target.length <= entry_bytes.length - split_offset && tail_start <= entry_bytes.length {
+                        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move empty_buffer },
+                        true -> {
+                            let with_library: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move empty_buffer, library_bytes);
+                            match move with_library {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                                    match |buffer_lib|::buffer_push_slice(move step_one, @entry_bytes[0..split_offset]) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                                            match |buffer_lib|::buffer_push_slice(move step_two, hook_replacement) {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                                    match |buffer_lib|::buffer_push_slice(move step_three, @entry_bytes[tail_start..entry_bytes.length]) {
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                                            match |buffer_lib|::buffer_push_slice(move step_four, stage_epsilon) {
+                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } ->
+                                                                    match |buffer_lib|::buffer_push_slice(move step_five, extra_epsilon_one) {
+                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_six } ->
+                                                                            |buffer_lib|::buffer_push_slice(move step_six, extra_epsilon_two)
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine splice_deployment_and_stage_hook(
+    library_bytes: @[u8],
+    entry_bytes: @[u8],
+    deployment_bytes: @[u8],
+    roots_bytes: @[u8],
+    hook_target: @[u8],
+    hook_replacement: @[u8],
+    stage_epsilon: @[u8],
+    extra_epsilon_one: @[u8],
+    extra_epsilon_two: @[u8]
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let standalone_hook: @[u8] = "self.construct_standalone(\"\");";
+    transition count_substring_occurrences(entry_bytes, standalone_hook) != 1u64 {
+        true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
+        false -> {
+            let call_offset: i64 = |helpers|::find_substring_index(entry_bytes, standalone_hook);
+            transition call_offset < 0i64 {
+                true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
+                false -> {
+                    let split_pos: u64 = call_offset as u64;
+                    let after_pos: u64 = split_pos +| standalone_hook.length;
+                    transition split_pos <= entry_bytes.length && standalone_hook.length <= entry_bytes.length - split_pos && after_pos <= entry_bytes.length {
+                        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
+                        true -> {
+                            let call_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                            match |buffer_lib|::buffer_push_slice(move call_init, @entry_bytes[0..split_pos]) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                                    match |buffer_lib|::buffer_push_slice(move step_one, "self.construct_deployment(") {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                                            match |helpers|::format_epsilon_bytes_literal(deployment_bytes, move step_two) {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                                    match |buffer_lib|::buffer_push_slice(move step_three, ", ") {
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                                            match |helpers|::format_epsilon_bytes_literal(roots_bytes, move step_four) {
+                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } ->
+                                                                    match |buffer_lib|::buffer_push_slice(move step_five, ");") {
+                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_six } ->
+                                                                            match |buffer_lib|::buffer_push_slice(
+                                                                                    move step_six,
+                                                                                    @entry_bytes[after_pos..entry_bytes.length]
+                                                                                ) {
+                                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as embedded_entry } ->
+                                                                                    invoke_splice_on_entry(
+                                                                                        library_bytes,
+                                                                                        move embedded_entry,
+                                                                                        hook_target,
+                                                                                        hook_replacement,
+                                                                                        stage_epsilon,
+                                                                                        extra_epsilon_one,
+                                                                                        extra_epsilon_two
+                                                                                    )
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine invoke_splice_on_entry(
+        library_bytes: @[u8],
+        embedded_entry: |buffer_lib|::ByteBuffer,
+        hook_target: @[u8],
+        hook_replacement: @[u8],
+        stage_epsilon: @[u8],
+        extra_epsilon_one: @[u8],
+        extra_epsilon_two: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@embedded_entry.run);
+        let entry_len: u64 = embedded_entry.length;
+        transition entry_len <= storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move embedded_entry);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") }
+            },
+            true -> {
+                let out: |buffer_lib|::BufferGrowOutcome = splice_unique_driver_hook(
+                    library_bytes,
+                    @storage[0..entry_len],
+                    hook_target,
+                    hook_replacement,
+                    stage_epsilon,
+                    extra_epsilon_one,
+                    extra_epsilon_two
+                );
+                |buffer_lib|::buffer_close(move embedded_entry);
+                move out
+            }
+        }
+    }
+}
+
+public machine verify_preparing_root_bytes(
+    observation_bytes: @[u8],
+    build_source: @[u8],
+    expected_successor: @[u8]
+) -> bool
+    reaches none {
+    transition observation_bytes.length != 25u64 {
+        true -> false,
+        false ->
+            match observation_bytes[0] == 0u8 && observation_bytes[1] == 0u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8 && observation_bytes[4] == 0u8 {
+                false -> false,
+                true -> {
+                    let path_start: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, 5u64) as u64;
+                    let path_end: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, 9u64) as u64;
+                    let path_in_bounds: bool = path_start < path_end && path_end <= build_source.length;
+                    let path_valid: bool = match path_in_bounds {
+                        false -> false,
+                        true -> |stage_checks|::is_canonical_relative_path(@build_source[path_start..path_end])
+                    };
+                    let successor_ok: bool = match path_valid {
+                        false -> false,
+                        true ->
+                            match expected_successor.length == 0u64 {
+                                true -> true,
+                                false -> |buffer_lib|::bytes_equal(@build_source[path_start..path_end], expected_successor)
+                            }
+                    };
+                    successor_ok && check_single_system_registration(observation_bytes, build_source)
+                }
+            }
+    }
+
+    machine check_single_system_registration(
+        observation_bytes: @[u8],
+        build_source: @[u8]
+    ) -> bool
+        requires observation_bytes.length >= 25u64
+        reaches none {
+        let kind: u32 = |stage_checks|::read_u32_le_safe(observation_bytes, 13u64);
+        let reg_start: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, 17u64) as u64;
+        let reg_end: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, 21u64) as u64;
+        kind == 1u32 && reg_start < reg_end && reg_end <= build_source.length && |buffer_lib|::bytes_equal(@build_source[reg_start..reg_end], "system")
+    }
+}
+
+public machine verify_scoped_observer_header(
+    observation_bytes: @[u8],
+    package_count: u64,
+    system_index: u64
+) -> bool
+    reaches none {
+    transition observation_bytes.length < 9u64 || package_count >(observation_bytes.length - 9u64) / 4u64 {
+        true -> false,
+        false ->
+            match observation_bytes[0] == 0u8 && observation_bytes[1] == 42u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8 && observation_bytes[4] == 0u8 {
+                false -> false,
+                true -> {
+                    let root_issued: u32 = |stage_checks|::read_u32_le_safe(observation_bytes, 5u64);
+                    root_issued == 1u32 && check_scope_flags(observation_bytes, 0u64, package_count, system_index, 9u64)
+                }
+            }
+    }
+
+    machine check_scope_flags(
+        observation_bytes: @[u8],
+        package_index: u64,
+        package_count: u64,
+        system_index: u64,
+        word_cursor: u64
+    ) -> bool
+        requires package_index <= package_count
+        requires word_cursor <= observation_bytes.length
+        reaches none
+        terminates by package_count - package_index {
+        transition package_index == package_count {
+            true -> true,
+            false -> {
+                transition observation_bytes.length - word_cursor < 4u64 {
+                    true -> false,
+                    false -> {
+                        let flag: u32 = |stage_checks|::read_u32_le_safe(observation_bytes, word_cursor);
+                        let expected: u32 = match package_index == system_index {
+                            true -> 1u32,
+                            false -> 0u32
+                        };
+                        match flag == expected {
+                            false -> false,
+                            true -> check_scope_flags(observation_bytes, package_index + 1u64, package_count, system_index, word_cursor + 4u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_test_group_join_header(
+    observation_bytes: @[u8],
+    expected_request_count: u64
+) -> bool
+    reaches none {
+    let min_bytes: u64 = 5u64 +| (32u64 *| expected_request_count);
+    transition expected_request_count == 0u64 || observation_bytes.length < min_bytes || observation_bytes.length < 21u64 {
+        true -> false,
+        false ->
+            match observation_bytes[0] == 0u8 && observation_bytes[1] == 42u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8 && observation_bytes[4] == 0u8 {
+                false -> false,
+                true -> {
+                    let owner: u32 = |stage_checks|::read_u32_le_safe(observation_bytes, 5u64);
+                    let optimization_count: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, 13u64) as u64;
+                    let max_optimizations: u64 = (observation_bytes.length - 21u64) / 4u64;
+                    match owner != 0u32 || optimization_count > max_optimizations {
+                        true -> false,
+                        false -> {
+                            let group_count_offset: u64 = 17u64 + (optimization_count * 4u64);
+                            let group_count: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, group_count_offset) as u64;
+                            group_count == expected_request_count
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine run_packet_projection_self_test(
+) -> bool
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |packet_projection|::test_packet_projection_and_reach_suite()
+}
+
+public machine run_posix_relpath_test(
+) -> bool
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |packet_projection|::test_posix_relpath_case()
+}
+
+public machine run_json_helpers_test(
+) -> bool
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |packet_projection|::test_json_helpers_case()
+}
+
+public machine run_sha_part_test(
+) -> bool
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |packet_projection|::test_sha_part_case()
+}

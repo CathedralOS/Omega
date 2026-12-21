@@ -1,0 +1,18 @@
+use tests.omg as unit_tests;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure `construct_lib` package: runs under `omega run --tests` with only
+// `OsPageMemory` (no OS filesystem, environment, or process authorities).
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "construct_lib" };
+    let memory_only: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dependency, @memory_only[..]);
+    let compiler_cases_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../cases/compiler_cases" });
+    _ = |dependency|::add(builder, compiler_cases_dependency, @memory_only[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../conformance/check/lib" }));
+    _ = builder.tests.group::<|unit_tests|::ConstructTests::run>();
+}

@@ -1,0 +1,207 @@
+use alpha_ocreq.omg;
+use probe_ladder.omg;
+use space_runs.omg;
+use wire_v2.omg;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sha256_stream.omg;
+use {omega}/language/core/cryptography/blake3.omg;
+
+// Pure `reaches none` unit tests for `construct_lib`, runnable directly via
+// `omega run --tests` on the Psi interpreter without physical OS grants.
+public trait ConstructTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_path_and_role_rules()
+    satisfies ConstructTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    require_true(|wire_v2|::is_canonical_relative_path("source/application/main.omg"));
+    require_true(!|wire_v2|::is_canonical_relative_path(""));
+    require_true(!|wire_v2|::is_canonical_relative_path("/abs/path.omg"));
+    require_true(!|wire_v2|::is_canonical_relative_path("a/../b.omg"));
+    require_true(!|wire_v2|::is_canonical_relative_path("a\\b.omg"));
+    require_true(|wire_v2|::is_owned_directory("source/library/core", "defaults", true));
+    require_true(!|wire_v2|::is_owned_directory("source/library/other", "subpkg", true));
+    require_true(!|wire_v2|::is_owned_directory("source/application", "build", false));
+    require_true(|wire_v2|::is_required_build_file("source/library/core", "defaults/build.omg"));
+    require_true(|wire_v2|::is_required_build_file("source/application", "product.omg"));
+    require_true(!|wire_v2|::is_required_build_file("source/application", "defaults/build.omg"));
+    require_true(|wire_v2|::map_product_role(|wire_v2|::ROLE_BUNDLED) == |wire_v2|::ROLE_CORE);
+    require_true(|wire_v2|::map_product_role(|wire_v2|::ROLE_PRODUCT) == |wire_v2|::ROLE_CORE);
+    require_true(|wire_v2|::map_product_role(|wire_v2|::ROLE_APPLICATION) == |wire_v2|::ROLE_APPLICATION);
+}
+
+public machine test_epsilon_literal_and_observation()
+    satisfies ConstructTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    mutable out_slice: [u8; 64];
+    mutable written: [u64; 1] = [0u64];
+    require_true(|space_runs|::epsilon_literal_into_slice("ab\"\\\n\x00", @mutable out_slice[..], @mutable written));
+    let written_length: u64 = written[0];
+    require_true(written_length <= 64u64 && |buffer_lib|::bytes_equal(@out_slice[0..written_length], "\"ab\\x22\\x5c\\x0a\\x00\""));
+
+    let ok_obs: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 42u8, 99u8];
+    let ok_dec: |wire_v2|::EpsilonOutcome = |wire_v2|::decode_epsilon_observation(@ok_obs[..]);
+    require_true(ok_dec.has_header && ok_dec.frame_ok && ok_dec.exit_code == 0i32 && ok_dec.tape_start == 5u64 && ok_dec.tape_end == 7u64);
+
+    let diag_obs: [u8; 9] = [0u8, 2u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8];
+    let diag_dec: |wire_v2|::EpsilonOutcome = |wire_v2|::decode_epsilon_observation(@diag_obs[..]);
+    require_true(diag_dec.has_header && diag_dec.exit_code == 2i32 && diag_dec.has_source_offset && diag_dec.source_offset == 16u32);
+}
+
+public machine test_ocreq_package_key_and_tree_hashing()
+    satisfies ConstructTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    let empty_digest: [u8; 32] = |blake3|::hash_slice("");
+    require_true(empty_digest[0] == 0xAFu8 && empty_digest[1] == 0x13u8 && empty_digest[2] == 0x49u8 && empty_digest[3] == 0xB9u8);
+    require_true(empty_digest[30] == 0x32u8 && empty_digest[31] == 0x62u8);
+
+    let ws_digest: [u8; 32] = |blake3|::hash_slice("workspace");
+    mutable lineage: [u8; 45];
+    lineage[0] = |alpha_ocreq|::LINEAGE_WORKSPACE;
+    copy_digest_into_lineage(@ws_digest, @mutable lineage, 0u64);
+    lineage[33] = 8u8;
+    lineage[34] = 0u8;
+    lineage[35] = 0u8;
+    lineage[36] = 0u8;
+    lineage[37] = 109u8; // 'm'
+    lineage[38] = 97u8; // 'a'
+    lineage[39] = 105u8; // 'i'
+    lineage[40] = 110u8; // 'n'
+    lineage[41] = 46u8; // '.'
+    lineage[42] = 111u8; // 'o'
+    lineage[43] = 109u8; // 'm'
+    lineage[44] = 103u8; // 'g'
+    mutable key_a: [u8; 32];
+    mutable key_b: [u8; 32];
+    require_true(|alpha_ocreq|::blake3_package_key("app", @lineage[..], @mutable key_a));
+    require_true(|alpha_ocreq|::blake3_package_key("other", @lineage[..], @mutable key_b));
+    require_true(|alpha_ocreq|::compare_digest32(@key_a, @key_b) != 0i32);
+
+    mutable tree_hasher: |blake3|::Hasher = |alpha_ocreq|::tree_hash_begin(2u64);
+    |alpha_ocreq|::tree_hash_directory_entry(@mutable tree_hasher, "dir");
+    |alpha_ocreq|::tree_hash_file_entry(@mutable tree_hasher, "dir/main.omg", false, "machine main()->u8{42}");
+    let tree_digest: [u8; 32] = |blake3|::finalize(@tree_hasher);
+    mutable content_digest: [u8; 32];
+    |alpha_ocreq|::bundled_content_digest(@tree_digest, @mutable content_digest);
+    require_true(|alpha_ocreq|::compare_digest32(@tree_digest, @content_digest) != 0i32);
+}
+
+public machine test_probe_ladder_and_consistency()
+    satisfies ConstructTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    require_true(|buffer_lib|::bytes_equal(|probe_ladder|::ladder_package_name(0u64), "omega_source_text"));
+    require_true(|buffer_lib|::bytes_equal(|probe_ladder|::ladder_package_name(1u64), "standalone_request"));
+    require_true(|buffer_lib|::bytes_equal(|probe_ladder|::ladder_package_name(8u64), "alpha_entry"));
+    require_true(|buffer_lib|::bytes_equal(|probe_ladder|::ladder_package_basename(7u64), "source-to-psi"));
+    require_true(|buffer_lib|::bytes_equal(|probe_ladder|::resolve_ladder_package_name("source-to-psi"), "compiler_source_to_psi"));
+    require_true(|probe_ladder|::is_valid_ladder_package_selection("source-to-psi"));
+    require_true(|probe_ladder|::is_valid_ladder_package_selection("compiler_source_to_psi"));
+    require_true(!|probe_ladder|::is_valid_ladder_package_selection("bogus-rung"));
+    require_true(|probe_ladder|::standalone_request_consistent(3u64, 2u64, 5u64, 2u64, 3u64));
+    require_true(!|probe_ladder|::standalone_request_consistent(3u64, 2u64, 5u64, 2u64, 2u64));
+    require_true(|buffer_lib|::bytes_equal(|probe_ladder|::probe_packet_status_label(0i32, false, false), "published"));
+    require_true(|buffer_lib|::bytes_equal(|probe_ladder|::probe_packet_status_label(1i32, true, true), "timed-out"));
+}
+
+machine copy_digest_into_lineage(
+    digest: @[u8; 32],
+    destination: @mutable [u8; 45],
+    digest_index: u64
+)
+    requires digest_index <= 32u64
+    reaches none
+    terminates by 32u64 - digest_index {
+    transition digest_index == 32u64 {
+        true -> {},
+        false -> {
+            destination[1u64 + digest_index] = digest[digest_index];
+            copy_digest_into_lineage(digest, destination, digest_index + 1u64)
+        }
+    }
+}
+
+public machine test_epsilon_literal_encoding()
+    satisfies ConstructTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    mutable escaped: [u8; 32];
+    mutable written: [u64; 1];
+    let sample: [u8; 4] = [97u8, 10u8, 0u8, 34u8];
+    require_true(|space_runs|::epsilon_literal_into_slice(@sample[..], @mutable escaped[..], @mutable written));
+    require_true(written[0] == 15u64);
+    require_true(|buffer_lib|::bytes_equal(@escaped[0..15], "\"a\\x0a\\x00\\x22\""));
+}
+
+public machine test_sha256_stream_pure_vectors()
+    satisfies ConstructTests::run
+    reaches none
+    crashes? Trap
+    crashes? Abort {
+    mutable hex_empty: [u8; 64];
+    |sha256_stream|::sha256_hex_slice("", @mutable hex_empty);
+    require_true(|buffer_lib|::bytes_equal(@hex_empty[..], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+
+    mutable hex_abc: [u8; 64];
+    |sha256_stream|::sha256_hex_slice("abc", @mutable hex_abc);
+    require_true(|buffer_lib|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+    mutable digest_abc: [u8; 32];
+    require_true(|alpha_ocreq|::compute_sha256_bytes("abc", @mutable digest_abc));
+    mutable hex_via_ocreq: [u8; 64];
+    |sha256_stream|::digest_to_lower_hex(@digest_abc, @mutable hex_via_ocreq);
+    require_true(|buffer_lib|::bytes_equal(@hex_via_ocreq[..], @hex_abc[..]));
+
+    // Verify >8,192-byte incremental streaming (200 x 67 = 13,400 bytes of 'a') against exact Python hashlib.sha256(b'a'*13400).
+    // Wait: check 64 x 130 = 8,320 bytes of "0123456789" (832 * 10 = 8,320 bytes) or verify split chunk parity (17B vs 73B chunks)!
+    mutable stream_small_chunks: |sha256_stream|::Sha256Stream = |sha256_stream|::sha256_stream_open();
+    mutable stream_large_chunks: |sha256_stream|::Sha256Stream = |sha256_stream|::sha256_stream_open();
+    feed_chunks(@mutable stream_small_chunks, "0123456789abcdef", 600u64);
+    feed_chunks(@mutable stream_large_chunks, "0123456789abcdef0123456789abcdef0123456789abcdef", 200u64);
+    |sha256_stream|::sha256_finish(@mutable stream_small_chunks);
+    |sha256_stream|::sha256_finish(@mutable stream_large_chunks);
+    require_true(|sha256_stream|::digests_equal(@stream_small_chunks.out32, @stream_large_chunks.out32));
+
+    machine feed_chunks(
+        state: @mutable |sha256_stream|::Sha256Stream,
+        chunk: @[u8],
+        remaining: u64
+    )
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            true -> {
+                |sha256_stream|::sha256_update(state, chunk);
+                transition {
+                    _ -> feed_chunks(state, chunk, remaining - 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+}

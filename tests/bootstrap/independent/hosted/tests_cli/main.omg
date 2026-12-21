@@ -1,0 +1,331 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/capture.omg as capture_lib;
+use {construct_host}/cli_io.omg;
+use {construct_host}/deployment_verify.omg as verify_lib;
+use {construct_host}/git_ops.omg;
+use {construct_lib}/hosted_graph.omg;
+use {construct_lib}/wire_v2.omg;
+use {hosted_host}/replay_loader.omg;
+use {hosted_lib}/packet_projection.omg;
+use {hosted_lib}/request_projection.omg as projection;
+use {hosted_lib}/stage_checks.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {services_lib}/packet_helpers.omg as helpers;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// End-to-end host verification for `hosted/` suites: checks 13-file SCOPE
+// files, captures full system deployment with SCOPED units verified, and
+// splices `hosted_build_stage.epsilon` + `hosted_requests.epsilon` +
+// `test_group_join.epsilon` cleanly over the live repository tree.
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let root_initial: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    match blocks? |cli_io|::resolve_repo_root_buffer("", move root_initial) {
+        |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            |stderr_console|::ErrorConsole::write_line("hosted_tests_cli: cannot resolve repo root");
+            |process_exit|::ProcessExit::exit_process(1)
+        },
+        |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+            let passed: bool = blocks? verify_in_root(@root_buffer);
+            |buffer_lib|::buffer_close(move root_buffer);
+            transition passed {
+                true -> {
+                    |console|::Console::write_line("hosted_tests_cli: SCOPE, epsilon splicing, and system packet checks passed");
+                    |process_exit|::ProcessExit::exit_process(0)
+                },
+                false -> {
+                    |stderr_console|::ErrorConsole::write_line("hosted_tests_cli: verification failed");
+                    |process_exit|::ProcessExit::exit_process(1)
+                }
+            }
+        }
+    }
+
+    machine verify_in_root(
+        root_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let root_length: u64 = root_buffer.length;
+        transition root_length <= storage.length {
+            false -> false,
+            true -> blocks? run_checks(@storage[0..root_length])
+        }
+    }
+
+    machine run_checks(
+        repo_root: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let drivers_ok: bool = blocks? verify_driver_splicing(repo_root);
+        match drivers_ok {
+            true -> {},
+            false -> |stderr_console|::ErrorConsole::write_line("hosted_tests_cli: verify_driver_splicing failed")
+        };
+        let controls_ok: bool = verify_control_packs();
+        match controls_ok {
+            true -> {},
+            false -> |stderr_console|::ErrorConsole::write_line("hosted_tests_cli: verify_control_packs failed")
+        };
+        let packet_ok: bool = match drivers_ok && controls_ok {
+            false -> false,
+            true -> blocks? verify_system_packet_scope(repo_root)
+        };
+        match drivers_ok && controls_ok && !packet_ok {
+            true -> |stderr_console|::ErrorConsole::write_line("hosted_tests_cli: verify_system_packet_scope failed"),
+            false -> {}
+        };
+        drivers_ok && controls_ok && packet_ok
+    }
+
+    machine verify_control_packs(
+    ) -> bool
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let optimization_pack: |stage_checks|::OptimizationControlPack = |stage_checks|::build_optimization_controls(
+            "machine build(builder:@mutable BuildPlan){ Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); }",
+            "omega"
+        );
+        let optimization_ok: bool = optimization_pack.valid && optimization_pack.case_count == |stage_checks|::OPTIMIZATION_CONTROL_COUNT && optimization_pack.payload.length > 0u64;
+        |stage_checks|::optimization_control_pack_close(move optimization_pack);
+        let group_pack: |stage_checks|::TestGroupControlPack = |stage_checks|::build_test_group_controls("omega");
+        let group_ok: bool = group_pack.valid && group_pack.case_count == |stage_checks|::TEST_GROUP_CONTROL_COUNT && group_pack.payload.length > 0u64;
+        |stage_checks|::test_group_control_pack_close(move group_pack);
+        optimization_ok && group_ok
+    }
+
+    machine verify_driver_splicing(
+        repo_root: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let stage_driver_res: |source_lib|::ReadFileOutcome = blocks? |replay_loader|::build_observer_epsilon_driver(
+            repo_root,
+            "self.construct_standalone(\"\");",
+            "self.observe_stage();",
+            false,
+            false
+        );
+        let stage_ok: bool = match move stage_driver_res {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as driver } -> {
+                let ok: bool = driver.length > 0u64;
+                |buffer_lib|::buffer_close(move driver);
+                ok
+            }
+        };
+        let requests_driver_res: |source_lib|::ReadFileOutcome = blocks? |replay_loader|::build_observer_epsilon_driver(
+            repo_root,
+            "1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))",
+            "1 -> self.observe_hosted_builds(source, prepared, row)",
+            true,
+            false
+        );
+        let requests_ok: bool = match move requests_driver_res {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as driver } -> {
+                let ok: bool = driver.length > 0u64;
+                |buffer_lib|::buffer_close(move driver);
+                ok
+            }
+        };
+        let join_driver_res: |source_lib|::ReadFileOutcome = blocks? |replay_loader|::build_observer_epsilon_driver(
+            repo_root,
+            "1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))",
+            "1 -> self.observe_root_group_join(source, prepared, row)",
+            true,
+            true
+        );
+        let join_ok: bool = match move join_driver_res {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as driver } -> {
+                let ok: bool = driver.length > 0u64;
+                |buffer_lib|::buffer_close(move driver);
+                ok
+            }
+        };
+        stage_ok && requests_ok && join_ok
+    }
+
+    machine verify_system_packet_scope(
+        repo_root: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
+            |hosted_graph|::HostedGraphBuildOutcome::Failed -> false,
+            |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
+                match blocks? |git_ops|::hosted_imports_read(repo_root, "", false) {
+                    |git_ops|::BytesOutcome::Failed -> {
+                        |hosted_graph|::hosted_graph_close(move active_graph);
+                        false
+                    },
+                    |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
+                        let verified: bool = blocks? capture_and_verify_with_imports(repo_root, @active_graph, @imports_buffer);
+                        |buffer_lib|::buffer_close(move imports_buffer);
+                        |hosted_graph|::hosted_graph_close(move active_graph);
+                        verified
+                    }
+                }
+        }
+    }
+
+    machine capture_and_verify_with_imports(
+        repo_root: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        imports_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let imports_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+        let imports_length: u64 = imports_buffer.length;
+        transition imports_length <= imports_storage.length {
+            false -> false,
+            true ->
+                match blocks? |capture_lib|::capture_deployment_packet(
+                        repo_root,
+                        "",
+                        active_graph,
+                        "omega",
+                        |wire_v2|::PURPOSE_EXECUTABLE,
+                        true,
+                        "",
+                        "entry_start",
+                        @imports_storage[0..imports_length]
+                    ) {
+                    |capture_lib|::CapturePacketOutcome::Failed { packet as unused_packet, detail } -> {
+                        |buffer_lib|::buffer_close(move unused_packet);
+                        |cli_io|::stderr_write_buffer_line(@detail);
+                        |buffer_lib|::buffer_close(move detail);
+                        false
+                    },
+                    |capture_lib|::CapturePacketOutcome::Ok { packet, detail } -> {
+                        |buffer_lib|::buffer_close(move detail);
+                        let ok: bool = blocks? check_captured_scope(repo_root, @packet);
+                        |buffer_lib|::buffer_close(move packet);
+                        ok
+                    }
+                }
+        }
+    }
+
+    machine check_captured_scope(
+        repo_root: @[u8],
+        packet_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+        let packet_length: u64 = packet_buffer.length;
+        transition packet_length <= storage.length {
+            false -> false,
+            true -> {
+                let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(@storage[0..packet_length]);
+                match view.valid {
+                    false -> false,
+                    true ->
+                        match blocks? |replay_loader|::load_packet_roots_nul(repo_root, "", @storage[0..packet_length]) {
+                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                false
+                            },
+                            |source_lib|::ReadFileOutcome::Ok { buffer as roots_buffer } -> {
+                                let roots_ok: bool = check_roots_buffer(view.package_count, @roots_buffer);
+                                let bad_scope_rejected: bool = !|replay_loader|::verify_hosted_scope_in_packet(
+                                    @storage[0..packet_length],
+                                    "other/application\x00source/library/core\x00source/library/system\x00"
+                                );
+                                |buffer_lib|::buffer_close(move roots_buffer);
+                                let scope_packet: |buffer_lib|::ByteBuffer = |packet_projection|::build_hosted_scope_test_packet();
+                                let scope_replay_ok: bool = check_positive_hosted_scope(@scope_packet);
+                                |buffer_lib|::buffer_close(move scope_packet);
+                                roots_ok && bad_scope_rejected && scope_replay_ok && |projection|::run_packet_projection_self_test()
+                            }
+                        }
+                }
+            }
+        }
+
+        machine check_roots_buffer(
+            expected_package_count: u64,
+            roots_buffer: @|buffer_lib|::ByteBuffer
+        ) -> bool
+            reaches none {
+            let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@roots_buffer.run);
+            let roots_len: u64 = roots_buffer.length;
+            transition roots_len <= roots_storage.length {
+                false -> false,
+                true -> {
+                    let count: u64 = |packet_projection|::count_nul_entries(@roots_storage[0..roots_len]);
+                    count > 0u64 && count == expected_package_count
+                }
+            }
+        }
+
+        machine check_positive_hosted_scope(
+            scope_packet: @|buffer_lib|::ByteBuffer
+        ) -> bool
+            reaches none {
+            let scope_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@scope_packet.run);
+            let scope_len: u64 = scope_packet.length;
+            transition scope_len > 0u64 && scope_len <= scope_storage.length {
+                false -> false,
+                true -> {
+                    let scope_slice: @[u8] = @scope_storage[0..scope_len];
+                    let good_ok: bool = |replay_loader|::verify_hosted_scope_in_packet(
+                        scope_slice,
+                        "source/application\x00source/library/core\x00source/library/system\x00"
+                    );
+                    let bad_ok: bool = !|replay_loader|::verify_hosted_scope_in_packet(
+                        scope_slice,
+                        "other/application\x00source/library/core\x00source/library/system\x00"
+                    );
+                    good_ok && bad_ok
+                }
+            }
+        }
+    }
+}

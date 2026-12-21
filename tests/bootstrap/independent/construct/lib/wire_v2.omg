@@ -1,0 +1,1867 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure v1/v2 closed-set deployment packet encoder, build-source validator,
+// source-path/ownership classifiers, and reported-location resolver.
+public const PURPOSE_CHECK: u32 = 0u32;
+public const PURPOSE_EXECUTABLE: u32 = 1u32;
+public const PURPOSE_LIBRARY: u32 = 2u32;
+public const PURPOSE_LIBRARY_TESTS: u32 = 3u32;
+public const PURPOSE_DEPLOYMENTS: u32 = 4u32;
+
+public const PRODUCT_PACKAGE: u32 = 0u32;
+public const PRODUCT_APPLICATION: u32 = 1u32;
+
+public const ROLE_APPLICATION: u32 = 0u32;
+public const ROLE_CORE: u32 = 1u32;
+public const ROLE_BUNDLED: u32 = 2u32;
+public const ROLE_PRODUCT: u32 = 3u32;
+
+public machine default_entry_name(
+) -> @[u8]
+    reaches none {
+    "entry_start"
+}
+
+public const PACKAGE_ROW_BYTES: u64 = 12u64;
+public const EDGE_ROW_BYTES: u64 = 16u64;
+public const UNIT_ROW_BYTES: u64 = 20u64;
+public const BUILD_ENTRY_ROW_BYTES: u64 = 8u64;
+public const BUILD_SOURCE_ROW_BYTES: u64 = 20u64;
+
+public const MAX_PACKAGES: u64 = 2048u64;
+public const MAX_EDGES: u64 = 4096u64;
+public const MAX_BUILD_UNITS: u64 = 2048u64;
+public const MAX_TOTAL_UNITS: u64 = 16384u64;
+public const MAX_WIRE_WORD: u64 = 0xFFFFFFFFu64;
+
+public data DeploymentEncoder [linear] {
+    strings_arena: |buffer_lib|::ByteBuffer;
+    package_rows: |buffer_lib|::ByteBuffer;
+    edge_rows: |buffer_lib|::ByteBuffer;
+    unit_rows: |buffer_lib|::ByteBuffer;
+    build_entry_rows: |buffer_lib|::ByteBuffer;
+    build_source_rows: |buffer_lib|::ByteBuffer;
+    packet_buffer: |buffer_lib|::ByteBuffer;
+    entry_unit: u32;
+    entry_start: u32;
+    entry_end: u32;
+    entry_configured: bool;
+    build_sources_attached: bool;
+}
+
+public data EncoderOpenResult {
+    case Ok(encoder: DeploymentEncoder);
+    case Failed;
+}
+
+public data EncoderStepResult {
+    case Ok(encoder: DeploymentEncoder);
+    case Failed(encoder: DeploymentEncoder);
+}
+
+public data SourceLocation [copy] {
+    valid: bool;
+    is_build: bool;
+    ordinal: u32;
+    byte_in_file: u64;
+    line_number: u64;
+    byte_column: u64;
+    end_of_file: bool;
+    wire_offset: u64;
+}
+
+public data ArenaBounds [copy] {
+    valid: bool;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public data EpsilonOutcome [copy] {
+    has_header: bool;
+    frame_ok: bool;
+    exit_code: i32;
+    has_source_offset: bool;
+    source_offset: u32;
+    tape_start: u64;
+    tape_end: u64;
+}
+
+public machine encoder_open(
+) -> EncoderOpenResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> EncoderOpenResult::Failed,
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as strings_arena } ->
+            match |buffer_lib|::buffer_open(4096u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move strings_arena);
+                    EncoderOpenResult::Failed
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as package_rows } ->
+                    match |buffer_lib|::buffer_open(4096u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move strings_arena);
+                            |buffer_lib|::buffer_close(move package_rows);
+                            EncoderOpenResult::Failed
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as edge_rows } ->
+                            match |buffer_lib|::buffer_open(8192u64) {
+                                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                    |buffer_lib|::buffer_close(move strings_arena);
+                                    |buffer_lib|::buffer_close(move package_rows);
+                                    |buffer_lib|::buffer_close(move edge_rows);
+                                    EncoderOpenResult::Failed
+                                },
+                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as unit_rows } ->
+                                    match |buffer_lib|::buffer_open(4096u64) {
+                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                            |buffer_lib|::buffer_close(move strings_arena);
+                                            |buffer_lib|::buffer_close(move package_rows);
+                                            |buffer_lib|::buffer_close(move edge_rows);
+                                            |buffer_lib|::buffer_close(move unit_rows);
+                                            EncoderOpenResult::Failed
+                                        },
+                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as build_entry_rows } ->
+                                            match |buffer_lib|::buffer_open(4096u64) {
+                                                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                                    |buffer_lib|::buffer_close(move strings_arena);
+                                                    |buffer_lib|::buffer_close(move package_rows);
+                                                    |buffer_lib|::buffer_close(move edge_rows);
+                                                    |buffer_lib|::buffer_close(move unit_rows);
+                                                    |buffer_lib|::buffer_close(move build_entry_rows);
+                                                    EncoderOpenResult::Failed
+                                                },
+                                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as build_source_rows } ->
+                                                    match |buffer_lib|::buffer_open(16384u64) {
+                                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                                            |buffer_lib|::buffer_close(move strings_arena);
+                                                            |buffer_lib|::buffer_close(move package_rows);
+                                                            |buffer_lib|::buffer_close(move edge_rows);
+                                                            |buffer_lib|::buffer_close(move unit_rows);
+                                                            |buffer_lib|::buffer_close(move build_entry_rows);
+                                                            |buffer_lib|::buffer_close(move build_source_rows);
+                                                            EncoderOpenResult::Failed
+                                                        },
+                                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as packet_buffer } ->
+                                                            EncoderOpenResult::Ok {
+                                                                encoder: DeploymentEncoder {
+                                                                    strings_arena: move strings_arena,
+                                                                    package_rows: move package_rows,
+                                                                    edge_rows: move edge_rows,
+                                                                    unit_rows: move unit_rows,
+                                                                    build_entry_rows: move build_entry_rows,
+                                                                    build_source_rows: move build_source_rows,
+                                                                    packet_buffer: move packet_buffer,
+                                                                    entry_unit: 0u32,
+                                                                    entry_start: 0u32,
+                                                                    entry_end: 0u32,
+                                                                    entry_configured: false,
+                                                                    build_sources_attached: false
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine encoder_close(
+    encoder: DeploymentEncoder
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit as _,
+        entry_start as _,
+        entry_end as _,
+        entry_configured as _,
+        build_sources_attached as _
+    } = move encoder;
+    |buffer_lib|::buffer_close(move strings_arena);
+    |buffer_lib|::buffer_close(move package_rows);
+    |buffer_lib|::buffer_close(move edge_rows);
+    |buffer_lib|::buffer_close(move unit_rows);
+    |buffer_lib|::buffer_close(move build_entry_rows);
+    |buffer_lib|::buffer_close(move build_source_rows);
+    |buffer_lib|::buffer_close(move packet_buffer);
+}
+
+public machine encoder_take_packet_and_close(
+    encoder: DeploymentEncoder
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit as _,
+        entry_start as _,
+        entry_end as _,
+        entry_configured as _,
+        build_sources_attached as _
+    } = move encoder;
+    |buffer_lib|::buffer_close(move strings_arena);
+    |buffer_lib|::buffer_close(move package_rows);
+    |buffer_lib|::buffer_close(move edge_rows);
+    |buffer_lib|::buffer_close(move unit_rows);
+    |buffer_lib|::buffer_close(move build_entry_rows);
+    |buffer_lib|::buffer_close(move build_source_rows);
+    move packet_buffer
+}
+
+public machine encoder_reserve_strings(
+    encoder: DeploymentEncoder,
+    extra_bytes: u64
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit,
+        entry_start,
+        entry_end,
+        entry_configured,
+        build_sources_attached
+    } = move encoder;
+    transition |buffer_lib|::buffer_ensure_capacity(move strings_arena, extra_bytes) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+            EncoderStepResult::Failed {
+                encoder: DeploymentEncoder {
+                    strings_arena: move kept_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    entry_configured: entry_configured,
+                    build_sources_attached: build_sources_attached
+                }
+            },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_strings } ->
+            EncoderStepResult::Ok {
+                encoder: DeploymentEncoder {
+                    strings_arena: move next_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    entry_configured: entry_configured,
+                    build_sources_attached: build_sources_attached
+                }
+            }
+    }
+}
+
+public machine encoder_reset(
+    encoder: DeploymentEncoder
+) -> DeploymentEncoder
+    reaches none {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit as _,
+        entry_start as _,
+        entry_end as _,
+        entry_configured as _,
+        build_sources_attached as _
+    } = move encoder;
+    mutable next_strings: |buffer_lib|::ByteBuffer = move strings_arena;
+    mutable next_packages: |buffer_lib|::ByteBuffer = move package_rows;
+    mutable next_edges: |buffer_lib|::ByteBuffer = move edge_rows;
+    mutable next_units: |buffer_lib|::ByteBuffer = move unit_rows;
+    mutable next_build_entries: |buffer_lib|::ByteBuffer = move build_entry_rows;
+    mutable next_build_sources: |buffer_lib|::ByteBuffer = move build_source_rows;
+    mutable next_packet: |buffer_lib|::ByteBuffer = move packet_buffer;
+    |buffer_lib|::buffer_clear(@mutable next_strings);
+    |buffer_lib|::buffer_clear(@mutable next_packages);
+    |buffer_lib|::buffer_clear(@mutable next_edges);
+    |buffer_lib|::buffer_clear(@mutable next_units);
+    |buffer_lib|::buffer_clear(@mutable next_build_entries);
+    |buffer_lib|::buffer_clear(@mutable next_build_sources);
+    |buffer_lib|::buffer_clear(@mutable next_packet);
+    DeploymentEncoder {
+        strings_arena: move next_strings,
+        package_rows: move next_packages,
+        edge_rows: move next_edges,
+        unit_rows: move next_units,
+        build_entry_rows: move next_build_entries,
+        build_source_rows: move next_build_sources,
+        packet_buffer: move next_packet,
+        entry_unit: 0u32,
+        entry_start: 0u32,
+        entry_end: 0u32,
+        entry_configured: false,
+        build_sources_attached: false
+    }
+}
+
+machine retain_arena_bytes(
+    arena: |buffer_lib|::ByteBuffer,
+    bytes: @[u8],
+    start_out: @mutable [u32; 1],
+    end_out: @mutable [u32; 1]
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let start_offset: u64 = arena.length;
+    let end_offset: u64 = start_offset +| bytes.length;
+    transition start_offset <= MAX_WIRE_WORD && end_offset <= MAX_WIRE_WORD && end_offset >= start_offset {
+        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move arena },
+        true -> {
+            start_out[0] = start_offset as u32;
+            end_out[0] = end_offset as u32;
+            |buffer_lib|::buffer_push_slice(move arena, bytes)
+        }
+    }
+}
+
+machine push_three_u32(
+    buffer: |buffer_lib|::ByteBuffer,
+    word_zero: u32,
+    word_one: u32,
+    word_two: u32
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_push_u32_le(move buffer, word_zero) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+            match |buffer_lib|::buffer_push_u32_le(move step_one, word_one) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } -> |buffer_lib|::buffer_push_u32_le(move step_two, word_two)
+            }
+    }
+}
+
+machine push_four_u32(
+    buffer: |buffer_lib|::ByteBuffer,
+    word_zero: u32,
+    word_one: u32,
+    word_two: u32,
+    word_three: u32
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition push_three_u32(move buffer, word_zero, word_one, word_two) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } -> |buffer_lib|::buffer_push_u32_le(move step_three, word_three)
+    }
+}
+
+machine push_five_u32(
+    buffer: |buffer_lib|::ByteBuffer,
+    word_zero: u32,
+    word_one: u32,
+    word_two: u32,
+    word_three: u32,
+    word_four: u32
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition push_four_u32(move buffer, word_zero, word_one, word_two, word_three) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } -> |buffer_lib|::buffer_push_u32_le(move step_four, word_four)
+    }
+}
+
+public machine encoder_set_entry(
+    encoder: DeploymentEncoder,
+    entry_unit: u32,
+    entry_name: @[u8]
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit as _,
+        entry_start as _,
+        entry_end as _,
+        entry_configured as _,
+        build_sources_attached
+    } = move encoder;
+    mutable start_box: [u32; 1] = [0u32];
+    mutable end_box: [u32; 1] = [0u32];
+    transition retain_arena_bytes(move strings_arena, entry_name, @mutable start_box, @mutable end_box) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+            EncoderStepResult::Failed {
+                encoder: DeploymentEncoder {
+                    strings_arena: move kept_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: 0u32,
+                    entry_start: 0u32,
+                    entry_end: 0u32,
+                    entry_configured: false,
+                    build_sources_attached: build_sources_attached
+                }
+            },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_strings } ->
+            EncoderStepResult::Ok {
+                encoder: DeploymentEncoder {
+                    strings_arena: move next_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: start_box[0],
+                    entry_end: end_box[0],
+                    entry_configured: true,
+                    build_sources_attached: build_sources_attached
+                }
+            }
+    }
+}
+
+public machine encoder_add_package(
+    encoder: DeploymentEncoder,
+    name: @[u8],
+    role: u32
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit,
+        entry_start,
+        entry_end,
+        entry_configured,
+        build_sources_attached
+    } = move encoder;
+    mutable start_box: [u32; 1] = [0u32];
+    mutable end_box: [u32; 1] = [0u32];
+    transition retain_arena_bytes(move strings_arena, name, @mutable start_box, @mutable end_box) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+            EncoderStepResult::Failed {
+                encoder: DeploymentEncoder {
+                    strings_arena: move kept_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    entry_configured: entry_configured,
+                    build_sources_attached: build_sources_attached
+                }
+            },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_strings } ->
+            match push_three_u32(move package_rows, start_box[0], end_box[0], role) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_packages } ->
+                    EncoderStepResult::Failed {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move next_strings,
+                            package_rows: move kept_packages,
+                            edge_rows: move edge_rows,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move build_entry_rows,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: build_sources_attached
+                        }
+                    },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_packages } ->
+                    EncoderStepResult::Ok {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move next_strings,
+                            package_rows: move next_packages,
+                            edge_rows: move edge_rows,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move build_entry_rows,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: build_sources_attached
+                        }
+                    }
+            }
+    }
+}
+
+public machine encoder_add_edge(
+    encoder: DeploymentEncoder,
+    requester: u32,
+    target: u32,
+    alias: @[u8]
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit,
+        entry_start,
+        entry_end,
+        entry_configured,
+        build_sources_attached
+    } = move encoder;
+    mutable start_box: [u32; 1] = [0u32];
+    mutable end_box: [u32; 1] = [0u32];
+    transition retain_arena_bytes(move strings_arena, alias, @mutable start_box, @mutable end_box) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+            EncoderStepResult::Failed {
+                encoder: DeploymentEncoder {
+                    strings_arena: move kept_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    entry_configured: entry_configured,
+                    build_sources_attached: build_sources_attached
+                }
+            },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_strings } ->
+            match push_four_u32(move edge_rows, requester, target, start_box[0], end_box[0]) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
+                    EncoderStepResult::Failed {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move next_strings,
+                            package_rows: move package_rows,
+                            edge_rows: move kept_edges,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move build_entry_rows,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: build_sources_attached
+                        }
+                    },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_edges } ->
+                    EncoderStepResult::Ok {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move next_strings,
+                            package_rows: move package_rows,
+                            edge_rows: move next_edges,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move build_entry_rows,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: build_sources_attached
+                        }
+                    }
+            }
+    }
+}
+
+public machine encoder_add_unit(
+    encoder: DeploymentEncoder,
+    package_index: u32,
+    source_bytes: @[u8],
+    relative_path: @[u8]
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit,
+        entry_start,
+        entry_end,
+        entry_configured,
+        build_sources_attached
+    } = move encoder;
+    mutable data_start_box: [u32; 1] = [0u32];
+    mutable data_end_box: [u32; 1] = [0u32];
+    transition retain_arena_bytes(move strings_arena, source_bytes, @mutable data_start_box, @mutable data_end_box) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+            EncoderStepResult::Failed {
+                encoder: DeploymentEncoder {
+                    strings_arena: move kept_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    entry_configured: entry_configured,
+                    build_sources_attached: build_sources_attached
+                }
+            },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as arena_after_data } -> {
+            mutable path_start_box: [u32; 1] = [0u32];
+            mutable path_end_box: [u32; 1] = [0u32];
+            transition retain_arena_bytes(move arena_after_data, relative_path, @mutable path_start_box, @mutable path_end_box) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+                    EncoderStepResult::Failed {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move kept_strings,
+                            package_rows: move package_rows,
+                            edge_rows: move edge_rows,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move build_entry_rows,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: build_sources_attached
+                        }
+                    },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_strings } ->
+                    match push_five_u32(move unit_rows, package_index, data_start_box[0], data_end_box[0], path_start_box[0], path_end_box[0]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_units } ->
+                            EncoderStepResult::Failed {
+                                encoder: DeploymentEncoder {
+                                    strings_arena: move next_strings,
+                                    package_rows: move package_rows,
+                                    edge_rows: move edge_rows,
+                                    unit_rows: move kept_units,
+                                    build_entry_rows: move build_entry_rows,
+                                    build_source_rows: move build_source_rows,
+                                    packet_buffer: move packet_buffer,
+                                    entry_unit: entry_unit,
+                                    entry_start: entry_start,
+                                    entry_end: entry_end,
+                                    entry_configured: entry_configured,
+                                    build_sources_attached: build_sources_attached
+                                }
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_units } ->
+                            EncoderStepResult::Ok {
+                                encoder: DeploymentEncoder {
+                                    strings_arena: move next_strings,
+                                    package_rows: move package_rows,
+                                    edge_rows: move edge_rows,
+                                    unit_rows: move next_units,
+                                    build_entry_rows: move build_entry_rows,
+                                    build_source_rows: move build_source_rows,
+                                    packet_buffer: move packet_buffer,
+                                    entry_unit: entry_unit,
+                                    entry_start: entry_start,
+                                    entry_end: entry_end,
+                                    entry_configured: entry_configured,
+                                    build_sources_attached: build_sources_attached
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine encoder_add_build_source(
+    encoder: DeploymentEncoder,
+    supplier_index: u32,
+    relative_path: @[u8],
+    source_bytes: @[u8]
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit,
+        entry_start,
+        entry_end,
+        entry_configured,
+        build_sources_attached as _
+    } = move encoder;
+    mutable data_start_box: [u32; 1] = [0u32];
+    mutable data_end_box: [u32; 1] = [0u32];
+    transition retain_arena_bytes(move strings_arena, source_bytes, @mutable data_start_box, @mutable data_end_box) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+            EncoderStepResult::Failed {
+                encoder: DeploymentEncoder {
+                    strings_arena: move kept_strings,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move build_entry_rows,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    entry_configured: entry_configured,
+                    build_sources_attached: true
+                }
+            },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as arena_after_data } -> {
+            mutable path_start_box: [u32; 1] = [0u32];
+            mutable path_end_box: [u32; 1] = [0u32];
+            transition retain_arena_bytes(move arena_after_data, relative_path, @mutable path_start_box, @mutable path_end_box) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_strings } ->
+                    EncoderStepResult::Failed {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move kept_strings,
+                            package_rows: move package_rows,
+                            edge_rows: move edge_rows,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move build_entry_rows,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: true
+                        }
+                    },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_strings } ->
+                    match push_five_u32(move build_source_rows, supplier_index, data_start_box[0], data_end_box[0], path_start_box[0], path_end_box[0]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_build_sources } ->
+                            EncoderStepResult::Failed {
+                                encoder: DeploymentEncoder {
+                                    strings_arena: move next_strings,
+                                    package_rows: move package_rows,
+                                    edge_rows: move edge_rows,
+                                    unit_rows: move unit_rows,
+                                    build_entry_rows: move build_entry_rows,
+                                    build_source_rows: move kept_build_sources,
+                                    packet_buffer: move packet_buffer,
+                                    entry_unit: entry_unit,
+                                    entry_start: entry_start,
+                                    entry_end: entry_end,
+                                    entry_configured: entry_configured,
+                                    build_sources_attached: true
+                                }
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_build_sources } ->
+                            EncoderStepResult::Ok {
+                                encoder: DeploymentEncoder {
+                                    strings_arena: move next_strings,
+                                    package_rows: move package_rows,
+                                    edge_rows: move edge_rows,
+                                    unit_rows: move unit_rows,
+                                    build_entry_rows: move build_entry_rows,
+                                    build_source_rows: move next_build_sources,
+                                    packet_buffer: move packet_buffer,
+                                    entry_unit: entry_unit,
+                                    entry_start: entry_start,
+                                    entry_end: entry_end,
+                                    entry_configured: entry_configured,
+                                    build_sources_attached: true
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine encoder_add_build_entry(
+    encoder: DeploymentEncoder,
+    requester_index: u32,
+    build_source_index: u32
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentEncoder {
+        strings_arena,
+        package_rows,
+        edge_rows,
+        unit_rows,
+        build_entry_rows,
+        build_source_rows,
+        packet_buffer,
+        entry_unit,
+        entry_start,
+        entry_end,
+        entry_configured,
+        build_sources_attached as _
+    } = move encoder;
+    transition |buffer_lib|::buffer_push_u32_le(move build_entry_rows, requester_index) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_entries } ->
+            EncoderStepResult::Failed {
+                encoder: DeploymentEncoder {
+                    strings_arena: move strings_arena,
+                    package_rows: move package_rows,
+                    edge_rows: move edge_rows,
+                    unit_rows: move unit_rows,
+                    build_entry_rows: move kept_entries,
+                    build_source_rows: move build_source_rows,
+                    packet_buffer: move packet_buffer,
+                    entry_unit: entry_unit,
+                    entry_start: entry_start,
+                    entry_end: entry_end,
+                    entry_configured: entry_configured,
+                    build_sources_attached: true
+                }
+            },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+            match |buffer_lib|::buffer_push_u32_le(move step_one, build_source_index) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_entries } ->
+                    EncoderStepResult::Failed {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move strings_arena,
+                            package_rows: move package_rows,
+                            edge_rows: move edge_rows,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move kept_entries,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: true
+                        }
+                    },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_entries } ->
+                    EncoderStepResult::Ok {
+                        encoder: DeploymentEncoder {
+                            strings_arena: move strings_arena,
+                            package_rows: move package_rows,
+                            edge_rows: move edge_rows,
+                            unit_rows: move unit_rows,
+                            build_entry_rows: move next_entries,
+                            build_source_rows: move build_source_rows,
+                            packet_buffer: move packet_buffer,
+                            entry_unit: entry_unit,
+                            entry_start: entry_start,
+                            entry_end: entry_end,
+                            entry_configured: entry_configured,
+                            build_sources_attached: true
+                        }
+                    }
+            }
+    }
+}
+
+public machine encoder_package_count(
+    encoder: @DeploymentEncoder
+) -> u64
+    reaches none {
+    encoder.package_rows.length / PACKAGE_ROW_BYTES
+}
+
+public machine encoder_edge_count(
+    encoder: @DeploymentEncoder
+) -> u64
+    reaches none {
+    encoder.edge_rows.length / EDGE_ROW_BYTES
+}
+
+public machine encoder_unit_count(
+    encoder: @DeploymentEncoder
+) -> u64
+    reaches none {
+    encoder.unit_rows.length / UNIT_ROW_BYTES
+}
+
+public machine encoder_build_source_count(
+    encoder: @DeploymentEncoder
+) -> u64
+    reaches none {
+    encoder.build_source_rows.length / BUILD_SOURCE_ROW_BYTES
+}
+
+public machine encoder_build_entry_count(
+    encoder: @DeploymentEncoder
+) -> u64
+    reaches none {
+    encoder.build_entry_rows.length / BUILD_ENTRY_ROW_BYTES
+}
+
+public machine encoder_package_role(
+    encoder: @DeploymentEncoder,
+    package_index: u64
+) -> u32
+    reaches none {
+    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.package_rows.run);
+    let backing_capacity: u64 = backing_storage.length;
+    let pkg_len: u64 = encoder.package_rows.length;
+    let offset: u64 = package_index *| PACKAGE_ROW_BYTES;
+    transition pkg_len <= backing_capacity && pkg_len >= 12u64 && offset <= pkg_len - 12u64 && offset <= MAX_WIRE_WORD {
+        false -> 0xFFFFFFFFu32,
+        true -> |buffer_lib|::read_u32_le(@backing_storage[0..pkg_len], offset + 8u64)
+    }
+}
+
+public machine encoder_build_source_supplier(
+    encoder: @DeploymentEncoder,
+    build_source_index: u64
+) -> u32
+    reaches none {
+    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
+    let backing_capacity: u64 = backing_storage.length;
+    let src_len: u64 = encoder.build_source_rows.length;
+    let offset: u64 = build_source_index *| BUILD_SOURCE_ROW_BYTES;
+    transition src_len <= backing_capacity && src_len >= 20u64 && offset <= src_len - 20u64 && offset <= MAX_WIRE_WORD {
+        false -> 0xFFFFFFFFu32,
+        true -> |buffer_lib|::read_u32_le(@backing_storage[0..src_len], offset)
+    }
+}
+
+public machine encoder_build_source_path_is_canonical(
+    encoder: @DeploymentEncoder,
+    build_source_index: u64
+) -> bool
+    reaches none {
+    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
+    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
+    let backing_capacity: u64 = backing_storage.length;
+    let arena_cap: u64 = arena_storage.length;
+    let src_len: u64 = encoder.build_source_rows.length;
+    let arena_len: u64 = encoder.strings_arena.length;
+    let offset: u64 = build_source_index *| BUILD_SOURCE_ROW_BYTES;
+    transition src_len <= backing_capacity && arena_len <= arena_cap && src_len >= 20u64 && offset <= src_len - 20u64 && offset <= MAX_WIRE_WORD {
+        false -> false,
+        true -> {
+            let input_unit_bytes: @[u8] = @backing_storage[0..src_len];
+            let arena: @[u8] = @arena_storage[0..arena_len];
+            let path_start: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 12u64) as u64;
+            let path_end: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 16u64) as u64;
+            transition path_start <= path_end && path_end <= arena_len {
+                false -> false,
+                true -> is_canonical_relative_path(@arena[path_start..path_end])
+            }
+        }
+    }
+}
+
+public machine encoder_build_source_path_equals(
+    encoder: @DeploymentEncoder,
+    build_source_index: u64,
+    expected_path: @[u8]
+) -> bool
+    reaches none {
+    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
+    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
+    let backing_capacity: u64 = backing_storage.length;
+    let arena_cap: u64 = arena_storage.length;
+    let src_len: u64 = encoder.build_source_rows.length;
+    let arena_len: u64 = encoder.strings_arena.length;
+    let offset: u64 = build_source_index *| BUILD_SOURCE_ROW_BYTES;
+    transition src_len <= backing_capacity && arena_len <= arena_cap && src_len >= 20u64 && offset <= src_len - 20u64 && offset <= MAX_WIRE_WORD {
+        false -> false,
+        true -> {
+            let input_unit_bytes: @[u8] = @backing_storage[0..src_len];
+            let arena: @[u8] = @arena_storage[0..arena_len];
+            let path_start: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 12u64) as u64;
+            let path_end: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 16u64) as u64;
+            transition path_start <= path_end && path_end <= arena_len {
+                false -> false,
+                true -> |buffer_lib|::bytes_equal(@arena[path_start..path_end], expected_path)
+            }
+        }
+    }
+}
+
+public machine encoder_build_source_same_path(
+    encoder: @DeploymentEncoder,
+    first_index: u64,
+    second_index: u64
+) -> bool
+    reaches none {
+    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
+    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
+    let backing_capacity: u64 = backing_storage.length;
+    let arena_cap: u64 = arena_storage.length;
+    let src_len: u64 = encoder.build_source_rows.length;
+    let arena_len: u64 = encoder.strings_arena.length;
+    let first_offset: u64 = first_index *| BUILD_SOURCE_ROW_BYTES;
+    let second_offset: u64 = second_index *| BUILD_SOURCE_ROW_BYTES;
+    transition src_len <= backing_capacity && arena_len <= arena_cap && src_len >= 20u64 && first_offset <= src_len - 20u64 && second_offset <= src_len - 20u64
+            && first_offset <= MAX_WIRE_WORD && second_offset <= MAX_WIRE_WORD {
+        false -> false,
+        true -> {
+            let input_unit_bytes: @[u8] = @backing_storage[0..src_len];
+            let arena: @[u8] = @arena_storage[0..arena_len];
+            let first_start: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, first_offset + 12u64) as u64;
+            let first_end: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, first_offset + 16u64) as u64;
+            let second_start: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, second_offset + 12u64) as u64;
+            let second_end: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, second_offset + 16u64) as u64;
+            transition first_start <= first_end && first_end <= arena_len && second_start <= second_end && second_end <= arena_len {
+                false -> false,
+                true -> |buffer_lib|::bytes_equal(@arena[first_start..first_end], @arena[second_start..second_end])
+            }
+        }
+    }
+}
+
+public machine encoder_unit_data_span(
+    encoder: @DeploymentEncoder,
+    unit_index: u64
+) -> ArenaBounds
+    reaches none {
+    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.unit_rows.run);
+    let backing_capacity: u64 = backing_storage.length;
+    let unit_len: u64 = encoder.unit_rows.length;
+    let offset: u64 = unit_index *| UNIT_ROW_BYTES;
+    transition unit_len <= backing_capacity && unit_len >= 20u64 && offset <= unit_len - 20u64 && offset <= MAX_WIRE_WORD {
+        false -> ArenaBounds { valid: false, start_offset: 0u64, end_offset: 0u64 },
+        true -> {
+            let input_unit_bytes: @[u8] = @backing_storage[0..unit_len];
+            let start_offset: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 4u64) as u64;
+            let end_offset: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 8u64) as u64;
+            ArenaBounds {
+                valid: start_offset <= end_offset,
+                start_offset: start_offset,
+                end_offset: end_offset
+            }
+        }
+    }
+}
+
+public machine encoder_build_source_data_span(
+    encoder: @DeploymentEncoder,
+    build_source_index: u64
+) -> ArenaBounds
+    reaches none {
+    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
+    let backing_capacity: u64 = backing_storage.length;
+    let src_len: u64 = encoder.build_source_rows.length;
+    let offset: u64 = build_source_index *| BUILD_SOURCE_ROW_BYTES;
+    transition src_len <= backing_capacity && src_len >= 20u64 && offset <= src_len - 20u64 && offset <= MAX_WIRE_WORD {
+        false -> ArenaBounds { valid: false, start_offset: 0u64, end_offset: 0u64 },
+        true -> {
+            let input_unit_bytes: @[u8] = @backing_storage[0..src_len];
+            let start_offset: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 4u64) as u64;
+            let end_offset: u64 = |buffer_lib|::read_u32_le(input_unit_bytes, offset + 8u64) as u64;
+            ArenaBounds {
+                valid: start_offset <= end_offset,
+                start_offset: start_offset,
+                end_offset: end_offset
+            }
+        }
+    }
+}
+
+public machine is_canonical_relative_path(
+    path: @[u8]
+) -> bool
+    reaches none {
+    transition path.length == 0u64 {
+        true -> false,
+        false -> scan_segment(path, 0u64, 0u64)
+    }
+
+    machine scan_segment(
+        path: @[u8],
+        cursor: u64,
+        segment_start: u64
+    ) -> bool
+        requires segment_start <= cursor && cursor <= path.length
+        reaches none
+        terminates by path.length - cursor {
+        transition cursor == path.length {
+            true -> valid_segment(@path[segment_start..cursor]),
+            false -> {
+                let current_byte: u8 = path[cursor];
+                let bad_char: bool = current_byte == 92u8 || current_byte == 0u8;
+                transition bad_char {
+                    true -> false,
+                    false -> check_slash(path, cursor, segment_start, current_byte)
+                }
+            }
+        }
+    }
+
+    machine check_slash(
+        path: @[u8],
+        cursor: u64,
+        segment_start: u64,
+        current_byte: u8
+    ) -> bool
+        requires segment_start <= cursor && cursor < path.length
+        reaches none
+        terminates by path.length - cursor {
+        transition current_byte == 47u8 {
+            false -> scan_segment(path, cursor + 1u64, segment_start),
+            true -> {
+                let segment_ok: bool = valid_segment(@path[segment_start..cursor]);
+                transition segment_ok {
+                    false -> false,
+                    true -> scan_segment(path, cursor + 1u64, cursor + 1u64)
+                }
+            }
+        }
+    }
+
+    machine valid_segment(
+        segment: @[u8]
+    ) -> bool
+        reaches none {
+        let is_dot: bool = |buffer_lib|::bytes_equal(segment, ".");
+        let is_dotdot: bool = |buffer_lib|::bytes_equal(segment, "..");
+        transition segment.length == 0u64 {
+            true -> false,
+            false -> !(is_dot || is_dotdot)
+        }
+    }
+}
+
+public machine is_owned_directory(
+    package_root: @[u8],
+    relative_dir: @[u8],
+    has_build_omg: bool
+) -> bool
+    reaches none {
+    let is_build_dir: bool = |buffer_lib|::bytes_equal(relative_dir, "build");
+    transition is_build_dir {
+        true -> false,
+        false -> {
+            transition |buffer_lib|::bytes_rfind(relative_dir, "/") {
+                |buffer_lib|::FindOutcome::Found { offset as slash_index } -> {
+                    transition slash_index < relative_dir.length {
+                        true -> check_owned_tail(package_root, relative_dir, @relative_dir[(slash_index + 1u64)..relative_dir.length], has_build_omg),
+                        false -> check_owned_tail(package_root, relative_dir, relative_dir, has_build_omg)
+                    }
+                },
+                |buffer_lib|::FindOutcome::Missing -> check_owned_tail(package_root, relative_dir, relative_dir, has_build_omg)
+            }
+        }
+    }
+
+    machine check_owned_tail(
+        package_root: @[u8],
+        relative_dir: @[u8],
+        dir_name: @[u8],
+        has_build_omg: bool
+    ) -> bool
+        reaches none {
+        let is_git_dir: bool = |buffer_lib|::bytes_equal(dir_name, ".git");
+        let is_core_pkg: bool = |buffer_lib|::bytes_equal(package_root, "source/library/core");
+        let is_defaults_dir: bool = |buffer_lib|::bytes_equal(relative_dir, "defaults");
+        transition is_git_dir {
+            true -> false,
+            false -> {
+                transition has_build_omg {
+                    false -> true,
+                    true -> is_core_pkg && is_defaults_dir
+                }
+            }
+        }
+    }
+}
+
+public machine is_required_build_file(
+    package_root: @[u8],
+    relative_path: @[u8]
+) -> bool
+    reaches none {
+    let is_build_omg: bool = |buffer_lib|::bytes_equal(relative_path, "build.omg");
+    let is_core_root: bool = |buffer_lib|::bytes_equal(package_root, "source/library/core");
+    let is_core_default: bool = |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg");
+    let is_app_root: bool = |buffer_lib|::bytes_equal(package_root, "source/application");
+    let is_product_omg: bool = |buffer_lib|::bytes_equal(relative_path, "product.omg");
+    is_build_omg || (is_core_root && is_core_default) || (is_app_root && is_product_omg)
+}
+
+public machine map_product_role(
+    role: u32
+) -> u32
+    reaches none {
+    match role {
+        2u32 -> ROLE_CORE,
+        3u32 -> ROLE_CORE,
+        _ -> role
+    }
+}
+
+public machine encoder_validate_build_sources(
+    encoder: @DeploymentEncoder
+) -> bool
+    reaches none {
+    let package_count: u64 = encoder_package_count(encoder);
+    let build_source_count: u64 = encoder_build_source_count(encoder);
+    let build_entry_count: u64 = encoder_build_entry_count(encoder);
+    transition build_source_count <= MAX_BUILD_UNITS && build_entry_count == package_count && package_count <= MAX_PACKAGES {
+        false -> false,
+        true -> {
+            let unique_core_package: u64 = find_unique_core_package(encoder, package_count, 0u64, 0u64, 0u64);
+            let sources_ok: bool = validate_all_sources(encoder, package_count, build_source_count, 0u64);
+            let entries_ok: bool = validate_all_entries(encoder, package_count, build_source_count, unique_core_package, 0u64);
+            sources_ok && entries_ok
+        }
+    }
+
+    machine find_unique_core_package(
+        encoder: @DeploymentEncoder,
+        package_count: u64,
+        package_index: u64,
+        found_count: u64,
+        last_core_index: u64
+    ) -> u64
+        requires package_index <= package_count && found_count <= package_index && package_count <= MAX_PACKAGES
+        reaches none
+        terminates by package_count - package_index {
+        transition package_index == package_count {
+            true ->
+                match found_count == 1u64 {
+                    true -> last_core_index,
+                    false -> 0xFFFFFFFFFFFFFFFFu64
+                },
+            false -> {
+                let role: u32 = encoder_package_role(encoder, package_index);
+                transition role == ROLE_CORE {
+                    true -> find_unique_core_package(encoder, package_count, package_index + 1u64, found_count + 1u64, package_index),
+                    false -> find_unique_core_package(encoder, package_count, package_index + 1u64, found_count, last_core_index)
+                }
+            }
+        }
+    }
+
+    machine has_build_source_path_dup(
+        encoder: @DeploymentEncoder,
+        limit_index: u64,
+        target_supplier: u32,
+        target_source_index: u64,
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= limit_index
+        reaches none
+        terminates by limit_index - scan_index {
+        transition scan_index == limit_index {
+            true -> false,
+            false -> {
+                let supplier: u32 = encoder_build_source_supplier(encoder, scan_index);
+                let same_path: bool = encoder_build_source_same_path(encoder, scan_index, target_source_index);
+                transition supplier == target_supplier && same_path {
+                    true -> true,
+                    false -> has_build_source_path_dup(encoder, limit_index, target_supplier, target_source_index, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_own_build_omg(
+        encoder: @DeploymentEncoder,
+        build_source_count: u64,
+        target_supplier: u32,
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= build_source_count
+        reaches none
+        terminates by build_source_count - scan_index {
+        transition scan_index == build_source_count {
+            true -> false,
+            false -> {
+                let supplier: u32 = encoder_build_source_supplier(encoder, scan_index);
+                let is_build_path: bool = encoder_build_source_path_equals(encoder, scan_index, "build.omg");
+                transition supplier == target_supplier && is_build_path {
+                    true -> true,
+                    false -> has_own_build_omg(encoder, build_source_count, target_supplier, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine validate_all_sources(
+        encoder: @DeploymentEncoder,
+        package_count: u64,
+        build_source_count: u64,
+        source_index: u64
+    ) -> bool
+        requires source_index <= build_source_count
+        reaches none
+        terminates by build_source_count - source_index {
+        transition source_index == build_source_count {
+            true -> true,
+            false -> {
+                let supplier: u32 = encoder_build_source_supplier(encoder, source_index);
+                let path_ok: bool = encoder_build_source_path_is_canonical(encoder, source_index);
+                transition (supplier as u64) < package_count && path_ok {
+                    false -> false,
+                    true -> {
+                        let dup: bool = has_build_source_path_dup(encoder, source_index, supplier, source_index, 0u64);
+                        transition dup {
+                            true -> false,
+                            false -> validate_all_sources(encoder, package_count, build_source_count, source_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_all_entries(
+        encoder: @DeploymentEncoder,
+        package_count: u64,
+        build_source_count: u64,
+        unique_core_package: u64,
+        entry_index: u64
+    ) -> bool
+        requires entry_index <= package_count
+        reaches none
+        terminates by package_count - entry_index {
+        transition entry_index == package_count {
+            true -> true,
+            false -> {
+                let entries_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_entry_rows.run);
+                let entries_cap: u64 = entries_storage.length;
+                let entries_len: u64 = encoder.build_entry_rows.length;
+                let row_offset: u64 = entry_index *| BUILD_ENTRY_ROW_BYTES;
+                transition entries_len <= entries_cap && entries_len >= 8u64 && row_offset <= entries_len - 8u64 && row_offset <= MAX_WIRE_WORD {
+                    false -> false,
+                    true -> {
+                        let entries_backing: @[u8] = @entries_storage[0..entries_len];
+                        let requester: u64 = |buffer_lib|::read_u32_le(entries_backing, row_offset) as u64;
+                        let build_source_index: u64 = |buffer_lib|::read_u32_le(entries_backing, row_offset + 4u64) as u64;
+                        transition requester == entry_index && build_source_index < build_source_count {
+                            false -> false,
+                            true -> {
+                                let supplier: u64 = encoder_build_source_supplier(encoder, build_source_index) as u64;
+                                let path_is_build: bool = encoder_build_source_path_equals(encoder, build_source_index, "build.omg");
+                                let path_is_default: bool = encoder_build_source_path_equals(encoder, build_source_index, "defaults/build.omg");
+                                let requester_has_build: bool = has_own_build_omg(encoder, build_source_count, requester as u32, 0u64);
+                                let own_build: bool = supplier == requester && path_is_build;
+                                let valid_default: bool = unique_core_package != 0xFFFFFFFFFFFFFFFFu64 && supplier == unique_core_package && path_is_default
+                                    && !requester_has_build;
+                                transition own_build || valid_default {
+                                    false -> false,
+                                    true -> validate_all_entries(encoder, package_count, build_source_count, unique_core_package, entry_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encoder_encode(
+    encoder: DeploymentEncoder,
+    purpose: u32,
+    skip_build_validation: bool
+) -> EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let package_count: u64 = encoder_package_count(@encoder);
+    let edge_count: u64 = encoder_edge_count(@encoder);
+    let unit_count: u64 = encoder_unit_count(@encoder);
+    let build_source_count: u64 = encoder_build_source_count(@encoder);
+    let total_units: u64 = unit_count +| build_source_count;
+    transition encoder.entry_configured && package_count <= MAX_PACKAGES && edge_count <= MAX_EDGES && total_units <= MAX_TOTAL_UNITS && total_units >= unit_count
+            && encoder.strings_arena.length <= MAX_WIRE_WORD {
+        false -> EncoderStepResult::Failed { encoder: move encoder },
+        true -> {
+            transition encoder.build_sources_attached {
+                false -> {
+                    transition encoder.build_entry_rows.length == 0u64 && encoder.build_source_rows.length == 0u64 {
+                        false -> EncoderStepResult::Failed { encoder: move encoder },
+                        true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count)
+                    }
+                },
+                true -> {
+                    transition skip_build_validation {
+                        true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count),
+                        false -> {
+                            let valid_build: bool = encoder_validate_build_sources(@encoder);
+                            transition valid_build {
+                                false -> EncoderStepResult::Failed { encoder: move encoder },
+                                true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finalize_packet(
+        encoder: DeploymentEncoder,
+        purpose: u32,
+        package_count: u64,
+        edge_count: u64,
+        unit_count: u64,
+        build_source_count: u64
+    ) -> EncoderStepResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition package_count <= MAX_PACKAGES && edge_count <= MAX_EDGES && unit_count <= MAX_TOTAL_UNITS && build_source_count <= MAX_TOTAL_UNITS
+                && encoder.strings_arena.length <= MAX_WIRE_WORD {
+            false -> EncoderStepResult::Failed { encoder: move encoder },
+            true -> build_final_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count)
+        }
+    }
+
+    machine build_final_packet(
+        encoder: DeploymentEncoder,
+        purpose: u32,
+        package_count: u64,
+        edge_count: u64,
+        unit_count: u64,
+        build_source_count: u64
+    ) -> EncoderStepResult
+        requires package_count <= MAX_PACKAGES
+            && edge_count <= MAX_EDGES
+            && unit_count <= MAX_TOTAL_UNITS
+            && build_source_count <= MAX_TOTAL_UNITS
+            && encoder.strings_arena.length <= MAX_WIRE_WORD
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let DeploymentEncoder {
+            strings_arena,
+            package_rows,
+            edge_rows,
+            unit_rows,
+            build_entry_rows,
+            build_source_rows,
+            packet_buffer,
+            entry_unit,
+            entry_start,
+            entry_end,
+            entry_configured,
+            build_sources_attached
+        } = move encoder;
+        let version: u32 = match build_sources_attached {
+            true -> 2u32,
+            false -> 1u32
+        };
+        mutable packet: |buffer_lib|::ByteBuffer = move packet_buffer;
+        |buffer_lib|::buffer_clear(@mutable packet);
+        let arena_length_word: u32 = strings_arena.length as u32;
+        transition push_four_u32(move packet, purpose, version, package_count as u32, edge_count as u32) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_packet } ->
+                EncoderStepResult::Failed {
+                    encoder: DeploymentEncoder {
+                        strings_arena: move strings_arena,
+                        package_rows: move package_rows,
+                        edge_rows: move edge_rows,
+                        unit_rows: move unit_rows,
+                        build_entry_rows: move build_entry_rows,
+                        build_source_rows: move build_source_rows,
+                        packet_buffer: move kept_packet,
+                        entry_unit: entry_unit,
+                        entry_start: entry_start,
+                        entry_end: entry_end,
+                        entry_configured: entry_configured,
+                        build_sources_attached: build_sources_attached
+                    }
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as header_part_one } ->
+                match push_five_u32(move header_part_one, unit_count as u32, entry_unit, entry_start, entry_end, arena_length_word) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_packet } ->
+                        EncoderStepResult::Failed {
+                            encoder: DeploymentEncoder {
+                                strings_arena: move strings_arena,
+                                package_rows: move package_rows,
+                                edge_rows: move edge_rows,
+                                unit_rows: move unit_rows,
+                                build_entry_rows: move build_entry_rows,
+                                build_source_rows: move build_source_rows,
+                                packet_buffer: move kept_packet,
+                                entry_unit: entry_unit,
+                                entry_start: entry_start,
+                                entry_end: entry_end,
+                                entry_configured: entry_configured,
+                                build_sources_attached: build_sources_attached
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as header_part_two } -> {
+                        let arena_length_value: u64 = strings_arena.length;
+                        let package_length_value: u64 = package_rows.length;
+                        let edge_length_value: u64 = edge_rows.length;
+                        let unit_length_value: u64 = unit_rows.length;
+                        let build_entry_length_value: u64 = build_entry_rows.length;
+                        let build_source_length_value: u64 = build_source_rows.length;
+                        let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@strings_arena.run);
+                        let pkg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@package_rows.run);
+                        let edge_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@edge_rows.run);
+                        let unit_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@unit_rows.run);
+                        let build_entry_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_entry_rows.run);
+                        let build_source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_source_rows.run);
+                        let arena_cap: u64 = arena_storage.length;
+                        let pkg_cap: u64 = pkg_storage.length;
+                        let edge_cap: u64 = edge_storage.length;
+                        let unit_cap: u64 = unit_storage.length;
+                        let build_entry_cap: u64 = build_entry_storage.length;
+                        let build_source_cap: u64 = build_source_storage.length;
+                        transition arena_length_value <= arena_cap && package_length_value <= pkg_cap && edge_length_value <= edge_cap && unit_length_value <= unit_cap
+                                && build_entry_length_value <= build_entry_cap && build_source_length_value <= build_source_cap {
+                            false ->
+                                EncoderStepResult::Failed {
+                                    encoder: DeploymentEncoder {
+                                        strings_arena: move strings_arena,
+                                        package_rows: move package_rows,
+                                        edge_rows: move edge_rows,
+                                        unit_rows: move unit_rows,
+                                        build_entry_rows: move build_entry_rows,
+                                        build_source_rows: move build_source_rows,
+                                        packet_buffer: move header_part_two,
+                                        entry_unit: entry_unit,
+                                        entry_start: entry_start,
+                                        entry_end: entry_end,
+                                        entry_configured: entry_configured,
+                                        build_sources_attached: build_sources_attached
+                                    }
+                                },
+                            true -> {
+                                let assembled: |buffer_lib|::BufferGrowOutcome = append_header_tail_and_sections(
+                                    move header_part_two,
+                                    build_sources_attached,
+                                    build_source_count as u32,
+                                    @pkg_storage[0..package_length_value],
+                                    @edge_storage[0..edge_length_value],
+                                    @unit_storage[0..unit_length_value],
+                                    @build_entry_storage[0..build_entry_length_value],
+                                    @build_source_storage[0..build_source_length_value],
+                                    @arena_storage[0..arena_length_value]
+                                );
+                                transition assembled {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_packet } ->
+                                        EncoderStepResult::Failed {
+                                            encoder: DeploymentEncoder {
+                                                strings_arena: move strings_arena,
+                                                package_rows: move package_rows,
+                                                edge_rows: move edge_rows,
+                                                unit_rows: move unit_rows,
+                                                build_entry_rows: move build_entry_rows,
+                                                build_source_rows: move build_source_rows,
+                                                packet_buffer: move kept_packet,
+                                                entry_unit: entry_unit,
+                                                entry_start: entry_start,
+                                                entry_end: entry_end,
+                                                entry_configured: entry_configured,
+                                                build_sources_attached: build_sources_attached
+                                            }
+                                        },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as final_packet } ->
+                                        EncoderStepResult::Ok {
+                                            encoder: DeploymentEncoder {
+                                                strings_arena: move strings_arena,
+                                                package_rows: move package_rows,
+                                                edge_rows: move edge_rows,
+                                                unit_rows: move unit_rows,
+                                                build_entry_rows: move build_entry_rows,
+                                                build_source_rows: move build_source_rows,
+                                                packet_buffer: move final_packet,
+                                                entry_unit: entry_unit,
+                                                entry_start: entry_start,
+                                                entry_end: entry_end,
+                                                entry_configured: entry_configured,
+                                                build_sources_attached: build_sources_attached
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine append_header_tail_and_sections(
+        packet: |buffer_lib|::ByteBuffer,
+        attach_build_count: bool,
+        build_source_count: u32,
+        pkg_slice: @[u8],
+        edge_slice: @[u8],
+        unit_slice: @[u8],
+        build_entry_slice: @[u8],
+        build_source_slice: @[u8],
+        arena_slice: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let extra_tail: u64 = 4u64 +| pkg_slice.length +| edge_slice.length +| unit_slice.length +| build_entry_slice.length +| build_source_slice.length +| arena_slice.length;
+        transition |buffer_lib|::buffer_ensure_capacity(move packet, extra_tail) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as reserved_packet } ->
+                match attach_build_count {
+                    false ->
+                        append_payload_sections(move reserved_packet, pkg_slice, edge_slice, unit_slice, build_entry_slice, build_source_slice, arena_slice),
+                    true ->
+                        match |buffer_lib|::buffer_push_u32_le(move reserved_packet, build_source_count) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_count } ->
+                                append_payload_sections(move with_count, pkg_slice, edge_slice, unit_slice, build_entry_slice, build_source_slice, arena_slice)
+                        }
+                }
+        }
+    }
+
+    machine append_payload_sections(
+        packet: |buffer_lib|::ByteBuffer,
+        pkg_slice: @[u8],
+        edge_slice: @[u8],
+        unit_slice: @[u8],
+        build_entry_slice: @[u8],
+        build_source_slice: @[u8],
+        arena_slice: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_push_slice(move packet, pkg_slice) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_slice(move step_one, edge_slice) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer_lib|::buffer_push_slice(move step_two, unit_slice) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match |buffer_lib|::buffer_push_slice(move step_three, build_entry_slice) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                        match |buffer_lib|::buffer_push_slice(move step_four, build_source_slice) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } ->
+                                                |buffer_lib|::buffer_push_slice(move step_five, arena_slice)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine decode_epsilon_observation(
+    observation: @[u8]
+) -> EpsilonOutcome
+    reaches none {
+    let obs_length: u64 = observation.length;
+    transition obs_length < 5u64 {
+        true ->
+            EpsilonOutcome {
+                has_header: false,
+                frame_ok: false,
+                exit_code: -1i32,
+                has_source_offset: false,
+                source_offset: 0u32,
+                tape_start: 0u64,
+                tape_end: 0u64
+            },
+        false -> {
+            transition observation[0] != 0u8 {
+                true ->
+                    EpsilonOutcome {
+                        has_header: false,
+                        frame_ok: false,
+                        exit_code: -1i32,
+                        has_source_offset: false,
+                        source_offset: 0u32,
+                        tape_start: 0u64,
+                        tape_end: 0u64
+                    },
+                false -> {
+                    let exit_code: i32 = |buffer_lib|::read_i32_le(observation, 1u64);
+                    transition exit_code == 0i32 {
+                        true ->
+                            EpsilonOutcome {
+                                has_header: true,
+                                frame_ok: true,
+                                exit_code: 0i32,
+                                has_source_offset: false,
+                                source_offset: 0u32,
+                                tape_start: 5u64,
+                                tape_end: obs_length
+                            },
+                        false -> {
+                            let is_diag_code: bool = exit_code == 1i32 || exit_code == 2i32 || exit_code == 3i32;
+                            let has_offset: bool = is_diag_code && obs_length == 9u64;
+                            transition has_offset {
+                                false ->
+                                    EpsilonOutcome {
+                                        has_header: true,
+                                        frame_ok: true,
+                                        exit_code: exit_code,
+                                        has_source_offset: false,
+                                        source_offset: 0u32,
+                                        tape_start: 0u64,
+                                        tape_end: 0u64
+                                    },
+                                true ->
+                                    EpsilonOutcome {
+                                        has_header: true,
+                                        frame_ok: true,
+                                        exit_code: exit_code,
+                                        has_source_offset: true,
+                                        source_offset: |buffer_lib|::read_u32_le(observation, 5u64),
+                                        tape_start: 0u64,
+                                        tape_end: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine locate_arena_offset_in_span(
+    packet_bytes: @[u8],
+    arena_offset: u32,
+    ordinal: u32,
+    is_build: bool,
+    span_start: u64,
+    span_end: u64
+) -> SourceLocation
+    reaches none {
+    let invalid: SourceLocation = SourceLocation {
+        valid: false,
+        is_build: false,
+        ordinal: 0u32,
+        byte_in_file: 0u64,
+        line_number: 0u64,
+        byte_column: 0u64,
+        end_of_file: false,
+        wire_offset: 0u64
+    };
+    let pkt_len: u64 = packet_bytes.length;
+    transition pkt_len < 36u64 {
+        true -> invalid,
+        false -> {
+            let arena_length: u64 = |buffer_lib|::read_u32_le(packet_bytes, 32u64) as u64;
+            transition arena_length <= pkt_len && pkt_len <= MAX_WIRE_WORD {
+                false -> invalid,
+                true -> {
+                    let arena_start: u64 = pkt_len - arena_length;
+                    let query: u64 = arena_offset as u64;
+                    transition span_start <= query && query <= span_end && span_end <= arena_length {
+                        false -> invalid,
+                        true -> {
+                            let prefix_start: u64 = arena_start + span_start;
+                            let prefix_end: u64 = arena_start + query;
+                            transition prefix_start <= prefix_end && prefix_end <= pkt_len {
+                                false -> invalid,
+                                true -> {
+                                    let file_prefix: @[u8] = @packet_bytes[prefix_start..prefix_end];
+                                    let prefix_len: u64 = file_prefix.length;
+                                    let newline_count: u64 = |buffer_lib|::bytes_count(file_prefix, "\n");
+                                    let line_number: u64 = match newline_count <= MAX_WIRE_WORD {
+                                        true -> newline_count + 1u64,
+                                        false -> MAX_WIRE_WORD
+                                    };
+                                    let byte_column: u64 = match |buffer_lib|::bytes_rfind(file_prefix, "\n") {
+                                        |buffer_lib|::FindOutcome::Found { offset as newline_index } ->
+                                            match newline_index < prefix_len {
+                                                true -> prefix_len - newline_index,
+                                                false -> 1u64
+                                            },
+                                        |buffer_lib|::FindOutcome::Missing ->
+                                            match prefix_len <= MAX_WIRE_WORD {
+                                                true -> prefix_len + 1u64,
+                                                false -> prefix_len
+                                            }
+                                    };
+                                    SourceLocation {
+                                        valid: true,
+                                        is_build: is_build,
+                                        ordinal: ordinal,
+                                        byte_in_file: query - span_start,
+                                        line_number: line_number,
+                                        byte_column: byte_column,
+                                        end_of_file: query == span_end,
+                                        wire_offset: prefix_end
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
