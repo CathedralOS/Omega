@@ -9,6 +9,7 @@ use driver/source_batch/entry/entry_projection.omg as projection;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -101,6 +102,7 @@ public machine project_parent(
         !(|syntax|::parse_page(source, source_id, generation, @mutable page.parsed) in |syntax|::ParseResult::Complete) -> false,
         _ -> {
             |resolve|::init_side_table(@mutable page.symbols);
+            |spelled_integers|::install(source, @page.parsed.roots.tables, @mutable page.symbols);
             let symbol: u32 = index_declarations(source, file.file, @page.parsed.roots, @mutable page.symbols, 0, 0);
             transition {
                 symbol == 0 || !|resolve|::is_ok(@page.symbols) -> false,
