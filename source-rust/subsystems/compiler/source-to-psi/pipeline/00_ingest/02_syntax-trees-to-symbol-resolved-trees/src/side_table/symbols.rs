@@ -1256,6 +1256,7 @@ impl SideTableSymbolIndex {
             };
             resolved.intrinsics.push((symbol, intrinsic));
         }
+        resolved.intrinsics.sort_unstable_by_key(|row| row.0.raw());
     }
 
     #[inline]

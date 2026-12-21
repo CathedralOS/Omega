@@ -128,42 +128,6 @@ fn policy_plan(
     })
 }
 
-/// A qualified requirement must resolve to a unique admitted sibling module.
-/// Never look up an imported issuer by its final machine name alone.
-fn sibling_source(
-    context: &SideTableContext<'_>,
-    importer: source_text::SourceId,
-    selected: source_text::SourceId,
-) -> bool {
-    let Some(sources) = context.sources else {
-        return false;
-    };
-    let (Some(importer), Some(file)) = (sources.get(importer), sources.get(selected)) else {
-        return false;
-    };
-    file.package_root == importer.package_root
-        && file.package_identity == importer.package_identity
-        && file.origin == importer.origin
-        && context.syntax.root_items().any(|item| {
-            let Item::Use(import) = item else {
-                return false;
-            };
-            if import.span.source_id != importer.source_id || import.root.is_some() {
-                return false;
-            }
-            let mut path = importer.package_root.clone();
-            for component in context
-                .syntax
-                .items
-                .identifier_path_members(import.components)
-            {
-                path.push(component.as_str(context.syntax));
-            }
-            path.set_extension("omg");
-            file.path == path
-        })
-}
-
 pub(super) fn scalar_application(
     context: &SideTableContext<'_>,
     arguments: &[u32],
@@ -248,7 +212,7 @@ fn issuer(
         if (declared_source != source
             && (!declaration.is_public
                 || !declaration.is_boundary
-                || !sibling_source(context, source, declared_source)))
+                || !context.resolved.imports_sibling(source, declared_source)))
             || (!declaration.is_boundary
                 && (!declaration.type_parameters.is_empty()
                     || !requirement.type_parameters.is_empty()
@@ -420,7 +384,7 @@ fn issuer(
             return None;
         };
         let declared_source = declaration.name.source_span().source_id;
-        if (declared_source != source && !sibling_source(context, source, declared_source))
+        if (declared_source != source && !context.resolved.imports_sibling(source, declared_source))
             || !syntax.root_item_handles().contains(&handle)
         {
             return None;
