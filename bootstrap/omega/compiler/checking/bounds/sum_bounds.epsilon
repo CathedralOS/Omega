@@ -242,6 +242,67 @@ machine OmegaScalarCompiler::local_domain_row(@mutable self, unit: i32, index: i
     }
 }
 
+machine OmegaScalarCompiler::unique_carrier_domain(
+    @mutable self, source: @[u8], unit: i32, index: i32, row: OmegaDomainSyntax, owner: i32
+) -> i32 {
+    let self_slot: i32 = self.local_domain_row(unit, index);
+    transition owner >= 0 {
+        true -> scan(self_slot, 0, self.parser.domain_count)
+        _ -> 0
+    }
+    machine scan(self_slot: i32, slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> check_slot(self_slot, slot, limit)
+            _ -> 1
+        }
+    }
+    machine check_slot(self_slot: i32, slot: i32, limit: i32) {
+        transition slot == self_slot {
+            true -> scan(self_slot, slot + 1, limit)
+            _ -> check_name(self_slot, slot, limit, self.parser.domains[slot])
+        }
+    }
+    machine check_name(self_slot: i32, slot: i32, limit: i32, other: OmegaDomainSyntax) {
+        transition (other.name.end - other.name.start) == (row.name.end - row.name.start) {
+            true -> match_bytes(self_slot, slot, limit, other, 0, row.name.end - row.name.start)
+            _ -> scan(self_slot, slot + 1, limit)
+        }
+    }
+    machine match_bytes(self_slot: i32, slot: i32, limit: i32, other: OmegaDomainSyntax, offset: i32, length: i32) {
+        transition offset < length {
+            true -> compare_byte(self_slot, slot, limit, other, offset, length)
+            _ -> check_other_carrier(self_slot, slot, limit, other)
+        }
+    }
+    machine compare_byte(self_slot: i32, slot: i32, limit: i32, other: OmegaDomainSyntax, offset: i32, length: i32) {
+        transition source[row.name.start + offset] == source[other.name.start + offset] {
+            true -> match_bytes(self_slot, slot, limit, other, offset + 1, length)
+            _ -> scan(self_slot, slot + 1, limit)
+        }
+    }
+    machine check_other_carrier(self_slot: i32, slot: i32, limit: i32, other: OmegaDomainSyntax) {
+        transition other.carrier >= 0 {
+            true -> check_other_ref(self_slot, slot, limit, self.parser.type_references[other.carrier])
+            _ -> 0
+        }
+    }
+    machine check_other_ref(self_slot: i32, slot: i32, limit: i32, other_ref: OmegaTypeReferenceSyntax) {
+        transition other_ref.kind {
+            OmegaTypeReferenceKind::Named -> check_other_owner(
+                self_slot, slot, limit,
+                self.resolve_declaration(source, other_ref.payload0, other_ref.payload1, OmegaDeclarationKind::Data)
+            )
+            _ -> 0
+        }
+    }
+    machine check_other_owner(self_slot: i32, slot: i32, limit: i32, other_owner: i32) {
+        transition (other_owner >= 0) && (other_owner != owner) {
+            true -> scan(self_slot, slot + 1, limit)
+            _ -> 0
+        }
+    }
+}
+
 // Demand already visited the carrier and formula. Resolve them after
 // layout in the original file and keep only permanent declaration IDs.
 machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) -> i32 {
@@ -271,10 +332,21 @@ machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) 
         }
     }
     machine resolved(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, ref: OmegaTypeReferenceSyntax) {
-        transition (self.parser.reserved_namespace(source, row.name.start, row.name.end) == 0) &&
-            (self.resolve_declaration(source, row.name.start, row.name.end, OmegaDeclarationKind::Domain) == index) {
-            true -> carrier(index, end, unit, row,
+        transition self.parser.reserved_namespace(source, row.name.start, row.name.end) == 0 {
+            true -> resolved_owner(index, end, unit, row, ref,
                 self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data))
+            _ -> unsupported(row.keyword_start)
+        }
+    }
+    machine resolved_owner(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, ref: OmegaTypeReferenceSyntax, owner: i32) {
+        transition self.resolve_declaration(source, row.name.start, row.name.end, OmegaDeclarationKind::Domain) == index {
+            true -> carrier(index, end, unit, row, owner)
+            _ -> resolved_unique_carrier(index, end, unit, row, owner)
+        }
+    }
+    machine resolved_unique_carrier(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, owner: i32) {
+        transition self.unique_carrier_domain(source, unit, index, row, owner) {
+            1 -> carrier(index, end, unit, row, owner)
             _ -> unsupported(row.keyword_start)
         }
     }
