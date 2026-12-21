@@ -91,9 +91,17 @@ fn layout_call_conditions_from(
                 )
             }));
         for (cut, callee, required, arguments, obligations) in calls {
+            // Only paired clauses consume substitutions. Tracing an operand
+            // can otherwise build the borrowed-storage closure for no goal.
+            if obligations.is_empty() {
+                continue;
+            }
             let Some(clauses) = module.invocation_requires(callee, required) else {
                 continue;
             };
+            if clauses.is_empty() {
+                continue;
+            }
             let substitutions: Vec<(ValueId, ScalarTerm)> =
                 if let TargetMachineCallable::Machine(callee_id) = callee
                     && !arguments.is_empty()

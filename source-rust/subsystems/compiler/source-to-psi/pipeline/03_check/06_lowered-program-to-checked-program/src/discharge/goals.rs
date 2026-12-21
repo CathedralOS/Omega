@@ -4,7 +4,7 @@ use super::knowledge_index::{
     KnowledgeIndex, NarrowedKnowledge, search_proof_evidence, search_proof_evidence_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
-use super::verification::{Hypotheses, verify, verify_compacted};
+use super::verification::{Hypotheses, verify_compacted, verify_indexed};
 use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::calls::call_contracts;
@@ -830,9 +830,7 @@ pub(crate) fn decide_indexed_with_arrivals(
             // Disjoint premises can prove `goal` only by contradicting each other
             // (`Falsehood` -> `ex_falso`), avoiding a redundant full search over
             // the same connected component on weakenable join arrivals.
-            if let Some(disconnected) =
-                knowledge.disconnected_from_last_narrow(graph, tables, point)?
-            {
+            if let Some(disconnected) = knowledge.disconnected_from_last_narrow(graph, point)? {
                 let mut disjoint_activity = activity.continuation();
                 let disjoint_absurd = search_proof_evidence(
                     context,
@@ -940,7 +938,7 @@ pub(crate) fn decide_indexed(
         unreached,
     } = target;
     let concerns = Construct::Obligation(obligation);
-    match knowledge.narrowed_cone(graph, tables, id, concerns, point, &goal)? {
+    match knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)? {
         NarrowedKnowledge::Narrowed(narrowed) => {
             let mut narrowed_activity = activity.continuation();
             let narrowed_result = search_proof_evidence(
@@ -949,7 +947,7 @@ pub(crate) fn decide_indexed(
                 id,
                 obligation,
                 &goal,
-                prove::PropositionSlice::Contiguous(&narrowed.assumptions),
+                prove::PropositionSlice::Borrowed(&narrowed.assumptions),
                 &narrowed.axioms_for(&goal),
                 unreached,
                 &mut narrowed_activity,
@@ -958,16 +956,16 @@ pub(crate) fn decide_indexed(
             );
             activity.record_continuation_work(&mut narrowed_activity);
             if let Ok(proof_evidence) = narrowed_result {
-                return verify(context, id, obligation, goal, narrowed, proof_evidence);
+                return verify_indexed(context, id, obligation, goal, narrowed, proof_evidence);
             }
-            let full = knowledge.full(graph, tables, id, concerns, point)?;
+            let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
             let proof_evidence = search_proof_evidence_with_witnesses(
                 context,
                 &tables.values,
                 id,
                 obligation,
                 &goal,
-                prove::PropositionSlice::Contiguous(&full.assumptions),
+                prove::PropositionSlice::Borrowed(&full.assumptions),
                 &full.axioms_for(&goal),
                 unreached,
                 call_witnesses,
@@ -975,7 +973,7 @@ pub(crate) fn decide_indexed(
                 counterexamples,
                 true,
             )?;
-            verify(context, id, obligation, goal, full, proof_evidence)
+            verify_indexed(context, id, obligation, goal, full, proof_evidence)
         }
         NarrowedKnowledge::All(hypotheses) => {
             let proof_evidence = search_proof_evidence_with_witnesses(
@@ -984,7 +982,7 @@ pub(crate) fn decide_indexed(
                 id,
                 obligation,
                 &goal,
-                prove::PropositionSlice::Contiguous(&hypotheses.assumptions),
+                prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
                 &hypotheses.axioms_for(&goal),
                 unreached,
                 call_witnesses,
@@ -992,7 +990,7 @@ pub(crate) fn decide_indexed(
                 counterexamples,
                 true,
             )?;
-            verify(context, id, obligation, goal, hypotheses, proof_evidence)
+            verify_indexed(context, id, obligation, goal, hypotheses, proof_evidence)
         }
     }
 }
