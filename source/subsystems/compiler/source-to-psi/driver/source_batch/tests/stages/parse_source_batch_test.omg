@@ -1,3 +1,4 @@
+use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -150,8 +151,12 @@ public machine test_packed_imports_preserve_page_local_handles()
     check(|batch|::parse_range(@files[..], bytes, 2, @mutable blocks[..]) in |batch|::BatchResult::Complete);
     check(|packed|::length(@blocks[..]) == 2);
     check(|packed|::read(@blocks[..], 1, @mutable page));
+    let alias: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 5, 14);
+    check(page.roots.tables.spellings.length == 21 && alias.length == 9 && alias[0] == 66 && alias[8] == 110);
     check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && page.roots.items[0] in |parser|::Root::Data);
     check(|packed|::read(@blocks[..], 0, @mutable page));
+    let name: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 8, 13);
+    check(page.roots.tables.spellings.length == 45 && name.length == 5 && name[0] == 98 && name[4] == 100);
     check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 2 && page.roots.items[0] in |parser|::Root::Machine);
     check(!|packed|::read(@blocks[..], 2, @mutable page));
 }

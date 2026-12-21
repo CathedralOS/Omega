@@ -10,6 +10,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/import_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/owner.omg;
+use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg;
@@ -29,6 +30,9 @@ public data DirectoryEntry [copy] {
     file: |custody|::SourceFile;
     source: |owner|::RetainedSourceEntry;
     tokens_decoded_bytes: Range;
+    spelling_length: u64;
+    spelling_bytes: Range;
+    spelling_entries: Range;
     roots_items: Range;
     roots_members: Range;
     roots_imports: Range;
@@ -152,6 +156,9 @@ machine describe(
         file: file,
         source: parsed.roots.tables.text.sources[0],
         tokens_decoded_bytes: append_range(prior.tokens_decoded_bytes, parsed.tokens.decoded_byte_len as u64),
+        spelling_length: parsed.roots.tables.spellings.length,
+        spelling_bytes: append_range(prior.spelling_bytes, parsed.roots.tables.spellings.used),
+        spelling_entries: append_range(prior.spelling_entries, parsed.roots.tables.spellings.count),
         roots_items: append_range(prior.roots_items, parsed.roots.count as u64),
         roots_members: append_range(prior.roots_members, parsed.roots.used as u64),
         roots_imports: append_range(prior.roots_imports, parsed.roots.import_count as u64),
@@ -270,12 +277,24 @@ machine store_tokens_decoded_bytes_through_roots_conformances_items(
     entry: @DirectoryEntry
 ) -> bool {
     let tokens_decoded_bytes: Split = split(entry.tokens_decoded_bytes, page.tokens.decoded_bytes.length);
+    let spelling_bytes: Split = split(entry.spelling_bytes, page.roots.tables.spellings.bytes.length);
+    let spelling_entries: Split = split(entry.spelling_entries, page.roots.tables.spellings.entries.length);
     let roots_items: Split = split(entry.roots_items, page.roots.items.length);
     let roots_members: Split = split(entry.roots_members, page.roots.members.length);
     let roots_imports: Split = split(entry.roots_imports, page.roots.imports.length);
     let roots_signatures_items: Split = split(entry.roots_signatures_items, page.roots.signatures.items.length);
     let roots_conformances_items: Split = split(entry.roots_conformances_items, page.roots.conformances.items.length);
     transition {
+        !spelling_bytes.valid || spelling_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@page.roots.tables.spellings.bytes[..], @mutable blocks[spelling_bytes.block].parsed.roots.tables.spellings.bytes[..], 0, spelling_bytes.slot, spelling_bytes.first) ->
+            false,
+        spelling_bytes.second > 0 && (spelling_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.spellings.bytes[..], @mutable blocks[spelling_bytes.block + 1].parsed.roots.tables.spellings.bytes[..], spelling_bytes.first, 0, spelling_bytes.second)) ->
+            false,
+        !spelling_entries.valid || spelling_entries.block >= blocks.length -> false,
+        !|slice|::copy_range::<|string_pool|::Occurrence>(@page.roots.tables.spellings.entries[..], @mutable blocks[spelling_entries.block].parsed.roots.tables.spellings.entries[..], 0, spelling_entries.slot, spelling_entries.first) ->
+            false,
+        spelling_entries.second > 0 && (spelling_entries.block + 1 >= blocks.length || !|slice|::copy_range::<|string_pool|::Occurrence>(@page.roots.tables.spellings.entries[..], @mutable blocks[spelling_entries.block + 1].parsed.roots.tables.spellings.entries[..], spelling_entries.first, 0, spelling_entries.second)) ->
+            false,
         !tokens_decoded_bytes.valid || tokens_decoded_bytes.block >= blocks.length -> false,
         !|slice|::copy_range::<u8>(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.slot, tokens_decoded_bytes.first) ->
             false,
@@ -835,12 +854,24 @@ machine load_tokens_decoded_bytes_through_roots_conformances_items(
     entry: @DirectoryEntry
 ) -> bool {
     let tokens_decoded_bytes: Split = split(entry.tokens_decoded_bytes, page.tokens.decoded_bytes.length);
+    let spelling_bytes: Split = split(entry.spelling_bytes, page.roots.tables.spellings.bytes.length);
+    let spelling_entries: Split = split(entry.spelling_entries, page.roots.tables.spellings.entries.length);
     let roots_items: Split = split(entry.roots_items, page.roots.items.length);
     let roots_members: Split = split(entry.roots_members, page.roots.members.length);
     let roots_imports: Split = split(entry.roots_imports, page.roots.imports.length);
     let roots_signatures_items: Split = split(entry.roots_signatures_items, page.roots.signatures.items.length);
     let roots_conformances_items: Split = split(entry.roots_conformances_items, page.roots.conformances.items.length);
     transition {
+        !spelling_bytes.valid || spelling_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@blocks[spelling_bytes.block].parsed.roots.tables.spellings.bytes[..], @mutable page.roots.tables.spellings.bytes[..], spelling_bytes.slot, 0, spelling_bytes.first) ->
+            false,
+        spelling_bytes.second > 0 && (spelling_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[spelling_bytes.block + 1].parsed.roots.tables.spellings.bytes[..], @mutable page.roots.tables.spellings.bytes[..], 0, spelling_bytes.first, spelling_bytes.second)) ->
+            false,
+        !spelling_entries.valid || spelling_entries.block >= blocks.length -> false,
+        !|slice|::copy_range::<|string_pool|::Occurrence>(@blocks[spelling_entries.block].parsed.roots.tables.spellings.entries[..], @mutable page.roots.tables.spellings.entries[..], spelling_entries.slot, 0, spelling_entries.first) ->
+            false,
+        spelling_entries.second > 0 && (spelling_entries.block + 1 >= blocks.length || !|slice|::copy_range::<|string_pool|::Occurrence>(@blocks[spelling_entries.block + 1].parsed.roots.tables.spellings.entries[..], @mutable page.roots.tables.spellings.entries[..], 0, spelling_entries.first, spelling_entries.second)) ->
+            false,
         !tokens_decoded_bytes.valid || tokens_decoded_bytes.block >= blocks.length -> false,
         !|slice|::copy_range::<u8>(@blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], tokens_decoded_bytes.slot, 0, tokens_decoded_bytes.first) ->
             false,
@@ -1524,6 +1555,10 @@ machine restore(
             page.roots.tables.text.count = 1;
             page.roots.tables.text.sources[0] = entry.source;
             page.tokens.decoded_byte_len = entry.tokens_decoded_bytes.len;
+            // Only parsing interns tokens. Restored pages use the ordered occurrences for lookup.
+            page.roots.tables.spellings.length = entry.spelling_length;
+            page.roots.tables.spellings.used = entry.spelling_bytes.len;
+            page.roots.tables.spellings.count = entry.spelling_entries.len;
             page.roots.count = entry.roots_items.len;
             page.roots.used = entry.roots_members.len as u32;
             page.roots.import_count = entry.roots_imports.len;
