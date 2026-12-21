@@ -399,21 +399,23 @@ fn rejects_empty_text_invalid_bss_alignment_and_out_of_bounds_or_misaligned_entr
         emit_pe_executable(x64_past_end, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err()
     );
 
-    for bad_arm64_offset in [2usize, 6, 8] {
+    // Offset 4 is aligned, but a seven-byte section truncates the instruction.
+    for (bad_arm64_offset, text_len) in [(2, 8), (6, 8), (8, 8), (4, 7)] {
         let mut arm64_bad = returning_image_for(NativeTarget::windows_arm64());
+        arm64_bad.memory.text.truncate(text_len);
         let entry_handle = arm64_bad.symbol_table.entry_symbol;
-        arm64_bad.symbol_table.symbols.get_mut(entry_handle).offset = bad_arm64_offset;
+        let entry = arm64_bad.symbol_table.symbols.get_mut(entry_handle);
+        entry.offset = bad_arm64_offset;
+        entry.size = text_len - bad_arm64_offset;
         assert!(
             emit_pe_executable(arm64_bad, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err(),
-            "ARM64 entry offset {bad_arm64_offset} into 8-byte .text must be rejected"
+            "ARM64 entry offset {bad_arm64_offset} into {text_len}-byte .text must be rejected"
         );
     }
     let mut arm64_valid = returning_image_for(NativeTarget::windows_arm64());
     let entry_handle = arm64_valid.symbol_table.entry_symbol;
-    arm64_valid
-        .symbol_table
-        .symbols
-        .get_mut(entry_handle)
-        .offset = 4;
+    let entry = arm64_valid.symbol_table.symbols.get_mut(entry_handle);
+    entry.offset = 4;
+    entry.size = 4;
     assert!(emit_pe_executable(arm64_valid, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_ok());
 }
