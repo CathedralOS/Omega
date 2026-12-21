@@ -1,0 +1,6 @@
+pr810_vacant_parts_ok	exit	42
+pr810_copy_rec_bad	refuse	2	128	Bad
+pr810_dup_field	refuse	1	189	taken
+pr810_private_domain_bad	refuse	1	143	taken
+pr810_project_strip	refuse	2	189	read_base
+pr810_construct_strip	refuse	2	189	make

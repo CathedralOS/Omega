@@ -1,0 +1,8 @@
+public data Extent [linear] { base: address; length: u64; }
+public domain Extent::Granted;
+public domain Extent::Vacant;
+public data Parts {
+    taken: Extent in Granted & Vacant;
+}
+machine read_base(p: @Parts) -> u64 { p.taken.base as u64 }
+machine main() -> u8 { 42 }

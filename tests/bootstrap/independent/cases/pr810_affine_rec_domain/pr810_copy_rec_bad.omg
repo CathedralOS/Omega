@@ -1,0 +1,7 @@
+public data Extent [linear] { base: address; length: u64; }
+public domain Extent::Granted;
+public domain Extent::Vacant;
+public data Bad [copy] {
+    taken: Extent in Granted & Vacant;
+}
+machine main() -> u8 { 42 }
