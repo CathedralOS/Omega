@@ -1,0 +1,37 @@
+data Counts [copy] {
+    used: u64;
+}
+
+data Progress [copy] {
+    status: u64;
+    current: Counts;
+    previous: Counts;
+}
+
+machine measure(items: @mutable [u64]) -> Progress
+    ensures result.current.used <= items.length {
+    Progress {
+        status: 1u64,
+        current: Counts { used: items.length },
+        previous: Counts { used: 99u64 }
+    }
+}
+
+machine consume(items: @mutable [u64], count: u64) -> u64
+    requires count <= items.length {
+    count
+}
+
+machine transfer(items: @mutable [u64], other: @mutable [u64]) -> u64 {
+    let progress: Progress = measure(items);
+    consume(items, progress.previous.used)
+}
+
+public machine main() -> u8 {
+    mutable items: [u64; 2];
+    mutable other: [u64; 1];
+    match transfer(@mutable items[..], @mutable other[..]) == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

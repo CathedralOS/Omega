@@ -2043,3 +2043,13 @@ guarded-mut-stale	refuse	1	0	graph); },
 guarded-mut-parent	refuse	1	0	machine apply(workspace:
 guarded-mut-readonly	refuse	1	0	graph),
 guarded-mut-bound	refuse	2	0	machine apply(workspace:
+pr500_nested_length_okexit42
+pr500_nested_length_sibling_badrefuse20consume(items, progress.previous.used)
+pr500_nested_length_slice_badrefuse20consume(other, progress.current.used)
+pr500_nested_length_strict_badrefuse20consume(items, progress.current.used)
+pr501_preserved_equal_okexit42
+pr501_preserved_equal_one_way_badrefuse20walk(@left, @right, 0u64)
+pr501_preserved_equal_stalled_badrefuse20walk(left, right, index)
+pr502_guarded_extent_okexit42
+pr502_guarded_extent_field_badrefuse20take(items, start, count)
+pr502_guarded_extent_fallback_badrefuse20take(items, start, count)

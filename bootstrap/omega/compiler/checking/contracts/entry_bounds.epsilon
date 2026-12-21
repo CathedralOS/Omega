@@ -11195,6 +11195,56 @@ machine OmegaScalarCompiler::limit_expr_matches(
     }
 }
 
+// Each operand selects an immutable field or zero. If the length is
+// selected, its guard bounds the sum even when the start selects zero.
+// Otherwise only the start needs a bound. The guards may differ.
+machine OmegaScalarCompiler::guarded_extent_pair(
+    @mutable self, state: i32, slot: i32, first: i32, second: i32
+) -> i32 {
+    transition (first >= 0) && (second >= 0) &&
+        (self.immutable_slice_length_cell(state, slot, 8, -1) == 1) {
+        true -> first_kind()
+        _ -> 0
+    }
+    machine first_kind() {
+        transition self.value_kinds[first] {
+            OmegaCheckedValueKind::MatchExpr -> second_kind()
+            _ -> 0
+        }
+    }
+    machine second_kind() {
+        transition self.value_kinds[second] {
+            OmegaCheckedValueKind::MatchExpr -> rows(self.parser.expressions[first], self.parser.expressions[second])
+            _ -> 0
+        }
+    }
+    machine rows(left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition (left.payload0 >= 0) && (right.payload0 >= 0) &&
+            (left.payload2 >= 0) && (right.payload2 >= 0) &&
+            (self.stable_predicate(state, left.payload2) == 1) &&
+            (self.stable_predicate(state, right.payload2) == 1) {
+            true -> arms(left.payload2, right.payload2,
+                self.bool_match_branch_value(left, 1), self.bool_match_branch_value(left, 0),
+                self.bool_match_branch_value(right, 1), self.bool_match_branch_value(right, 0))
+            _ -> 0
+        }
+    }
+    machine arms(left_guard: i32, right_guard: i32, left: i32, left_zero: i32, right: i32, right_zero: i32) {
+        transition (left >= 0) && (right >= 0) && (left_zero >= 0) && (right_zero >= 0) &&
+            (self.interval_literal(left_zero) == 0) && (self.interval_literal(right_zero) == 0) &&
+            (self.stable_bound_argument(state, left) == 1) && (self.stable_bound_argument(state, right) == 1) {
+            true -> bounds(left_guard, right_guard, left, right)
+            _ -> 0
+        }
+    }
+    machine bounds(left_guard: i32, right_guard: i32, left: i32, right: i32) {
+        return ((self.guard_proves_expr_le_slice(left, slot, 0, left_guard, 1, 0) == 1) &&
+                (self.guard_proves_le_slice_minus(right, left, slot, right_guard, 1, 0) == 1)) ||
+            ((self.guard_proves_expr_le_slice(right, slot, 0, right_guard, 1, 0) == 1) &&
+             (self.guard_proves_le_slice_minus(left, right, slot, left_guard, 1, 0) == 1));
+    }
+}
+
 machine OmegaScalarCompiler::prove_call_slice_term(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     term: i32, slice: i32, endpoint_offset: i32, relation: OmegaSumRelation, width: i32,
@@ -11313,7 +11363,8 @@ machine OmegaScalarCompiler::prove_call_slice_term(
             ((self.prove_assoc_add_le_slice(state_index, before, a_arg, b_arg, rslot, guard, truth) == 1) ||
              (self.prove_assoc_add_le_slice(state_index, before, b_arg, a_arg, rslot, guard, truth) == 1)) {
             true -> 1
-            _ -> 0
+            _ -> self.guarded_extent_pair(state_index, rslot,
+                self.immutable_value_source(a_arg), self.immutable_value_source(b_arg))
         }
     }
     machine check_diff_cancel(dt: i32, ot: i32, retry: i32) {

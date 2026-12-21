@@ -1,0 +1,26 @@
+data Span [copy] {
+    count: u64;
+    limit: u64;
+}
+
+machine walk(left: @Span, right: @Span, index: u64) -> bool
+    requires right.count == left.count
+    requires index <= left.count
+    terminates by left.count - index {
+    match index < left.count {
+        true -> walk(left, right, index + 1u64),
+        false -> true
+    }
+}
+
+public machine main() -> u8 {
+    let left: Span = Span { count: 2u64, limit: 4u64 };
+    let right: Span = Span { count: 2u64, limit: 3u64 };
+    match left.count <= right.count {
+        true -> match walk(@left, @right, 0u64) {
+            true -> 42u8,
+            false -> 1u8
+        },
+        false -> 1u8
+    }
+}
