@@ -226,6 +226,10 @@ fn judge_publication_inner<Input: CompilationForPublication>(
     let mut accepted = accept_compilation_judgment(judgment, reuse.as_mut())?;
     let mut original_advisories = None;
     if let Some(candidate_closure) = candidate_closure {
+        // Each examination owns its watcher. Account for the work between
+        // them without reporting it as time spent checking either closure.
+        let monitor = crate::reports::slow_check::ClosureMonitor::start(&candidate_closure);
+        let preparation = monitor.handle().phase("prepare_optimization");
         let input = accepted_optimization_identity(&accepted.closure.elaboration.module)
             .map_err(PublicationRejection::non_witness)?;
         // Materialize Pass 1 advisories and immediately drop Pass 1's checked
@@ -252,8 +256,11 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         crate::reports::profile::boundary("original_released");
         #[cfg(feature = "publication-profile")]
         let sample = crate::reports::profile::OPTIMIZE.start(1);
-        let optimized = optimization::apply_closure(candidate_closure, &selections)
-            .map_err(PublicationRejection::non_witness)?;
+        drop(preparation);
+        let optimized =
+            optimization::apply_closure(candidate_closure, &selections, monitor.handle())
+                .map_err(PublicationRejection::non_witness)?;
+        drop(monitor);
         #[cfg(feature = "publication-profile")]
         drop(sample);
         #[cfg(feature = "publication-profile")]
