@@ -67,6 +67,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let parent = destination_field.parent.clone();
+        self.require_guest_storage_mutation(&parent)?;
         self.structural_byte_sequence_fields
             .insert(destination_field, ByteSequenceBinding::Immutable(bytes))?;
         self.invalidate_stored_provenance(&parent);
@@ -226,6 +227,7 @@ impl TerminalExecution<'_> {
                     None
                 };
                 let parent = destination_field.parent.clone();
+                self.require_guest_storage_mutation(&parent)?;
                 self.structural_byte_sequence_fields
                     .insert(destination_field, view)?;
                 self.invalidate_stored_provenance(&parent);

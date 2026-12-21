@@ -503,6 +503,7 @@ impl TerminalExecution<'_> {
         index: usize,
         byte: u8,
     ) -> Result<(), TerminalInterpretError> {
+        self.require_guest_storage_mutation(&storage.referent)?;
         let result = match storage.home {
             ArrayStorageHome::Component => self
                 .component_byte_arrays
