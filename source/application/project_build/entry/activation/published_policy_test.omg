@@ -1,0 +1,247 @@
+// A closed policy for a two-case sum with no payloads. Read case_count
+// and both keys from the owned Schema. Return a fresh LayoutPlan whose
+// entries select tags 7 and 42 in the same one-byte location.
+use activation/schema_publication_test.omg as schema;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_block_wire}/block_wire.omg as block;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+public const PLAN: u64 = 17;
+const FIELD_PLAN: u64 = 14;
+const CASE_TAG: u64 = 14;
+const PLAN_PLACE: u64 = 4;
+
+machine declare_plan(
+    input: @mutable |publish|::CanonicalPublishInput
+)
+    crashes? Trap {
+    |schema|::declare(input, "FieldPlan", |publish|::PublishedStructuralTypeSpec { id: FIELD_PLAN, shape_tag: |types|::TAG_SUM, case_count: 6,.. });
+    |schema|::variant(input, 10, "At", 1);
+    |schema|::member(input, 23, "offset", 0);
+    |schema|::variant(input, 11, "Bits", 5);
+    |schema|::member(input, 24, "container", 0);
+    |schema|::member(input, 25, "container_width", 0);
+    |schema|::member(input, 26, "destination_lsb", 0);
+    |schema|::member(input, 27, "source_lsb", 0);
+    |schema|::member(input, 28, "width", 0);
+    |schema|::variant(input, 12, "Varint", 1);
+    |schema|::member(input, 29, "tag", 0);
+    |schema|::variant(input, 13, "LengthPrefixed", 1);
+    |schema|::member(input, 30, "tag", 0);
+    |schema|::variant(input, CASE_TAG, "CaseTag", 3);
+    |schema|::member(input, 31, "offset", 0);
+    |schema|::member(input, 32, "width", 0);
+    |schema|::member(input, 33, "value", 0);
+    |schema|::variant(input, 15, "Overlay", 1);
+    |schema|::member(input, 34, "group", 0);
+    |schema|::declare(input, "FieldEntry", |publish|::PublishedStructuralTypeSpec { id: 15, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 2,.. });
+    |schema|::member(input, 35, "key", 0);
+    |schema|::member(input, 36, "representation", FIELD_PLAN);
+    |schema|::declare(
+        input,
+        "Entries",
+        |publish|::PublishedStructuralTypeSpec {
+            id: 16,
+            shape_tag: |types|::TAG_FIXED_ARRAY,
+            target_type: 15,
+            array_length: 64,
+            ..
+        }
+    );
+    |schema|::declare(input, "LayoutPlan", |publish|::PublishedStructuralTypeSpec { id: PLAN, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 5,.. });
+    |schema|::member(input, 37, "entries", 16);
+    |schema|::member(input, 38, "entry_count", 0);
+    |schema|::member(input, 39, "size_fixed", 0);
+    |schema|::member(input, 40, "size_is_dynamic", 0);
+    input.structural_fields[39].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL,.. });
+    |schema|::member(input, 41, "align", 0);
+}
+
+machine word(
+    id: u64
+) -> |scalar|::ScalarValue {
+    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::unsigned_type(64) }
+}
+
+machine emit(
+    input: @mutable |publish|::CanonicalPublishInput,
+    operation: |publish|::PublishedStructOp,
+    value: u64
+)
+    crashes? Trap {
+    let slot: u64 = input.op_count;
+    let index: u64 = input.struct_op_count;
+    transition slot < input.ops.length && index < input.struct_ops.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            input.struct_ops[index] = operation;
+            input.struct_op_count = index + 1;
+            input.ops[slot] = |scalar|::ScalarOperation {
+                id: slot + 1,
+                kind: |publish|::OP_STRUCTURAL_DISPATCH,
+                constant: index,
+                result: match value == 0 {
+                    true -> |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+                    false -> word(value)
+                },
+                ..
+            };
+            input.op_count = slot + 1;
+        }
+    }
+}
+
+machine read_schema(
+    input: @mutable |publish|::CanonicalPublishInput,
+    field: u64,
+    first: u32,
+    count: u32,
+    result: u64
+)
+    crashes? Trap {
+    emit(
+        input,
+        |publish|::PublishedStructOp {
+            op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+            result_kind: |block|::TAG_OP_RESULT_SCALAR,
+            id_a: 1,
+            id_b: field,
+            first_a: first,
+            count_a: count,
+            ..
+        },
+        result
+    );
+}
+
+machine store(
+    input: @mutable |publish|::CanonicalPublishInput,
+    field: u64,
+    first: u32,
+    count: u32,
+    value: u64
+)
+    crashes? Trap {
+    emit(
+        input,
+        |publish|::PublishedStructOp {
+            op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+            result_kind: |block|::TAG_OP_RESULT_UNIT,
+            id_a: PLAN_PLACE,
+            id_b: field,
+            id_c: value,
+            first_a: first,
+            count_a: count,
+            ..
+        },
+        0
+    );
+}
+
+machine write_entry(
+    input: @mutable |publish|::CanonicalPublishInput,
+    slot: u64,
+    key: u64,
+    tag: u64
+)
+    requires slot <= 1
+    crashes? Trap {
+    // Each constructor consumes three field initializers. Scalar values
+    // 3 and 4 hold the shared tag offset and width.
+    let first: u64 = slot * 3;
+    input.record_field_inits[first] = |publish|::PublishedRecordFieldInit {
+        field_id: 31,
+        value_tag: |structural|::RECORD_FIELD_SCALAR,
+        scalar_value: 3,
+        ..
+    };
+    input.record_field_inits[first + 1] = |publish|::PublishedRecordFieldInit {
+        field_id: 32,
+        value_tag: |structural|::RECORD_FIELD_SCALAR,
+        scalar_value: 4,
+        ..
+    };
+    input.record_field_inits[first + 2] = |publish|::PublishedRecordFieldInit {
+        field_id: 33,
+        value_tag: |structural|::RECORD_FIELD_SCALAR,
+        scalar_value: tag,
+        ..
+    };
+    input.record_field_init_count = first + 3;
+    let producer: u64 = input.op_count +| 1;
+    let place: u64 = |publish|::push_constructor(input, producer, FIELD_PLAN, CASE_TAG, first, 3);
+    transition place == 0 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            input.struct_args[slot] = |publish|::PublishedStructArg { place_id: place, access: |tags|::ACCESS_OWNED, .. };
+            input.struct_arg_count = slot + 1;
+            let path: u32 = (4 + slot * 2) as u32;
+            emit(
+                input,
+                |publish|::PublishedStructOp {
+                    op_tag: |block|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+                    result_kind: |block|::TAG_OP_RESULT_UNIT,
+                    id_a: PLAN_PLACE,
+                    id_b: 36,
+                    first_a: path,
+                    count_a: 2,
+                    first_b: slot as u32,
+                    count_b: 1,
+                    ..
+                },
+                0
+            );
+            store(input, 35, path, 2, key);
+        }
+    }
+}
+
+public machine emit_plan(
+    input: @mutable |publish|::CanonicalPublishInput
+) -> u64
+    crashes? Trap {
+    declare_plan(input);
+    let plan: u64 = |publish|::push_zeroed_storage(input, 1, PLAN);
+    match plan != PLAN_PLACE {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    };
+    // Canonical reads and operand stores both start with a field ID.
+    // Source publication interns the latter as path name identities.
+    input.path_segs[0] = |publish|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: 19, .. };
+    input.path_segs[1] = |publish|::PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 0, .. };
+    input.path_segs[2] = input.path_segs[0];
+    input.path_segs[3] = |publish|::PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1, .. };
+    input.path_segs[4] = |publish|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: 37, .. };
+    input.path_segs[5] = input.path_segs[1];
+    input.path_segs[6] = input.path_segs[4];
+    input.path_segs[7] = input.path_segs[3];
+    input.path_seg_count = 8;
+    // Scalar IDs 1..8 are case_count, byte size/alignment, byte offset,
+    // bit width, the two tag values and the two schema keys.
+    read_schema(input, 20, 0, 0, 1);
+    input.ops[2] = |scalar|::integer_constant(3, word(2), 1, 0);
+    input.ops[3] = |scalar|::integer_constant(4, word(3), 0, 0);
+    input.ops[4] = |scalar|::integer_constant(5, word(4), 8, 0);
+    input.ops[5] = |scalar|::integer_constant(6, word(5), 7, 0);
+    input.ops[6] = |scalar|::integer_constant(7, word(6), 42, 0);
+    input.op_count = 7;
+    read_schema(input, 1, 0, 2, 7);
+    read_schema(input, 1, 2, 2, 8);
+    store(input, 38, 0, 0, 1);
+    store(input, 39, 0, 0, 2);
+    store(input, 41, 0, 0, 2);
+    write_entry(input, 0, 7, 5);
+    write_entry(input, 1, 8, 6);
+    plan
+}

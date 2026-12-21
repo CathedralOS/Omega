@@ -174,19 +174,21 @@ public machine declare_schema(
     declare(input, "Cases", |publish|::PublishedStructuralTypeSpec { id: 9, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 8, array_length: 32,.. });
     declare(input, "Words64", |publish|::PublishedStructuralTypeSpec { id: 10, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 1, array_length: 64,.. });
     declare(input, "Fields", |publish|::PublishedStructuralTypeSpec { id: 11, shape_tag: |types|::TAG_FIXED_ARRAY, target_type: 5, array_length: 64,.. });
+    // Source publication resolves operand paths by dense field ID. Use
+    // the field table positions for Schema and the plan declared after it.
     declare(input, "Schema", |publish|::PublishedStructuralTypeSpec { id: SCHEMA, shape_tag: |types|::TAG_RECORD_PACKED, field_count: 9,.. });
-    member(input, 1, "fields", 11);
-    member(input, 2, "field_declaration_order", 10);
-    member(input, 3, "field_count", 0);
-    member(input, 4, "retired_field_identities", 10);
-    member(input, 5, "retired_field_identity_count", 0);
-    member(input, 6, "cases", 9);
-    member(input, 7, "case_count", 0);
-    member(input, 8, "retired_case_identities", 7);
-    member(input, 9, "retired_case_identity_count", 0);
-    bounds[0] = |clauses|::U64FieldBound::AtMost { field: 3, limit: 64 };
-    bounds[1] = |clauses|::U64FieldBound::AtMost { field: 5, limit: 64 };
-    bounds[2] = |clauses|::U64FieldBound::AtMost { field: 7, limit: 32 };
-    bounds[3] = |clauses|::U64FieldBound::AtMost { field: 9, limit: 32 };
+    member(input, 14, "fields", 11);
+    member(input, 15, "field_declaration_order", 10);
+    member(input, 16, "field_count", 0);
+    member(input, 17, "retired_field_identities", 10);
+    member(input, 18, "retired_field_identity_count", 0);
+    member(input, 19, "cases", 9);
+    member(input, 20, "case_count", 0);
+    member(input, 21, "retired_case_identities", 7);
+    member(input, 22, "retired_case_identity_count", 0);
+    bounds[0] = |clauses|::U64FieldBound::AtMost { field: 16, limit: 64 };
+    bounds[1] = |clauses|::U64FieldBound::AtMost { field: 18, limit: 64 };
+    bounds[2] = |clauses|::U64FieldBound::AtMost { field: 20, limit: 32 };
+    bounds[3] = |clauses|::U64FieldBound::AtMost { field: 22, limit: 32 };
     require_bounds(input, @bounds[..]);
 }

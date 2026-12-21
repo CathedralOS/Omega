@@ -113,6 +113,18 @@ machine placement(
                     destination.representation = |layout|::FieldPlan::At { offset: offset.bits };
                     offset.present
                 },
+                field_count == 3 && |views|::view_bytes_equal(semantic, label, "CaseTag") -> {
+                    let offset: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
+                    let width: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "width"), true, false);
+                    let value: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "value"), true, false);
+                    transition offset.present && width.present && value.present {
+                        false -> false,
+                        true -> {
+                            destination.representation = |layout|::FieldPlan::CaseTag { offset: offset.bits, width: width.bits, value: value.bits };
+                            true
+                        }
+                    }
+                },
                 field_count == 1 && |views|::view_bytes_equal(semantic, label, "Overlay") -> {
                     let group: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "group"), true, false);
                     destination.representation = |layout|::FieldPlan::Overlay { group: group.bits };
