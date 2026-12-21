@@ -10,6 +10,12 @@ to the same Stage 06 checker as a source batch. The checker clears the
 previous verdict before inspecting the lowered program. If lowering failed,
 the program retains its diagnostic and the verdict stays unadmitted.
 
+For a standalone application, `publish_checked_application` takes the checked
+workspace and writes the Psi artifact into the caller's buffer. The
+[application value checks](driver/source_batch/entry/application_values.omg)
+describe the supported operands, locals and results. They read the type
+table without changing it. Stage 07 emits the corresponding carriers.
+
 The [entry tests](driver/source_batch/tests/entry) exercise the Build
 receiver, root bindings and retained programs. The [entry contracts](driver/compile_product/entries/entry_targets_and_contracts)
 check target ownership and slot selection.

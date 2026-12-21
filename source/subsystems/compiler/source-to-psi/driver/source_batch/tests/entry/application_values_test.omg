@@ -1,0 +1,65 @@
+use source_to_psi_envelope.omg as frontend;
+
+public trait ApplicationValueTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine publish(
+    source: @[u8]
+)
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    mutable application: |frontend|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 1, @work, @mutable application, @mutable bytes[..]);
+    transition result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_comparison_uses_the_result_width()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish("machine compare(a: u64, b: u64) -> bool24 { a != b } machine main() { let flag: bool24 = compare(1, 2); }");
+}
+
+public machine test_logical_result_has_its_own_carrier()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish("machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a } machine main() { let flag: bool24 = combine(false, true); }");
+}
+
+public machine test_boolean_constant_and_equal_operands()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish("const READY: bool8 = true; machine check(flag: bool8) -> bool1 { flag == READY } machine main() { let flag: bool1 = check(false); }");
+}
+
+public machine test_default_and_store_keep_the_local_width()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish("machine main() { mutable flag: bool24; flag = true; let value: bool24 = flag; }");
+}
+
+public machine test_unequal_storage_widths_stay_distinct()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    let source: @[u8] = "machine compare(a: bool1, b: bool8) -> bool24 { a == b } machine main() {}";
+    transition |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
