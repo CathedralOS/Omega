@@ -316,3 +316,114 @@ public machine test_selected_expressions_pow2_mul_all_63_shifts()
     reaches none {
     verify_pow2_mul_shifts_loop(1u64);
 }
+
+machine build_binary_right_spine(
+    arena: @mutable |se|::ExprArena,
+    leaf_id: u64,
+    cur_id: u64,
+    remaining: u64
+) -> |se|::ExprRef
+    requires remaining <= 16u64
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> |se|::ExprRef { status: |se|::EXPR_OK, node_id: cur_id },
+        _ -> {
+            let next: |se|::ExprRef = |se|::expr_binary(arena, |se|::BIN_XOR, leaf_id, cur_id);
+            match next.status != |se|::EXPR_OK {
+                true -> next,
+                _ -> build_binary_right_spine(arena, leaf_id, next.node_id, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
+    satisfies SelectedExpressionsTests::run
+    crashes? Trap
+    reaches none {
+    // 1. Depth-16 right-leaning binary tree requires worklist stack height 17 (`MAX_EQ_DEPTH + 1`).
+    mutable depth_arena: |se|::ExprArena;
+    let p0: |se|::ExprRef = |se|::expr_parameter(@mutable depth_arena, 0u64);
+    let p1: |se|::ExprRef = |se|::expr_parameter(@mutable depth_arena, 1u64);
+    require_true(p0.status == |se|::EXPR_OK && p1.status == |se|::EXPR_OK);
+    let deep_a: |se|::ExprRef = build_binary_right_spine(@mutable depth_arena, p0.node_id, p0.node_id, 16u64);
+    require_true(deep_a.status == |se|::EXPR_OK);
+    require_true(|se|::expr_eq(@depth_arena, deep_a.node_id, deep_a.node_id, |se|::MAX_EQ_DEPTH));
+    // Negative twin: depth budget 15 cannot traverse a depth-16 binary spine.
+    require_true(!|se|::expr_eq(@depth_arena, deep_a.node_id, deep_a.node_id, 15u64));
+    // Mismatched deepest leaf at depth 16 compares false.
+    mutable diff_arena: |se|::ExprArena;
+    let d0: |se|::ExprRef = |se|::expr_parameter(@mutable diff_arena, 0u64);
+    let d1: |se|::ExprRef = |se|::expr_parameter(@mutable diff_arena, 1u64);
+    let spine_a: |se|::ExprRef = build_binary_right_spine(@mutable diff_arena, d0.node_id, d0.node_id, 15u64);
+    let spine_b: |se|::ExprRef = build_binary_right_spine(@mutable diff_arena, d0.node_id, d1.node_id, 15u64);
+    require_true(spine_a.status == |se|::EXPR_OK && spine_b.status == |se|::EXPR_OK);
+    require_true(!|se|::expr_eq(@diff_arena, spine_a.node_id, spine_b.node_id, |se|::MAX_EQ_DEPTH));
+
+    // 2. Full 64-bit modular constant folding matches Rust `expressions.rs`.
+    mutable fold_arena: |se|::ExprArena;
+    let hi_addr: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 4294967296u64); // 0x1_0000_0000
+    let c16: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 16u64);
+    let c0: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 0u64);
+    let c1: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 1u64);
+    let c3: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 3u64);
+    let c40: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 40u64);
+    let c64: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 64u64);
+    let c66: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 66u64);
+
+    let add_hi: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_ADD, hi_addr.node_id, c16.node_id);
+    require_true(add_hi.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, add_hi.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+        @fold_arena,
+        add_hi.node_id
+    ).imm_or_id == 4294967312u64);
+
+    let sub_wrap: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_SUB, c0.node_id, c1.node_id);
+    require_true(sub_wrap.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, sub_wrap.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+        @fold_arena,
+        sub_wrap.node_id
+    ).imm_or_id == |se|::U64_MAX_VAL);
+
+    let mul_hi: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_MUL, hi_addr.node_id, c3.node_id);
+    require_true(mul_hi.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, mul_hi.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+        @fold_arena,
+        mul_hi.node_id
+    ).imm_or_id == 12884901888u64);
+
+    let shl_40: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_LEFT, c1.node_id, c40.node_id);
+    require_true(shl_40.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, shl_40.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+        @fold_arena,
+        shl_40.node_id
+    ).imm_or_id == 1099511627776u64);
+
+    let shl_64: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_LEFT, c1.node_id, c64.node_id);
+    require_true(shl_64.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, shl_64.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+        @fold_arena,
+        shl_64.node_id
+    ).imm_or_id == 1u64);
+
+    let shr_66: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_RIGHT, c16.node_id, c66.node_id);
+    require_true(shr_66.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, shr_66.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+        @fold_arena,
+        shr_66.node_id
+    ).imm_or_id == 4u64);
+
+    // 3. Zero-leak `expr_offset` on zero offset, constant base, and modularly cancelling associative add.
+    mutable tight_arena: |se|::ExprArena;
+    let base_p: |se|::ExprRef = |se|::expr_parameter(@mutable tight_arena, 9u64);
+    let base_c: |se|::ExprRef = |se|::expr_constant(@mutable tight_arena, 100u64);
+    let neg16: u64 = 0u64 -% 16u64;
+    let p_minus_16: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, base_p.node_id, neg16);
+    require_true(p_minus_16.status == |se|::EXPR_OK);
+
+    // Fill arena completely (`count == MAX_NODES`): zero-offset and cancelling `+ 16` must still succeed with 0 allocations.
+    tight_arena.count = |se|::MAX_NODES;
+    let zero_off: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, base_p.node_id, 0u64);
+    require_true(zero_off.status == |se|::EXPR_OK && zero_off.node_id == base_p.node_id && tight_arena.count == |se|::MAX_NODES);
+    let cancelled: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, p_minus_16.node_id, 16u64);
+    require_true(cancelled.status == |se|::EXPR_OK && cancelled.node_id == base_p.node_id && tight_arena.count == |se|::MAX_NODES);
+
+    // With 1 slot left (`count == MAX_NODES - 1`), offsetting a constant folds directly into 1 node.
+    tight_arena.count = |se|::MAX_NODES - 1u64;
+    let const_off: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, base_c.node_id, 25u64);
+    require_true(const_off.status == |se|::EXPR_OK && tight_arena.count == |se|::MAX_NODES && |se|::get_node(@tight_arena, const_off.node_id).imm_or_id == 125u64);
+}

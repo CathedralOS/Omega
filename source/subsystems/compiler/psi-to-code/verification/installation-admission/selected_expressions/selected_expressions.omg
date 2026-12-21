@@ -332,25 +332,13 @@ machine fold_binary_constants(
     b: u64
 ) -> ExprRef {
     match op == BIN_ADD {
-        true ->
-            match a <= U32_MAX && b <= U32_MAX {
-                true -> ExprRef { status: EXPR_OK, node_id: a + b },
-                _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
-            },
+        true -> ExprRef { status: EXPR_OK, node_id: a +% b },
         _ ->
             match op == BIN_SUB {
-                true ->
-                    match a >= b {
-                        true -> ExprRef { status: EXPR_OK, node_id: a - b },
-                        _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
-                    },
+                true -> ExprRef { status: EXPR_OK, node_id: a -% b },
                 _ ->
                     match op == BIN_MUL {
-                        true ->
-                            match a <= U32_MAX && b <= U32_MAX {
-                                true -> ExprRef { status: EXPR_OK, node_id: a * b },
-                                _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
-                            },
+                        true -> ExprRef { status: EXPR_OK, node_id: a *% b },
                         _ ->
                             match op == BIN_AND {
                                 true -> ExprRef { status: EXPR_OK, node_id: a & b },
@@ -362,18 +350,10 @@ machine fold_binary_constants(
                                                 true -> ExprRef { status: EXPR_OK, node_id: a ^ b },
                                                 _ ->
                                                     match op == BIN_LEFT {
-                                                        true ->
-                                                            match a <= U32_MAX && b <= 31 {
-                                                                true -> ExprRef { status: EXPR_OK, node_id: a << b },
-                                                                _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
-                                                            },
+                                                        true -> ExprRef { status: EXPR_OK, node_id: a <<% (b & 63u64) },
                                                         _ ->
                                                             match op == BIN_RIGHT {
-                                                                true ->
-                                                                    match b < 64 {
-                                                                        true -> ExprRef { status: EXPR_OK, node_id: a >> b },
-                                                                        _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
-                                                                    },
+                                                                true -> ExprRef { status: EXPR_OK, node_id: a >>(b & 63u64) },
                                                                 _ ->
                                                                     match op == BIN_EQUAL {
                                                                         true ->
@@ -510,14 +490,14 @@ machine expr_binary_inner_slice(
                                                                                     let prev_r: u64 = lnode.right;
                                                                                     match prev_r < cnt && nodes[prev_r].kind == WORD_CONSTANT {
                                                                                         true -> {
-                                                                                            let off: u64 = nodes[prev_r].imm_or_id;
-                                                                                            let extra: u64 = rnode.imm_or_id;
-                                                                                            match off <= U32_MAX && extra <= U32_MAX {
-                                                                                                true -> {
+                                                                                            let sum: u64 = nodes[prev_r].imm_or_id +% rnode.imm_or_id;
+                                                                                            match sum == 0u64 {
+                                                                                                true -> ExprRef { status: EXPR_OK, node_id: lnode.left },
+                                                                                                _ -> {
                                                                                                     let combined: ExprRef = expr_constant_slice(
                                                                                                         nodes,
                                                                                                         count,
-                                                                                                        off + extra
+                                                                                                        sum
                                                                                                     );
                                                                                                     match combined.status != EXPR_OK {
                                                                                                         true -> combined,
@@ -530,8 +510,7 @@ machine expr_binary_inner_slice(
                                                                                                                 combined.node_id
                                                                                                             )
                                                                                                     }
-                                                                                                },
-                                                                                                _ -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
+                                                                                                }
                                                                                             }
                                                                                         },
                                                                                         _ -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
@@ -612,22 +591,58 @@ public machine expr_offset_slice(
         _ ->
             match base_id >= saved_cnt {
                 true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
-                _ -> {
-                    let c: ExprRef = expr_constant_slice(nodes, count, offset);
-                    match c.status != EXPR_OK {
-                        true -> c,
+                _ ->
+                    match offset == 0u64 {
+                        true -> ExprRef { status: EXPR_OK, node_id: base_id },
                         _ -> {
-                            let res: ExprRef = expr_binary_slice(nodes, count, BIN_ADD, base_id, c.node_id);
-                            match res.status != EXPR_OK {
-                                true -> {
-                                    $count = saved_cnt;
-                                    res
-                                },
-                                _ -> res
+                            let base_node: ExprNode = nodes[base_id];
+                            match base_node.kind == WORD_CONSTANT {
+                                true -> expr_constant_slice(nodes, count, base_node.imm_or_id +% offset),
+                                _ ->
+                                    match base_node.kind == WORD_BINARY && base_node.op == BIN_ADD && base_node.left < base_id && base_node.right < saved_cnt
+                                            && nodes[base_node.right].kind == WORD_CONSTANT {
+                                        true -> {
+                                            let sum: u64 = nodes[base_node.right].imm_or_id +% offset;
+                                            match sum == 0u64 {
+                                                true -> ExprRef { status: EXPR_OK, node_id: base_node.left },
+                                                _ -> {
+                                                    let c: ExprRef = expr_constant_slice(nodes, count, sum);
+                                                    match c.status != EXPR_OK {
+                                                        true -> c,
+                                                        _ -> {
+                                                            let res: ExprRef = expr_binary_slice(nodes, count, BIN_ADD, base_node.left, c.node_id);
+                                                            match res.status != EXPR_OK {
+                                                                true -> {
+                                                                    $count = saved_cnt;
+                                                                    res
+                                                                },
+                                                                _ -> res
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            let c: ExprRef = expr_constant_slice(nodes, count, offset);
+                                            match c.status != EXPR_OK {
+                                                true -> c,
+                                                _ -> {
+                                                    let res: ExprRef = expr_binary_slice(nodes, count, BIN_ADD, base_id, c.node_id);
+                                                    match res.status != EXPR_OK {
+                                                        true -> {
+                                                            $count = saved_cnt;
+                                                            res
+                                                        },
+                                                        _ -> res
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -783,9 +798,9 @@ public machine expr_eq(
     match arena.count > MAX_NODES {
         true -> false,
         _ -> {
-            mutable stack_a: [u64; 16];
-            mutable stack_b: [u64; 16];
-            mutable stack_d: [u64; 16];
+            mutable stack_a: [u64; 17];
+            mutable stack_b: [u64; 17];
+            mutable stack_d: [u64; 17];
             expr_eq_slice(
                 @arena.nodes[..],
                 arena.count,
