@@ -299,30 +299,27 @@ fn close_program_demand(
 ) -> Result<provider_demand::SourceProviderDemand, Vec<Diagnostic>> {
     let module = artifact.semantic_module();
     let target_name = profile.target_name();
-    let mut roots: Vec<semantic_vocabulary::MachineId> =
-        match module.program_entry_contract(target_name) {
-            Ok(contract) => vec![contract.entry],
-            Err(_) => match module.entry {
-                Some(semantic_vocabulary::TargetMachineCallable::Machine(id)) => vec![id],
-                _ => Vec::new(),
-            },
-        };
+    let mut roots = OrderedUniqueMachines::with_capacity(1);
+    if let Ok(contract) = module.program_entry_contract(target_name) {
+        roots.insert(contract.entry);
+    } else if let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) = module.entry {
+        roots.insert(entry);
+    }
     if let Some(metadata) = artifact.publication_metadata() {
         for export in metadata.exported_machines() {
-            if export.target == target_name && !roots.contains(&export.machine) {
-                roots.push(export.machine);
+            if export.target == target_name {
+                roots.insert(export.machine);
             }
         }
         for data in metadata.exported_data() {
             if data.target == target_name {
                 for relocation in &data.relocations {
-                    if !roots.contains(&relocation.target_machine) {
-                        roots.push(relocation.target_machine);
-                    }
+                    roots.insert(relocation.target_machine);
                 }
             }
         }
     }
+    let mut roots = roots.into_vec();
     roots.extend_from_slice(cohort_extra_roots);
     let mut requested_boundaries =
         if engine == ExecutionEngine::Psi || !cohort_extra_roots.is_empty() {

@@ -73,12 +73,13 @@ fn prepare_published_application<Publisher>(
         let target_name = profile.target_name();
         let mut export_machines = Vec::with_capacity(shared.exports.len());
         let mut roots = Vec::with_capacity(shared.exports.len());
-        let register_machine = |export_machines: &mut Vec<semantic_vocabulary::MachineId>,
-                                roots: &mut Vec<terminal_psi::ProofDeclarationId>,
-                                machine_id: semantic_vocabulary::MachineId,
-                                label: &str|
+        let mut seen_machines = arena::IdSet::new();
+        let mut register_machine = |export_machines: &mut Vec<semantic_vocabulary::MachineId>,
+                                    roots: &mut Vec<terminal_psi::ProofDeclarationId>,
+                                    machine_id: semantic_vocabulary::MachineId,
+                                    label: &str|
          -> Result<(), Vec<Diagnostic>> {
-            if !export_machines.contains(&machine_id) {
+            if seen_machines.insert(machine_id) {
                 export_machines.push(machine_id);
             }
             let root = module

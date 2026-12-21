@@ -44,10 +44,37 @@ impl<'a> AdmissionSource<'a> {
         self.private_entry_ram
     }
 
+    pub(crate) fn reached_operations(&self) -> ReachedOperations<'_> {
+        ReachedOperations {
+            plan: self.plan(),
+            sites: std::cell::OnceCell::new(),
+        }
+    }
+
+    pub fn selected_calling_abi_identity(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Result<semantic_vocabulary::CallingAbiIdentity, String> {
+        self.module().calling_abi_identity(boundary)
+    }
+}
+
+/// Interrupts and access plans share the same operation membership test. Leave
+/// the plan untouched until one of those checks actually asks about a site.
+pub(crate) struct ReachedOperations<'plan> {
+    plan: &'plan AbstractOperationPlan,
+    sites: std::cell::OnceCell<Vec<(MachineId, semantic_vocabulary::OperationId)>>,
+}
+
+impl ReachedOperations<'_> {
+    pub(crate) fn sites(&self) -> &[(MachineId, semantic_vocabulary::OperationId)] {
+        self.sites.get_or_init(|| self.collect_sites())
+    }
+
     /// The Psi operations present in this lowering, ordered by machine and operation.
-    pub(crate) fn reached_operations(&self) -> Vec<(MachineId, semantic_vocabulary::OperationId)> {
+    fn collect_sites(&self) -> Vec<(MachineId, semantic_vocabulary::OperationId)> {
         let mut reached: Vec<_> = self
-            .plan()
+            .plan
             .functions
             .iter()
             .flat_map(|function| {
@@ -64,13 +91,6 @@ impl<'a> AdmissionSource<'a> {
             reached.dedup();
         }
         reached
-    }
-
-    pub fn selected_calling_abi_identity(
-        &self,
-        boundary: BoundaryMachineId,
-    ) -> Result<semantic_vocabulary::CallingAbiIdentity, String> {
-        self.module().calling_abi_identity(boundary)
     }
 }
 

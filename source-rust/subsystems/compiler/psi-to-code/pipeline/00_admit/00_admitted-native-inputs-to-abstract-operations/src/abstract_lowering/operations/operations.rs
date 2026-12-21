@@ -270,8 +270,10 @@ pub(crate) fn lower_selected_module(
         loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry, &exposed_machines);
     }
     if hoist_loop_lengths {
-        for function in &mut functions {
-            loop_lengths::hoist(function);
+        if functions.len() > 1 && worker_budget::current_workers() > 1 {
+            functions.par_iter_mut().for_each(loop_lengths::hoist);
+        } else {
+            functions.iter_mut().for_each(loop_lengths::hoist);
         }
     }
     Ok(AbstractOperationPlan {

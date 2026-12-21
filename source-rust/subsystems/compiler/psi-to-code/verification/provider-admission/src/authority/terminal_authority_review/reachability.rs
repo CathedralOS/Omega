@@ -223,11 +223,20 @@ impl<'a> AuthorityGraph<'a> {
         entry: MachineId,
     ) -> Result<ReachableAuthorityEdges, String> {
         let mut pending = vec![entry];
+        let mut expanded_roots = IdSet::default();
         let mut visited = IdSet::default();
         let mut seen_boundaries = IdSet::default();
         let mut boundaries = Vec::new();
         let mut checked_operations = Vec::new();
         while let Some(root) = pending.pop() {
+            // This graph and its bindings are fixed for the review. A repeated
+            // standalone root yields the same closure, whose boundaries and
+            // machines have already been processed. A machine seen only as a
+            // callee still needs its own root walk for callback arguments.
+            // Deduplicate on pop to preserve first-visit and refusal order.
+            if !expanded_roots.insert(root) {
+                continue;
+            }
             // Any concrete callback passed to an unresolved callable formal is
             // already pushed to `pending` when its caller's `SelectMachine` or
             // registrar site is visited below.

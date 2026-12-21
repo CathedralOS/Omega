@@ -2932,10 +2932,10 @@ fn collect_reachable_and_address_taken(
     functions: &[AbstractFunction],
     entry: MachineId,
     exposed_machines: &[MachineId],
-) -> (FlatSet<MachineId>, FlatSet<MachineId>) {
+) -> Option<(arena::IdSet<MachineId>, arena::IdSet<MachineId>)> {
     let by_id: FlatMap<MachineId, &AbstractFunction> =
         functions.iter().map(|f| (f.machine, f)).collect();
-    let mut address_taken = FlatSet::new();
+    let mut address_taken = arena::IdSet::new();
     for &machine in exposed_machines {
         address_taken.insert(machine);
     }
@@ -2957,16 +2957,14 @@ fn collect_reachable_and_address_taken(
                     address_taken.insert(*target);
                 }
                 AbstractOperation::SelectMachine { .. } => {
-                    // Conservatively mark all machines if a dynamic selector exists.
-                    for other in functions {
-                        address_taken.insert(other.machine);
-                    }
+                    // A selector exposes every producer, so no pair can be fused.
+                    return None;
                 }
                 _ => {}
             }
         }
     }
-    let mut reachable = FlatSet::new();
+    let mut reachable = arena::IdSet::new();
     let mut worklist = Vec::with_capacity(1 + exposed_machines.len());
     worklist.push(entry);
     worklist.extend_from_slice(exposed_machines);
@@ -2977,14 +2975,14 @@ fn collect_reachable_and_address_taken(
         if let Some(f) = by_id.get(&mid) {
             for op in f.operations() {
                 if let Some(inv) = op.module_invocation()
-                    && !reachable.contains(&inv.callee)
+                    && !reachable.contains(inv.callee)
                 {
                     worklist.push(inv.callee);
                 }
             }
         }
     }
-    (reachable, address_taken)
+    Some((reachable, address_taken))
 }
 
 fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLoopMachine> {
@@ -3387,8 +3385,20 @@ fn find_fusable_tail_chain(
     entry: MachineId,
     exposed_machines: &[MachineId],
 ) -> Option<TailChainFusionPlan> {
+    // A pair requires distinct unit machines with a jump into each loop.
+    let mut candidates = functions.iter().filter(|function| {
+        function.result == AbstractFunctionResult::Unit
+            && function.block_entry_claims.is_empty()
+            && matches!(
+                function
+                    .block(function.entry)
+                    .and_then(|block| block.operations.last()),
+                Some(AbstractOperation::Jump { .. })
+            )
+    });
+    candidates.nth(1)?;
     let (reachable, address_taken) =
-        collect_reachable_and_address_taken(functions, entry, exposed_machines);
+        collect_reachable_and_address_taken(functions, entry, exposed_machines)?;
     let noop_machines: FlatSet<MachineId> = functions
         .iter()
         .filter(|f| is_noop_return_unit_machine(f))
@@ -3396,7 +3406,7 @@ fn find_fusable_tail_chain(
         .collect();
     let mut loops: FlatMap<MachineId, (usize, SingleLoopMachine)> = FlatMap::new();
     for (idx, func) in functions.iter().enumerate() {
-        if !reachable.contains(&func.machine) {
+        if !reachable.contains(func.machine) {
             continue;
         }
         if let Some(slm) = recognize_single_loop_machine(func) {
@@ -3404,23 +3414,30 @@ fn find_fusable_tail_chain(
         }
     }
 
-    // Collect all call sites across the module so we can prove every call to F1
-    // starts its induction variable at 0.
-    let mut call_sites: FlatMap<MachineId, Vec<(FlatMap<ValueId, IntegerValue>, Vec<ValueId>)>> =
-        FlatMap::new();
-    for func in functions {
-        let caller_consts = collect_integer_constants(func);
-        for op in func.operations() {
-            if let Some(inv) = op.module_invocation() {
-                call_sites
-                    .get_or_insert_default(inv.callee)
-                    .push((caller_consts.clone(), inv.arguments.to_vec()));
+    if loops.len() < 2 {
+        return None;
+    }
+    // Only loop producers need a proof. Include calls from dormant functions,
+    // just as for the original whole-module check. None means no caller.
+    let mut zero_starts = vec![None; functions.len()];
+    for caller in functions {
+        let constants = std::cell::LazyCell::new(|| collect_integer_constants(caller));
+        for invocation in caller
+            .operations()
+            .filter_map(AbstractOperation::module_invocation)
+        {
+            if let Some((position, producer)) = loops.get(&invocation.callee) {
+                let starts_at_zero = invocation
+                    .arguments
+                    .get(producer.iv_param_idx)
+                    .is_some_and(|&argument| is_zero_const(&constants, argument));
+                *zero_starts[*position].get_or_insert(true) &= starts_at_zero;
             }
         }
     }
 
     for (&m1, (f1_idx, l1)) in &loops {
-        if m1 == entry || address_taken.contains(&m1) {
+        if m1 == entry || address_taken.contains(m1) {
             continue;
         }
         let MachineLoopExit::TailCall {
@@ -3460,15 +3477,7 @@ fn find_fusable_tail_chain(
         }
 
         // Prove EVERY reachable call site to F1 starts `iv1` at 0.
-        let Some(f1_callers) = call_sites.get(&m1) else {
-            continue;
-        };
-        if f1_callers.is_empty()
-            || !f1_callers.iter().all(|(c_consts, args)| {
-                args.get(l1.iv_param_idx)
-                    .is_some_and(|&v| is_zero_const(c_consts, v))
-            })
-        {
+        if zero_starts[*f1_idx] != Some(true) {
             continue;
         }
 
@@ -5548,6 +5557,55 @@ mod tests {
             })
             .count();
         assert_eq!(dst_writes, 1, "dst[i] store must be fused into L1 body");
+    }
+
+    #[test]
+    fn dynamic_selection_exposes_every_loop_producer() {
+        let mut functions = build_tail_chained_machines(false);
+        let entry = functions[0].machine;
+        let mut selector = functions[0].clone();
+        selector.machine = MachineId::new(101).unwrap();
+        selector.blocks[0].operations.insert(
+            0,
+            AbstractOperation::SelectMachine {
+                psi_operation: op_id(3),
+                result: AbstractResult {
+                    value: val(3),
+                    scalar_type: semantic_vocabulary::ScalarType::Callable(
+                        semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                    ),
+                },
+                descriptor: semantic_vocabulary::MachineDescriptorId::new(1).unwrap(),
+            },
+        );
+        functions.push(selector);
+
+        let original = functions.clone();
+        assert_eq!(
+            fuse_tail_chained_loop_machines(&mut functions, entry, &[]),
+            0
+        );
+        assert_eq!(functions, original);
+    }
+
+    #[test]
+    fn tail_chain_checks_every_caller_even_outside_the_entry_closure() {
+        let mut functions = build_tail_chained_machines(false);
+        let mut dormant = functions[0].clone();
+        dormant.machine = MachineId::new(u64::MAX - 1).unwrap();
+        let AbstractOperation::IntegerConstant { value, .. } = &mut dormant.blocks[0].operations[0]
+        else {
+            panic!("expected the induction argument");
+        };
+        *value = IntegerValue::Unsigned(1);
+        functions.push(dormant);
+        let original = functions.clone();
+        let entry = functions[0].machine;
+        assert_eq!(
+            fuse_tail_chained_loop_machines(&mut functions, entry, &[]),
+            0
+        );
+        assert_eq!(functions, original);
     }
 
     #[test]

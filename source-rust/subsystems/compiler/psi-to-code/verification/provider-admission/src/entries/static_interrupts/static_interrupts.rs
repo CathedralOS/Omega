@@ -179,7 +179,7 @@ fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachin
 }
 
 fn require_helper_associations(
-    reached: &[OperationSite],
+    reached: &crate::admission_source::ReachedOperations<'_>,
     input: &AdmissionSource<'_>,
     analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
     request: &ProviderAdmissionRequest<'_, '_>,
@@ -204,7 +204,7 @@ fn require_helper_associations(
             request.profile,
         )
         .map_err(|reason| crate::realization_error("installed arrival call graph", reason))?;
-        arrival_helpers::validate(input, request, entry_custody, &calls, reached).map_err(
+        arrival_helpers::validate(input, request, entry_custody, &calls, reached.sites()).map_err(
             |reason| {
                 vec![
                     Diagnostic::error(format!("installed interrupt arrival: {reason}"))
@@ -215,14 +215,12 @@ fn require_helper_associations(
             },
         )?
     };
-    if reached.is_empty() {
-        return Ok(uses);
-    }
     let helper_boundaries =
         collect_helper_boundary_ids(&input.module().interfaces.boundary_machines);
     if helper_boundaries.is_empty() {
         return Ok(uses);
     }
+    let reached = reached.sites();
     let mut covered: Vec<_> = uses
         .iter()
         .map(|row| (row.machine(), row.operation()))
@@ -275,7 +273,7 @@ fn require_helper_associations(
 }
 
 pub(crate) fn admit(
-    reached: &[OperationSite],
+    reached: &crate::admission_source::ReachedOperations<'_>,
     input: &AdmissionSource<'_>,
     analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
@@ -310,10 +308,16 @@ pub(crate) fn admit(
             .interfaces
             .installed_interrupt_registrations
             .iter()
-            .any(|row| reached.binary_search(&(row.machine, row.operation)).is_ok())
+            .any(|row| {
+                reached
+                    .sites()
+                    .binary_search(&(row.machine, row.operation))
+                    .is_ok()
+            })
     {
         return Ok(AdmittedInstalledInterruptCohort::empty(input.plan().psi));
     }
+    let reached = reached.sites();
     if request.profile.is_wasm() {
         return Err(fail(format!(
             "static interrupt installation is not supported on WebAssembly target `{}`",
