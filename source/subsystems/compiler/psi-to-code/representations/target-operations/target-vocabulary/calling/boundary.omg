@@ -12,7 +12,6 @@ use {native_machine_forms}/arithmetic.omg as arith;
 use operations.omg as ops;
 use calling/calling.omg as callv;
 use calling/fixed_activation.omg as fact;
-use publication.omg as pubf;
 
 // IeeeFloatFormat tags.
 public const FLOAT_FMT_BINARY32: u8 = 0u8;

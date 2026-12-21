@@ -22,7 +22,6 @@ use calling/fixed_activation.omg as tv_fa;
 use identity/identity_codec.omg as tv_idc;
 use operations.omg as tv_ops;
 use facts/provenance.omg as tv_prov;
-use publication.omg as tv_pub;
 use identity/structural_identity.omg as tv_sid;
 use values.omg as tv_vals;
 

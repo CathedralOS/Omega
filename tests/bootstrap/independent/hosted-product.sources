@@ -1641,10 +1641,6 @@ edge	syntax_trees_to_symbol_resolved_trees	symbol_resolved_trees_lookup_and_sour
 edge	syntax_trees_to_symbol_resolved_trees	symbol_table	symbol_table
 edge	syntax_trees_to_symbol_resolved_trees	syntax_trees_display_and_root_bindings	syntax_trees_display_and_root_bindings
 edge	syntax_trees_to_symbol_resolved_trees	syntax_trees_text	syntax_trees_text
-edge	target_vocabulary	backend_target	backend_target
-edge	target_vocabulary	function_identity	function_identity
-edge	target_vocabulary	native_machine_forms	native_machine_forms
-edge	target_vocabulary	wire	wire
 edge	terminal_work	omega_record_storage	omega_record_storage
 edge	typed_trees_to_prepared_typed_trees	compiler_foundation	compiler_foundation
 edge	typed_trees_to_prepared_typed_trees	omega_bignum	omega_bignum
@@ -2041,7 +2037,7 @@ package	package_review_decision	source/subsystems/package-manager/review/decisio
 package	packed_inst_promotion	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion
 package	pair_memory_and_cleanup	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/pair-memory-and-cleanup
 package	pgo_layout	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/layout/pgo-layout
-package	physical_recipes	source/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes
+package	physical_recipes	source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/physical-recipes
 package	platform_custody	source/foundation/filesystem
 package	pm_build_source_acquisition	source/subsystems/package-manager/dependencies/build-source-acquisition
 package	pm_bundled_build_store	source/subsystems/package-manager/project/bundled-build-store
@@ -2404,7 +2400,6 @@ package	syntax_trees_text	source/subsystems/compiler/source-to-psi/representatio
 package	syntax_trees_to_symbol_resolved_trees	source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees
 package	system	installed/system
 package	target_lowering_control_flow_and_calls	source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls
-package	target_vocabulary	source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary
 package	terminal_work	source/subsystems/compiler/psi/semantics/work
 package	text_placement_validation	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/layout/text_placement_validation
 package	text_recovery_and_external_validation	source/subsystems/package-manager/review/evidence/recovery/text_recovery_and_external_validation

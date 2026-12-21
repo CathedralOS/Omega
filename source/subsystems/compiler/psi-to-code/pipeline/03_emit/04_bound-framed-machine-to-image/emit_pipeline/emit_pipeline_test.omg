@@ -111,6 +111,21 @@ machine emit_image(
     emit_image_with_selections(bound, profile, all_opt_selections(), workspace, image_output)
 }
 
+// Fixtures that change a machine form also need its assigned register bank.
+machine assign_integer_registers(
+    bound: @mutable |bound_ir|::BoundFramedMachineProgram,
+    index: u64
+)
+    requires index < bound.instructions.length {
+    let instruction: |bound_ir|::BoundInstructionEntry = bound.instructions[index];
+    bound.instructions[index].integer_registers = |machine_forms|::integer_registers(
+        bound.target_arch,
+        instruction.opcode,
+        instruction.trapping.form,
+        instruction.saturating
+    );
+}
+
 machine seed_bound_add_constants(
     arch: u8,
     bound: @mutable |bound_ir|::BoundFramedMachineProgram
@@ -1046,12 +1061,7 @@ machine seed_rich_scalar_program(
         source_right_preg: 1u8,
         ..
     };
-    out_prog.instructions[8].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[8].opcode,
-        out_prog.instructions[8].trapping.form,
-        out_prog.instructions[8].saturating
-    );
+    assign_integer_registers(out_prog, 8);
     match include_shifted_alu {
         true -> {
             out_prog.instructions[9] = |bound_ir|::BoundInstructionEntry {
@@ -1564,12 +1574,7 @@ public machine test_spilled_integer_inputs_and_result(
             source_right_spill_slot: 1,
             ..
         };
-        bufs.bound.instructions[1].integer_registers = |machine_forms|::integer_registers(
-            bufs.bound.target_arch,
-            bufs.bound.instructions[1].opcode,
-            bufs.bound.instructions[1].trapping.form,
-            bufs.bound.instructions[1].saturating
-        );
+        assign_integer_registers(@mutable bufs.bound, 1);
         require_ok(emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
         bufs.bound.instructions[1].source_right_spill_slot = 2;
         require_ok(!emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
@@ -1782,12 +1787,7 @@ machine seed_signed_div_rem_program(
         auxiliary_kind: 1u8,
         ..
     };
-    out_prog.instructions[2].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[2].opcode,
-        out_prog.instructions[2].trapping.form,
-        out_prog.instructions[2].saturating
-    );
+    assign_integer_registers(out_prog, 2);
     out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_REM_RR,
         destination_preg: 0u8,
@@ -1796,12 +1796,7 @@ machine seed_signed_div_rem_program(
         auxiliary_kind: 1u8,
         ..
     };
-    out_prog.instructions[3].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[3].opcode,
-        out_prog.instructions[3].trapping.form,
-        out_prog.instructions[3].saturating
-    );
+    assign_integer_registers(out_prog, 3);
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 2u8,
@@ -1976,12 +1971,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    out_prog.instructions[0].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[0].opcode,
-        out_prog.instructions[0].trapping.form,
-        out_prog.instructions[0].saturating
-    );
+    assign_integer_registers(out_prog, 0);
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: r_b,
@@ -1997,12 +1987,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    out_prog.instructions[1].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[1].opcode,
-        out_prog.instructions[1].trapping.form,
-        out_prog.instructions[1].saturating
-    );
+    assign_integer_registers(out_prog, 1);
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
@@ -2018,12 +2003,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    out_prog.instructions[2].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[2].opcode,
-        out_prog.instructions[2].trapping.form,
-        out_prog.instructions[2].saturating
-    );
+    assign_integer_registers(out_prog, 2);
     out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
@@ -2039,12 +2019,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    out_prog.instructions[3].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[3].opcode,
-        out_prog.instructions[3].trapping.form,
-        out_prog.instructions[3].saturating
-    );
+    assign_integer_registers(out_prog, 3);
     out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 2u8,
@@ -2060,12 +2035,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    out_prog.instructions[4].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[4].opcode,
-        out_prog.instructions[4].trapping.form,
-        out_prog.instructions[4].saturating
-    );
+    assign_integer_registers(out_prog, 4);
     out_prog.instructions[5] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
@@ -2081,12 +2051,7 @@ machine seed_saturating_arith_program(
         },
         ..
     };
-    out_prog.instructions[5].integer_registers = |machine_forms|::integer_registers(
-        out_prog.target_arch,
-        out_prog.instructions[5].opcode,
-        out_prog.instructions[5].trapping.form,
-        out_prog.instructions[5].saturating
-    );
+    assign_integer_registers(out_prog, 5);
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
@@ -2150,6 +2115,8 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0].saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
     bufs.bound.instructions[1].saturating.operation = |arithmetic|::SAT_OP_REMAINDER;
+    assign_integer_registers(@mutable bufs.bound, 0);
+    assign_integer_registers(@mutable bufs.bound, 1);
     let division: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -5702,12 +5669,7 @@ public machine test_aarch64_trapping_shift_image_words(
         },
         ..
     };
-    bufs.bound.instructions[2].integer_registers = |machine_forms|::integer_registers(
-        bufs.bound.target_arch,
-        bufs.bound.instructions[2].opcode,
-        bufs.bound.instructions[2].trapping.form,
-        bufs.bound.instructions[2].saturating
-    );
+    assign_integer_registers(@mutable bufs.bound, 2);
     let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,

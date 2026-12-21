@@ -82,7 +82,7 @@ public machine digest32_eq(
                     _ -> scan(a, b, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

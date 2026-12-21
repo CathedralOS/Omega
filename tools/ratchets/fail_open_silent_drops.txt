@@ -457,7 +457,6 @@
 2 source/subsystems/compiler/psi-to-code/representations/selected-instructions/effects/encoded_effects.omg
 3 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/admit_foreign_call.omg
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign_argument_registers.omg
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes/frame_and_imports.omg
 2 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/contracts/program_contracts.omg
 3 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/ranges_and_sets/sparse_bitset.omg
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/selected_functions.omg

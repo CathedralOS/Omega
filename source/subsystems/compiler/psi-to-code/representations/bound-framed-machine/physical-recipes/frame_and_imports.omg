@@ -145,7 +145,7 @@ machine windows_steps_loop(
             mutable next: |pam_ad|::AdapterEffects = acc;
             match steps[i].kind == WIN_STEP_INSTRUCTION {
                 true -> |pam_ad|::adapter_operation_record_effects(steps[i].instruction, arch, @mutable next),
-                _ -> {}
+                false -> {}
             };
             windows_steps_loop(steps, arch, next, i + 1u64)
         }
