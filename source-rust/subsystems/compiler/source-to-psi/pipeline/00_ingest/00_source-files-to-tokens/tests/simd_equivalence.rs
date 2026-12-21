@@ -16,7 +16,68 @@ use source_lexer::{
     lex_units_compact_parallel, lex_units_compact_parallel_reusing,
     lex_units_simd_compact_offsets_parallel, lex_units_simd_compact_offsets_parallel_reusing,
 };
+use source_text::Span;
 use tokens::{TokenScratch, TokenStream};
+
+#[test]
+fn deferred_literal_requires_one_complete_indexed_span() {
+    let source = r#""A\x00" "" /* "hidden" */"#;
+    let mut scratch = BitmaskTokenScratch::default();
+    let index = index_unit_bitmask_reusing(source, &mut scratch).unwrap();
+    let mut cursor = index.cursor();
+    let (_, first) = cursor.next().unwrap();
+    let mut decoded = Vec::new();
+    assert_eq!(cursor.decode_literal_bytes(first, &mut decoded), Some(()));
+    assert_eq!(decoded, b"A\0");
+    for invalid in [
+        Span::new(0, 3),  // truncated escape
+        Span::new(0, 10), // two literals
+        Span::new(0, usize::MAX),
+        Span::new(6, 9),   // closing quote to opening quote
+        Span::new(14, 22), // quoted text inside a comment
+        Span::new(8, 7),   // reversed
+    ] {
+        assert_eq!(
+            cursor.decode_literal_bytes(invalid, &mut decoded),
+            None,
+            "{invalid:?}"
+        );
+        assert_eq!(decoded, b"A\0");
+    }
+    assert_eq!(
+        cursor.decode_literal_bytes(Span::new(8, 10), &mut decoded),
+        Some(())
+    );
+    assert!(decoded.is_empty());
+}
+
+#[test]
+fn deferred_literal_can_start_at_the_last_bit_and_cross_empty_chunks() {
+    let payload = "π".repeat(80);
+    let source = format!("{}\"{payload}\"name", " ".repeat(63));
+    let mut scratch = BitmaskTokenScratch::default();
+    let index = index_unit_bitmask_reusing(&source, &mut scratch).unwrap();
+    let mut cursor = index.cursor();
+    let (_, literal) = cursor.nth(1).unwrap();
+    assert_eq!(literal, Span::new(63, 225));
+    let mut decoded = Vec::new();
+    assert_eq!(cursor.decode_literal_bytes(literal, &mut decoded), Some(()));
+    assert_eq!(decoded, payload.as_bytes());
+    assert_eq!(cursor.next().unwrap().1, Span::new(225, 229));
+    assert_eq!(cursor.decode_literal_bytes(literal, &mut decoded), Some(()));
+}
+
+#[test]
+fn deferred_literal_rejects_missing_offsets() {
+    let mut scratch = SimdCompactOffsetsScratch::default();
+    let tokens = lex_unit_simd_compact_offsets_reusing(r#""""#, &mut scratch).unwrap();
+    let mut decoded = Vec::new();
+    assert_eq!(tokens.decode_literal_bytes(0, &mut decoded), Some(()));
+    assert!(decoded.is_empty());
+    for missing in [tokens.len(), usize::MAX] {
+        assert_eq!(tokens.decode_literal_bytes(missing, &mut decoded), None);
+    }
+}
 
 fn collect_omg_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {

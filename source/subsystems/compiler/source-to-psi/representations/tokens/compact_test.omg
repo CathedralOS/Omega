@@ -211,6 +211,13 @@ public machine test_packed_literal_capacity_and_lookup(
     bufs.stream.decoded_len = |cm|::COMPACT_MAX_LITERALS + 1u64;
     require_true(!|cm|::stream_literal_bytes(@bufs.stream, 0u64).found);
     bufs.stream.decoded_len = 24u64;
+    // Neither a reversed payload range nor a missing token exposes bytes.
+    bufs.stream.decoded_entries[1].byte_end = 0u32;
+    let reversed: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(@bufs.stream, 1u64);
+    require_true(!reversed.found && reversed.byte_start == 0u32 && reversed.byte_end == 0u32);
+    bufs.stream.decoded_entries[1].byte_end = 2u32;
+    require_true(!|cm|::stream_literal_bytes(@bufs.stream, bufs.stream.token_len).found);
+    require_true(!|cm|::stream_literal_bytes(@bufs.stream, 18446744073709551615u64).found);
     bufs.stream.decoded_byte_len = 23u64;
     require_true(!|cm|::stream_literal_bytes(@bufs.stream, 23u64).found);
 

@@ -519,8 +519,7 @@ machine take_literal(
             let start: u64 = literal.byte_start as u64;
             let end: u64 = literal.byte_end as u64;
             transition {
-                !literal.found || start > end || end > |cm|::COMPACT_MAX_LITERAL_BYTES ->
-                    StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
+                !literal.found -> StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
                 require_utf8 && !|bytes|::valid_utf8(@stream.decoded_bytes[start..end]) ->
                     StringResult::Refused {
                         refusal: refusal_here(stream, cursor, REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED, 0u8)

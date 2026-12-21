@@ -473,41 +473,48 @@ public machine stream_span(
 public machine stream_literal_bytes(
     stream: @CompactTokenStream,
     token_index: u64
-) -> LiteralBytesSlice {
+) -> LiteralBytesSlice
+    ensures result.byte_start <= result.byte_end
+    ensures result.byte_end <= COMPACT_MAX_LITERAL_BYTES as u32 {
     transition {
         stream.token_len > COMPACT_MAX_TOKENS || token_index >= stream.token_len -> missing(),
         stream.decoded_len > COMPACT_MAX_LITERALS || stream.decoded_byte_len > COMPACT_MAX_LITERAL_BYTES -> missing(),
         stream.kinds[token_index] != KIND_STRING_LITERAL -> missing(),
-        _ -> search(stream, token_index as u32, 0u64, stream.decoded_len)
+        _ -> search(stream, token_index as u32, stream.decoded_byte_len as u32, 0u64, stream.decoded_len)
     }
 
     machine missing(
-    ) -> LiteralBytesSlice {
-        LiteralBytesSlice { found: false, byte_start: 0u32, byte_end: 0u32 }
+    ) -> LiteralBytesSlice
+        ensures result.byte_start == 0u32 && result.byte_end == 0u32 {
+        LiteralBytesSlice { .. }
     }
 
     machine search(
         stream: @CompactTokenStream,
         target: u32,
+        byte_limit: u32,
         low: u64,
         count: u64
     ) -> LiteralBytesSlice
         requires low <= COMPACT_MAX_LITERALS && count <= COMPACT_MAX_LITERALS - low
+        requires byte_limit <= COMPACT_MAX_LITERAL_BYTES as u32
+        ensures result.byte_start <= result.byte_end
+        ensures result.byte_end <= byte_limit
         terminates by count {
         let half: u64 = count / 2u64;
         let middle: u64 = low + half;
         transition {
             count == 0u64 || middle >= COMPACT_MAX_LITERALS -> missing(),
             half > count - 1u64 || half > COMPACT_MAX_LITERALS - low -> missing(),
-            stream.decoded_entries[middle].token_index < target -> search(stream, target, middle + 1u64, count - 1u64 - half),
-            stream.decoded_entries[middle].token_index > target -> search(stream, target, low, half),
+            stream.decoded_entries[middle].token_index < target -> search(stream, target, byte_limit, middle + 1u64, count - 1u64 - half),
+            stream.decoded_entries[middle].token_index > target -> search(stream, target, byte_limit, low, half),
             _ -> {
                 let start: u32 = match middle > 0u64 {
                     true -> stream.decoded_entries[middle - 1u64].byte_end,
                     false -> 0u32
                 };
                 let end: u32 = stream.decoded_entries[middle].byte_end;
-                match start <= end && (end as u64) <= stream.decoded_byte_len {
+                match start <= end && end <= byte_limit {
                     true -> LiteralBytesSlice { found: true, byte_start: start, byte_end: end },
                     false -> missing()
                 }
