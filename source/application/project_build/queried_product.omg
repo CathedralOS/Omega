@@ -1,3 +1,4 @@
+use {compiler_facade}/build_publication.omg;
 // Join the suspended Build to an admitted Product entry. The caller keeps
 // its Build publication, receiver, authored imports and source acquisition
 // alive throughout. The Product has its own symbol and type workspace.
@@ -131,7 +132,7 @@ public machine resume(
         _ -> {
             let generation: u32 = author.tables.text.sources[0].generation;
             let selection: |subject|::Subject = |subject|::select(
-                |frontend|::build_request_sites(publication),
+                |build_publication|::sites(publication),
                 entry,
                 @execution.dependencies.calls[..count],
                 @execution.vm.waiting,
@@ -153,7 +154,7 @@ public machine resume(
                     |queries|::resume(
                         artifact,
                         entry,
-                        |frontend|::build_request_sites(publication),
+                        |build_publication|::sites(publication),
                         @execution.dependencies.calls[..count],
                         build,
                         generation,

@@ -1,10 +1,9 @@
 // compile.omg calls select_file for --list-profiles. After parsing that
-// file, parsed_file.omg calls list with the original bytes and syntax roots.
+// file, parsed_file.omg calls list with the original bytes and parsed page.
 // Validate the complete set before emitting even the default name.
 use {build_entry}/profiles.omg as discovery;
 use project_build/profiles.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {syntax_trees_text}/storage/relocation.omg as spans;
+use {compiler_facade}/source_declarations.omg as declarations;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -95,11 +94,11 @@ machine metadata(
 public machine list(
     path: @[u8],
     source: @[u8],
-    roots: @|parser|::ParsedRootItems
+    page: @|declarations|::Page
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput {
-    mutable names: [|discovery|::Name; |parser|::ROOT_ITEM_CAPACITY];
-    transition |profiles|::inspect(|profiles|::Command::List, path, source, roots, @mutable names[..]) {
+    mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
+    transition |profiles|::inspect(|profiles|::Command::List, path, source, page, @mutable names[..]) {
         |profiles|::Catalog::Refused -> false,
         |profiles|::Catalog::Ready { count } -> {
             |out|::Console::write_line("default");
@@ -121,7 +120,7 @@ machine emit(
         index == count -> true,
         index >= names.length -> false,
         _ -> {
-            let name: |spans|::SyntaxSpan = names[index].suffix;
+            let name: |discovery|::Span = names[index].suffix;
             transition name.start <= name.end && name.end <= source.length {
                 false -> false,
                 true -> {

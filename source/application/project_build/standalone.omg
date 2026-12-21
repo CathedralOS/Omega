@@ -1,3 +1,4 @@
+use {compiler_facade}/build_publication.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
@@ -7,7 +8,6 @@ use {pm_bundled_build_store}/member.omg;
 // captured-source evaluator and returned receiver as the hosted coordinator.
 // A request edge never substitutes for a registration by a running Build.
 use {alpha_entry}/alpha_entry.omg as request;
-use {checked_program_to_psi}/production/build_requests.omg as published;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/activation/returned_plan.omg as returned;
@@ -213,19 +213,18 @@ machine plan(
     // Never turn an unjoined registration or an unaccounted request edge
     // into an entry diagnostic. Only the completed, closed receiver can
     // establish the absence of an executed binding.
-    let sites: @|published|::Companions = |frontend|::build_request_sites(publication);
     let admitted: |product|::Admission = |product|::admit(
         invocation,
         @execution.dependencies,
         @execution.product_text[..],
-        sites,
+        |build_publication|::sites(publication),
         target,
         @mutable application.planning.providers,
         @mutable application.selected
     );
     transition {
         subject.product_edge_count != 0 || subject.build_edge_count != 0 || |installed|::pending(@execution.dependencies) != 0 -> Result::Incomplete,
-        admitted in |product|::Admission::MissingBinding && execution.dependencies.host.roots.root_count == sites.roots.count && |leaf|::closed(@execution.dependencies) ->
+        admitted in |product|::Admission::MissingBinding && |build_publication|::all_roots_returned(publication, execution.dependencies.host.roots.root_count) && |leaf|::closed(@execution.dependencies) ->
             Result::MissingEntry,
         !(admitted in |product|::Admission::Accepted) || inputs.source_length > inputs.pool.length -> Result::Incomplete,
         _ -> {

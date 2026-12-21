@@ -1,0 +1,90 @@
+// Inspection publishes either the checked program or one selected callable.
+// Keep the target selection and publication policy identical for all clients.
+use {compiler_source_to_psi}/driver/source_batch/machine_selection.omg as selection;
+use {compiler_source_to_psi}/driver/source_batch/inspection.omg as driver;
+
+public data InspectionRequest [copy] {
+    target: u8;
+    package_key: [u8; 32];
+}
+
+public data InspectionSubject [copy] {
+    case Program;
+    case Machine(machine_id: u32, symbol: u32);
+}
+
+public data InspectionArtifact [copy] {
+    ok: bool;
+    written: u64;
+    fingerprint: [u8; 32];
+}
+
+public machine inspection_request(
+    target: u8
+) -> InspectionRequest {
+    let defaults: |driver|::InspectionRequest = |driver|::inspection_request(target);
+    InspectionRequest { target: target, package_key: defaults.package_key }
+}
+
+public machine publish_for_inspection(
+    checked: @|driver|::CheckedSource,
+    request: InspectionRequest,
+    subject: InspectionSubject,
+    workspace: @mutable |driver|::PublicationWorkspace,
+    output: @mutable [u8]
+) -> InspectionArtifact {
+    let selection: |driver|::InspectionSubject = match subject {
+        InspectionSubject::Program -> |driver|::InspectionSubject::Program,
+        InspectionSubject::Machine { machine_id, symbol } -> |driver|::InspectionSubject::Machine { machine_id: machine_id, symbol: symbol }
+    };
+    let artifact: |driver|::InspectionArtifact = |driver|::publish_for_inspection(
+        checked,
+        |driver|::InspectionRequest { target: request.target, package_key: request.package_key },
+        selection,
+        workspace,
+        output
+    );
+    InspectionArtifact {
+        ok: artifact.ok,
+        written: artifact.written,
+        fingerprint: artifact.fingerprint
+    }
+}
+
+public data Selection [copy] {
+    case NotFound;
+    case Ambiguous;
+    case Found(machine_id: u32, symbol: u32);
+}
+
+machine selected(
+    result_row: |selection|::Selection
+) -> Selection {
+    match result_row {
+        |selection|::Selection::NotFound -> Selection::NotFound,
+        |selection|::Selection::Ambiguous -> Selection::Ambiguous,
+        |selection|::Selection::Found { machine_id, symbol } -> Selection::Found { machine_id: machine_id, symbol: symbol }
+    }
+}
+
+public machine named(
+    checked: @|driver|::CheckedSource,
+    requested: @[u8]
+) -> Selection {
+    selected(|driver|::named(checked, requested))
+}
+
+public machine first_product_machine(
+    checked: @|driver|::CheckedSource
+) -> Selection {
+    selected(|driver|::first_product_machine(checked))
+}
+
+public machine pack_display_names(
+    checked: @|driver|::CheckedSource,
+    bytes: @mutable [u8],
+    starts: @mutable [u64],
+    lengths: @mutable [u64]
+) -> bool {
+    |driver|::pack_display_names(checked, bytes, starts, lengths)
+}

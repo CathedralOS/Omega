@@ -6,7 +6,7 @@ use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/group_engines.omg as engines;
 use {compiler_driver_product_declarations}/product_declarations.omg as declarations;
-use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
+use {compiler_facade}/test_discovery.omg as tests;
 
 public trait EnginePolicyTests {
     machine run()

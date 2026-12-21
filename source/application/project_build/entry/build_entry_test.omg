@@ -172,20 +172,20 @@ public machine test_profiles_follow_free_declarations_in_source_order()
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
     let attached: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 2), .. };
     let qualified: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 1), file_qualifier: members[1], .. };
-    require_true(|profiles|::record(source, @members[..], attached, @mutable names[..], @mutable catalog));
-    require_true(|profiles|::record(source, @members[..], qualified, @mutable names[..], @mutable catalog));
-    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
-    require_true(|profiles|::record(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], attached, @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], qualified, @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
     // A prefix alone never changes an implicit Build.
     require_true(listed(@catalog, 0));
-    require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
-    require_true(|profiles|::record(source, @members[..], free_machine(4), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(4), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 2));
     require_true(names[0].suffix.start == 14 && names[0].suffix.end == 17);
     require_true(names[1].suffix.start == 51 && names[1].suffix.end == 53);
-    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
     require_true(|profiles|::finish(@catalog) in |profiles|::Listing::InvalidProfile);
-    require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
     require_true(|profiles|::finish(@catalog) in |profiles|::Listing::DuplicateBuild);
 }
 
@@ -203,9 +203,9 @@ machine reject_suffix(
     let members: [|ids|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
     mutable names: [|profiles|::Name; 2];
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
-    require_true(|profiles|::record(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 0));
-    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
     require_true(|profiles|::finish(@catalog) in |profiles|::Listing::InvalidProfile);
 }
 
@@ -238,13 +238,13 @@ public machine test_named_profile_selects_the_full_declaration_before_planning()
     mutable catalog: |profiles|::Catalog;
     mutable tables: |trees|::SyntaxTreeTables;
     mutable roots: |planner|::EntryDeclarations;
-    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 0));
     require_true(|profiles|::select(source, @names[..0], "default", @mutable roots));
     require_true(!|profiles|::select(source, @names[..0], "Zed", @mutable roots));
     |entry|::record_machine(source, @tables, @members[..], free_machine(2), @mutable roots);
-    require_true(|profiles|::record(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
-    require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
+    require_true(record_profile(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 2));
     require_true(|profiles|::select(source, @names[..2], "", @mutable roots));
     require_true(|profiles|::select(source, @names[..2], "default", @mutable roots));
@@ -260,4 +260,29 @@ public machine test_named_profile_selects_the_full_declaration_before_planning()
     require_true(|profiles|::matches_entry("build", "") && |profiles|::matches_entry("build", "default"));
     require_true(!|profiles|::matches_entry("build_profile_default", "default"));
     require_true(!|profiles|::matches_entry("build_profile_ci", "") && !|profiles|::matches_entry("build", "ci"));
+}
+
+machine record_profile(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    declaration: |machine_decls|::Machine,
+    names: @mutable [|profiles|::Name],
+    catalog: @mutable |profiles|::Catalog
+) -> bool {
+    let slot: u64 = declaration.path.start.arena_index as u64;
+    transition {
+        !|entry|::is_free_machine(declaration) -> true,
+        slot == 0 || slot > members.length -> false,
+        _ -> {
+            let name: |ids|::Identifier = members[slot - 1];
+            name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && |profiles|::record(
+                source,
+                name.source_span.source_id,
+                name.source_span.span.start,
+                name.source_span.span.end,
+                names,
+                catalog
+            )
+        }
+    }
 }

@@ -5,7 +5,7 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {build_entry}/build_entry.omg as entry;
 use {syntax_trees_text}/expressions/values.omg;
 use {cli_options}/subcommands.omg as tokens;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
+use {compiler_facade}/source_declarations.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/local_build_imports.omg as local;
 use project_build/bundled_input.omg as bundled;
@@ -303,7 +303,7 @@ public machine retain_with_extra<'stage, 'library>(
                 false -> {
                     // Build can select a service or provider even when Product code never names it.
                     let private_count: u64 = workspace.requests.local_count;
-                    transition !page_imports(source, @parsed.roots, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) {
+                    transition !page_imports(source, parsed, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) {
                         true -> |batch|::BatchResult::InvalidSource,
                         false -> {
                             copy_into(@mutable workspace.pool[..], source, 0);
@@ -916,7 +916,7 @@ machine parse_retained<'source, 'catalog>(
             let result: |syntax|::ParseResult = |syntax|::parse_text(@workspace.pool[..length], parsed);
             transition {
                 !(result in |syntax|::ParseResult::Complete) -> |batch|::BatchResult::Refused { source_id: 0, error: result },
-                !page_imports(@workspace.pool[..length], @parsed.roots, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
+                !page_imports(@workspace.pool[..length], parsed, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     workspace.captured.used = match workspace.requests.local_count == 0 {
@@ -1037,7 +1037,7 @@ machine scan_pages_loop<'stage, 'library>(
             let start: u64 = body.start;
             transition {
                 start > workspace.pool.length || body.len > workspace.pool.length - start -> false,
-                !page_imports(@workspace.pool[start..start + body.len], @restored.parsed.roots, index, (index + 1) as u32, origin, @workspace.packages, @mutable workspace.requests, 0) ->
+                !page_imports(@workspace.pool[start..start + body.len], @restored.parsed, index, (index + 1) as u32, origin, @workspace.packages, @mutable workspace.requests, 0) ->
                     false,
                 !workspace.captured.product && !workspace.child && workspace.successor_name.len == 0 && !scan_literals(@workspace.pool[start..start + body.len], @restored.parsed, (index + 1) as u32, @mutable workspace.successors.reservations, 0) ->
                     false,
@@ -1049,59 +1049,53 @@ machine scan_pages_loop<'stage, 'library>(
 
 public machine page_imports<'stage, 'library>(
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    page: @|source_declarations|::Page,
     source_id: u64,
     generation: u32,
     origin: Origin<'stage, 'library>,
     graph: @|packages|::Closure,
     imports: @mutable |authored|::EntryImports,
-    i: u64
+    index: u64
 ) -> bool
-    requires i <= |authored|::IMPORT_CAPACITY
-    terminates by |authored|::IMPORT_CAPACITY - i {
+    requires index <= |authored|::IMPORT_CAPACITY
+    terminates by |authored|::IMPORT_CAPACITY - index {
     let product: bool = !(origin in Origin::Build);
-    transition {
-        i == roots.import_count -> true,
-        i >= |authored|::IMPORT_CAPACITY || i >= roots.imports.length || (roots.used as u64) > roots.members.length -> false,
-        _ -> {
-            let first: u64 = roots.imports[i].components.start.arena_index as u64;
-            let count: u64 = roots.imports[i].components.count as u64;
+    let roots: @|parser|::ParsedRootItems = @page.roots;
+    transition |source_declarations|::page_import(page, source_id, generation, index, product, imports.capture_only) {
+        |source_declarations|::Import::End -> true,
+        |source_declarations|::Import::Invalid -> false,
+        |source_declarations|::Import::Skip -> {
+            transition index < |authored|::IMPORT_CAPACITY {
+                false -> false,
+                true -> page_imports(source, page, source_id, generation, origin, graph, imports, index + 1)
+            }
+        },
+        |source_declarations|::Import::Request { begin, end } -> {
             transition {
-                roots.imports[i].span.source_id != source_id || roots.imports[i].components.start.generation != generation -> false,
-                first == 0 || count == 0 -> false,
+                index >= |authored|::IMPORT_CAPACITY || index >= roots.imports.length || begin >= end || end > roots.members.length -> false,
                 _ -> {
-                    let begin: u64 = first - 1;
-                    let end: u64 = begin +| count;
-                    transition {
-                        begin >= end || end > roots.members.length || end >(roots.used as u64) || end - begin != count -> false,
-                        product && roots.imports[i].qualifiers.count == 0 -> page_imports(source, roots, source_id, generation, origin, graph, imports, i + 1),
-                        product -> {
-                            let selected: bool = match has_packages(origin) {
-                                true ->
-                                    |packages|::readable(graph) && graph.count <= graph.packages.length && graph.length <= graph.edges.length
-                                        && graph.used <= graph.aliases.length && |authored|::select_import(
-                                        source,
-                                        source_id,
-                                        generation,
-                                        roots.imports[i].root,
-                                        @roots.members[begin..end],
-                                        i,
-                                        imports,
-                                        |authored|::Scope::Product { root: graph.root },
-                                        @graph.packages[..graph.count],
-                                        @graph.edges[..graph.length],
-                                        @graph.aliases[..graph.used]
-                                    ),
-                                false -> |local_sources|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports)
-                            };
-                            transition selected {
-                                false -> false,
-                                true -> page_imports(source, roots, source_id, generation, origin, graph, imports, i + 1)
-                            }
-                        },
-                        (imports.capture_only || !|qualifiers|::product_only(@roots.qualifiers, roots.imports[i], generation)) && !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
-                            false,
-                        _ -> page_imports(source, roots, source_id, generation, origin, graph, imports, i + 1)
+                    let selected: bool = match {
+                        !product -> |authored|::request(source, source_id, generation, roots.imports[index].root, @roots.members[begin..end], index, imports),
+                        has_packages(origin) ->
+                            |packages|::readable(graph) && graph.count <= graph.packages.length && graph.length <= graph.edges.length && graph.used <= graph.aliases.length
+                                && |authored|::select_import(
+                                source,
+                                source_id,
+                                generation,
+                                roots.imports[index].root,
+                                @roots.members[begin..end],
+                                index,
+                                imports,
+                                |authored|::Scope::Product { root: graph.root },
+                                @graph.packages[..graph.count],
+                                @graph.edges[..graph.length],
+                                @graph.aliases[..graph.used]
+                            ),
+                        _ -> |local_sources|::request(source, source_id, generation, roots.imports[index].root, @roots.members[begin..end], index, imports)
+                    };
+                    transition selected {
+                        false -> false,
+                        true -> page_imports(source, page, source_id, generation, origin, graph, imports, index + 1)
                     }
                 }
             }
@@ -1269,8 +1263,13 @@ machine scan_successor(
                     let generation: u32 = (slot + 1) as u32;
                     transition |syntax|::parse_page(source, slot as u32, generation, page) {
                         |syntax|::ParseResult::Complete ->
-                            page_imports(source, @page.roots, slot, generation, Origin::Build, graph, @mutable future.reservations.requests, 0)
-                                && scan_literals(source, page, generation, @mutable future.reservations, 0),
+                            page_imports(source, page, slot, generation, Origin::Build, graph, @mutable future.reservations.requests, 0) && scan_literals(
+                                source,
+                                page,
+                                generation,
+                                @mutable future.reservations,
+                                0
+                            ),
                         _ -> true
                     }
                 }
@@ -1350,7 +1349,7 @@ public machine parse_supplied(
                 mutable imports: |authored|::EntryImports;
                 transition {
                     limit > workspace.pool.length || start > limit || size > limit - start -> |prelude|::PRELUDE_INVALID_SOURCE,
-                    !page_imports(@workspace.pool[start..start + size], @restored.parsed.roots, id, (id + 1) as u32, Origin::Build, @workspace.packages, @mutable imports, 0) ->
+                    !page_imports(@workspace.pool[start..start + size], @restored.parsed, id, (id + 1) as u32, Origin::Build, @workspace.packages, @mutable imports, 0) ->
                         |prelude|::PRELUDE_INVALID_SOURCE,
                     _ -> {
                         let status: u8 = |prelude|::retain_supplied_core(file, @imports, selection, prepared);

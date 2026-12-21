@@ -5,7 +5,7 @@ use alpha_entry.omg as entry;
 use {omega}/language/core/cryptography/blake3.omg;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {standalone_request}/standalone_request.omg as request;
-use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
+use {compiler_alpha}/alpha.omg as compiler;
 
 public data Scope [copy] {
     case Build;
@@ -146,7 +146,7 @@ public machine select(
                 Scope::Build -> issuer.build,
                 Scope::Product -> issuer.product
             };
-            let edges: @[|multi_file|::MultiFileProductEdge] = match scope {
+            let edges: @[|compiler|::ProductEdge] = match scope {
                 Scope::Build -> @sources.build_edges[..],
                 Scope::Product -> @sources.product_edges[..]
             };
@@ -163,7 +163,7 @@ machine find(
     sources: @|entry|::BuildSources,
     requester: u32,
     issuer: |entry|::BuildRange,
-    edges: @[|multi_file|::MultiFileProductEdge],
+    edges: @[|compiler|::ProductEdge],
     source: Source,
     locator: @[u8],
     alias: @[u8],
@@ -175,7 +175,7 @@ machine find(
     transition index == edges.length {
         true -> Selection::Missing,
         false -> {
-            let row: |multi_file|::MultiFileProductEdge = edges[index];
+            let row: |compiler|::Supplier = |compiler|::supplier(edges[index]);
             transition {
                 row.requester_package != requester -> Selection::Missing,
                 _ -> {

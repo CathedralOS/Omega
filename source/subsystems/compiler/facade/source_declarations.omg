@@ -1,0 +1,91 @@
+use {compiler_source_to_psi}/driver/source_batch/source_declarations.omg as driver;
+
+public data Page = |driver|::Page;
+public const NAME_CAPACITY: u64 = |driver|::NAME_CAPACITY;
+
+public data Name [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+}
+
+public data Listing [copy] {
+    case Invalid;
+    case Ready(count: u64);
+}
+
+// Preserve declaration order and source identity for profile selection.
+public machine free_machines(
+    page: @Page,
+    output: @mutable [Name]
+) -> Listing {
+    collect(page, output, 0, 0)
+
+    machine collect(
+        page: @Page,
+        output: @mutable [Name],
+        index: u64,
+        count: u64
+    ) -> Listing
+        requires index <= NAME_CAPACITY
+        terminates by NAME_CAPACITY - index {
+        transition |driver|::declaration(page, index) {
+            |driver|::Declaration::Invalid -> Listing::Invalid,
+            |driver|::Declaration::End -> Listing::Ready { count: count },
+            |driver|::Declaration::Other -> {
+                transition index < NAME_CAPACITY {
+                    true -> collect(page, output, index + 1, count),
+                    false -> Listing::Invalid
+                }
+            },
+            |driver|::Declaration::FreeMachine { source_id, start, end } -> {
+                transition index < NAME_CAPACITY && count < output.length {
+                    false -> Listing::Invalid,
+                    true -> {
+                        output[count] = Name { source_id: source_id, start: start, end: end };
+                        collect(page, output, index + 1, count + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data Import [copy] {
+    case End;
+    case Invalid;
+    case Skip;
+    case Request(begin: u64, end: u64);
+}
+
+public machine page_import(
+    page: @Page,
+    source_id: u64,
+    generation: u32,
+    index: u64,
+    product: bool,
+    capture_only: bool
+) -> Import {
+    transition |driver|::page_import(page, source_id, generation, index) {
+        |driver|::Import::Invalid -> Import::Invalid,
+        |driver|::Import::End -> Import::End,
+        |driver|::Import::Components { begin, end, qualified, product_only } -> {
+            transition (product && !qualified) || (!product && !capture_only && product_only) {
+                true -> Import::Skip,
+                false -> Import::Request { begin: begin, end: end }
+            }
+        }
+    }
+}
+
+public machine record_page(
+    page: @Page
+) -> bool {
+    |driver|::record_page(page)
+}
+
+public machine single_machine(
+    page: @Page
+) -> bool {
+    |driver|::single_machine(page)
+}

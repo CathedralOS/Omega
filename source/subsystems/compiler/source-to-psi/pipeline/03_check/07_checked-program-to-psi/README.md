@@ -8,6 +8,8 @@
 
 Start at [the public entry points and workspace](publish_canonical_psiart.omg). The publisher checks [custody and boundary discharge](production/publication/publication_checks.omg) and collects [native bindings](production/publication/native_bindings.omg) in boundary order. It seals the completed input and verifies the closed module.
 
+The [native binding collector](production/publication/native_bindings.omg) records each concrete boundary signature alongside the published name bytes. Library, symbol and version offsets address the used prefix of that publication. The native driver receives no source symbols or typed parameter tables.
+
 Follow [machine numbering and signatures](production/publication/machines.omg) into [block translation](production/publication/blocks.omg) and [instruction dispatch](production/publication/instructions.omg). Each block threads [operation and value IDs](production/publication/block_state.omg) through the emitters. [Value bindings](production/publication/value_bindings.omg) reset the remap tables and resolve operands. [Crash routes](production/publication/crash_routes.omg) determine which exits a machine can publish.
 
 - [Scalar operations](production/publication/scalar_operations.omg) attach checked arithmetic and conversion evidence.

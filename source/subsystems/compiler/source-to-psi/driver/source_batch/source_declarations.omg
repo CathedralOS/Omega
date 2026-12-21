@@ -1,0 +1,156 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+// Only free machine names in this file participate in Build entry selection.
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+
+public data Page = |syntax|::ParsedText;
+public const NAME_CAPACITY: u64 = |parser|::ROOT_ITEM_CAPACITY;
+
+public data Declaration [copy] {
+    case Invalid;
+    case End;
+    case Other;
+    case FreeMachine(source_id: u64, start: u64, end: u64);
+}
+
+public machine declaration(
+    page: @Page,
+    index: u64
+) -> Declaration {
+    transition {
+        index == page.roots.count -> Declaration::End,
+        index > page.roots.count || index >= page.roots.items.length -> Declaration::Invalid,
+        _ -> {
+            let item: |parser|::Root = page.roots.items[index];
+            match item {
+                |parser|::Root::Machine { declaration as machine_item } -> {
+                    let slot: u64 = machine_item.path.start.arena_index as u64;
+                    match {
+                        machine_item.path.count != 1 || machine_item.file_qualifier.kind != |ids|::IDENT_KIND_MISSING -> Declaration::Other,
+                        slot == 0 || slot > page.roots.members.length || slot >(page.roots.used as u64) -> Declaration::Invalid,
+                        _ -> {
+                            let name: |ids|::Identifier = page.roots.members[slot - 1];
+                            match name.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                false -> Declaration::Invalid,
+                                true ->
+                                    Declaration::FreeMachine {
+                                        source_id: name.source_span.source_id,
+                                        start: name.source_span.span.start,
+                                        end: name.source_span.span.end
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> Declaration::Other
+            }
+        }
+    }
+}
+
+// The Build and Product scans share a page. Decide the role of each import
+// while its owner can validate the qualifier and component generations.
+public data Import [copy] {
+    case End;
+    case Invalid;
+    case Components(begin: u64, end: u64, qualified: bool, product_only: bool);
+}
+
+public machine page_import(
+    page: @Page,
+    source_id: u64,
+    generation: u32,
+    index: u64
+) -> Import {
+    transition {
+        index == page.roots.import_count -> Import::End,
+        index > page.roots.import_count || index >= page.roots.imports.length -> Import::Invalid,
+        _ -> {
+            let first: u64 = page.roots.imports[index].components.start.arena_index as u64;
+            let count: u64 = page.roots.imports[index].components.count as u64;
+            let begin: u64 = first -| 1;
+            let end: u64 = begin +| count;
+            transition {
+                page.roots.imports[index].span.source_id != source_id || page.roots.imports[index].components.start.generation != generation -> Import::Invalid,
+                first == 0 || count == 0 || begin >= end || end - begin != count -> Import::Invalid,
+                end >(page.roots.used as u64) || (page.roots.used as u64) > page.roots.members.length -> Import::Invalid,
+                _ ->
+                    Import::Components {
+                        begin: begin,
+                        end: end,
+                        qualified: page.roots.imports[index].qualifiers.count != 0,
+                        product_only: |qualifiers|::product_only(@page.roots.qualifiers, page.roots.imports[index], generation)
+                    }
+            }
+        }
+    }
+}
+
+// The checked Product may declare several records and machine signatures.
+// A field reply does not authorize executing any of those bodies. Keep
+// each authored page on the declaration path, including local imports.
+public machine record_page(
+    page: @Page
+) -> bool {
+    let roots: @|parser|::ParsedRootItems = @page.roots;
+    let count: u64 = roots.count;
+    transition {
+        count == 0 || count > roots.items.length || roots.import_count >= count -> false,
+        _ -> records_on_page(roots, 0, count, false)
+    }
+}
+
+machine records_on_page(
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    count: u64,
+    found: bool
+) -> bool
+    requires index <= count && count <= roots.items.length
+    terminates by count - index {
+    transition {
+        index == count -> found,
+        _ -> {
+            let row: |parser|::Root = roots.items[index];
+            transition row {
+                |parser|::Root::Use { index as ordinal } -> {
+                    transition ordinal < roots.import_count {
+                        true -> records_on_page(roots, index + 1, count, found),
+                        false -> false
+                    }
+                },
+                |parser|::Root::Machine { declaration } -> {
+                    transition {
+                        declaration.bodyless || declaration.boundary || declaration.nested_machines.count != 0 || declaration.path.count != 1 -> false,
+                        declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> false,
+                        _ -> records_on_page(roots, index + 1, count, found)
+                    }
+                },
+                |parser|::Root::Data { item } -> {
+                    let accepted: bool = match item {
+                        |records|::DataItem::Definition { definition } ->
+                            definition.is_public && definition.supply_mode == |semantics|::SUPPLY_CHECKED_SHAPE && definition.members.count != 0
+                                && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
+                                && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0,
+                        _ -> false
+                    };
+                    transition accepted {
+                        true -> records_on_page(roots, index + 1, count, true),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine single_machine(
+    page: @Page
+) -> bool {
+    let roots: @|parser|::ParsedRootItems = @page.roots;
+    roots.count != 0 && roots.count <= roots.items.length && roots.import_count == roots.count - 1 && (roots.items[roots.count - 1] in |parser|::Root::Machine)
+}

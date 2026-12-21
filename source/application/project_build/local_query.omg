@@ -1,3 +1,4 @@
+use {compiler_facade}/build_publication.omg;
 // Drive the checked local Product request on the paused Build. The Product
 // is typed separately and retains its own symbol and source IDs. The Build
 // continues to own the artifact, argument bytes, proof settings and VM.
@@ -172,7 +173,7 @@ machine answer_with_typed_pages(
                     );
                     |receiver|::after_query(
                         artifact,
-                        |frontend|::build_request_sites(publication),
+                        |build_publication|::sites(publication),
                         @mutable execution.dependencies,
                         activation_id,
                         serial,

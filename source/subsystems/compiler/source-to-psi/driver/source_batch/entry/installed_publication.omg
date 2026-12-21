@@ -1,0 +1,127 @@
+// Append a checked policy to the existing application publication.
+use source_to_psi_envelope.omg as frontend;
+use driver/source_batch/entry/entry_candidates.omg as candidates;
+use driver/source_batch/entry/entry_projection.omg as projection;
+use driver/source_batch/entry/entry_plan.omg as plans;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+
+public data Workspace = |frontend|::CanonicalPsiartWorkspace;
+public data Candidates = |candidates|::Workspace;
+public data Surface = |projection|::LocalSurface;
+public data Shapes = |plans|::Shapes;
+
+public data AppendResult [copy] {
+    case Refused;
+    case Appended(machine_id: u64);
+}
+
+public machine append_policy(
+    target: u8,
+    candidates: @Candidates,
+    surface: @Surface,
+    helpers: @Shapes,
+    symbol: u32,
+    workspace: @mutable Workspace
+) -> AppendResult
+    crashes? Trap {
+    mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    custody.requested_target_id = target as u32;
+    custody.selection_target_id = target as u32;
+    let policy: u32 = helpers.policy.entry_id;
+    transition |publisher|::append_checked_callable(
+            @candidates.symbols,
+            @surface.types,
+            @helpers.policy.lowered.program,
+            @helpers.policy.verdict,
+            @custody,
+            policy,
+            symbol,
+            workspace
+        ) {
+        |publisher|::RetainedCallable::Refused { .. } -> AppendResult::Refused,
+        |publisher|::RetainedCallable::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
+    }
+}
+
+public data NativeImport [copy] {
+    case Invalid;
+    case Intrinsic;
+    case Syscall(boundary: u64, count: u8, kinds: [u8; 8], number: u64);
+    case Library(boundary: u64, count: u8, kinds: [u8; 8], library_start: u64, library_length: u64, symbol_start: u64, symbol_length: u64);
+}
+
+public machine native_count(
+    workspace: @Workspace
+) -> u64 {
+    workspace.published_native_binding_count
+}
+
+public machine native_names(
+    workspace: @Workspace
+) -> @[u8] {
+    transition workspace.published_native_bytes_used <= workspace.published_native_bytes.length {
+        true -> @workspace.published_native_bytes[..workspace.published_native_bytes_used],
+        false -> @workspace.published_native_bytes[..0]
+    }
+}
+
+public machine native_import(
+    workspace: @Workspace,
+    index: u64
+) -> NativeImport {
+    transition {
+        index >= workspace.published_native_binding_count || index >= workspace.published_native_bindings.length -> NativeImport::Invalid,
+        _ -> {
+            let row: |publisher|::PublishedNativeBinding = workspace.published_native_bindings[index];
+            transition {
+                row.boundary_id == 0 || row.parameter_count > 8 -> NativeImport::Invalid,
+                row.binding_kind == |lowered|::NATIVE_BINDING_INTRINSIC -> NativeImport::Intrinsic,
+                row.binding_kind == |lowered|::NATIVE_BINDING_SYSCALL ->
+                    NativeImport::Syscall {
+                        boundary: row.boundary_id,
+                        count: row.parameter_count,
+                        kinds: row.parameter_kinds,
+                        number: row.syscall_number
+                    },
+                row.binding_kind == |lowered|::NATIVE_BINDING_DLL_IMPORT ->
+                    NativeImport::Library {
+                        boundary: row.boundary_id,
+                        count: row.parameter_count,
+                        kinds: row.parameter_kinds,
+                        library_start: row.object_start as u64,
+                        library_length: row.object_len as u64,
+                        symbol_start: row.symbol_start as u64,
+                        symbol_length: row.symbol_len as u64
+                    },
+                _ -> NativeImport::Invalid
+            }
+        }
+    }
+}
+
+public machine target_input(
+    workspace: @Workspace
+) -> @|publisher|::NativePublicationInput {
+    @workspace.input
+}
+
+public machine target_input_mut(
+    workspace: @mutable Workspace
+) -> @mutable |publisher|::NativePublicationInput {
+    @mutable workspace.input
+}
+
+public machine encode_installed_source(
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> |publisher|::NativePublicationResult {
+    |publisher|::encode_installed_source(workspace, output)
+}
+
+public machine encode_saved_targets(
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> |publisher|::NativePublicationResult {
+    |publisher|::encode_saved_targets(workspace, output)
+}

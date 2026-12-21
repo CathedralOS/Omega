@@ -1,3 +1,4 @@
+use driver/source_batch/tests/entry/machine_selection_test.omg as selection_tests;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsa;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -176,6 +177,7 @@ machine build(
         Build::service::<|fsa|::FilesystemContentRead>(builder)
     ];
     _ = |dependency|::add(builder, system_dep, @system_reach[..]);
+    _ = builder.tests.group::<|selection_tests|::MachineSelectionTests::run, |selection_tests|::with_workspace>();
     _ = builder.tests.group::<|arrays_test|::ArrayTests::run>();
     _ = builder.tests.group::<|operator_chains_test|::OperatorTests::run>();
     _ = builder.tests.group::<|unary_test|::UnaryTests::run>();

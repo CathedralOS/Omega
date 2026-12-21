@@ -64,6 +64,7 @@ machine build(
     _ = builder.tests.group::<|query_tests|::ProductQueryTests::run>();
     _ = builder.tests.group::<|identity_tests|::BoundaryIdentityTests::run>();
     _ = builder.tests.group::<|candidate_tests|::StaticCandidateTests::run>();
+    _ = builder.tests.group::<|candidate_tests|::NativeBindingTests::run>();
     _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run>();
     _ = builder.tests.group::<|constant_tests|::ConstantStorageTests::run>();
 }

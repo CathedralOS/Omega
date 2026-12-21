@@ -1,3 +1,4 @@
+use {compiler_facade}/build_publication.omg;
 use {build_entry}/activation/group_catalog.omg;
 // Reuse the interpreter workspace only after consuming the returned plan.
 use {build_entry}/activation/receiver_inputs.omg as receiver;
@@ -65,7 +66,7 @@ public machine start(
                 @artifact[..written],
                 fingerprint,
                 machine_id as u64,
-                |frontend|::build_request_sites(publication),
+                |build_publication|::sites(publication),
                 @mutable workspace.dependencies,
                 @arguments.spans[..count],
                 @arguments.bytes[..used],

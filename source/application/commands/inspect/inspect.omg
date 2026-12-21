@@ -25,8 +25,7 @@ use project_build/project_build.omg as project;
 use project_build/source_diagnostics.omg as diagnostics;
 use project_build/source_path.omg;
 use {backend_target}/target_profile.omg as targets;
-use {checked_program}/checked_program_verdict.omg as verdict;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
+use {compiler_facade}/inspection.omg as publication_api;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
@@ -46,7 +45,6 @@ use {psi_artifact_codec}/inspection/module_psi_report.omg as mrep;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_publication_records}/published_entry.omg as publication;
-use {cli_inspection}/machine_selection.omg as selection;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
@@ -528,50 +526,6 @@ data SourceInspectScratch {
     inspect: InspectScratch;
 }
 
-machine report_check_refusal(
-    check: |project|::SourceCheck,
-    display_path: @[u8],
-    workspace: @|frontend|::Stage06Workspace,
-    verbose: bool
-)
-    reaches |process|::StandardError {
-    let fallback: @[u8] = "could not check the selected source";
-    match check {
-        |project|::SourceCheck::Finished { outcome, position } ->
-            match outcome {
-                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
-                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
-                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
-                    match {
-                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
-                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
-                            |diagnostics|::report_at(
-                                "use the returned value or explicitly discard it with `_ =`",
-                                display_path,
-                                "",
-                                @position.bytes[..position.length]
-                            ),
-                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
-                        _ -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                _ -> |diagnostics|::report_error(fallback, verbose)
-            },
-        _ -> |diagnostics|::report_error(fallback, verbose)
-    }
-}
-
 machine write_inspected_output_argument(
     output_arg_index: u64,
     artifact: @[u8]
@@ -627,7 +581,6 @@ machine inspect_build_with_slabs(
     plan_request: |planner|::BuildPlanRequest,
     inventory: @|capture|::Inventory,
     target: u8,
-    custody: @|stage07_canonical|::CanonicalPublicationCustody,
     machine_name: @[u8],
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
@@ -697,7 +650,7 @@ machine inspect_build_with_slabs(
                 true ->
                     blocks? publish_and_inspect_checked(
                         @scratch.bound.checked,
-                        custody,
+                        |publication_api|::inspection_request(target),
                         machine_name,
                         request,
                         @mutable scratch.publication_workspace,
@@ -711,7 +664,7 @@ machine inspect_build_with_slabs(
 
 machine publish_and_inspect_checked(
     workspace: @|frontend|::Stage06Workspace,
-    custody: @|stage07_canonical|::CanonicalPublicationCustody,
+    publication_request: |publication_api|::InspectionRequest,
     machine_name: @[u8],
     request: |invocation|::InspectSourceRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -723,29 +676,24 @@ machine publish_and_inspect_checked(
     terminates?
     crashes? Trap
     crashes? Abort {
-    match |selection|::named(@workspace.resolved, @workspace.lowered, machine_name) {
-        |selection|::Selection::NotFound -> {
+    match |publication_api|::named(workspace, machine_name) {
+        |publication_api|::Selection::NotFound -> {
             |diagnostics|::report_machine_selection(machine_name, "no declaration has that source name", request.verbose);
             false
         },
-        |selection|::Selection::Ambiguous -> {
+        |publication_api|::Selection::Ambiguous -> {
             |diagnostics|::report_machine_selection(machine_name, "the source name is ambiguous", request.verbose);
             false
         },
-        |selection|::Selection::Found { machine_id, symbol } -> {
-            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
-                @workspace.resolved,
-                @workspace.typed,
-                @workspace.lowered,
-                @workspace.verdict,
-                custody,
-                |stage07_canonical|::CallablePurpose::Inspection,
-                machine_id,
-                symbol,
-                @mutable publication.publication,
+        |publication_api|::Selection::Found { machine_id, symbol } -> {
+            let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(
+                workspace,
+                publication_request,
+                |publication_api|::InspectionSubject::Machine { machine_id: machine_id, symbol: symbol },
+                publication,
                 artifact_bytes
             );
-            let written: u64 = |inspection|::published_length(published.result.ok, published.result.written, artifact_bytes.length);
+            let written: u64 = |inspection|::published_length(published.ok, published.written, artifact_bytes.length);
             transition written > 0u64 {
                 false -> {
                     |diagnostics|::report_error("could not publish inspected machine to checked Psi", request.verbose);
@@ -799,9 +747,7 @@ machine compile_and_inspect_source(
     transition !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable scratch.roots) {
         true -> false,
         false -> {
-            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
-            custody.requested_target_id = target as u32;
-            custody.selection_target_id = target as u32;
+            mutable publication_request: |publication_api|::InspectionRequest = |publication_api|::inspection_request(target);
             mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             plan_request.check_only = true;
             let plan: |planner|::SelectedStage = |planner|::select_stage(scratch.roots, logical_path, |targets|::profile_target_name(target), plan_request);
@@ -834,7 +780,6 @@ machine compile_and_inspect_source(
                                 plan_request,
                                 inventory,
                                 target,
-                                @custody,
                                 machine_name,
                                 request,
                                 scratch,
@@ -872,10 +817,10 @@ machine compile_and_inspect_source(
                             |page_slabs|::release(move owned_pages);
                             transition {
                                 !|project|::accepted(check) -> {
-                                    report_check_refusal(check, display_path, frontend_workspace, request.verbose);
+                                    |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                                     false
                                 },
-                                (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_ARM64) && !blocks? |source_owner|::direct(executable, @scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
+                                (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_ARM64) && !blocks? |source_owner|::direct(executable, @scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable publication_request.package_key) -> {
                                     |diagnostics|::report_error(
                                         "cannot derive the anonymous source owner from the selected files and core library",
                                         request.verbose
@@ -885,7 +830,7 @@ machine compile_and_inspect_source(
                                 _ ->
                                     blocks? publish_and_inspect_checked(
                                         frontend_workspace,
-                                        @custody,
+                                        publication_request,
                                         machine_name,
                                         request,
                                         @mutable scratch.publication_workspace,

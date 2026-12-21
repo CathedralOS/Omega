@@ -1,9 +1,8 @@
 // Both single-file queries inspect the same bytes and syntax page before
 // either is released. Neither resolves imports or evaluates the project.
 use commands/compile/profiles.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {compiler_facade}/parse_diagnostics.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use read_file.omg as input;
 use filesystem_error.omg as errors;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -83,23 +82,20 @@ machine parse_in_workspace(
 ) -> bool
     reaches |process|::StandardError
     crashes? Trap {
-    transition |syntax|::parse_text(bytes, parsed) {
-        |syntax|::ParseResult::Complete -> true,
-        |syntax|::ParseResult::Lex { error } -> {
-            mutable reason: [u8; 128];
-            let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
-            report(query, path, bytes, error.span_start, error.span_end, @reason[0..count])
+    mutable reason: [u8; 1024];
+    transition |parse_diagnostics|::parse(bytes, parsed, @mutable reason[..]) {
+        |parse_diagnostics|::Result::Complete -> true,
+        |parse_diagnostics|::Result::Rejected { start, end, written } -> {
+            transition written <= reason.length {
+                true -> report(query, path, bytes, start, end, @reason[..written]),
+                false -> allocation_failed()
+            }
         },
-        |syntax|::ParseResult::Parse { error } -> {
-            mutable reason: [u8; 1024];
-            let count: u64 = |expected|::error_message(bytes, error, @mutable reason[..]);
-            report(query, path, bytes, error.start, error.end, @reason[0..count])
-        },
-        |syntax|::ParseResult::TokenCapacity -> {
+        |parse_diagnostics|::Result::TokenCapacity -> {
             |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
             (false)
         },
-        |syntax|::ParseResult::Incomplete -> {
+        |parse_diagnostics|::Result::Incomplete -> {
             |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
             (false)
         }
@@ -121,7 +117,7 @@ machine inspect_in_slots(
             match query {
                 Query::Syntax -> true,
                 Query::StandardInput -> true,
-                Query::BuildProfiles -> |profiles|::list(path, bytes, @slots[0].roots)
+                Query::BuildProfiles -> |profiles|::list(path, bytes, @slots[0])
             }
     }
 }

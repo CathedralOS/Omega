@@ -1,7 +1,6 @@
 // Entry point and directory map for `cli_inspection` (CLI inspection and reporting):
 //
 // Source inspection:
-//   - `machine_selection.omg` resolves product machines and packs display names for complexity.
 //   - `control_cycles.omg` turns decoded block IDs and successors into ordered cycles for analysis.
 //   - `published_length` admits the artifact before any report reads it.
 //

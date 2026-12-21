@@ -7,21 +7,20 @@
 // (Reject / Incomplete / InternalFailure, exits 1..3) to stdout per
 // `wiki/spec/build/compiler_request.md`.
 
-use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
+use {compiler_alpha}/alpha.omg as compiler;
 use {pm_bundled_build_store}/member.omg;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {omega}/language/core/cryptography/blake3.omg;
 use installed_core.omg as installed;
 use {standalone_request}/standalone_request.omg as standalone;
-use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
-public const ALPHA_PSIART_CAPACITY: u64 = 524288u64;
-public const ALPHA_RESPONSE_CAPACITY: u64 = |native_driver|::MAX_TAPE_BYTES;
+public const ALPHA_PSIART_CAPACITY: u64 = |compiler|::ARTIFACT_CAPACITY;
+public const ALPHA_RESPONSE_CAPACITY: u64 = |compiler|::MAX_TAPE_BYTES;
 public const ALPHA_MAX_CATALOG_FILES: u64 = 8192u64;
 public const ALPHA_MAX_OWNERS: u64 = 8192u64;
 public const ALPHA_MAX_BUILD_MEMBERS: u64 = 8192u64;
@@ -67,19 +66,17 @@ public data BuildRange [copy] {
 // A validated edge has the same coordinates in either scope. Only the
 // Product table is available to ordinary source imports.
 public data BuildSources {
-    product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
-    build_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
+    product_edges: [|compiler|::ProductEdge; ALPHA_MAX_PRODUCT_EDGES];
+    build_edges: [|compiler|::ProductEdge; ALPHA_MAX_PRODUCT_EDGES];
     owners: [BuildRange; ALPHA_MAX_OWNERS];
     members: [|member|::Entry; ALPHA_MAX_BUILD_MEMBERS];
 }
 
 public data AlphaCompileWorkspace {
-    catalog_files: [|multi_file|::MultiFileEntry; ALPHA_MAX_CATALOG_FILES];
+    catalog_files: [|compiler|::SourceFile; ALPHA_MAX_CATALOG_FILES];
     builds: BuildSources;
     activation_order: [u32; ALPHA_MAX_OWNERS];
-    frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
-    psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
-    backend_workspace: |native_driver|::AlphaNativeWorkspace;
+    compilation: |compiler|::Workspace;
 }
 
 public data StandaloneDispatchOutcome [copy] {
@@ -282,7 +279,7 @@ machine collect_package_snapshots(
     authored: bool,
     limit: u64,
     remaining_rows: u64,
-    catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    catalog_files: @mutable [|compiler|::SourceFile],
     members: @mutable [|member|::Entry],
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
@@ -309,7 +306,7 @@ machine collect_snapshot(
     is_root_package: bool,
     authored: bool,
     limit: u64,
-    catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    catalog_files: @mutable [|compiler|::SourceFile],
     members: @mutable [|member|::Entry],
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
@@ -356,13 +353,13 @@ machine collect_snapshot(
                 },
                 !source -> advanced,
                 current.file_count < catalog_files.length -> {
-                    catalog_files[current.file_count] = |multi_file|::MultiFileEntry {
-                        package_index: package_index,
-                        path_start: row.path_start,
-                        path_len: row.path_end - row.path_start,
-                        source_start: row.payload_start,
-                        source_len: row.next - row.payload_start
-                    };
+                    catalog_files[current.file_count] = |compiler|::source_file(
+                        package_index,
+                        row.path_start,
+                        row.path_end - row.path_start,
+                        row.payload_start,
+                        row.next - row.payload_start
+                    );
                     advanced.file_count = current.file_count + 1u64;
                     advanced.root_file_count = match is_root_package {
                         true -> current.root_file_count +| 1u64,
@@ -393,7 +390,7 @@ machine collect_all_packages(
     root_package: u32,
     expected_root_role: u32,
     limit: u64,
-    catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    catalog_files: @mutable [|compiler|::SourceFile],
     graph: @[OwnerDependencies],
     owners: @mutable [BuildRange],
     members: @mutable [|member|::Entry],
@@ -587,12 +584,12 @@ machine order_dependencies(
 machine take_supplier(
     sources: @BuildSources,
     row: @mutable OwnerDependencies
-) -> |multi_file|::MultiFileProductEdge
+) -> |compiler|::ProductEdge
     reaches none {
     let p: u64 = row.product.first;
     let b: u64 = row.build.first;
     transition {
-        p < row.product.end && p < sources.product_edges.length && (b == row.build.end || (b < sources.build_edges.length && sources.product_edges[p].alias_start < sources.build_edges[b].alias_start)) -> {
+        p < row.product.end && p < sources.product_edges.length && (b == row.build.end || (b < sources.build_edges.length && |compiler|::precedes(sources.product_edges[p], sources.build_edges[b]))) -> {
             row.product.first = p + 1;
             sources.product_edges[p]
         },
@@ -600,7 +597,7 @@ machine take_supplier(
             row.build.first = b + 1;
             sources.build_edges[b]
         },
-        _ -> |multi_file|::MultiFileProductEdge { .. }
+        _ -> |compiler|::product_edge(0, 0, 0, 0)
     }
 }
 
@@ -622,7 +619,7 @@ machine release_suppliers(
             },
         false -> {
             mutable next: OwnerDependencies = row;
-            let edge: |multi_file|::MultiFileProductEdge = take_supplier(sources, @mutable next);
+            let edge: |compiler|::Supplier = |compiler|::supplier(take_supplier(sources, @mutable next));
             let target: u64 = edge.target_package as u64;
             transition {
                 edge.alias_len == 0 || target >= owners.length -> 0,
@@ -650,8 +647,8 @@ machine collect_dependency_edges(
     cursor: u64,
     limit: u64,
     remaining_edges: u64,
-    product_edges: @mutable [|multi_file|::MultiFileProductEdge],
-    build_edges: @mutable [|multi_file|::MultiFileProductEdge],
+    product_edges: @mutable [|compiler|::ProductEdge],
+    build_edges: @mutable [|compiler|::ProductEdge],
     previous: PreviousDependency,
     current: EdgeCollectResult
 ) -> EdgeCollectResult
@@ -674,12 +671,12 @@ machine collect_dependency_edges(
                 _ -> {
                     let incoming: u64 = owners[target].incoming;
                     let outgoing: u64 = owners[requester].outgoing;
-                    let row: |multi_file|::MultiFileProductEdge = |multi_file|::MultiFileProductEdge {
-                        requester_package: edge.requester,
-                        alias_start: edge.alias_start,
-                        alias_len: edge.alias_end - edge.alias_start,
-                        target_package: edge.target
-                    };
+                    let row: |compiler|::ProductEdge = |compiler|::product_edge(
+                        edge.requester,
+                        edge.alias_start,
+                        edge.alias_end - edge.alias_start,
+                        edge.target
+                    );
                     let collected: EdgeCollectResult = match {
                         edge.scope == |standalone|::EDGE_SCOPE_BUILD && current.build_edge_count < build_edges.length -> {
                             owners[requester].build = extend_edges(owners[requester].build, current.build_edge_count);
@@ -739,7 +736,7 @@ machine collect_dependency_edges(
 machine extract_ocreq_subject(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
-    catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    catalog_files: @mutable [|compiler|::SourceFile],
     builds: @mutable BuildSources,
     activation_order: @mutable [u32]
 ) -> SubjectExtraction
@@ -878,115 +875,103 @@ machine compile_extracted_subject_to_alpha(
     ensures result.response_length <= response_output.length
     reaches none
     crashes? Trap {
-    let psiart_result: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_scaled_to_canonical_psiart_v4(
+    let outcome: |compiler|::Outcome = |compiler|::compile(
         request_bytes,
         @workspace.catalog_files[..file_count],
         @workspace.builds.product_edges[..edge_count],
         entry_file_index,
-        "main",
-        @mutable workspace.frontend,
-        @mutable workspace.psiart_bytes[..]
+        @mutable workspace.compilation,
+        response_output
     );
-    transition psiart_result.status != |multi_file|::MULTI_FILE_OK || psiart_result.written == 0u64 || psiart_result.written > workspace.psiart_bytes.length {
-        true -> {
-            transition {
-                psiart_result.status == |multi_file|::MULTI_FILE_ERR_PARSE -> {
-                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                        response_output,
-                        |standalone|::HALT_REJECT,
-                        |standalone|::SPACE_CANONICAL_SOURCE,
-                        CODE_REJECT_SYNTAX,
-                        0u64,
-                        0u32,
-                        0u32,
-                        0u64,
-                        0u64
-                    );
-                    dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
-                },
-                psiart_result.status == |multi_file|::MULTI_FILE_ERR_IMPORT || psiart_result.status == |multi_file|::MULTI_FILE_ERR_CHECK -> {
-                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                        response_output,
-                        |standalone|::HALT_REJECT,
-                        |standalone|::SPACE_CANONICAL_SOURCE,
-                        CODE_REJECT_CHECK,
-                        0u64,
-                        0u32,
-                        0u32,
-                        0u64,
-                        0u64
-                    );
-                    dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
-                },
-                _ -> {
-                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                        response_output,
-                        |standalone|::HALT_INCOMPLETE,
-                        |standalone|::SPACE_CANONICAL_SOURCE,
-                        CODE_COVERAGE_SOURCE_FORMS,
-                        0u64,
-                        0u32,
-                        0u32,
-                        0u64,
-                        1u64
-                    );
-                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                }
-            }
-        },
-        false -> emit_published(@workspace.psiart_bytes[..psiart_result.written], @mutable workspace.backend_workspace, response_output)
-    }
+    dispatch_compilation(outcome, response_output)
 }
 
-// Default and authored Programs enter the same admission and emission path
-// with exactly the canonical bytes written by Stage 07.
 public machine emit_published(
     artifact: @[u8],
-    backend: @mutable |native_driver|::AlphaNativeWorkspace,
+    backend: @mutable |compiler|::Backend,
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
-    reaches none
     crashes? Trap {
-    let native_result: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(artifact, backend, response_output);
-    transition native_result.admitted && native_result.failed_stage == |native_driver|::STAGE_NONE && native_result.image_byte_length > 0u64 && native_result.image_byte_length <= response_output.length {
-        true -> StandaloneDispatchOutcome {
-                encoded: true,
-                response_length: native_result.image_byte_length,
-                exit_code: ALPHA_EXIT_COMPLETE
-            },
-        false -> {
-            transition native_result.failed_stage == |native_driver|::STAGE_EMIT && native_result.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
-                true -> {
-                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                        response_output,
-                        |standalone|::HALT_INCOMPLETE,
-                        |standalone|::SPACE_ARTIFACT,
-                        CODE_TAPE_PAYLOAD_BYTES,
-                        native_result.refusal_site,
-                        0u32,
-                        0u32,
-                        ALPHA_RESPONSE_CAPACITY,
-                        |standalone|::clamp_public_u64(native_result.required_tape_bytes)
-                    );
-                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                },
+    let outcome: |compiler|::Outcome = |compiler|::emit(artifact, backend, response_output);
+    dispatch_compilation(outcome, response_output)
+}
+
+machine dispatch_compilation(
+    outcome: |compiler|::Outcome,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    crashes? Trap {
+    transition outcome {
+        |compiler|::Outcome::SyntaxRefused -> {
+            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                response_output,
+                |standalone|::HALT_REJECT,
+                |standalone|::SPACE_CANONICAL_SOURCE,
+                CODE_REJECT_SYNTAX,
+                0u64,
+                0u32,
+                0u32,
+                0u64,
+                0u64
+            );
+            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+        },
+        |compiler|::Outcome::CheckRefused -> {
+            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                response_output,
+                |standalone|::HALT_REJECT,
+                |standalone|::SPACE_CANONICAL_SOURCE,
+                CODE_REJECT_CHECK,
+                0u64,
+                0u32,
+                0u32,
+                0u64,
+                0u64
+            );
+            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+        },
+        |compiler|::Outcome::Incomplete -> {
+            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                response_output,
+                |standalone|::HALT_INCOMPLETE,
+                |standalone|::SPACE_CANONICAL_SOURCE,
+                CODE_COVERAGE_SOURCE_FORMS,
+                0u64,
+                0u32,
+                0u32,
+                0u64,
+                1u64
+            );
+            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+        },
+        |compiler|::Outcome::Complete { written } ->
+            match written <= response_output.length {
                 false -> {
-                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                        response_output,
-                        |standalone|::HALT_INCOMPLETE,
-                        |standalone|::SPACE_CANONICAL_SOURCE,
-                        CODE_COVERAGE_SOURCE_FORMS,
-                        0u64,
-                        0u32,
-                        0u32,
-                        0u64,
-                        1u64
-                    );
-                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                }
-            }
+                    crash Trap;
+                },
+                true -> StandaloneDispatchOutcome {
+                        encoded: true,
+                        response_length: written,
+                        exit_code: ALPHA_EXIT_COMPLETE
+                    }
+            },
+        |compiler|::Outcome::TapeCapacity { site, required } -> {
+            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                response_output,
+                |standalone|::HALT_INCOMPLETE,
+                |standalone|::SPACE_ARTIFACT,
+                CODE_TAPE_PAYLOAD_BYTES,
+                site,
+                0u32,
+                0u32,
+                ALPHA_RESPONSE_CAPACITY,
+                |standalone|::clamp_public_u64(required)
+            );
+            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
         }
     }
 }

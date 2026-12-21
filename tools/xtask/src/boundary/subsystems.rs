@@ -342,6 +342,71 @@ const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[
     ),
 ];
 
+// The source driver shares a package with its implementation. A package-wide
+// grant would also expose the parser and every numbered source stage.
+fn facade_driver(owner: &str, provider: &str, name: &str, imported: Option<&str>) -> bool {
+    if owner != "source/subsystems/compiler/facade" {
+        return false;
+    }
+    match (provider, name) {
+        ("source/subsystems/compiler/source-to-psi", "compiler_source_to_psi") => imported
+            .is_none_or(|path| {
+                matches!(
+                    path,
+                    "driver/source_batch/inspection.omg"
+                        | "driver/source_batch/machine_selection.omg"
+                        | "driver/source_batch/parse_diagnostics.omg"
+                        | "driver/source_batch/source_declarations.omg"
+                        | "driver/source_batch/entry/installed_publication.omg"
+                        | "driver/source_batch/entry/build_publication.omg"
+                        | "driver/source_batch/entry/test_entry.omg"
+                        | "driver/source_batch/multi_file_compile.omg"
+                )
+            }),
+        (
+            "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline",
+            "alpha_native_pipeline",
+        ) => imported.is_none_or(|path| path == "alpha_native_pipeline.omg"),
+        _ => false,
+    }
+}
+
+#[test]
+fn facade_driver_grants_require_the_public_file_and_its_owning_package() {
+    let facade = "source/subsystems/compiler/facade";
+    let source = "source/subsystems/compiler/source-to-psi";
+    let native = "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline";
+    let name = "compiler_source_to_psi";
+    assert!(facade_driver(facade, source, name, None));
+    assert!(facade_driver(
+        facade,
+        source,
+        name,
+        Some("driver/source_batch/inspection.omg")
+    ));
+    assert!(facade_driver(
+        facade,
+        native,
+        "alpha_native_pipeline",
+        Some("alpha_native_pipeline.omg")
+    ));
+    for path in [
+        "pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg",
+        "source_to_psi_envelope.omg",
+        "driver/source_batch/lower_source_batch.omg",
+    ] {
+        assert!(!facade_driver(facade, source, name, Some(path)));
+    }
+    assert!(!facade_driver(facade, native, name, None));
+    assert!(!facade_driver("source/application", source, name, None));
+    assert!(!facade_driver(
+        facade,
+        native,
+        "alpha_native_pipeline",
+        Some("internal.omg")
+    ));
+}
+
 pub(super) fn check_subsystems<'source>(
     modules: impl IntoIterator<Item = &'source source_graph::Module>,
     packages: &source_packages::Packages<'_>,
@@ -363,7 +428,8 @@ pub(super) fn check_subsystems<'source>(
             let provider = packages.provider(file, name);
             if (!allowed.contains(&name)
                 && !provider.is_some_and(|path| {
-                    packages.permits_dependency(file, path, Some(&import.path))
+                    facade_driver(owner, path, name, Some(&import.path))
+                        || packages.permits_dependency(file, path, Some(&import.path))
                 }))
                 || provider.is_some_and(|path| source_pipeline::forbidden_stage_edge(file, path))
             {
@@ -378,6 +444,7 @@ pub(super) fn check_subsystems<'source>(
             if let Some(name) = packages.name(directory)
                 && (source_pipeline::forbidden_stage_edge(file, directory)
                     || (!allowed.contains(&name)
+                        && !facade_driver(owner, directory, name, None)
                         && !source_pipeline::root_registration(file, directory)
                         && !packages.permits_dependency(file, directory, None)
                         && !BUILD_ONLY_REGISTRATIONS

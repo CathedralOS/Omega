@@ -1,7 +1,7 @@
 // Both source inspection and complexity select a published body by its
 // qualified source path. Multiple specializations of one declaration share
 // an identity. Equal paths on different declarations are ambiguous.
-use summary.omg;
+use {wire}/codec_bytes.omg as wire;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
@@ -52,13 +52,13 @@ machine pack(
             lengths[slot] = 0u64;
             let symbol: u32 = program.machines[slot].sym_id;
             let depth: u64 = collect(resolved, symbol, false, |symbols|::MAX_WALK_DEPTH, segments, 0u64);
-            let path: |summary|::SummaryWriteResult = write_path(@resolved.names, @segments[..], depth, bytes, cursor);
-            transition path.ok && path.written >= cursor && path.written <= bytes.length {
+            let path: |wire|::WriteResult = write_path(@resolved.names, @segments[..], depth, bytes, cursor);
+            transition path.ok && path.next_pos >= cursor && path.next_pos <= bytes.length {
                 false -> false,
                 true -> {
                     starts[slot] = cursor;
-                    lengths[slot] = path.written - cursor;
-                    pack(resolved, program, bytes, starts, lengths, segments, count, slot + 1u64, path.written)
+                    lengths[slot] = path.next_pos - cursor;
+                    pack(resolved, program, bytes, starts, lengths, segments, count, slot + 1u64, path.next_pos)
                 }
             }
         }
@@ -71,21 +71,21 @@ machine write_path(
     count: u64,
     bytes: @mutable [u8],
     cursor: u64
-) -> |summary|::SummaryWriteResult
+) -> |wire|::WriteResult
     requires count <= segments.length && cursor <= bytes.length
     terminates by count {
     transition count == 0u64 {
-        true -> |summary|::SummaryWriteResult { ok: true, written: cursor },
+        true -> |wire|::WriteResult { ok: true, next_pos: cursor },
         false -> {
-            let part: |summary|::SummaryWriteResult = append_name(pool, segments[count - 1u64], bytes, cursor);
+            let part: |wire|::WriteResult = append_name(pool, segments[count - 1u64], bytes, cursor);
             transition {
                 !part.ok || count == 1u64 -> part,
-                part.written > bytes.length -> |summary|::SummaryWriteResult { ok: false, written: cursor },
+                part.next_pos > bytes.length -> |wire|::WriteResult { ok: false, next_pos: cursor },
                 _ -> {
-                    let separator: |summary|::SummaryWriteResult = |summary|::append_bytes(bytes, part.written, "::");
-                    transition separator.ok && separator.written <= bytes.length {
-                        false -> |summary|::SummaryWriteResult { ok: false, written: cursor },
-                        true -> write_path(pool, segments, count - 1u64, bytes, separator.written)
+                    let separator: |wire|::WriteResult = |wire|::write_bytes(bytes, part.next_pos, "::");
+                    transition separator.ok && separator.next_pos <= bytes.length {
+                        false -> |wire|::WriteResult { ok: false, next_pos: cursor },
+                        true -> write_path(pool, segments, count - 1u64, bytes, separator.next_pos)
                     }
                 }
             }
@@ -98,10 +98,10 @@ machine append_name(
     name: u32,
     bytes: @mutable [u8],
     cursor: u64
-) -> |summary|::SummaryWriteResult
+) -> |wire|::WriteResult
     requires cursor <= bytes.length {
     let slot: u64 = (name as u64) -| 1u64;
-    let refused: |summary|::SummaryWriteResult = |summary|::SummaryWriteResult { ok: false, written: cursor };
+    let refused: |wire|::WriteResult = |wire|::WriteResult { ok: false, next_pos: cursor };
     transition name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES {
         true -> refused,
         false -> {
@@ -109,7 +109,7 @@ machine append_name(
             let end: u64 = start + (pool.lengths[slot] as u64);
             transition start < end && end <= (pool.byte_len as u64) && end <= pool.bytes.length {
                 false -> refused,
-                true -> |summary|::append_bytes(bytes, cursor, @pool.bytes[start..end])
+                true -> |wire|::write_bytes(bytes, cursor, @pool.bytes[start..end])
             }
         }
     }

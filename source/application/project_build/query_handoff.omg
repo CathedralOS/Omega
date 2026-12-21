@@ -1,3 +1,5 @@
+use {compiler_facade}/source_declarations.omg as pages;
+use {compiler_facade}/build_publication.omg;
 // Every answer must come from the child's pinned package and the original
 // receiver. Check and retain each Product batch before its pages are reused.
 use project_build/activation.omg;
@@ -12,10 +14,6 @@ use {build_entry}/host/query_sites.omg as roster;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/installed_requests.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
-use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 
 public data Trace {
@@ -44,18 +42,14 @@ public machine observe(
             trace.invalid = true;
         },
         _ -> {
-            let site: u64 = |roster|::ordinary(
-                |frontend|::build_request_sites(publication),
-                @execution.dependencies.calls[..count],
-                execution.vm.waiting.call.site
-            );
-            transition |queries|::select(|frontend|::build_request_sites(publication), entry, @execution.dependencies.calls[..count], @execution.vm.waiting) {
+            let site: u64 = |roster|::ordinary(|build_publication|::sites(publication), @execution.dependencies.calls[..count], execution.vm.waiting.call.site);
+            transition |queries|::select(|build_publication|::sites(publication), entry, @execution.dependencies.calls[..count], @execution.vm.waiting) {
                 |queries|::Selection::Selected { serial, query } -> {
                     transition {
                         site == 0 || site > count -> {
                             trace.invalid = true;
                         },
-                        serial != execution.dependencies.query_serial || serial <= trace.serial || query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION || query.selecting_machine.source_id != 0 -> {
+                        serial != execution.dependencies.query_serial || serial <= trace.serial || !|build_publication|::is_entry_field_description(query) -> {
                             trace.invalid = true;
                         },
                         _ -> {
@@ -78,64 +72,6 @@ public machine observe(
                 _ -> {
                     trace.invalid = true;
                 }
-            }
-        }
-    }
-}
-
-// The checked Product may declare several records and machine signatures.
-// A field reply does not authorize executing any of those bodies. Keep
-// each authored page on the declaration path, including local imports.
-machine record_page(
-    roots: @|parser|::ParsedRootItems
-) -> bool {
-    let count: u64 = roots.count;
-    transition {
-        count == 0 || count > roots.items.length || roots.import_count >= count -> false,
-        _ -> records_on_page(roots, 0, count, false)
-    }
-}
-
-machine records_on_page(
-    roots: @|parser|::ParsedRootItems,
-    index: u64,
-    count: u64,
-    found: bool
-) -> bool
-    requires index <= count && count <= roots.items.length
-    terminates by count - index {
-    transition {
-        index == count -> found,
-        _ -> {
-            let row: |parser|::Root = roots.items[index];
-            transition row {
-                |parser|::Root::Use { index as ordinal } -> {
-                    transition ordinal < roots.import_count {
-                        true -> records_on_page(roots, index + 1, count, found),
-                        false -> false
-                    }
-                },
-                |parser|::Root::Machine { declaration } -> {
-                    transition {
-                        declaration.bodyless || declaration.boundary || declaration.nested_machines.count != 0 || declaration.path.count != 1 -> false,
-                        declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> false,
-                        _ -> records_on_page(roots, index + 1, count, found)
-                    }
-                },
-                |parser|::Root::Data { item } -> {
-                    let accepted: bool = match item {
-                        |records|::DataItem::Definition { definition } ->
-                            definition.is_public && definition.supply_mode == |semantics|::SUPPLY_CHECKED_SHAPE && definition.members.count != 0
-                                && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
-                                && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0,
-                        _ -> false
-                    };
-                    transition accepted {
-                        true -> records_on_page(roots, index + 1, count, true),
-                        false -> false
-                    }
-                },
-                _ -> false
             }
         }
     }
@@ -168,13 +104,13 @@ machine additional_loop(
         index == count -> true,
         !|packed|::read(additional_pages, index, @mutable restored.parsed) || index >= additional_bindings.length || !owner.present -> false,
         !additional_bindings[index].headers_only || additional_bindings[index].member_owner != 0 || !owner.headers_only || owner.member_owner != 0 -> false,
-        !record_page(@restored.parsed.roots) -> false,
+        !|pages|::record_page(@restored.parsed) -> false,
         _ -> additional_loop(additional_pages, additional_bindings, typed_pages, index + 1, count)
     }
 }
 
 public machine checked_pages(
-    product: @|parser|::ParsedRootItems,
+    product: @|pages|::Page,
     inputs: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs
 ) -> bool {
@@ -187,7 +123,7 @@ public machine checked_pages(
         // pages contribute declarations, never a substitute owner.
         !inputs.entry_binding.headers_only || !typed_pages[0].headers_only || inputs.entry_binding.member_owner == 0 || typed_pages[0].member_owner != inputs.entry_binding.member_owner ->
             false,
-        inputs.requests.package_count != 0 || !record_page(product) -> false,
+        inputs.requests.package_count != 0 || !|pages|::record_page(product) -> false,
         _ -> additional(slabs, 0, count)
     }
 }
@@ -196,7 +132,7 @@ public machine admitted(
     trace: @Trace,
     result: |receiver|::Invocation,
     session: @|installed|::Session,
-    authored: @|parser|::ParsedRootItems
+    authored: @|pages|::Page
 ) -> bool {
     let returned: bool = match result {
         |receiver|::Invocation::Completed { root_id,.. } -> root_id != 0 && root_id == trace.root,
@@ -205,8 +141,6 @@ public machine admitted(
     transition {
         !returned || trace.invalid || trace.owner == 0 || trace.owner != session.last_activation || trace.serial == 0 -> false,
         trace.count == 0 || trace.count != session.call_count || trace.count > trace.seen.length -> false,
-        authored.count == 0 || authored.count > authored.items.length || authored.import_count != authored.count - 1 -> false,
-        !(authored.items[authored.count - 1] in |parser|::Root::Machine) -> false,
-        _ -> true
+        _ -> |pages|::single_machine(authored)
     }
 }

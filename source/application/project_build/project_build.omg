@@ -1,3 +1,5 @@
+use {compiler_facade}/installed_publication.omg as publication_api;
+use {compiler_facade}/build_publication.omg;
 use {build_entry}/host/local_query_pages.omg as local_pages;
 use project_build/test_schedule.omg as registered_plan;
 use {application_test_groups}/roster.omg;
@@ -90,8 +92,7 @@ use {build_entry}/build_entry.omg as entry;
 use project_build/profiles.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
-use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {compiler_facade}/parse_diagnostics.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -308,28 +309,24 @@ public machine parse_source(
             false
         },
         |src|::SourceEncoding::Valid -> {
-            transition |syntax|::parse_text(source_bytes, parsed) {
-                |syntax|::ParseResult::Lex { error } -> {
-                    mutable reason: [u8; 128];
-                    let count: u64 = |lexer|::error_message(source_bytes, error, @mutable reason[..]);
-                    report_source_error(command, display_path, source_bytes, error.span_start, @reason[0u64..count]);
+            mutable reason: [u8; 1024];
+            transition |parse_diagnostics|::parse(source_bytes, parsed, @mutable reason[..]) {
+                |parse_diagnostics|::Result::Rejected { start, written,.. } -> {
+                    match written <= reason.length {
+                        true -> report_source_error(command, display_path, source_bytes, start, @reason[..written]),
+                        false -> source_error(command, "cannot report source error in ", display_path, "", "", "")
+                    };
                     false
                 },
-                |syntax|::ParseResult::Parse { error } -> {
-                    mutable reason: [u8; 1024];
-                    let count: u64 = |expected|::error_message(source_bytes, error, @mutable reason[..]);
-                    report_source_error(command, display_path, source_bytes, error.start, @reason[0u64..count]);
-                    false
-                },
-                |syntax|::ParseResult::TokenCapacity -> {
+                |parse_diagnostics|::Result::TokenCapacity -> {
                     |err|::ErrorConsole::write_line("omega: build manifest exceeds hosted token storage");
                     false
                 },
-                |syntax|::ParseResult::Incomplete -> {
+                |parse_diagnostics|::Result::Incomplete -> {
                     |err|::ErrorConsole::write_line("omega: build manifest declaration parsing is incomplete");
                     false
                 },
-                |syntax|::ParseResult::Complete -> {
+                |parse_diagnostics|::Result::Complete -> {
                     let entries: |planner|::EntryDeclarations = read_entries(source_bytes, parsed);
                     roots.free_build_machine_count = entries.free_build_machine_count;
                     roots.free_main_machine_count = entries.free_main_machine_count;
@@ -376,7 +373,7 @@ public machine parse_initial_source(
                 },
                 display_path,
                 source_bytes,
-                @parsed.roots,
+                parsed,
                 |capture|::profile_name(inventory),
                 roots
             )
@@ -2916,8 +2913,7 @@ machine retain_leaf(
         },
         !|leaf|::settled(@child.execution.dependencies, queries) -> |leaf|::Result::Pending,
         queries == 0 && (child_workspace.parsed.roots.count != 1 || child_workspace.parsed.roots.import_count != 0) -> |leaf|::Result::Pending,
-        queries != 0 && !|tracked|::admitted(@child.query.trace, result, @child.execution.dependencies, @child_workspace.parsed.roots) ->
-            |leaf|::Result::Pending,
+        queries != 0 && !|tracked|::admitted(@child.query.trace, result, @child.execution.dependencies, @child_workspace.parsed) -> |leaf|::Result::Pending,
         _ -> {
             let roots: |planner|::EntryDeclarations = read_entries(@child.inputs.pool[..size], @child_workspace.parsed);
             transition {
@@ -4135,7 +4131,7 @@ public machine prepare_application(
                         result,
                         @execution.dependencies,
                         @execution.product_text[..],
-                        |frontend|::build_request_sites(publication),
+                        |build_publication|::sites(publication),
                         target,
                         @mutable product.planning.providers,
                         @mutable product.selected
@@ -4324,7 +4320,7 @@ public machine prepare_application(
                             product.machine_id = 0;
                             fail_child(command, root_display, "Product service calls still require dependency reach admission")
                         },
-                        !admit_reach(command, root_display, @child.query.inputs.packages, registered, product, @mutable child.publication.publication.input) -> {
+                        !admit_reach(command, root_display, @child.query.inputs.packages, registered, product, |publication_api|::target_input_mut(@mutable child.publication.publication)) -> {
                             product.machine_id = 0;
                             false
                         },
@@ -6169,5 +6165,49 @@ machine write_manifest(
             };
             write_manifest(digest, index + 1)
         }
+    }
+}
+
+public machine report_check_refusal(
+    check: SourceCheck,
+    display_path: @[u8],
+    workspace: @|frontend|::Stage06Workspace,
+    verbose: bool
+)
+    reaches |process|::StandardError {
+    let fallback: @[u8] = "could not check the selected source";
+    match check {
+        SourceCheck::Finished { outcome, position } ->
+            match outcome {
+                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
+                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
+                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+                    match {
+                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
+                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
+                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
+                            |diagnostics|::report_at(
+                                "use the returned value or explicitly discard it with `_ =`",
+                                display_path,
+                                "",
+                                @position.bytes[..position.length]
+                            ),
+                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
+                        _ -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                _ -> |diagnostics|::report_error(fallback, verbose)
+            },
+        _ -> |diagnostics|::report_error(fallback, verbose)
     }
 }

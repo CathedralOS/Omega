@@ -19,7 +19,6 @@ use project_build/source_diagnostics.omg as diagnostics;
 use project_build/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
-use {checked_program}/checked_program_verdict.omg as verdict;
 use {cli_rewrite_analysis}/analysis.omg;
 use {cli_rewrite_analysis}/product_source.omg;
 use {source_admission}/custody.omg;
@@ -64,44 +63,12 @@ machine report_check_refusal(
     verbose: bool
 )
     reaches |process|::StandardError {
-    let fallback: @[u8] = "could not check the selected source";
     match check {
         |project|::SourceCheck::PageAllocationFailed { pages } -> {
             _ = |project|::report_page_allocation(|project|::SourceCommand::Build { verbose: verbose }, display_path, pages);
         },
         |project|::SourceCheck::PageCapacity -> |diagnostics|::report_error("Product sources exceed hosted storage", verbose),
-        |project|::SourceCheck::Finished { outcome, position } ->
-            match outcome {
-                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
-                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
-                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
-                        true -> {},
-                        false -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
-                    match {
-                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
-                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
-                            |diagnostics|::report_at(
-                                "use the returned value or explicitly discard it with `_ =`",
-                                display_path,
-                                "",
-                                @position.bytes[..position.length]
-                            ),
-                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
-                        _ -> |diagnostics|::report_error(fallback, verbose)
-                    };
-                },
-                _ -> |diagnostics|::report_error(fallback, verbose)
-            },
-        _ -> |diagnostics|::report_error(fallback, verbose)
+        _ -> |project|::report_check_refusal(check, display_path, workspace, verbose)
     }
 }
 

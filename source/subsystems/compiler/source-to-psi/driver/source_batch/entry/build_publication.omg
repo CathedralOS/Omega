@@ -1,0 +1,31 @@
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+// A host borrows the requests belonging to this exact publication. Keep the
+// source workspace alive until the Build activation has consumed them.
+use source_to_psi_envelope.omg as frontend;
+use {checked_program_to_psi}/production/build_requests.omg as requests;
+
+public data Publication = |frontend|::ApplicationPublicationWorkspace;
+public data Sites = |requests|::Companions;
+
+public machine sites(
+    publication: @Publication
+) -> @Sites {
+    |frontend|::build_request_sites(publication)
+}
+
+public machine all_roots_returned(
+    publication: @Publication,
+    count: u64
+) -> bool {
+    let published: @Sites = sites(publication);
+    !published.refused && count == published.roots.count
+}
+
+public data Query = |queries|::Query;
+
+public machine is_entry_field_description(
+    query: Query
+) -> bool {
+    query.operation == |ops|::BUILD_OP_FIELD_DESCRIPTION && query.selecting_machine.source_id == 0
+}

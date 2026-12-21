@@ -4,7 +4,7 @@ use engine_plan.omg;
 use roster.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
-use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
+use {compiler_facade}/test_discovery.omg as tests;
 
 public data Route [copy] {
     case Psi;

@@ -1,0 +1,22 @@
+use {compiler_source_to_psi}/driver/source_batch/parse_diagnostics.omg as driver;
+
+public data Result [copy] {
+    case Complete;
+    case TokenCapacity;
+    case Incomplete;
+    case Rejected(start: u64, end: u64, written: u64);
+}
+
+public machine parse(
+    source: @[u8],
+    page: @mutable |driver|::Page,
+    message: @mutable [u8]
+) -> Result
+    crashes? Trap {
+    transition |driver|::parse(source, page, message) {
+        |driver|::Result::Complete -> Result::Complete,
+        |driver|::Result::TokenCapacity -> Result::TokenCapacity,
+        |driver|::Result::Incomplete -> Result::Incomplete,
+        |driver|::Result::Rejected { start, end, written } -> Result::Rejected { start: start, end: end, written: written }
+    }
+}

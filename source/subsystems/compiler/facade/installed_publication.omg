@@ -1,0 +1,106 @@
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
+use {backend_target}/target_profile.omg as targets;
+use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as driver;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+
+public data AppendResult [copy] {
+    case Refused;
+    case Appended(machine_id: u64);
+}
+
+public machine append_policy(
+    target: u8,
+    candidates: @|driver|::Candidates,
+    surface: @|driver|::Surface,
+    helpers: @|driver|::Shapes,
+    symbol: u32,
+    workspace: @mutable |driver|::Workspace
+) -> AppendResult
+    crashes? Trap {
+    transition |driver|::append_policy(target, candidates, surface, helpers, symbol, workspace) {
+        |driver|::AppendResult::Refused -> AppendResult::Refused,
+        |driver|::AppendResult::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
+    }
+}
+
+public machine seal(
+    address_bits: u16,
+    base: u64,
+    policy: u32,
+    machine_id: u64,
+    workspace: @mutable |driver|::Workspace,
+    output: @mutable [u8]
+) -> |canon|::CanonicalPublishResult {
+    transition {
+        !|canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) -> |canon|::CanonicalPublishResult { .. },
+        !|canon|::bind_installed_policy(|driver|::target_input_mut(workspace), 0, base, policy, machine_id) -> |canon|::CanonicalPublishResult { .. },
+        _ -> |driver|::encode_installed_source(workspace, output)
+    }
+}
+
+public machine populate_external_imports(
+    target: u8,
+    workspace: @|driver|::Workspace,
+    imports: @mutable |bridge|::ExternalImports
+) -> bool {
+    register_bindings(target, workspace, |driver|::native_names(workspace), imports, 0, |driver|::native_count(workspace))
+
+    machine register_bindings(
+        target: u8,
+        workspace: @|driver|::Workspace,
+        names: @[u8],
+        imports: @mutable |bridge|::ExternalImports,
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit
+        terminates by limit - index {
+        transition index == limit {
+            true -> true,
+            false -> {
+                let accepted: bool8 = match |driver|::native_import(workspace, index) {
+                    |driver|::NativeImport::Invalid -> false,
+                    |driver|::NativeImport::Intrinsic -> true,
+                    |driver|::NativeImport::Syscall { boundary, count, kinds, number } ->
+                        (target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64) && count <= 6 && |bridge|::register_linux_syscall(
+                            imports,
+                            |bridge|::BoundaryImport { id: boundary, param_count: count, param_kinds: kinds },
+                            number
+                        ),
+                    |driver|::NativeImport::Library { boundary, count, kinds, library_start, library_length, symbol_start, symbol_length } ->
+                        (|targets|::profile_imports_through_pe(target) || |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS)
+                            && library_start <= names.length && library_length <= names.length - library_start && symbol_start <= names.length
+                            && symbol_length <= names.length - symbol_start && |bridge|::register_import(
+                            imports,
+                            |bridge|::BoundaryImport { id: boundary, param_count: count, param_kinds: kinds },
+                            @names[library_start..library_start + library_length],
+                            @names[symbol_start..symbol_start + symbol_length]
+                        )
+                };
+                transition accepted {
+                    true -> register_bindings(target, workspace, names, imports, index + 1, limit),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine target_input(
+    workspace: @|driver|::Workspace
+) -> @|canon|::CanonicalPublishInput {
+    |driver|::target_input(workspace)
+}
+
+public machine target_input_mut(
+    workspace: @mutable |driver|::Workspace
+) -> @mutable |canon|::CanonicalPublishInput {
+    |driver|::target_input_mut(workspace)
+}
+
+public machine encode_saved_targets(
+    workspace: @mutable |driver|::Workspace,
+    output: @mutable [u8]
+) -> |canon|::CanonicalPublishResult {
+    |driver|::encode_saved_targets(workspace, output)
+}

@@ -3,7 +3,7 @@
 // Only the final, combined publication may supply bytes to the saved path.
 use entry_candidates.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
+use {compiler_facade}/installed_publication.omg as publication;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
@@ -14,12 +14,12 @@ public machine publish(
     application: |frontend|::ApplicationPublication,
     sources: @mutable |installed|::InstalledSources,
     projection: @mutable |installed|::InstalledProjection,
-    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    workspace: @mutable |frontend|::CanonicalPsiartWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
     crashes? Trap {
     let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
-    let base: u64 = workspace.input.machine_count;
+    let base: u64 = |publication|::target_input(workspace).machine_count;
     let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(slot.owner);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
@@ -31,40 +31,25 @@ public machine publish(
         // This projection has its own source and symbol tables, starting at one.
         |seed|::seed_entry_contracts(@selected, @suppliers[..], 1, 1, @mutable sources.bytes[..], 0, @mutable sources.contracts) != |selection|::SEED_OK ->
             failed,
-        !|installed|::append_installed_target(slot, sources, 1, projection, @mutable workspace.input) -> failed,
+        !|installed|::append_installed_target(slot, sources, 1, projection, |publication|::target_input_mut(workspace)) -> failed,
         _ -> {
-            mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
-            custody.requested_target_id = slot.owner as u32;
-            custody.selection_target_id = slot.owner as u32;
             let policy: u32 = projection.helpers.policy.entry_id;
-            transition |stage|::append_checked_callable(
-                    @projection.candidates.symbols,
-                    @projection.surface.types,
-                    @projection.helpers.policy.lowered.program,
-                    @projection.helpers.policy.verdict,
-                    @custody,
-                    policy,
+            transition |publication|::append_policy(
+                    slot.owner,
+                    @projection.candidates,
+                    @projection.surface,
+                    @projection.helpers,
                     projection.names.realization.machine,
                     workspace
                 ) {
-                |stage|::RetainedCallable::Refused { .. } -> failed,
-                |stage|::RetainedCallable::Appended { machine_id } -> {
-                    transition {
-                        !|canon|::publish_entry_abis(@mutable workspace.input, address_bits.value as u16) -> failed,
-                        !|canon|::bind_installed_policy(@mutable workspace.input, 0, base, policy, machine_id) -> failed,
-                        _ -> {
-                            let sealed: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(
-                                @mutable workspace.input,
-                                @mutable workspace.scratch,
-                                output
-                            );
-                            |frontend|::ApplicationPublication {
-                                ok: sealed.ok,
-                                written: sealed.written,
-                                fingerprint: sealed.fingerprint,
-                                entry_machine_id: application.entry_machine_id
-                            }
-                        }
+                |publication|::AppendResult::Refused -> failed,
+                |publication|::AppendResult::Appended { machine_id } -> {
+                    let sealed: |canon|::CanonicalPublishResult = |publication|::seal(address_bits.value as u16, base, policy, machine_id, workspace, output);
+                    |frontend|::ApplicationPublication {
+                        ok: sealed.ok,
+                        written: sealed.written,
+                        fingerprint: sealed.fingerprint,
+                        entry_machine_id: application.entry_machine_id
                     }
                 }
             }
