@@ -6,7 +6,8 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::reference_input::{establishment, root_type};
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     descriptor_source_geometry, primitive_read_geometry, projected_scalar_codec,
-    reference_formation_geometry, reference_source_geometry, runtime_indices_match,
+    reference_formation_geometry, reference_formation_geometry_at, reference_source_geometry,
+    runtime_indices_match,
     storage_address_geometry, storage_address_geometry_at,
 };
 use legalized_operations::{LegalizedScalarInstructionKind as I, LegalizedScalarTerminator as T};
@@ -1078,7 +1079,11 @@ fn reference_backing_coordinate(
         return Err(SelectedInstructionError::custody());
     };
     let root = root_type(function, parent.place).ok_or_else(SelectedInstructionError::custody)?;
-    let source = reference_formation_geometry(root, &parent.path, declarations)
+    let formal = crate::instruction_selection::selection::arrival_parameter_input::parameter(
+        function,
+        parent.place,
+    );
+    let source = reference_formation_geometry_at(root, formal, &parent.path, declarations)
         .ok_or_else(SelectedInstructionError::custody)?;
     if matches!(source.selected.as_ref(), terminal_psi::StructuralFieldType::Structural(actual) if *actual == referent)
     {
