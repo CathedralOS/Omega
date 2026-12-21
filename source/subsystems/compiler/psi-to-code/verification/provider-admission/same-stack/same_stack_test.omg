@@ -380,3 +380,132 @@ public machine test_unbounded_hosted_foreign_frames_into(
         }
     }
 }
+
+public machine test_hosted_foreign_frames_hardening(
+    bufs: @mutable SameStackTestBufs
+)
+    satisfies SameStackTests::run
+    crashes? Trap {
+    let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
+    let sel_comm: [u8; 32] = cand.provider_plan_commitment;
+    let rca: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_a);
+    let rcb: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_b);
+    require_true(rca == |ss|::ERR_OK && rcb == |ss|::ERR_OK);
+
+    let base_comm: [u8; 32] = bufs.admitted_a.commitment;
+    let zero_digest: [u8; 32] = filled32(0u8);
+    let d1: [u8; 32] = filled32(1u8);
+    let d2: [u8; 32] = filled32(2u8);
+    let empty: [[u8; 32]; 0] = [];
+    let only_d1: [[u8; 32]; 1] = [d1];
+    let only_d2: [[u8; 32]; 1] = [d2];
+    let canonical_pair: [[u8; 32]; 2] = [d1, d2];
+
+    // Establish canonical reference commitment for [d1, d2].
+    require_true(|ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_a, @canonical_pair[..]) == |ss|::ERR_OK);
+    let expected_comm: [u8; 32] = bufs.admitted_a.commitment;
+
+    mutable frames: [[u8; 32]; 2] = [d1, d1];
+    mutable unique_scratch: [[u8; 32]; 2];
+    mutable staged_scratch: [[u8; 32]; 2];
+    mutable comm: [u8; 32] = base_comm;
+    mutable count: u64 = 0u64;
+
+    // Zero base commitment is rejected even when `receipts` is empty or non-empty.
+    let rc_zero_empty: u8 = |ss|::with_hosted_foreign_frames_from_base_into(
+        @mutable bufs.enc,
+        @zero_digest,
+        @mutable comm,
+        @mutable frames[..],
+        @mutable count,
+        @empty[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    let rc_zero_nonempty: u8 = |ss|::with_hosted_foreign_frames_from_base_into(
+        @mutable bufs.enc,
+        @zero_digest,
+        @mutable comm,
+        @mutable frames[..],
+        @mutable count,
+        @only_d1[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    require_true(rc_zero_empty == |ss|::ERR_ZERO_SELECTED_COMMITMENT && rc_zero_nonempty == |ss|::ERR_ZERO_SELECTED_COMMITMENT && count == 0u64
+        && |ss|::digest_eq(@comm, @base_comm));
+
+    // Out-of-bounds `frame_count` is rejected even when `receipts` is empty.
+    count = 3u64;
+    let rc_oob_empty: u8 = |ss|::with_hosted_foreign_frames_from_base_into(
+        @mutable bufs.enc,
+        @base_comm,
+        @mutable comm,
+        @mutable frames[..],
+        @mutable count,
+        @empty[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    require_true(rc_oob_empty == |ss|::ERR_HOSTED_FRAMES_CAPACITY && count == 3u64 && |ss|::digest_eq(@comm, @base_comm));
+
+    // Duplicate caller-owned frames [d1, d1] (count = 2) + new receipt [d2]:
+    // merged count stays 2, but content changed to [d1, d2], so frames and commitment MUST update.
+    frames[0u64] = d1;
+    frames[1u64] = d1;
+    count = 2u64;
+    comm = base_comm;
+    let rc_dup_merge: u8 = |ss|::with_hosted_foreign_frames_from_base_into(
+        @mutable bufs.enc,
+        @base_comm,
+        @mutable comm,
+        @mutable frames[..],
+        @mutable count,
+        @only_d2[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    require_true(rc_dup_merge == |ss|::ERR_OK && count == 2u64 && |ss|::digest_eq(@frames[0u64], @d1) && |ss|::digest_eq(@frames[1u64], @d2) && |ss|::digest_eq(
+        @comm,
+        @expected_comm
+    ));
+
+    // Unsorted caller-owned frames [d2, d1] (count = 2) + existing receipt [d1]:
+    // merged count stays 2, but order canonicalizes to [d1, d2], so frames and commitment MUST update.
+    frames[0u64] = d2;
+    frames[1u64] = d1;
+    count = 2u64;
+    comm = base_comm;
+    let rc_unsorted_merge: u8 = |ss|::with_hosted_foreign_frames_from_base_into(
+        @mutable bufs.enc,
+        @base_comm,
+        @mutable comm,
+        @mutable frames[..],
+        @mutable count,
+        @only_d1[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    require_true(rc_unsorted_merge == |ss|::ERR_OK && count == 2u64 && |ss|::digest_eq(@frames[0u64], @d1) && |ss|::digest_eq(@frames[1u64], @d2)
+        && |ss|::digest_eq(@comm, @expected_comm));
+
+    // Corrupted/unadmitted contribution fields are rejected by `with_hosted_foreign_frames`.
+    bufs.admitted_b.report_identity = 0u64;
+    require_true(|ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @only_d1[..]) == |ss|::ERR_ZERO_SELECTED_REPORT_IDENTITY);
+    require_true(|ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_b) == |ss|::ERR_OK);
+
+    bufs.admitted_b.provider_plan_commitment = zero_digest;
+    require_true(|ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @only_d1[..]) == |ss|::ERR_ZERO_SELECTED_COMMITMENT);
+    require_true(|ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_b) == |ss|::ERR_OK);
+
+    bufs.admitted_b.requirement_identity = 0u32;
+    require_true(|ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @only_d1[..]) == |ss|::ERR_ABSENT_REQUIREMENT_IDENTITY);
+    require_true(|ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_b) == |ss|::ERR_OK);
+
+    bufs.admitted_b.receipt = 0u64;
+    require_true(|ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @only_d1[..]) == |ss|::ERR_ZERO_NORMALIZED_IDENTITY);
+    require_true(|ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_b) == |ss|::ERR_OK);
+
+    bufs.admitted_b.alignment = 3u64;
+    require_true(|ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @only_d1[..]) == |ss|::ERR_INVALID_ALIGNMENT);
+}

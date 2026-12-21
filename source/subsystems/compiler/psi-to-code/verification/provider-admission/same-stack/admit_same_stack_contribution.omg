@@ -441,6 +441,24 @@ machine admitted_base_commitment(
     |de|::dde_finish(enc)
 }
 
+machine digests_prefix_eq(
+    left: @[[u8; 32]],
+    right: @[[u8; 32]],
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count && count <= left.length && count <= right.length
+    terminates by count - index {
+    transition index < count {
+        true ->
+            match digest_eq(@left[index], @right[index]) {
+                true -> digests_prefix_eq(left, right, index + 1u64, count),
+                false -> false
+            },
+        false -> true
+    }
+}
+
 // Carry the hosted native bindings an opaque same-stack provider reaches on
 // arbitrary caller-owned digest slices, deriving the commitment canonically
 // from `base_commitment` and the full merged sorted deduplicated receipt set.
@@ -454,39 +472,36 @@ public machine with_hosted_foreign_frames_from_base_into(
     unique_scratch: @mutable [[u8; 32]],
     staged_scratch: @mutable [[u8; 32]]
 ) -> u8 {
-    transition receipts.length == 0u64 {
-        true -> ERR_OK,
+    let cur_cnt: u64 = $frame_count;
+    transition {
+        digest_is_zero(base_commitment) -> ERR_ZERO_SELECTED_COMMITMENT,
+        cur_cnt > frames.length || cur_cnt > staged_scratch.length -> ERR_HOSTED_FRAMES_CAPACITY,
+        receipts.length == 0u64 -> ERR_OK,
         _ -> {
-            let cur_cnt: u64 = $frame_count;
-            match cur_cnt > frames.length || cur_cnt > staged_scratch.length {
+            let unique_res: DigestAppendResult = collect_unique_digests_loop(receipts, 0u64, receipts.length, unique_scratch, 0u64);
+            match !unique_res.ok {
                 true -> ERR_HOSTED_FRAMES_CAPACITY,
                 _ -> {
-                    let unique_res: DigestAppendResult = collect_unique_digests_loop(receipts, 0u64, receipts.length, unique_scratch, 0u64);
-                    match !unique_res.ok {
+                    let u_cnt: u64 = unique_res.count;
+                    copy_digests_loop(staged_scratch, @frames[..], 0u64, cur_cnt);
+                    let merged_res: DigestAppendResult = collect_unique_digests_loop(@unique_scratch[..], 0u64, u_cnt, staged_scratch, cur_cnt);
+                    match !merged_res.ok || merged_res.count > frames.length {
                         true -> ERR_HOSTED_FRAMES_CAPACITY,
-                        _ -> {
-                            let u_cnt: u64 = unique_res.count;
-                            copy_digests_loop(staged_scratch, @frames[..], 0u64, cur_cnt);
-                            let merged_res: DigestAppendResult = collect_unique_digests_loop(@unique_scratch[..], 0u64, u_cnt, staged_scratch, cur_cnt);
-                            match !merged_res.ok || merged_res.count > frames.length {
-                                true -> ERR_HOSTED_FRAMES_CAPACITY,
-                                _ ->
-                                    match merged_res.count == cur_cnt {
-                                        true -> ERR_OK,
-                                        _ -> {
-                                            let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
-                                            |de|::dde_init(enc, @domain[..]);
-                                            |de|::dde_raw(enc, @base_commitment[..]);
-                                            |de|::dde_u64(enc, merged_res.count);
-                                            hash_unique_digests_loop(enc, @staged_scratch[..], 0u64, merged_res.count);
-                                            copy_digests_loop(frames, @staged_scratch[..], 0u64, merged_res.count);
-                                            $commitment = |de|::dde_finish(enc);
-                                            $frame_count = merged_res.count;
-                                            ERR_OK
-                                        }
-                                    }
+                        _ ->
+                            match merged_res.count == cur_cnt && digests_prefix_eq(@frames[..], @staged_scratch[..], 0u64, cur_cnt) {
+                                true -> ERR_OK,
+                                _ -> {
+                                    let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
+                                    |de|::dde_init(enc, @domain[..]);
+                                    |de|::dde_raw(enc, @base_commitment[..]);
+                                    |de|::dde_u64(enc, merged_res.count);
+                                    hash_unique_digests_loop(enc, @staged_scratch[..], 0u64, merged_res.count);
+                                    copy_digests_loop(frames, @staged_scratch[..], 0u64, merged_res.count);
+                                    $commitment = |de|::dde_finish(enc);
+                                    $frame_count = merged_res.count;
+                                    ERR_OK
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -521,17 +536,26 @@ public machine with_hosted_foreign_frames(
     admitted: @mutable AdmittedSameStackContribution,
     receipts: @[[u8; 32]]
 ) -> u8 {
-    let base_comm: [u8; 32] = admitted_base_commitment(enc, admitted);
-    mutable unique_scratch: [[u8; 32]; 64];
-    mutable staged_scratch: [[u8; 32]; 64];
-    with_hosted_foreign_frames_from_base_into(
-        enc,
-        @base_comm,
-        @mutable admitted.commitment,
-        @mutable admitted.hosted_foreign_frames[..],
-        @mutable admitted.hosted_foreign_frame_count,
-        receipts,
-        @mutable unique_scratch[..],
-        @mutable staged_scratch[..]
-    )
+    transition {
+        admitted.report_identity == 0u64 || admitted.provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
+        digest_is_zero(@admitted.provider_plan_commitment) -> ERR_ZERO_SELECTED_COMMITMENT,
+        admitted.requirement_identity == 0u32 -> ERR_ABSENT_REQUIREMENT_IDENTITY,
+        admitted.receipt == 0u64 -> ERR_ZERO_NORMALIZED_IDENTITY,
+        !is_power_of_two(admitted.alignment) -> ERR_INVALID_ALIGNMENT,
+        _ -> {
+            let base_comm: [u8; 32] = admitted_base_commitment(enc, admitted);
+            mutable unique_scratch: [[u8; 32]; 64];
+            mutable staged_scratch: [[u8; 32]; 64];
+            with_hosted_foreign_frames_from_base_into(
+                enc,
+                @base_comm,
+                @mutable admitted.commitment,
+                @mutable admitted.hosted_foreign_frames[..],
+                @mutable admitted.hosted_foreign_frame_count,
+                receipts,
+                @mutable unique_scratch[..],
+                @mutable staged_scratch[..]
+            )
+        }
+    }
 }
