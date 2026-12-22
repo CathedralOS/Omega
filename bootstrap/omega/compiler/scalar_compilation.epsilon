@@ -9533,7 +9533,6 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
             OmegaStaticParameterKind::Lifetime -> prior_binder(offset, 0, item.name)
             OmegaStaticParameterKind::Const -> index_binder(offset, item)
             OmegaStaticParameterKind::Value -> index_binder(offset, item)
-            _ -> unsupported(item.name.start)
         }
     }
     machine index_binder(offset: i32, item: OmegaStaticParameterSyntax) {
