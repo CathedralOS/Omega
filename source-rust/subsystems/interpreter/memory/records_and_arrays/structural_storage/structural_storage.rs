@@ -145,6 +145,34 @@ fn prune<K: StorageKey, V>(map: &mut BTreeMap<K, V>, root: &StructuralRuntimePla
     }
 }
 
+// Every path and field of one allocation lies between two identity starts.
+// Seek past the whole allocation when it survives. A dead allocation still
+// goes through RuntimeRows so the invocation gets its storage cells back.
+pub(crate) fn retain_identities<K: StorageKey, V>(
+    rows: &mut crate::storage::runtime_rows::RuntimeRows<K, V>,
+    mut keep: impl FnMut(u64, &BTreeMap<K, V>) -> bool,
+) {
+    let mut start = 0;
+    while let Some((key, _)) = rows.as_map().range(K::identity_start(start)..).next() {
+        let identity = key.parent().opaque_identity;
+        let next = identity.checked_add(1);
+        if !keep(identity, rows.as_map()) {
+            let lower = Included(K::identity_start(identity));
+            let upper = next.map_or(Unbounded, |id| Excluded(K::identity_start(id)));
+            rows.remove_matching_in_range((lower, upper), |_, _| true);
+        }
+        let Some(next) = next else { break };
+        start = next;
+    }
+}
+
+pub(crate) fn retain_rooted<K: StorageKey, V>(
+    rows: &mut crate::storage::runtime_rows::RuntimeRows<K, V>,
+    roots: &crate::SortedIdSet<u64>,
+) {
+    retain_identities(rows, |identity, _| roots.contains(&identity));
+}
+
 pub(crate) fn prune_rows<K: StorageKey, V>(
     map: &mut crate::storage::runtime_rows::RuntimeRows<K, V>,
     root: &StructuralRuntimePlace,
@@ -345,11 +373,8 @@ impl crate::engine::execution::TerminalExecution<'_> {
         {
             roots.insert(place.opaque_identity);
         }
-        self.structural_host_atoms
-            .retain(|home, _| roots.contains(&home.opaque_identity));
-        self.provider_storage
-            .completed_profiles
-            .retain(|home, _| roots.contains(&home.opaque_identity));
+        retain_rooted(&mut self.structural_host_atoms, &roots);
+        retain_rooted(&mut self.provider_storage.completed_profiles, &roots);
         self.next_host_atom_collection_size = self
             .structural_host_atoms
             .len()
@@ -359,24 +384,15 @@ impl crate::engine::execution::TerminalExecution<'_> {
             return;
         }
         self.array_initialization.reclaim_orphan_records(&mut roots);
-        self.structural_scalar_fields
-            .retain(|key, _| roots.contains(&key.parent.opaque_identity));
-        self.structural_cases
-            .retain(|home, _| roots.contains(&home.opaque_identity));
-        self.structural_primitive_storage
-            .retain(|home, _| roots.contains(&home.opaque_identity));
-        self.structural_byte_storage
-            .retain(|home, _| roots.contains(&home.opaque_identity));
-        self.structural_byte_sequence_fields
-            .retain(|key, _| roots.contains(&key.parent.opaque_identity));
-        self.structural_byte_descriptors
-            .retain(|home, _| roots.contains(&home.opaque_identity));
-        self.structural_element_view_fields
-            .retain(|home, _| roots.contains(&home.opaque_identity));
-        self.reference_referents
-            .retain(|home, _| roots.contains(&home.opaque_identity));
-        self.package_owner_storage
-            .retain(|home, _| roots.contains(&home.opaque_identity));
+        self.structural_scalar_fields.retain_rooted(&roots);
+        retain_rooted(&mut self.structural_cases, &roots);
+        self.structural_primitive_storage.retain_rooted(&roots);
+        retain_rooted(&mut self.structural_byte_storage, &roots);
+        retain_rooted(&mut self.structural_byte_sequence_fields, &roots);
+        retain_rooted(&mut self.structural_byte_descriptors, &roots);
+        retain_rooted(&mut self.structural_element_view_fields, &roots);
+        retain_rooted(&mut self.reference_referents, &roots);
+        retain_rooted(&mut self.package_owner_storage, &roots);
         self.retired_structural_homes
             .retain(|(_, value, _)| roots.contains(&value.opaque_identity));
     }
