@@ -1,5 +1,6 @@
 use {psi_mathematical_term_arena}/levels.omg as lv;
-use term/quotient_and_levels/term_arity.omg as ula;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/term_summaries.omg as summary;
 use term/quotient_and_levels/quotient_family_laws.omg as qfl;
 
 public trait QuotientAndLevelsTests {
@@ -79,54 +80,34 @@ public machine test_universe_levels_and_parameter_arity()
     require_true(!|lv|::compare_levels(@big_nodes[..], big_nodes.length as u32, 2u32, 1u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
     require_true(!|lv|::compare_levels(@big_nodes[..], big_nodes.length as u32, 2u32, 0u32, |lv|::Relation::AtMost, @mutable visits[..], @mutable params[..]).holds);
 
-    // Pruned universe_parameter_arity: closed root 0 returns 0 immediately,
-    // polymorphic root 2 visits live polymorphic child 3 (arity 3) and skips closed child 1.
-    let terms: [|ula|::TermArityNode; 4] = [
-        |ula|::TermArityNode {
-            has_level_params: false,
-            own_arity: 0u32,
-            first_child: 0u64,
-            child_count: 0u64
-        },
-        |ula|::TermArityNode {
-            has_level_params: false,
-            own_arity: 99u32,
-            first_child: 0u64,
-            child_count: 0u64
-        },
-        |ula|::TermArityNode {
-            has_level_params: true,
-            own_arity: 1u32,
-            first_child: 0u64,
-            child_count: 2u64
-        },
-        |ula|::TermArityNode {
-            has_level_params: true,
-            own_arity: 3u32,
-            first_child: 0u64,
-            child_count: 0u64
-        }
-    ];
-    let children: [u32; 2] = [1u32, 3u32];
-    let closed_roots: [u32; 1] = [0u32];
-    let poly_roots: [u32; 1] = [2u32];
-    mutable seen: [u64; 2] = [0u64, 0u64];
-    mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let closed: |ula|::ArityResult = |ula|::universe_parameter_arity(@terms[..], @children[..], @closed_roots[..], @mutable seen[..], @mutable stack[..]);
-    require_true(closed.ok && closed.arity == 0);
-
-    // Checked arity fails closed on undersized stack, undersized seen bitset, OOB root, or OOB child span.
-    let ok_res: |ula|::ArityResult = |ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable stack[..]);
-    require_true(ok_res.ok && ok_res.arity == 3u32);
-    mutable empty_stack: [u32; 0] = [];
-    mutable empty_seen: [u64; 0] = [];
-    require_true(!|ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable seen[..], @mutable empty_stack[..]).ok);
-    require_true(!|ula|::universe_parameter_arity(@terms[..], @children[..], @poly_roots[..], @mutable empty_seen[..], @mutable stack[..]).ok);
-    let oob_roots: [u32; 1] = [99u32];
-    require_true(!|ula|::universe_parameter_arity(@terms[..], @children[..], @oob_roots[..], @mutable seen[..], @mutable stack[..]).ok);
-    let oob_child_terms: [|ula|::TermArityNode; 1] = [|ula|::TermArityNode { has_level_params: true, own_arity: 1u32, first_child: 1u64, child_count: 5u64 }];
-    let zero_root: [u32; 1] = [0u32];
-    require_true(!|ula|::universe_parameter_arity(@oob_child_terms[..], @children[..], @zero_root[..], @mutable seen[..], @mutable stack[..]).ok);
+    // The arity comes from sort levels and every constant argument,
+    // including the final child of a shared four-child term.
+    mutable terms: [|tw|::TermNode; 6];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 4, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, c0: 2, c1: 2, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 1, c1: 1, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_ID_ELIM, c0: 0, c1: 3, c2: 3, c3: 2, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1, c1: 6, .. };
+    mutable info: [|tw|::TermSummary; 6];
+    let built: u64 = |summary|::term_summaries_build(@terms[..], 6, @nodes[..], 11, @mutable visits[..], @mutable info[..]);
+    require_true(built == 6);
+    let closed: [u32; 1] = [0];
+    let roots: [u32; 3] = [0, 4, 4];
+    let bad: [u32; 1] = [5];
+    let none: [u32; 0] = [];
+    let no_params: |lv|::LevelGraph = |summary|::universe_parameter_arity(@info[..], @closed[..]);
+    require_true(no_params.status == |lv|::LEVEL_OK && no_params.arity == 0);
+    require_true(|summary|::universe_parameter_arity(@info[..], @none[..]).arity == 0);
+    let required: |lv|::LevelGraph = |summary|::universe_parameter_arity(@info[..], @roots[..]);
+    require_true(required.status == |lv|::LEVEL_OK && required.arity == 2 && info[3].levels.arity == 1);
+    require_true(|summary|::universe_parameter_arity(@info[..4], @roots[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    require_true(|summary|::universe_parameter_arity(@info[..], @bad[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    _ = |summary|::term_summaries_build(@terms[..], 6, @nodes[..], 11, @mutable visits[..10], @mutable info[..]);
+    require_true(|summary|::universe_parameter_arity(@info[..], @roots[..]).status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
+    terms[2].c1 = 10;
+    _ = |summary|::term_summaries_build(@terms[..], 6, @nodes[..], 11, @mutable visits[..], @mutable info[..]);
+    require_true(|summary|::universe_parameter_arity(@info[..], @roots[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
 
     // Negative twin: malformed level nodes fail closed across arity, equality, and ordering.
     // 0: Constant(0), 1: unknown tag 9, 2: Maximum with non-DAG self-child

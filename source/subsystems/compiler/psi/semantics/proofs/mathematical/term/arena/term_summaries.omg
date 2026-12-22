@@ -1,6 +1,5 @@
 // Compute the initialized prefix of summary rows in term arena order.
 use levels.omg as lv;
-use declaration_groups.omg as groups;
 use terms_and_whnf.omg as tw;
 
 machine u32_max(
@@ -17,7 +16,7 @@ machine unknown(
 ) -> |tw|::TermSummary {
     |tw|::TermSummary {
         req_bind: |lv|::U32_MAX,
-        has_lparam: true,
+        levels: |lv|::LevelGraph { status: |lv|::LEVEL_ERR_INVALID_HANDLE, .. },
         required_declarations: (|lv|::U32_MAX as u64) + 1
     }
 }
@@ -37,10 +36,52 @@ machine child_summary_at(
     }
 }
 
+machine combine(
+    left: |lv|::LevelGraph,
+    right: |lv|::LevelGraph
+) -> |lv|::LevelGraph {
+    match {
+        left.status != |lv|::LEVEL_OK -> left,
+        right.status != |lv|::LEVEL_OK || right.arity > left.arity -> right,
+        _ -> left
+    }
+}
+
+// A retained definition quantifies over the union of its type and body.
+public machine universe_parameter_arity(
+    summaries: @[|tw|::TermSummary],
+    roots: @[u32]
+) -> |lv|::LevelGraph {
+    collect(summaries, roots, 0, |lv|::LevelGraph { status: |lv|::LEVEL_OK,.. })
+
+    machine collect(
+        summaries: @[|tw|::TermSummary],
+        roots: @[u32],
+        i: u64,
+        answer: |lv|::LevelGraph
+    ) -> |lv|::LevelGraph
+        requires i <= roots.length
+        terminates by roots.length - i {
+        transition {
+            i == roots.length || answer.status != |lv|::LEVEL_OK -> answer,
+            _ -> {
+                let index: u64 = roots[i] as u64;
+                transition index < summaries.length {
+                    false -> |lv|::LevelGraph { status: |lv|::LEVEL_ERR_INVALID_HANDLE, .. },
+                    true -> collect(summaries, roots, i + 1, combine(answer, summaries[index].levels))
+                }
+            }
+        }
+    }
+}
+
 machine term_summary_compute_node(
     node: |tw|::TermNode,
     summaries: @[|tw|::TermSummary],
-    built_len: u64
+    built_len: u64,
+    levels: @[|lv|::LevelVisit],
+    level_len: u32,
+    index_status: u8
 ) -> |tw|::TermSummary
     requires built_len <= summaries.length {
     match node.tag {
@@ -52,21 +93,27 @@ machine term_summary_compute_node(
             };
             |tw|::TermSummary {
                 req_bind: needed,
-                has_lparam: false,
+                levels: |lv|::LevelGraph { status: |lv|::LEVEL_OK, .. },
                 required_declarations: 0
             }
         },
-        |tw|::TERM_SORT -> |tw|::TermSummary { req_bind: 0u32, has_lparam: true, required_declarations: 0 },
-        |tw|::TERM_CONSTANT -> |tw|::TermSummary {
+        |tw|::TERM_SORT ->
+            |tw|::TermSummary {
                 req_bind: 0u32,
-                has_lparam: true,
+                levels: |lv|::indexed_arity(levels, level_len, index_status, |lv|::Arguments { first: node.c0, count: 1 }),
+                required_declarations: 0
+            },
+        |tw|::TERM_CONSTANT ->
+            |tw|::TermSummary {
+                req_bind: 0u32,
+                levels: |lv|::indexed_arity(levels, level_len, index_status, |tw|::constant_arguments(node)),
                 required_declarations: (node.payload as u64) + 1
             },
         _ -> {
             let arity: u64 = |tw|::term_child_count(node.tag);
             match node.tag > |tw|::TERM_CONSTANT {
                 true -> unknown(),
-                false -> combine_children(node, summaries, built_len, arity, 0u64, 0u32, false, 0)
+                false -> combine_children(node, summaries, built_len, arity, 0u64, 0u32, |lv|::LevelGraph { status: |lv|::LEVEL_OK,.. }, 0)
             }
         }
     }
@@ -78,7 +125,7 @@ machine term_summary_compute_node(
         arity: u64,
         slot: u64,
         acc_bind: u32,
-        acc_lparam: bool8,
+        needed: |lv|::LevelGraph,
         required: u64
     ) -> |tw|::TermSummary
         requires built_len <= summaries.length && arity <= 4u64 && slot <= arity
@@ -99,7 +146,7 @@ machine term_summary_compute_node(
                     arity,
                     slot + 1u64,
                     u32_max(acc_bind, adjusted_bind),
-                    acc_lparam || child_sum.has_lparam,
+                    combine(needed, child_sum.levels),
                     match child_sum.required_declarations > required {
                         true -> child_sum.required_declarations,
                         false -> required
@@ -108,7 +155,7 @@ machine term_summary_compute_node(
             },
             false -> |tw|::TermSummary {
                     req_bind: acc_bind,
-                    has_lparam: acc_lparam,
+                    levels: needed,
                     required_declarations: required
                 }
         }
@@ -136,98 +183,45 @@ public machine summary_count(
 public machine term_summaries_build(
     nodes: @[|tw|::TermNode],
     term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    visits: @mutable [|lv|::LevelVisit],
     summaries: @mutable [|tw|::TermSummary]
 ) -> u64
     ensures result <= summaries.length {
     let eff_len: u64 = summary_count(term_len, nodes.length, summaries.length);
-    fill(nodes, summaries, eff_len, 0u64)
+    let status: u8 = |lv|::index_arities(levels, level_len, visits);
+    fill(nodes, summaries, eff_len, 0u64, @visits[..], level_len, status)
 
     machine fill(
         nodes: @[|tw|::TermNode],
         summaries: @mutable [|tw|::TermSummary],
         eff_len: u64,
-        node_index: u64
+        node_index: u64,
+        visits: @[|lv|::LevelVisit],
+        level_len: u32,
+        status: u8
     ) -> u64
         requires eff_len <= nodes.length && eff_len <= summaries.length && node_index <= eff_len
         ensures result == eff_len
         terminates by eff_len - node_index {
         transition node_index < eff_len {
             true -> {
-                let summary: |tw|::TermSummary = term_summary_compute_node(nodes[node_index], summaries, node_index);
+                let summary: |tw|::TermSummary = term_summary_compute_node(nodes[node_index], summaries, node_index, visits, level_len, status);
                 summaries[node_index] = summary;
-                fill(nodes, summaries, eff_len, node_index + 1u64)
+                fill(nodes, summaries, eff_len, node_index + 1u64, visits, level_len, status)
             },
             false -> eff_len
         }
     }
 }
 
-// Validate the complete topological arena, including unreachable rows.
-// Each type and body may name only declarations already published.
-public machine check_declarations(
-    nodes: @[|tw|::TermNode],
-    declarations: @[|tw|::Declaration],
-    scratch: @mutable [|tw|::TermSummary]
-) -> u8 {
-    transition {
-        nodes.length >(|lv|::U32_MAX as u64) || declarations.length >(|lv|::U32_MAX as u64) -> |tw|::KERNEL_ERR_OVERFLOW,
-        scratch.length < nodes.length -> |tw|::KERNEL_ERR_ARENA_FULL,
-        _ -> {
-            let built: u64 = term_summaries_build(nodes, nodes.length as u32, scratch);
-            transition built != nodes.length || built > scratch.length {
-                true -> |tw|::KERNEL_ERR_ARENA_FULL,
-                false -> validate(@scratch[..built], declarations, 0)
-            }
-        }
-    }
-
-    machine validate(
-        summaries: @[|tw|::TermSummary],
-        declarations: @[|tw|::Declaration],
-        index: u64
-    ) -> u8
-        requires index <= summaries.length
-        terminates by summaries.length - index {
-        transition {
-            index == summaries.length -> check_prefix(summaries, declarations, 0, |groups|::Group { .. }),
-            summaries[index].req_bind == |lv|::U32_MAX -> |tw|::KERNEL_ERR_INVALID_HANDLE,
-            summaries[index].required_declarations > declarations.length -> |tw|::KERNEL_ERR_UNKNOWN_DECL,
-            _ -> validate(summaries, declarations, index + 1)
-        }
-    }
-
-    machine closed(
-        summaries: @[|tw|::TermSummary],
-        handle: u32,
-        prefix: u64
-    ) -> bool8 {
-        let index: u64 = handle as u64;
-        index < summaries.length && summaries[index].req_bind == 0 && summaries[index].required_declarations <= prefix
-    }
-
-    machine check_prefix(
-        summaries: @[|tw|::TermSummary],
-        declarations: @[|tw|::Declaration],
-        index: u64,
-        previous: |groups|::Group
-    ) -> u8
-        requires index <= declarations.length
-        terminates by declarations.length - index {
-        transition index == declarations.length {
-            true -> |tw|::KERNEL_OK,
-            false -> {
-                let group: |groups|::Group = match index < previous.end {
-                    true -> previous,
-                    false -> |groups|::containing(declarations, index)
-                };
-                let limit: u64 = |groups|::scope(group, index);
-                let decl: |tw|::Declaration = declarations[index];
-                transition {
-                    !group.valid -> |tw|::KERNEL_ERR_INVALID_INDUCTIVE,
-                    !closed(summaries, decl.ty, limit) || (decl.has_body && !closed(summaries, decl.body, limit)) -> |tw|::KERNEL_ERR_UNBOUND_REFERENCE,
-                    _ -> check_prefix(summaries, declarations, index + 1, group)
-                }
-            }
-        }
-    }
+// A definition may only close over the preceding declaration prefix.
+public machine closed_in(
+    summaries: @[|tw|::TermSummary],
+    term: u32,
+    prefix: u64
+) -> bool8 {
+    let index: u64 = term as u64;
+    index < summaries.length && summaries[index].req_bind == 0 && summaries[index].required_declarations <= prefix
 }

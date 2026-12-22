@@ -597,7 +597,7 @@ machine finish_node(
 
 public data TermSummary [copy] {
     req_bind: u32;
-    has_lparam: bool8;
+    levels: |lv|::LevelGraph;
     // One past the highest constant index. Zero means no relocation is needed.
     required_declarations: u64;
 }
@@ -617,7 +617,7 @@ machine preserved(
 ) -> bool8 {
     match frame.operation {
         Remapping::Relocate { .. } -> summary.required_declarations == 0,
-        Remapping::Levels { .. } -> !summary.has_lparam,
+        Remapping::Levels { .. } -> summary.levels.status == |lv|::LEVEL_OK && summary.levels.arity == 0,
         _ -> bindings_preserved(summary, frame.depth)
     }
 }

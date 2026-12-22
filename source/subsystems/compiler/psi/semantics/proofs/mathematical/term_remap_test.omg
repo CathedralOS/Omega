@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
 use {psi_mathematical_term_arena}/assumptions.omg;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -784,12 +785,14 @@ machine read_node(
     }
 }
 
-public machine test_term_summaries_req_bind_and_has_lparam()
+public machine test_term_summaries_binding_and_universe_requirements()
     satisfies TermRemapTests::run
     crashes? Trap {
+    mutable level_work: [|lv|::LevelVisit; 1];
+    let input_levels: [|lv|::LevelNode; 1] = [|lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 3,.. }];
     mutable nodes: [|tw|::TermNode; 16];
     mutable summaries: [|tw|::TermSummary; 16];
-    // 0: Sort(0) -> req_bind=0, has_lparam=true
+    // 0: Sort(u3) -> req_bind=0, arity=4
     nodes[0] = |tw|::TermNode {
         tag: |tw|::TERM_SORT,
         payload: 0u32,
@@ -798,7 +801,7 @@ public machine test_term_summaries_req_bind_and_has_lparam()
         c2: 0u32,
         c3: 0u32
     };
-    // 1: Var(0) -> req_bind=1, has_lparam=false
+    // 1: Var(0) -> req_bind=1, arity=0
     nodes[1] = |tw|::TermNode {
         tag: |tw|::TERM_VARIABLE,
         payload: 0u32,
@@ -807,7 +810,7 @@ public machine test_term_summaries_req_bind_and_has_lparam()
         c2: 0u32,
         c3: 0u32
     };
-    // 2: Var(2) -> req_bind=3, has_lparam=false
+    // 2: Var(2) -> req_bind=3, arity=0
     nodes[2] = |tw|::TermNode {
         tag: |tw|::TERM_VARIABLE,
         payload: 2u32,
@@ -816,7 +819,7 @@ public machine test_term_summaries_req_bind_and_has_lparam()
         c2: 0u32,
         c3: 0u32
     };
-    // 3: Lambda(Sort(0), Var(0)) -> closed! req_bind=0, has_lparam=true
+    // 3: Lambda(Sort(u3), Var(0)) -> closed! req_bind=0, arity=4
     nodes[3] = |tw|::TermNode {
         tag: |tw|::TERM_LAMBDA,
         payload: 0u32,
@@ -825,7 +828,7 @@ public machine test_term_summaries_req_bind_and_has_lparam()
         c2: 0u32,
         c3: 0u32
     };
-    // 4: Lambda(Sort(0), Var(2)) -> binds 1, so req_bind=2, has_lparam=true
+    // 4: Lambda(Sort(u3), Var(2)) -> binds 1, so req_bind=2, arity=4
     nodes[4] = |tw|::TermNode {
         tag: |tw|::TERM_LAMBDA,
         payload: 0u32,
@@ -834,7 +837,7 @@ public machine test_term_summaries_req_bind_and_has_lparam()
         c2: 0u32,
         c3: 0u32
     };
-    // 5: Apply(Var(0), Var(0)) -> req_bind=1, has_lparam=false
+    // 5: Apply(Var(0), Var(0)) -> req_bind=1, arity=0
     nodes[5] = |tw|::TermNode {
         tag: |tw|::TERM_APPLY,
         payload: 0u32,
@@ -844,20 +847,20 @@ public machine test_term_summaries_req_bind_and_has_lparam()
         c3: 0u32
     };
 
-    let built: u64 = |summary|::term_summaries_build(@nodes[..], 6u32, @mutable summaries[..]);
+    let built: u64 = |summary|::term_summaries_build(@nodes[..], 6u32, @input_levels[..], 1, @mutable level_work[..], @mutable summaries[..]);
     require_true(built == 6u64);
-    require_true(summaries[0].req_bind == 0u32 && summaries[0].has_lparam);
-    require_true(summaries[1].req_bind == 1u32 && !summaries[1].has_lparam);
-    require_true(summaries[2].req_bind == 3u32 && !summaries[2].has_lparam);
-    require_true(summaries[3].req_bind == 0u32 && summaries[3].has_lparam);
-    require_true(summaries[4].req_bind == 2u32 && summaries[4].has_lparam);
-    require_true(summaries[5].req_bind == 1u32 && !summaries[5].has_lparam);
+    require_true(summaries[0].req_bind == 0u32 && summaries[0].levels.arity == 4);
+    require_true(summaries[1].req_bind == 1u32 && summaries[1].levels.arity == 0);
+    require_true(summaries[2].req_bind == 3u32 && summaries[2].levels.arity == 0);
+    require_true(summaries[3].req_bind == 0u32 && summaries[3].levels.arity == 4);
+    require_true(summaries[4].req_bind == 2u32 && summaries[4].levels.arity == 4);
+    require_true(summaries[5].req_bind == 1u32 && summaries[5].levels.arity == 0);
 
     require_true(|tw|::bindings_preserved(summaries[3], 0u32));
     require_true(!|tw|::bindings_preserved(summaries[4], 1u32));
     require_true(|tw|::bindings_preserved(summaries[4], 2u32));
-    require_true(!summaries[5].has_lparam);
-    require_true(summaries[3].has_lparam);
+    require_true(summaries[5].levels.arity == 0);
+    require_true(summaries[3].levels.arity == 4);
 }
 
 public machine test_incomplete_summary_cannot_hide_bad_edges()
@@ -867,7 +870,9 @@ public machine test_incomplete_summary_cannot_hide_bad_edges()
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 2, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 0, .. };
     mutable summaries: [|tw|::TermSummary; 2];
-    require_true(|summary|::term_summaries_build(@nodes[..], 2, @mutable summaries[..]) == 2);
+    let no_levels: [|lv|::LevelNode; 0] = [];
+    mutable no_visits: [|lv|::LevelVisit; 0];
+    require_true(|summary|::term_summaries_build(@nodes[..], 2, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]) == 2);
     mutable memo_slots: [|rm|::RemapSlot; 4];
     mutable work: [|tw|::RemapFrame; 4];
     let result: |tw|::TermOpResult = |tw|::relocate(@summaries[..], @mutable nodes[..], 2, 1, 1, @mutable memo_slots[..], @mutable work[..], 16);
@@ -937,7 +942,9 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         c3: 0u32
     };
 
-    _ = |summary|::term_summaries_build(@nodes[..], 6u32, @mutable summaries[..]);
+    let no_levels: [|lv|::LevelNode; 0] = [];
+    mutable no_visits: [|lv|::LevelVisit; 0];
+    _ = |summary|::term_summaries_build(@nodes[..], 6u32, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]);
     // Seven visits fit exactly when the closed lambda is skipped and
     // the second edge to the application reuses the first result.
     let shifted: |tw|::TermOpResult = |tw|::shift(@summaries[0..6], @mutable nodes[..], 6u32, 5u32, 0u32, 3u32, @mutable memo_slots[..], @mutable work[..], 7);
@@ -1025,7 +1032,9 @@ public machine test_declaration_prefix_summary_and_relocation()
         c3: 0u32
     };
 
-    let built: u64 = |summary|::term_summaries_build(@nodes[..], 7u32, @mutable summaries[..]);
+    let no_levels: [|lv|::LevelNode; 0] = [];
+    mutable no_visits: [|lv|::LevelVisit; 0];
+    let built: u64 = |summary|::term_summaries_build(@nodes[..], 7u32, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]);
     require_true(built == 7u64);
     require_true(summaries[0].required_declarations == 0);
     require_true(summaries[1].required_declarations == 0);
@@ -1108,7 +1117,9 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     len = const_chain.next_len;
 
     require_true((len as u64) == summaries.length);
-    require_true(|summary|::term_summaries_build(@nodes[..], len, @mutable summaries[..]) == (len as u64));
+    let no_levels: [|lv|::LevelNode; 0] = [];
+    mutable no_visits: [|lv|::LevelVisit; 0];
+    require_true(|summary|::term_summaries_build(@nodes[..], len, @no_levels[..], 0, @mutable no_visits[..], @mutable summaries[..]) == (len as u64));
 
     mutable memo_slots: [|rm|::RemapSlot; 96];
     mutable work: [|tw|::RemapFrame; 96];
@@ -1336,29 +1347,29 @@ public machine test_declarations_only_see_their_own_prefix()
     satisfies TermRemapTests::run
     crashes? Trap {
     mutable nodes: [|tw|::TermNode; 5];
-    mutable declarations: [|tw|::Declaration; 2];
     mutable scratch: [|tw|::TermSummary; 5];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
     nodes[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
     nodes[3] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 2, c1: 2, .. };
     nodes[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, .. };
-    declarations[0] = |tw|::Declaration { ty: 0, body: 1, has_body: true, .. };
-    declarations[1] = |tw|::Declaration { ty: 0, body: 2, has_body: true, .. };
-    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_OK);
-    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..4]) == |tw|::KERNEL_ERR_ARENA_FULL);
-    declarations[0].body = 3;
-    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
-    declarations[0].body = 1;
-    declarations[0].ty = 4;
-    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
-    declarations[0].ty = 0;
+    let levels: [|lv|::LevelNode; 0] = [];
+    mutable visits: [|lv|::LevelVisit; 0];
+    let short: u64 = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..4]);
+    require_true(short == 4 && !|summary|::closed_in(@scratch[..short], 4, 2));
+    let built: u64 = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
+    require_true(built == 5 && |summary|::closed_in(@scratch[..], 0, 0) && |summary|::closed_in(@scratch[..], 1, 0));
+    require_true(|summary|::closed_in(@scratch[..], 2, 1) && !|summary|::closed_in(@scratch[..], 3, 0));
+    require_true(!|summary|::closed_in(@scratch[..], 4, 0) && |summary|::closed_in(@scratch[..], 4, 2));
     nodes[4].payload = 2;
-    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNKNOWN_DECL);
+    _ = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
+    require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].required_declarations == 3);
     nodes[4] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 4, .. };
-    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    _ = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
+    require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].req_bind == |lv|::U32_MAX);
     nodes[4] = |tw|::TermNode { tag: 255, .. };
-    require_true(|summary|::check_declarations(@nodes[..], @declarations[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    _ = |summary|::term_summaries_build(@nodes[..], 5, @levels[..], 0, @mutable visits[..], @mutable scratch[..]);
+    require_true(!|summary|::closed_in(@scratch[..], 4, 2) && scratch[4].req_bind == |lv|::U32_MAX);
 }
 
 public machine instantiate_nested_level_arguments()
@@ -1492,23 +1503,26 @@ public machine check_mutual_declaration_scope()
         kind: |tw|::DeclarationKind::Recursor { inductive: 1 },
         ..
     };
-    // Scope alone is checked here. Heads and constructors do not see peers in their own section.
-    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_OK);
-    require_true(|summary|::check_declarations(@terms[..], @rows[..5], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_INDUCTIVE);
-    rows[1].ty = 1;
-    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
-    rows[1].ty = 0;
-    rows[3].ty = 3;
-    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
-    rows[3].ty = 1;
+    let levels: [|lv|::LevelNode; 0] = [];
+    mutable visits: [|lv|::LevelVisit; 0];
+    require_true(|summary|::term_summaries_build(@terms[..], 4, @levels[..], 0, @mutable visits[..], @mutable scratch[..]) == 4);
+    let block: |groups|::Group = |groups|::containing(@rows[..], 0);
+    require_true(block.valid && !|groups|::containing(@rows[..5], 0).valid);
+    // Mutual heads cannot see one another. Constructors see the heads,
+    // and only recursors may mention a constructor.
+    require_true(|summary|::closed_in(@scratch[..], rows[1].ty, |groups|::scope(block, 1)));
+    require_true(!|summary|::closed_in(@scratch[..], 1, |groups|::scope(block, 1)));
+    require_true(|summary|::closed_in(@scratch[..], rows[3].ty, |groups|::scope(block, 3)));
+    require_true(!|summary|::closed_in(@scratch[..], 3, |groups|::scope(block, 3)));
+    require_true(|summary|::closed_in(@scratch[..], rows[5].ty, |groups|::scope(block, 5)));
     rows[3].kind = |tw|::DeclarationKind::Constructor {
         slot: |tw|::Constructor { inductive: 0, constructor_index: 0 }
     };
-    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_INDUCTIVE);
+    require_true(!|groups|::containing(@rows[..], 0).valid);
     rows[3].kind = |tw|::DeclarationKind::Constructor {
         slot: |tw|::Constructor { inductive: 2, constructor_index: 1 }
     };
-    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_INDUCTIVE);
+    require_true(!|groups|::containing(@rows[..], 0).valid);
 }
 
 public machine instantiate_telescope_under_binders()
