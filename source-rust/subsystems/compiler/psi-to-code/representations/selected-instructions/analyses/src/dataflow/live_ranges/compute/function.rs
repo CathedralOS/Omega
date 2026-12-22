@@ -266,7 +266,13 @@ pub(crate) fn compute_function(
 
     let architectural_units = architectural_units(function_index, selected, liveness)?;
 
-    let interference = super::interference_with_domains(&virtual_rows, &block_domains);
+    let interference = super::filter_copy_equivalent_interference(
+        super::interference_with_domains(&virtual_rows, &block_domains),
+        selected,
+        &virtual_rows,
+        &block_domains,
+        &edge_transfers,
+    );
     Ok(FunctionLiveRanges {
         machine: selected.machine,
         block_domains,

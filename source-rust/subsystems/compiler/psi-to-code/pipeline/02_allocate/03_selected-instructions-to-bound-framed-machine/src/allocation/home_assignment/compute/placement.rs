@@ -3804,6 +3804,339 @@ mod tests {
         assert!(scratch.homes.capacity() >= 160);
     }
 
+    fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, bool) {
+        use register_homes::AllocatorAvailabilityPolicy;
+        use register_model::RegisterOperandAccess;
+        use selected_instruction_analyses::{
+            analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
+            materialize_allocator_availability,
+        };
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockOrigin, SelectedFunctionContracts, SelectedInstruction,
+            SelectedInstructionKind, SelectedInstructionPlan, SelectedInstructionProvenance,
+            SelectedOperand, SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, PlaceId, ScalarType, ValueId,
+            WorkScheduleIdentity,
+        };
+        use std::sync::Arc;
+        use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+        struct TestSelectedView {
+            plan: Arc<SelectedInstructionPlan>,
+        }
+
+        impl selected_instruction_analyses::SelectedProgramView for TestSelectedView {
+            fn selected_plan(&self) -> &SelectedInstructionPlan {
+                &self.plan
+            }
+
+            fn shared_selected_plan(&self) -> Arc<SelectedInstructionPlan> {
+                Arc::clone(&self.plan)
+            }
+
+            fn optimization_unit_identity(&self) -> optimization_core::OptimizationUnitIdentity {
+                optimization_core::OptimizationUnitIdentity::from_bytes([3; 32])
+            }
+
+            fn work_schedule_identity(&self) -> WorkScheduleIdentity {
+                WorkScheduleIdentity::new(1).unwrap()
+            }
+        }
+
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let physical = environment.physical();
+        let keys = environment.selected_keys();
+        let rdi = physical.model().view_named("rdi").unwrap().id;
+        let rsi = physical.model().view_named("rsi").unwrap().id;
+        let gpr_class = physical.model().view(rdi).unwrap().class;
+        let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let machine = MachineId::new(1).unwrap();
+        let block_id = SelectedBlockId(0);
+
+        let make_op = |operand: u16, reg_id: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg_id),
+            access,
+            class: gpr_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         constraint: register_model::RegisterConstraintKey,
+                         operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint,
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        let load64_key = keys.load64.unwrap();
+        let mut instructions = vec![
+            // v2 = CopyI64(v0)  (base pointer copy while v0 remains live)
+            make_inst(
+                0,
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                vec![
+                    make_op(0, 0, RegisterOperandAccess::Use),
+                    make_op(1, 2, RegisterOperandAccess::Def),
+                ],
+            ),
+            // v3 = Load64 [v2 + 0]
+            make_inst(
+                1,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                vec![
+                    make_op(0, 2, RegisterOperandAccess::Use),
+                    make_op(1, 3, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        if redefine_base_while_copy_live {
+            // Redefine v0 while v2 is still live for the subsequent memory ops!
+            instructions.push(make_inst(
+                2,
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                vec![
+                    make_op(0, 0, RegisterOperandAccess::Use),
+                    make_op(1, 1, RegisterOperandAccess::Use),
+                    make_op(2, 0, RegisterOperandAccess::Def),
+                ],
+            ));
+        }
+        // v4 = Load64 [v2 + 8]
+        instructions.push(make_inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            load64_key,
+            vec![
+                make_op(0, 2, RegisterOperandAccess::Use),
+                make_op(1, 4, RegisterOperandAccess::Def),
+            ],
+        ));
+        // v5 = Load64 [v2 + 16]
+        instructions.push(make_inst(
+            4,
+            SelectedInstructionKind::Load64 { byte_offset: 16 },
+            load64_key,
+            vec![
+                make_op(0, 2, RegisterOperandAccess::Use),
+                make_op(1, 5, RegisterOperandAccess::Def),
+            ],
+        ));
+        // v6 = Load64 [v0 + 24]  (keeps original base v0 live across all [v2+off] ops!)
+        instructions.push(make_inst(
+            5,
+            SelectedInstructionKind::Load64 { byte_offset: 24 },
+            load64_key,
+            vec![
+                make_op(0, 0, RegisterOperandAccess::Use),
+                make_op(1, 6, RegisterOperandAccess::Def),
+            ],
+        ));
+        // v7 = WrappingAddI64(v3, v4); v8 = WrappingAddI64(v5, v6) so all loads stay live.
+        instructions.push(make_inst(
+            6,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            vec![
+                make_op(0, 3, RegisterOperandAccess::Use),
+                make_op(1, 4, RegisterOperandAccess::Use),
+                make_op(2, 7, RegisterOperandAccess::Def),
+            ],
+        ));
+        instructions.push(make_inst(
+            7,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            vec![
+                make_op(0, 5, RegisterOperandAccess::Use),
+                make_op(1, 6, RegisterOperandAccess::Use),
+                make_op(2, 8, RegisterOperandAccess::Def),
+            ],
+        ));
+
+        let make_result_vreg = |id: u32, inst: u32, value: u64| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_type,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst),
+                source_value: ValueId::new(value).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_type,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::StructuralParameter {
+                            place: PlaceId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: Some(rdi),
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_type,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::StructuralParameter {
+                            place: PlaceId::new(2).unwrap(),
+                            parameter_index: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: Some(rsi),
+                    },
+                    make_result_vreg(2, 0, 1),
+                    make_result_vreg(3, 1, 2),
+                    make_result_vreg(4, 3, 3),
+                    make_result_vreg(5, 4, 4),
+                    make_result_vreg(6, 5, 5),
+                    make_result_vreg(7, 6, 6),
+                    make_result_vreg(8, 7, 7),
+                ],
+            }),
+            entry_block: block_id,
+            blocks: vec![SelectedBlock {
+                id: block_id,
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                    instruction: make_inst(
+                        8,
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        Vec::new(),
+                    ),
+                },
+            }]
+            .into(),
+        };
+
+        let plan = Arc::new(SelectedInstructionPlan {
+            contracts: Arc::new(selected_instructions::SelectedProgramContracts::default()),
+            psi: TerminalPsiIdentity {
+                vocabulary_marker: VocabularyMarker::CURRENT,
+                program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
+            },
+            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            target,
+            entry: machine,
+            functions: vec![function].into(),
+        });
+        let view = TestSelectedView {
+            plan: Arc::clone(&plan),
+        };
+        let liveness = analyze_liveness(&view).unwrap();
+        let ranges = analyze_live_ranges(&view, &liveness).unwrap();
+        let availability = materialize_allocator_availability(
+            environment.identity(),
+            environment.target(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &environment.allocation_constraint_keys(),
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        let legality = analyze_allocation_legality(
+            &ranges,
+            &availability,
+            environment.identity(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &environment.allocation_constraint_keys(),
+        )
+        .unwrap();
+
+        let fn_ranges = &ranges.plan().functions[0];
+        let fn_legality = &legality.plan().functions[0];
+        let homes = compute_function(
+            0,
+            fn_legality,
+            fn_ranges,
+            Some(&plan.functions[0]),
+            physical,
+            None,
+        )
+        .unwrap();
+        let home_of = |reg_id: u32| {
+            homes
+                .assignments
+                .iter()
+                .find(|entry| entry.virtual_register == VirtualRegisterId(reg_id))
+                .unwrap()
+                .view
+        };
+        let interferes = fn_ranges
+            .interference
+            .binary_search(&VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(2),
+            })
+            .is_ok();
+        let coalesced = home_of(0) == home_of(2);
+        (interferes, coalesced)
+    }
+
+    #[test]
+    fn base_pointer_copy_feeding_memory_stores_coalesces_while_source_remains_live() {
+        let (interferes, coalesced) = run_base_copy_allocation_case(false);
+        assert!(
+            !interferes,
+            "pure base-pointer copy must not falsely interfere with unmodified live source"
+        );
+        assert!(
+            coalesced,
+            "base-pointer copy feeding multiple stores must coalesce into source register"
+        );
+    }
+
+    #[test]
+    fn base_pointer_copy_never_coalesces_when_source_is_redefined_while_copy_is_live() {
+        let (interferes, coalesced) = run_base_copy_allocation_case(true);
+        assert!(
+            interferes,
+            "redefining source while copy is live must remain a true interference edge"
+        );
+        assert!(
+            !coalesced,
+            "allocator must never coalesce copy with source modified during copy live range"
+        );
+    }
+
     #[test]
     #[ignore]
     fn placement_scratch_reuse_benchmark() {
