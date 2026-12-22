@@ -102,7 +102,7 @@ public machine same_kind(
     }
 }
 
-public const DEFAULT_CONVERSION_STEPS: u32 = 65536u32;
+public const DEFAULT_CONVERSION_STEPS: u32 = 262144u32;
 
 public const KERNEL_OK: u8 = 0u8;
 public const KERNEL_ERR_ARENA_FULL: u8 = 1u8;

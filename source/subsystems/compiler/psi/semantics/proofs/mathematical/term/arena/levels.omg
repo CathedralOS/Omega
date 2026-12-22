@@ -91,6 +91,34 @@ machine push_node(
     }
 }
 
+// Inference repeatedly asks for the same universe. Reuse a live
+// literal here. Explicit level argument vectors still append their
+// rows consecutively with level_constant.
+public machine intern_constant(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    value: u32
+) -> LevelAllocResult {
+    find(nodes, len, value, 0)
+
+    machine find(
+        nodes: @mutable [LevelNode],
+        len: u32,
+        value: u32,
+        cursor: u32
+    ) -> LevelAllocResult
+        requires cursor <= len
+        terminates by len - cursor {
+        let i: u64 = cursor as u64;
+        transition {
+            (len as u64) > nodes.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: len, .. },
+            cursor == len -> level_constant(nodes, len, value),
+            i < nodes.length && nodes[i].tag == LEVEL_CONSTANT && nodes[i].payload == value -> LevelAllocResult { handle: cursor, next_len: len, .. },
+            _ -> find(nodes, len, value, cursor + 1)
+        }
+    }
+}
+
 public machine level_constant(
     nodes: @mutable [LevelNode],
     len: u32,
