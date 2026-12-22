@@ -79,6 +79,7 @@ public data CanonicalPublicationCustody [copy] {
 public data CanonicalPsiCustodyPublishResult [copy] {
     result: CanonicalPsiPublishResult;
     fingerprint: [u8; 32];
+    optimization_mask: u16;
     closed_module: |closed_module|::ClosedTerminalModuleMeta;
 }
 
@@ -371,6 +372,7 @@ machine failed_custody_result(
     CanonicalPsiCustodyPublishResult {
         result: failed_publish_result(error_code, entry_machine_id, machine_count),
         fingerprint: |publication_checks|::zero_digest32(),
+        optimization_mask: 0,
         closed_module: |publication_checks|::empty_closed_module_meta()
     }
 }
@@ -903,6 +905,7 @@ machine seal_publication(
                             machine_count: machine_count
                         },
                         fingerprint: published.fingerprint,
+                        optimization_mask: published.optimization_mask,
                         closed_module: module
                     }
                 }

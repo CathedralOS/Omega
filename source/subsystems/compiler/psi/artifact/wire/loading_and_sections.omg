@@ -492,6 +492,14 @@ public data OptExecEncodeResult [copy] {
     bytes: [u8; 111];
 }
 
+// Selection and execution have different identities. The latter also
+// commits to the input and output semantic fingerprints.
+public machine opt_exec_selection_mask(
+    record: @PsiOptimizationExecutionRecord
+) -> u16 {
+    record.selections.mask
+}
+
 public machine opt_exec_record_empty(
 ) -> PsiOptimizationExecutionRecord {
     let empty_id: TerminalPsiIdentity = TerminalPsiIdentity { vocabulary_marker: 0u16, program_fingerprint: bytes32_zero() };

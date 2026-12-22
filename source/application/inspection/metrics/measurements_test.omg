@@ -354,19 +354,15 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
         |meas|::MeasurementErrorKind::PsiMismatch
     ));
 
-    let wrong_opts: |meas|::MeasurementIdentity = |meas|::MeasurementIdentity {
-        target_name: identity.target_name,
-        compiler_digest_hex: identity.compiler_digest_hex,
-        compiler_version: identity.compiler_version,
-        compiler_commit: identity.compiler_commit,
-        selection_kind: identity.selection_kind,
-        baseline_selection: identity.baseline_selection,
-        candidate_selection: identity.candidate_selection,
-        baseline_psi_fingerprint: identity.baseline_psi_fingerprint,
-        candidate_psi_fingerprint: identity.candidate_psi_fingerprint,
-        baseline_optimizations_hex: identity.baseline_optimizations_hex,
-        candidate_optimizations_hex: identity.baseline_optimizations_hex
-    };
+    mutable wrong_opts: |meas|::MeasurementIdentity = identity;
+    wrong_opts.candidate_optimizations_hex = identity.baseline_optimizations_hex;
+    assert_true(err_is(
+        |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_opts, false, "", "", @mutable out[..], @mutable seen[..]).error,
+        |meas|::MeasurementErrorKind::OptimizationsMismatch
+    ));
+
+    wrong_opts = identity;
+    wrong_opts.baseline_optimizations_hex = identity.candidate_optimizations_hex;
     assert_true(err_is(
         |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_opts, false, "", "", @mutable out[..], @mutable seen[..]).error,
         |meas|::MeasurementErrorKind::OptimizationsMismatch

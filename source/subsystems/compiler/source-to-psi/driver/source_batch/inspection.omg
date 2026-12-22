@@ -1,6 +1,8 @@
 // Inspection publishes either the checked program or one selected callable.
 // Keep the target selection and publication policy identical for all clients.
 use driver/source_batch/machine_selection.omg as selection;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {compiler_foundation}/optimization-selections/selections.omg as choices;
 use source_to_psi_envelope.omg as frontend;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 
@@ -21,6 +23,7 @@ public data InspectionArtifact [copy] {
     ok: bool8;
     written: u64;
     fingerprint: [u8; 32];
+    optimizations: [u8; 32];
 }
 
 public machine inspection_request(
@@ -56,10 +59,21 @@ public machine publish_for_inspection(
                 output
             )
     };
-    InspectionArtifact {
-        ok: published.result.ok,
-        written: published.result.written,
-        fingerprint: published.fingerprint
+    // Hosted inspection publishes unoptimized bodies. Check that the
+    // recorded Psi selection agrees with that policy before exposing the
+    // full selection identity, which excludes the module fingerprint.
+    let effective: |choices|::OptimizationSelections = |choices|::opt_selections_empty();
+    transition published.result.ok && published.optimization_mask == |choices|::opt_selections_psi_mask(effective) {
+        false -> InspectionArtifact { .. },
+        true -> {
+            mutable encoder: |digest|::DomainDigestEncoder;
+            InspectionArtifact {
+                ok: true,
+                written: published.result.written,
+                fingerprint: published.fingerprint,
+                optimizations: |choices|::opt_selections_identity(@mutable encoder, effective)
+            }
+        }
     }
 }
 

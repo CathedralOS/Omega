@@ -884,6 +884,7 @@ public data CanonicalPublishResult [copy] {
     ok: bool8;
     written: u64;
     fingerprint: [u8; 32];
+    optimization_mask: u16;
 }
 
 // The declared mask is unchanged. Only independently impossible branch
@@ -3768,7 +3769,12 @@ machine encode_publication(
     prepared: bool8
 ) -> CanonicalPublishResult {
     mutable zero_fp: [u8; 32];
-    let fail: CanonicalPublishResult = CanonicalPublishResult { ok: false, written: 0u64, fingerprint: zero_fp };
+    let fail: CanonicalPublishResult = CanonicalPublishResult {
+        ok: false,
+        written: 0u64,
+        fingerprint: zero_fp,
+        optimization_mask: 0
+    };
     transition !prepared {
         true -> fail,
         _ -> {
@@ -3838,7 +3844,13 @@ machine encode_publication(
                                                                 out
                                                             );
                                                             transition art.status == |envelope|::ENV_OK {
-                                                                true -> CanonicalPublishResult { ok: true, written: art.written, fingerprint: fp },
+                                                                true ->
+                                                                    CanonicalPublishResult {
+                                                                        ok: true,
+                                                                        written: art.written,
+                                                                        fingerprint: fp,
+                                                                        optimization_mask: |loading|::opt_exec_selection_mask(@opt)
+                                                                    },
                                                                 _ -> fail
                                                             }
                                                         }

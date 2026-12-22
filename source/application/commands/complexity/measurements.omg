@@ -130,6 +130,47 @@ machine hash_open_binary(
     }
 }
 
+// The hosted executable has no injected build-input digest. Identify
+// the actual compiler image with the same bounded reader as measured binaries.
+public data CompilerIdentity [copy] {
+    case Known(digest: |blake3|::HexDigest);
+    case Unavailable;
+}
+
+public machine compiler_identity(
+    chunk: @mutable [u8]
+) -> CompilerIdentity
+    reaches |process|::ProcessArguments + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    mutable path: [u8; 4096];
+    transition |argv|::ProcessEnvironmentReader::read_executable_path(@mutable path[..]) {
+        |argv|::EnvironmentRead::Ok { length } if length > 0 && length <= path.length ->
+            match blocks? hash_path(@path[..length], chunk) {
+                BinaryResult::Hashed { digest } -> CompilerIdentity::Known { digest: digest },
+                BinaryResult::Failed { .. } -> CompilerIdentity::Unavailable
+            },
+        _ -> CompilerIdentity::Unavailable
+    }
+}
+
+machine hash_path(
+    path: @[u8],
+    chunk: @mutable [u8]
+) -> BinaryResult
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition blocks? |pages|::open(path) {
+        |fs|::OpenResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Open },
+        |fs|::OpenResult::Ok { file } -> {
+            let result: BinaryResult = blocks? hash_open_binary(file, chunk);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        }
+    }
+}
+
 machine hash_argument(
     argument_index: u64,
     chunk: @mutable [u8]
@@ -142,16 +183,7 @@ machine hash_argument(
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= path.length {
                 false -> BinaryResult::Failed { reason: BinaryError::InvalidPath },
-                true -> {
-                    transition blocks? |pages|::open(@path[..length]) {
-                        |fs|::OpenResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Open },
-                        |fs|::OpenResult::Ok { file } -> {
-                            let result: BinaryResult = blocks? hash_open_binary(file, chunk);
-                            _ = blocks? |fs|::Filesystem::close(file);
-                            result
-                        }
-                    }
-                }
+                true -> blocks? hash_path(@path[..length], chunk)
             }
         },
         _ -> BinaryResult::Failed { reason: BinaryError::Argument }
