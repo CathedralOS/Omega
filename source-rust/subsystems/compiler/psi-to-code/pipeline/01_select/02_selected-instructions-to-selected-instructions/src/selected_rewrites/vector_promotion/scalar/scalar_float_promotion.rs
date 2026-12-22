@@ -762,12 +762,12 @@ pub(super) fn promote_scalar_floats(
     next_value_id: &mut u64,
     parameter_budget: &mut VectorParameterBudget,
     folded_ext_load_groups: &mut Vec<FoldedExtLoadGroup>,
-) {
+) -> bool {
     if !function.boundary_settlements.is_empty() {
-        return;
+        return false;
     }
     let Some(sf) = ScalarFloatKeys::resolve(environment, keys, packed_keys, vec128_class) else {
-        return;
+        return false;
     };
     let check_packed_store_128 = sf.scalar_float_class == vec128_class;
     let has_candidate = function.blocks.iter().any(|block| {
@@ -793,7 +793,7 @@ pub(super) fn promote_scalar_floats(
         })
     });
     if !has_candidate {
-        return;
+        return false;
     }
 
     let global_frame_addrs =
@@ -3737,6 +3737,7 @@ pub(super) fn promote_scalar_floats(
                 .retain(|r| !dead_set.contains(r.id.0));
         }
     }
+    true
 }
 
 #[cfg(test)]

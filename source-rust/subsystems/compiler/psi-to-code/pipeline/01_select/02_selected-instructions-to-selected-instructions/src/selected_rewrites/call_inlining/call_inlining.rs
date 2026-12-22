@@ -524,6 +524,15 @@ pub(crate) struct InlineOutcome {
     pub(crate) inlined_callees: Vec<InlinedCalleeRecord>,
 }
 
+pub(crate) fn inline_and_simplify_vec(
+    functions: &mut Vec<SelectedFunction>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    has_assembly_return: impl Fn(MachineId) -> bool + Sync,
+) -> Result<InlineOutcome, StructuralRewriteError> {
+    baseline_simd::inline_with_policy_vec(functions, environment, has_assembly_return, true)
+}
+
+#[cfg(test)]
 pub(crate) fn inline_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
@@ -881,6 +890,66 @@ pub(super) struct CallerGrowth {
     next_call_site: u32,
     saved_instructions: usize,
     saved_local_bytes: u64,
+    next_inst_id: u32,
+    raw_instructions: usize,
+    raw_local_bytes: u64,
+    has_outgoing_inst: bool,
+    has_outgoing_mem: bool,
+    initialized: bool,
+}
+
+impl CallerGrowth {
+    pub(super) fn for_caller(caller: &SelectedFunction, next_call_site: u32) -> Self {
+        let mut next_inst_id = 0u32;
+        let mut raw_instructions = 0usize;
+        let mut has_outgoing_inst = false;
+        for block in &caller.blocks {
+            raw_instructions += block.instructions.len() + 1;
+            for inst in &block.instructions {
+                if inst.id.0 >= next_inst_id {
+                    next_inst_id = inst.id.0.saturating_add(1);
+                }
+                if !has_outgoing_inst
+                    && matches!(
+                        frame_slot_and_offset(&inst.kind),
+                        Some((FrameStorageSlotId::Outgoing(_), _, _))
+                    )
+                {
+                    has_outgoing_inst = true;
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            if term.id.0 >= next_inst_id {
+                next_inst_id = term.id.0.saturating_add(1);
+            }
+            if !has_outgoing_inst
+                && matches!(
+                    frame_slot_and_offset(&term.kind),
+                    Some((FrameStorageSlotId::Outgoing(_), _, _))
+                )
+            {
+                has_outgoing_inst = true;
+            }
+        }
+        let has_outgoing_mem = caller.memory_accesses.iter().any(|access| {
+            matches!(
+                access.role,
+                SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    | SelectedMemoryAccessRole::AddressOutgoing { .. }
+            )
+        });
+        Self {
+            next_call_site,
+            saved_instructions: 0,
+            saved_local_bytes: 0,
+            next_inst_id,
+            raw_instructions,
+            raw_local_bytes: local_bytes(caller),
+            has_outgoing_inst,
+            has_outgoing_mem,
+            initialized: true,
+        }
+    }
 }
 
 pub(super) fn try_inline_call_site_with_record(
@@ -892,6 +961,14 @@ pub(super) fn try_inline_call_site_with_record(
     growth: &mut CallerGrowth,
     env: &InlineEnv<'_>,
 ) -> Result<Option<InlinedCalleeRecord>, StructuralRewriteError> {
+    if !growth.initialized {
+        let next_call_site = growth.next_call_site;
+        let saved_instructions = growth.saved_instructions;
+        let saved_local_bytes = growth.saved_local_bytes;
+        *growth = CallerGrowth::for_caller(caller, next_call_site);
+        growth.saved_instructions = saved_instructions;
+        growth.saved_local_bytes = saved_local_bytes;
+    }
     let Some(plan) =
         check_inline_eligibility(caller, callee, caller_block_idx, site, cost, growth, env)
     else {
@@ -910,7 +987,7 @@ pub(super) fn try_inline_call_site_with_record(
     };
 
     growth.next_call_site += 1;
-    apply_inline(caller, callee, caller_block_idx, site, plan, env)?;
+    apply_inline(caller, callee, caller_block_idx, site, plan, growth, env)?;
     #[cfg(any(test, feature = "dag-bytes"))]
     if let Some(witness) = witness {
         witness
@@ -1244,8 +1321,8 @@ fn check_inline_eligibility(
     } else {
         MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
     };
-    let raw_caller_instructions = total_instructions(caller);
-    let raw_caller_local_bytes = local_bytes(caller);
+    let raw_caller_instructions = growth.raw_instructions;
+    let raw_caller_local_bytes = growth.raw_local_bytes;
     let caller_instructions = raw_caller_instructions.saturating_sub(growth.saved_instructions);
     let caller_local_bytes = raw_caller_local_bytes.saturating_sub(growth.saved_local_bytes);
     let raw_slot_budget = MAX_RAW_CALLER_LOCAL_BYTES
@@ -1433,53 +1510,55 @@ fn check_inline_eligibility(
             },
         ));
     }
-    let caller_inst_outgoing_ok = caller.blocks.iter().all(|block| {
-        block
-            .instructions
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-            .all(|inst| match frame_slot_and_offset(&inst.kind) {
-                Some((FrameStorageSlotId::Outgoing(id), _, _))
-                    if id.invocation_site == call_site =>
-                {
-                    outgoing_map.contains_key(&id)
-                }
-                _ => true,
-            })
-    });
-    let caller_mem_outgoing_ok = caller
-        .memory_accesses
-        .iter()
-        .all(|access| match access.role {
-            SelectedMemoryAccessRole::WriteOutgoing { slot }
-            | SelectedMemoryAccessRole::AddressOutgoing { slot }
-                if slot.invocation_site == call_site =>
-            {
-                outgoing_map.contains_key(&slot)
-            }
-            SelectedMemoryAccessRole::WriteOutgoing { .. }
-            | SelectedMemoryAccessRole::AddressOutgoing { .. }
-            | SelectedMemoryAccessRole::ReadReturnedView { .. }
-            | SelectedMemoryAccessRole::ReadByteSpan { .. }
-            | SelectedMemoryAccessRole::WriteByteSpan { .. }
-            | SelectedMemoryAccessRole::WriteByteSequence { .. }
-            | SelectedMemoryAccessRole::ReadByteSequence { .. }
-            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
-            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
-            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
-            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
-            | SelectedMemoryAccessRole::ReadElementView { .. }
-            | SelectedMemoryAccessRole::WriteElementView { .. }
-            | SelectedMemoryAccessRole::ReadPlace
-            | SelectedMemoryAccessRole::WritePlace
-            | SelectedMemoryAccessRole::ReadBacking
-            | SelectedMemoryAccessRole::WriteBacking
-            | SelectedMemoryAccessRole::ReadBackingSpan
-            | SelectedMemoryAccessRole::WriteBackingSpan
-            | SelectedMemoryAccessRole::ReadLocal { .. }
-            | SelectedMemoryAccessRole::WriteLocal { .. }
-            | SelectedMemoryAccessRole::AddressLocal { .. } => true,
+    let caller_inst_outgoing_ok = !growth.has_outgoing_inst
+        || caller.blocks.iter().all(|block| {
+            block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+                .all(|inst| match frame_slot_and_offset(&inst.kind) {
+                    Some((FrameStorageSlotId::Outgoing(id), _, _))
+                        if id.invocation_site == call_site =>
+                    {
+                        outgoing_map.contains_key(&id)
+                    }
+                    _ => true,
+                })
         });
+    let caller_mem_outgoing_ok = !growth.has_outgoing_mem
+        || caller
+            .memory_accesses
+            .iter()
+            .all(|access| match access.role {
+                SelectedMemoryAccessRole::WriteOutgoing { slot }
+                | SelectedMemoryAccessRole::AddressOutgoing { slot }
+                    if slot.invocation_site == call_site =>
+                {
+                    outgoing_map.contains_key(&slot)
+                }
+                SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. }
+                | SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::WriteElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::WritePlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::WriteBackingSpan
+                | SelectedMemoryAccessRole::ReadLocal { .. }
+                | SelectedMemoryAccessRole::WriteLocal { .. }
+                | SelectedMemoryAccessRole::AddressLocal { .. } => true,
+            });
     if !caller_inst_outgoing_ok || !caller_mem_outgoing_ok {
         return None;
     }
@@ -2172,6 +2251,7 @@ fn apply_inline(
     caller_block_idx: usize,
     site: CallSitePosition,
     mut plan: InlinedPlan,
+    growth: &mut CallerGrowth,
     env: &InlineEnv<'_>,
 ) -> Result<(), StructuralRewriteError> {
     let call_op = plan.call_op;
@@ -2184,6 +2264,9 @@ fn apply_inline(
         .local_storage_slots
         .reserve(callee.local_storage_slots.len() + plan.extra_inlined_slots.len());
     for slot in &callee.local_storage_slots {
+        growth.raw_local_bytes = growth
+            .raw_local_bytes
+            .saturating_add(u64::from(slot.byte_size));
         caller.local_storage_slots.push(SelectedLocalStorageSlot {
             id: plan.slot_map[&slot.id],
             byte_size: slot.byte_size,
@@ -2191,6 +2274,9 @@ fn apply_inline(
         });
     }
     for (_, slot) in &plan.extra_inlined_slots {
+        growth.raw_local_bytes = growth
+            .raw_local_bytes
+            .saturating_add(u64::from(slot.byte_size));
         caller.local_storage_slots.push(slot.clone());
     }
 
@@ -2290,17 +2376,7 @@ fn apply_inline(
     let cloned_callee_entry = block_map[&callee.entry_block];
 
     // Pick next temporary instruction ID safely above any currently used ID in caller.
-    let mut next_inst_id = caller
-        .blocks
-        .iter()
-        .flat_map(|b| {
-            b.instructions
-                .iter()
-                .map(|i| i.id.0)
-                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
-        })
-        .max()
-        .map_or(0, |m| m + 1);
+    let mut next_inst_id = growth.next_inst_id;
     let mut alloc_inst_id = || {
         let id = SelectedInstructionId(next_inst_id);
         next_inst_id += 1;
@@ -3081,6 +3157,14 @@ fn apply_inline(
                 settlement.instruction_index -= call_inst_pos as u32 + 1;
             }
         }
+    }
+
+    drop(alloc_inst_id);
+    growth.next_inst_id = next_inst_id;
+    growth.raw_instructions = total_instructions(caller);
+    if !callee.outgoing_arguments.is_empty() {
+        growth.has_outgoing_inst = true;
+        growth.has_outgoing_mem = true;
     }
 
     Ok(())

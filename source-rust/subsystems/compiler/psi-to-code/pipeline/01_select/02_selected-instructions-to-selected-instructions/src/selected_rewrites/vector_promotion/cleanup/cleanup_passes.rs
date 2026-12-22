@@ -1667,6 +1667,18 @@ pub(super) fn forward_split_store32_to_load64(
     if !gpr_combine_ok && xmm_combine.is_none() {
         return forwarded_slots;
     }
+    let has_store32 = function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::Store { byte_size: 4, .. }
+                    | SelectedInstructionKind::Store32Frame { .. }
+            )
+        })
+    });
+    if !has_store32 {
+        return forwarded_slots;
+    }
 
     // Track local frame pointers (`FrameAddress { slot: Local(s), byte_offset }`,
     // propagated through `CopyI64` and `AddressOffset`).

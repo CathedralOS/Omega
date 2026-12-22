@@ -46,7 +46,11 @@ pub use selected_rewrites::StructuralRewriteError;
 pub use selected_rewrites::vector_promotion::simd_lowering_verifier;
 use simd_lowering_verifier::SimdLoweringRequest;
 
-use crate::selected_rewrites::structural_rewrites::{is_structural, run_structural_rewrites};
+#[cfg(test)]
+use crate::selected_rewrites::structural_rewrites::run_structural_rewrites;
+use crate::selected_rewrites::structural_rewrites::{
+    is_structural, run_structural_rewrites_in_place,
+};
 use crate::selected_rewrites::{
     SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
     SelectedStageRuleRows, run_pre_allocation_optimizations, run_selected_lowering_optimizations,
@@ -136,14 +140,17 @@ pub fn optimize_selected_instructions_strict(
     let retained =
         after_simd.map(|(initial, simd)| (initial, simd, std::sync::Arc::clone(&program.plan)));
     let mut record = SelectedOptimizationRecord::default();
-    if let Some(plan) =
-        run_structural_rewrites(&program, custody, &register_environment, &selections)
-            .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?
+    if run_structural_rewrites_in_place(
+        &mut program.plan,
+        custody,
+        &register_environment,
+        &selections,
+    )
+    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?
     {
         record.selected_lowering_output = Some(
-            selected_instructions::SelectedInstructionPlanHandle::of(&plan),
+            selected_instructions::SelectedInstructionPlanHandle::of(&program.plan),
         );
-        program.plan = plan;
     }
     selected_instructions::verify_selected_plan_invariants(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;

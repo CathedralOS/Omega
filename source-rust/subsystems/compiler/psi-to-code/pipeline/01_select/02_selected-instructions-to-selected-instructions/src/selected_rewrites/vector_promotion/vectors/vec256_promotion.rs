@@ -1050,7 +1050,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     next_value_id: &mut u64,
     parameter_budget: &mut VectorParameterBudget,
     mem_delete: &mut InstSet,
-) -> Result<(Vec<LocalStorageSlotId>, Vec<(usize, LocalStorageSlotId)>), StructuralRewriteError> {
+) -> Result<
+    (
+        bool,
+        Vec<LocalStorageSlotId>,
+        Vec<(usize, LocalStorageSlotId)>,
+    ),
+    StructuralRewriteError,
+> {
     let use_zmm = WORDS == 8;
     let vector_bytes = (WORDS * 8) as u32;
     let vector_type = if use_zmm {
@@ -1066,10 +1073,10 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         SelectedInstructionKind::PackedCopy256Reg
     };
     if !function.boundary_settlements.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((false, Vec::new(), Vec::new()));
     }
     let Some(vector_keys) = WideVectorKeys::resolve(environment, keys, use_zmm) else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((false, Vec::new(), Vec::new()));
     };
     if !function.blocks.iter().any(|block| {
         block.instructions.iter().any(|instruction| {
@@ -1084,7 +1091,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             }
         })
     }) {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((false, Vec::new(), Vec::new()));
     }
 
     let analysis = analyze_wide_slots(function, slot_sizes, multi_def_vregs);
@@ -2749,6 +2756,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     function.virtual_registers.extend(added_vregs);
 
     Ok((
+        true,
         analysis.non_escaping_slots,
         analysis.structural_edge_read_slots,
     ))

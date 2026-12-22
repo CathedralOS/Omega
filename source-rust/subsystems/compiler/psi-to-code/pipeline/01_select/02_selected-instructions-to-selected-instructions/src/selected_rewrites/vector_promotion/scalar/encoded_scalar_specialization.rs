@@ -1518,7 +1518,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
 ) {
-    if !functions.iter().any(|f| {
+    let n = functions.len();
+    let parallel = n > 1 && worker_budget::current_workers() > 1;
+    let has_encoded_scalar = |f: &SelectedFunction| {
         f.blocks.iter().any(|b| {
             b.instructions.iter().any(|i| {
                 matches!(
@@ -1528,7 +1530,14 @@ pub(super) fn specialize_encoded_scalar_codecs(
                 )
             })
         })
-    }) {
+    };
+    let any_encoded_scalar = if parallel {
+        use worker_budget::prelude::*;
+        functions.par_iter().any(has_encoded_scalar)
+    } else {
+        functions.iter().any(has_encoded_scalar)
+    };
+    if !any_encoded_scalar {
         return;
     }
     let Some(mat_row) = environment.constraint(keys.materialize_i64) else {
@@ -1545,7 +1554,6 @@ pub(super) fn specialize_encoded_scalar_codecs(
         return;
     }
 
-    let n = functions.len();
     let mut machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
     for (i, f) in functions.iter().enumerate() {
         machine_to_idx.insert(f.machine, i);
@@ -1553,26 +1561,11 @@ pub(super) fn specialize_encoded_scalar_codecs(
 
     // Each summary reads the unchanged program. Keep the input order for
     // the caller lattice and its bounded worklist.
-    let analyze = |function: &SelectedFunction| analyze_function(function, &machine_to_idx);
-    let analyses: Vec<FuncAnalysis> = if n > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        functions.par_iter().map(analyze).collect()
-    } else {
-        functions.iter().map(analyze).collect()
-    };
-
-    // 1. Determine which functions may be called externally / indirectly.
-    let mut has_internal_caller = vec![false; n];
-    let mut address_taken = vec![false; n];
-    for (i, a) in analyses.iter().enumerate() {
-        for call in &a.direct_calls {
-            has_internal_caller[call.callee_idx] = true;
-        }
-        for &callee_idx in &a.untracked_direct_callees {
-            address_taken[callee_idx] = true;
-        }
-        // Check if any function's address is taken via ImageAddress.
-        for block in &functions[i].blocks {
+    let analyze = |function: &SelectedFunction| {
+        let analysis = analyze_function(function, &machine_to_idx);
+        let mut taken_indices = Vec::new();
+        let mut take_all = false;
+        for block in &function.blocks {
             for inst in &block.instructions {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 match inst.kind {
@@ -1585,9 +1578,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
                         if let Some(idx) = identity.callback_thunk_placement_index()
                             && idx < n
                         {
-                            address_taken[idx] = true;
+                            taken_indices.push(idx);
                         } else {
-                            address_taken.fill(true);
+                            take_all = true;
                         }
                     }
                     SelectedInstructionKind::ImageAddress {
@@ -1597,13 +1590,41 @@ pub(super) fn specialize_encoded_scalar_codecs(
                             },
                     } => {
                         if let Some(&idx) = machine_to_idx.get(&machine) {
-                            address_taken[idx] = true;
+                            taken_indices.push(idx);
                         }
                     }
                     _ => {}
                 }
             }
         }
+        (analysis, taken_indices, take_all)
+    };
+    let analyzed: Vec<(FuncAnalysis, Vec<usize>, bool)> = if parallel {
+        use worker_budget::prelude::*;
+        functions.par_iter().map(analyze).collect()
+    } else {
+        functions.iter().map(analyze).collect()
+    };
+
+    // 1. Determine which functions may be called externally / indirectly.
+    let mut has_internal_caller = vec![false; n];
+    let mut address_taken = vec![false; n];
+    let mut analyses = Vec::with_capacity(n);
+    for (a, taken_indices, take_all) in analyzed {
+        for call in &a.direct_calls {
+            has_internal_caller[call.callee_idx] = true;
+        }
+        for &callee_idx in &a.untracked_direct_callees {
+            address_taken[callee_idx] = true;
+        }
+        if take_all {
+            address_taken.fill(true);
+        } else {
+            for idx in taken_indices {
+                address_taken[idx] = true;
+            }
+        }
+        analyses.push(a);
     }
 
     let mut externally_callable = vec![false; n];

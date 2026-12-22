@@ -1847,19 +1847,83 @@ pub(super) fn if_convert_diamonds_with_evidence(
         }
     }
 
+    let mut block_has_params: DenseIdSet<SelectedBlockId> =
+        DenseIdSet::with_capacity(function.blocks.len());
+    for r in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin {
+            block_has_params.insert(block);
+        }
+    }
+
+    // Fast CFG pre-check: avoid allocating vreg/use/memory/flag-liveness tables
+    // unless at least one conditional branch has a diamond or return-diamond shape.
+    let empty_flags = vec![false; function.blocks.len()];
+    let has_candidate_diamond = (0..function.blocks.len()).any(|header_idx| {
+        let Some((branch_inst, _, taken, fallthrough, zero_cmp_vreg)) =
+            extract_conditional_branch(&function.blocks[header_idx].terminator)
+        else {
+            return false;
+        };
+        let cond_flags_ok = match zero_cmp_vreg {
+            None => nzcv_units
+                .iter()
+                .all(|u| branch_inst.implicit_uses.contains(u)),
+            Some(_) => cmp0_row.is_some(),
+        };
+        if !cond_flags_ok
+            || branch_inst.provenance.has_any_obligations()
+            || !successor_is_plain(taken)
+            || !successor_is_plain(fallthrough)
+        {
+            return false;
+        }
+        let Some((join_idx, _, _)) = follow_arm_chain(
+            taken,
+            header_idx,
+            entry_idx,
+            &function.blocks,
+            &index_by_id,
+            &pred_counts,
+            &block_has_params,
+            &empty_flags,
+            &empty_flags,
+        ) else {
+            return false;
+        };
+        let Some((else_join_idx, _, _)) = follow_arm_chain(
+            fallthrough,
+            header_idx,
+            entry_idx,
+            &function.blocks,
+            &index_by_id,
+            &pred_counts,
+            &block_has_params,
+            &empty_flags,
+            &empty_flags,
+        ) else {
+            return false;
+        };
+        join_idx == else_join_idx
+            || (matches!(
+                function.blocks[join_idx].terminator,
+                SelectedTerminator::Return { .. }
+            ) && matches!(
+                function.blocks[else_join_idx].terminator,
+                SelectedTerminator::Return { .. }
+            ))
+    });
+    if !has_candidate_diamond {
+        return false;
+    }
+
     let vreg_info: DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)> = function
         .virtual_registers
         .iter()
         .map(|r| (r.id, (r.class, r.scalar_type)))
         .collect();
-    let mut block_has_params: DenseIdSet<SelectedBlockId> =
-        DenseIdSet::with_capacity(function.blocks.len());
     let mut origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, InstOriginVregs> =
         DenseIdMap::new();
     for r in &function.virtual_registers {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin {
-            block_has_params.insert(block);
-        }
         if let Some(inst_id) = origin_instruction(r.origin) {
             origin_vregs_by_inst
                 .get_or_insert_with(inst_id, || InstOriginVregs::Single(r.id))
