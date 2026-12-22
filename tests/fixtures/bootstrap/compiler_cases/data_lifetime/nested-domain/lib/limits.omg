@@ -1,0 +1,8 @@
+public domain i64::Handle requires self != -1 access Issuers;
+
+public data Item<'a> requires (root as - Handle) != 0 {
+    root: i64 in Handle;
+    span: @'a u8;
+}
+
+public machine test() -> u8 { 42 }

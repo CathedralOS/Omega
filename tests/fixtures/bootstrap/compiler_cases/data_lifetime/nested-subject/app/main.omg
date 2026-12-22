@@ -1,0 +1,11 @@
+use {lib}/limits.omg;
+
+data Item<'a> {
+    span: @'a u8;
+}
+
+data View<'scope> {
+    name: @'scope Item<'scope>;
+}
+
+machine main() -> u8 { |limits|::test() }
