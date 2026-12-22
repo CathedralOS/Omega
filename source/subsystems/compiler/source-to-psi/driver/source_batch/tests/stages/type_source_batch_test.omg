@@ -471,6 +471,15 @@ public machine test_constant_indices_keep_their_unsigned_carrier()
     }
 }
 
+public machine test_named_arithmetic_array_length_uses_the_defining_scope()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "const TOTAL: u64 = ALL; data Selection { values: [u8; TOTAL - BASE]; }";
+    let f1: @[u8] = "const HEAD: u64 = 4; const BASE: u64 = HEAD + 2u64; const ALL: u64 = BASE + BODY; const BODY: u64 = 7;";
+    let bytes: @[u8] = "const TOTAL: u64 = ALL; data Selection { values: [u8; TOTAL - BASE]; }const HEAD: u64 = 4; const BASE: u64 = HEAD + 2u64; const ALL: u64 = BASE + BODY; const BODY: u64 = 7;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 7 });
+}
+
 public machine test_cross_module_unsigned_constant_widening()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
@@ -479,6 +488,35 @@ public machine test_cross_module_unsigned_constant_widening()
     let f0: @[u8] = "const COUNT: u64 = WIDE; data Selection { values: [u8; COUNT]; }";
     let f1: @[u8] = "const LAST: u8 = 14u8; const MID: u16 = LAST as u16; const WIDE: u64 = MID as u64;";
     let bytes: @[u8] = "const COUNT: u64 = WIDE; data Selection { values: [u8; COUNT]; }const LAST: u8 = 14u8; const MID: u16 = LAST as u16; const WIDE: u64 = MID as u64;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 14 });
+}
+
+public machine test_array_extent_division_keeps_a_typed_operand()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "data Selection { values: [u8; (N / 2) * 2]; }";
+    let f1: @[u8] = "const N: u64 = 5;";
+    let bytes: @[u8] = "data Selection { values: [u8; (N / 2) * 2]; }const N: u64 = 5;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 4 });
+}
+
+public machine test_array_extent_does_not_truncate_an_anonymous_subtree()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "data Selection { values: [u8; N + (5 / 2) * 2]; }";
+    let f1: @[u8] = "const N: u64 = 5;";
+    let bytes: @[u8] = "data Selection { values: [u8; N + (5 / 2) * 2]; }const N: u64 = 5;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Unknown);
+}
+
+machine check_selection_extent(
+    f0: @[u8],
+    f1: @[u8],
+    bytes: @[u8],
+    expected: |types|::IndexValue
+)
+    crashes? Trap
+    requires f0.length <= bytes.length {
     let files: [|custody|::SourceFile; 2] = [file(0, 0, f0.length), file(1, f0.length, f1.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
@@ -509,7 +547,12 @@ public machine test_cross_module_unsigned_constant_widening()
     let field: u32 = |side|::find_child_by_name_and_kind(@symbols, selection, |side|::lookup_name_id(@symbols.names, "values"), |side|::KIND_FIELD);
     check(field > 0 && (field as u64) <= typed.sym_types.length);
     match |types|::array_length(@typed.pool, typed.sym_types[(field as u64) -| 1]) {
-        |types|::FixedArrayLength::Literal { value } -> check(value == 14),
+        |types|::FixedArrayLength::Literal { value } ->
+            match expected {
+                |types|::IndexValue::Literal { value as length } -> check(value == length),
+                _ -> check(false)
+            },
+        |types|::FixedArrayLength::Expression { .. } -> check(expected in |types|::IndexValue::Unknown),
         _ -> check(false)
     };
 }

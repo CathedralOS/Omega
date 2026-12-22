@@ -1,3 +1,4 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -33,6 +34,9 @@ machine within_width(
 data Evaluation {
     carrier_id: u32;
     width: u32;
+    // Only a landed operand selects computational division or remainder.
+    // A destination alone cannot change anonymous arithmetic to integer math.
+    landed: [bool8; |exprs|::EXPRESSION_CAPACITY];
     needed: [bool8; |exprs|::EXPRESSION_CAPACITY];
     values: [u64; |exprs|::EXPRESSION_CAPACITY];
 }
@@ -64,6 +68,25 @@ public machine evaluate_unsigned(
     carrier_id: u32,
     width: u32
 ) -> |tside|::IndexValue {
+    let empty: [u32; 0] = [];
+    let kinds: [u8; 0] = [];
+    let values: [|tside|::IndexValue; 0] = [];
+    evaluate_bound(page, root, types, carrier_id, width, @empty[..], @kinds[..], @empty[..], @values[..])
+}
+
+// A bound constant is a leaf of the existing expression DAG. Its defining
+// page has already checked its carrier. Never look up its spelling here.
+public machine evaluate_bound(
+    page: @|exprs|::ExpressionTable,
+    root: |rel|::PageHandle,
+    types: @mutable [u32],
+    carrier_id: u32,
+    width: u32,
+    bindings: @[u32],
+    kinds: @[u8],
+    carriers: @[u32],
+    values: @[|tside|::IndexValue]
+) -> |tside|::IndexValue {
     let id: u64 = root.arena_index as u64;
     transition {
         id == 0 || id > page.count || id > page.nodes.length -> |tside|::IndexValue::Unknown,
@@ -71,7 +94,8 @@ public machine evaluate_unsigned(
         _ ->
             match page.nodes[id - 1] {
                 |exprs|::ExpressionNode::Integer { value,.. } if fits(value, width) -> |tside|::IndexValue::Literal { value: value.magnitude },
-                |exprs|::ExpressionNode::Binary { .. } -> evaluate_binary(page, id, root.generation, types, carrier_id, width),
+                |exprs|::ExpressionNode::Binary { .. } ->
+                    evaluate_binary(page, id, root.generation, types, carrier_id, width, bindings, kinds, carriers, values),
                 _ -> |tside|::IndexValue::Unknown
             }
     }
@@ -83,14 +107,18 @@ machine evaluate_binary(
     generation: u32,
     types: @mutable [u32],
     carrier_id: u32,
-    width: u32
+    width: u32,
+    bindings: @[u32],
+    kinds: @[u8],
+    carriers: @[u32],
+    values: @[|tside|::IndexValue]
 ) -> |tside|::IndexValue
     requires id > 0 && id <= |exprs|::EXPRESSION_CAPACITY {
     mutable work: Evaluation;
     work.carrier_id = carrier_id;
     work.width = width;
     work.needed[id - 1] = true;
-    let first: u64 = mark(page, generation, id, id, @mutable work);
+    let first: u64 = mark(page, bindings, kinds, carriers, values, generation, id, id, @mutable work);
     transition {
         first == 0 || first > id -> |tside|::IndexValue::Unknown,
         !fold(page, types, first - 1, id, @mutable work) -> |tside|::IndexValue::Unknown,
@@ -104,10 +132,32 @@ machine evaluate_binary(
     }
 }
 
+// The caller checks the use-site carrier before reading the magnitude.
+// A parameter or runtime local cannot become a constant by sharing a name.
+public machine constant_value(
+    symbol: u32,
+    kinds: @[u8],
+    values: @[|tside|::IndexValue]
+) -> |tside|::IndexValue {
+    let slot: u64 = (symbol as u64) -| 1;
+    transition symbol != 0 && slot < kinds.length && slot < values.length && kinds[slot] == |symbols|::KIND_CONSTANT {
+        false -> |tside|::IndexValue::Unknown,
+        true ->
+            match values[slot] {
+                |tside|::IndexValue::NarrowUnsigned { value } -> |tside|::IndexValue::Literal { value: value },
+                _ -> values[slot]
+            }
+    }
+}
+
 // Zero denotes an invalid edge. Each selected edge must descend on this
 // page and retain the generation of the root.
 machine mark(
     page: @|exprs|::ExpressionTable,
+    bindings: @[u32],
+    kinds: @[u8],
+    carriers: @[u32],
+    values: @[|tside|::IndexValue],
     generation: u32,
     id: u64,
     first: u64,
@@ -117,7 +167,7 @@ machine mark(
     terminates by id {
     transition {
         id == 0 || id < first -> first,
-        !work.needed[id - 1] -> mark(page, generation, id - 1, first, work),
+        !work.needed[id - 1] -> mark(page, bindings, kinds, carriers, values, generation, id - 1, first, work),
         _ ->
             match page.nodes[id - 1] {
                 |exprs|::ExpressionNode::Binary { expression } -> {
@@ -136,6 +186,10 @@ machine mark(
                             };
                             mark(
                                 page,
+                                bindings,
+                                kinds,
+                                carriers,
+                                values,
                                 generation,
                                 id - 1,
                                 match lower < first {
@@ -147,9 +201,26 @@ machine mark(
                         }
                     }
                 },
+                |exprs|::ExpressionNode::Name { .. } if id <= bindings.length -> {
+                    let symbol: u32 = bindings[id - 1];
+                    let slot: u64 = (symbol as u64) -| 1;
+                    transition slot < carriers.length && carriers[slot] == work.carrier_id {
+                        false -> 0,
+                        true ->
+                            match constant_value(symbol, kinds, values) {
+                                |tside|::IndexValue::Literal { value } -> {
+                                    work.landed[id - 1] = true;
+                                    work.values[id - 1] = value;
+                                    mark(page, bindings, kinds, carriers, values, generation, id - 1, first, work)
+                                },
+                                _ -> 0
+                            }
+                    }
+                },
                 |exprs|::ExpressionNode::Integer { value,.. } if fits(value, work.width) -> {
+                    work.landed[id - 1] = value.has_landing;
                     work.values[id - 1] = value.magnitude;
-                    mark(page, generation, id - 1, first, work)
+                    mark(page, bindings, kinds, carriers, values, generation, id - 1, first, work)
                 },
                 _ -> 0
             }
@@ -171,20 +242,24 @@ machine fold(
         !accepts(types, slot, work.carrier_id) -> false,
         _ ->
             match page.nodes[slot] {
+                |exprs|::ExpressionNode::Name { .. } if within_width(work.values[slot], work.width) -> fold(page, types, slot + 1, end, work),
                 |exprs|::ExpressionNode::Integer { .. } -> fold(page, types, slot + 1, end, work),
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let left: u64 = expression.left.arena_index as u64;
                     let right: u64 = expression.right.arena_index as u64;
                     transition left > 0 && left <= slot && left <= work.values.length && right > 0 && right <= slot && right <= work.values.length {
                         false -> false,
-                        true ->
-                            match combine(expression.operator, work.values[left - 1], work.values[right - 1]) {
+                        true -> {
+                            let landed: bool8 = work.landed[left - 1] || work.landed[right - 1];
+                            match combine(expression.operator, work.values[left - 1], work.values[right - 1], landed) {
                                 |tside|::IndexValue::Literal { value } if within_width(value, work.width) -> {
+                                    work.landed[slot] = landed;
                                     work.values[slot] = value;
                                     fold(page, types, slot + 1, end, work)
                                 },
                                 _ -> false
                             }
+                        }
                     }
                 },
                 _ -> false
@@ -218,7 +293,8 @@ machine record_operations(
 machine combine(
     operator: |exprs|::BinaryOperator,
     a: u64,
-    b: u64
+    b: u64,
+    landed: bool8
 ) -> |tside|::IndexValue {
     transition {
         operator in |exprs|::BinaryOperator::Add && a <= 18446744073709551615u64 - b -> |tside|::IndexValue::Literal { value: a +| b },
@@ -226,8 +302,8 @@ machine combine(
         operator in |exprs|::BinaryOperator::Multiply && b == 0 -> |tside|::IndexValue::Literal { value: 0 },
         b == 0 -> |tside|::IndexValue::Unknown,
         operator in |exprs|::BinaryOperator::Multiply && a <= 18446744073709551615u64 / b -> |tside|::IndexValue::Literal { value: a *| b },
-        operator in |exprs|::BinaryOperator::Divide -> |tside|::IndexValue::Literal { value: a / b },
-        operator in |exprs|::BinaryOperator::Modulo -> |tside|::IndexValue::Literal { value: a % b },
+        operator in |exprs|::BinaryOperator::Divide && (landed || a % b == 0) -> |tside|::IndexValue::Literal { value: a / b },
+        operator in |exprs|::BinaryOperator::Modulo && landed -> |tside|::IndexValue::Literal { value: a % b },
         _ -> |tside|::IndexValue::Unknown
     }
 }
