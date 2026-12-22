@@ -1,6 +1,6 @@
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
-use codecs/proofs/proposition_table.omg as propositions;
+use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
 use verification/operation_evidence.omg as evidence;
 use codecs/structural/structural_operation_encode.omg as enc;
 use codecs/values/semantic_prefix.omg as prefix;

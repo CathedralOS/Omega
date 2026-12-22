@@ -565,7 +565,6 @@
 17 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/invocations.omg
 5 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
 6 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/results_dispatch.omg
-2 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/comparison_terms.omg
 7 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/content_projections.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/integer_types.omg
 10 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/quotients.omg
@@ -585,7 +584,6 @@
 9 source/subsystems/compiler/psi/artifact/wire/codecs/machines/task_activation.omg
 11 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/math_proof_slots.omg
 20 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope.omg
-5 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proposition_table.omg
 4 source/subsystems/compiler/psi/artifact/wire/codecs/providers/installed_interrupts.omg
 10 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/access_and_calling_catalog.omg
 8 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/callable_and_contract_catalog.omg

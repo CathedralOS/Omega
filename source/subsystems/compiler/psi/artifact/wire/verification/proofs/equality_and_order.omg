@@ -2,7 +2,7 @@
 // These rules use structural equality only. IDs have no ordering meaning.
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rule;
 use {psi_proof_admission}/kernel/equality_and_order_rules.omg as kernel;
-use codecs/proofs/proposition_table.omg as prop;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop;
 use verification/proofs/integer_math_normalization.omg as normalize;
 use {wire}/record_views.omg as views;
 

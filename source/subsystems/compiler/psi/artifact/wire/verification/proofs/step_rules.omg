@@ -3,7 +3,7 @@
 // separate obligations for full proof admission.
 use verification/proofs/equality_and_order.omg as relation;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rule;
-use codecs/proofs/proposition_table.omg as prop;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop;
 use {wire}/record_views.omg as views;
 
 public machine conclusions_match(

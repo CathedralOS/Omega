@@ -5,7 +5,7 @@ use codecs/layout/place_set.omg as sets;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
-use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as err;

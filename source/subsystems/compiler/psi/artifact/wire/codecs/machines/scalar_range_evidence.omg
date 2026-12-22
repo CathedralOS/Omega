@@ -2,7 +2,7 @@ use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/integer_predicates.omg as predicates;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/scalar_requirements.omg as conditions;
-use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/machines/operand_ranges.omg;
 use codecs/machines/field_sources.omg;

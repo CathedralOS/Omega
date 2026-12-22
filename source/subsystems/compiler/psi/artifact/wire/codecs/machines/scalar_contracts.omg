@@ -7,7 +7,7 @@ use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/machines/scalar_crash_routes.omg as crash_routes;
-use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/machines/operand_ranges.omg;
 use codecs/machines/field_sources.omg;

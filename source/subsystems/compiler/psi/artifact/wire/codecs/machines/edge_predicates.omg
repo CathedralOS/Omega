@@ -3,7 +3,7 @@
 use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/layout/native_record_places.omg as homes;
-use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;

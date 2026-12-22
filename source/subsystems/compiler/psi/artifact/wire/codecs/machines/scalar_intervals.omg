@@ -2,7 +2,7 @@
 // inspection. Each side supplies the operands visible at its own call site.
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/structural/structural_operation_encode.omg as sop_enc;
-use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/declarations/places.omg;
 
 public data ScalarInterval [copy] {
