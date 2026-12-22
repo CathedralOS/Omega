@@ -154,8 +154,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/examination.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/witnesses.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs
-3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/provider_supply.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/validation.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_inputs/case_membership.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_inputs/contents.rs

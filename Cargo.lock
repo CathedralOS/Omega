@@ -360,7 +360,6 @@ dependencies = [
  "numerics",
  "optimization",
  "prepared-typed-trees-to-lowered-program",
- "provider-choice-inputs",
  "psi-authorization",
  "psi-provider-selections",
  "psi-publication-records",

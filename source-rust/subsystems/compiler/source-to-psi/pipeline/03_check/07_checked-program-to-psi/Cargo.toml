@@ -9,7 +9,6 @@ autobenches = false
 
 
 [dependencies]
-provider-choice-inputs = { path = "../../../representations/provider-choice-inputs", default-features = false }
 published-source-invocation = { path = "../../../representations/published-source-invocation", default-features = false }
 build-model = { path = "../../../../build/model" }
 application-identity = { path = "../../../../psi/identities/applications" }
