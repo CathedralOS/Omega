@@ -24,7 +24,7 @@ public machine snapshot(
                         false -> |types|::IndexValue::Unknown
                     },
                 |exprs|::ExpressionNode::Member { value } -> {
-                    let capture: u32 = capture_index(expressions, value);
+                    let capture: u32 = capture_index(expressions, resolved, value, typed);
                     match capture != 0 && id <= typed.member_fields.length && typed.member_fields[id - 1] != 0 && |types|::is_int_type(
                             @typed.pool,
                             typed.expr_types[id - 1]
@@ -60,10 +60,33 @@ public machine snapshot(
 
 // A field index identifies one captured subject. Matches have capture
 // handles. A record let shares the initializer handle between its projections.
-// Give the two handle tables disjoint positions, keeping zero for an unbound field.
+// Ordinary projections share the first receiver occurrence until a write.
+// Use disjoint positions for each source, keeping zero for an unbound field.
+machine receiver_binding(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: |rel|::PageHandle
+) -> u64 {
+    let row: u64 = receiver.arena_index as u64;
+    transition {
+        receiver.generation == 0 || row == 0 || row > expressions.count || row > expressions.nodes.length || row > resolved.expr_syms.length -> 0,
+        expressions.nodes[row - 1] in |exprs|::ExpressionNode::Name -> {
+            let symbol: u32 = resolved.expr_syms[row - 1];
+            let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, symbol);
+            match kind == |symbols|::KIND_PARAMETER || kind == |symbols|::KIND_LOCAL {
+                true -> symbol as u64,
+                false -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine capture_index(
     expressions: @|exprs|::ExpressionTable,
-    projection: |exprs|::TableMemberExpression
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    projection: |exprs|::TableMemberExpression,
+    typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
     let receiver: |rel|::PageHandle = projection.receiver;
     let row: u64 = receiver.arena_index as u64;
@@ -80,6 +103,13 @@ machine capture_index(
                     let original: |rel|::PageHandle = |exprs|::captured_subject(expressions, value.capture, receiver.generation);
                     match original.arena_index != 0 && value.pattern_head.arena_index != 0 {
                         true -> value.capture.arena_index,
+                        false -> 0
+                    }
+                },
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let binding: u64 = receiver_binding(expressions, resolved, receiver);
+                    match binding > 0 && binding <= typed.receiver_captures.length {
+                        true -> typed.receiver_captures[binding - 1],
                         false -> 0
                     }
                 },
@@ -102,7 +132,21 @@ public machine bind_projection(
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
     let empty: [u32; 1] = [0];
-    let capture: u32 = capture_index(expressions, projection);
+    let prior: u32 = capture_index(expressions, resolved, projection, typed);
+    let capture: u32 = match prior != 0 || projection.record_projection {
+        true -> prior,
+        false -> {
+            let binding: u64 = receiver_binding(expressions, resolved, projection.receiver);
+            let position: u64 = |exprs|::SUBJECT_CAPTURE_CAPACITY + |exprs|::EXPRESSION_CAPACITY + (projection.receiver.arena_index as u64);
+            match binding > 0 && binding <= typed.receiver_captures.length && position <= 4294967295u64 {
+                true -> {
+                    typed.receiver_captures[binding - 1] = position as u32;
+                    position as u32
+                },
+                false -> 0
+            }
+        }
+    };
     bind_indices(expressions, resolved, Source::Payload { capture: capture }, @empty[..0], declared, typed)
 }
 
@@ -211,15 +255,13 @@ machine bind_indices(
     ) -> u32 {
         let position: u32 = |types|::type_data_b(@typed.pool, original);
         let symbol: u32 = |types|::type_data_a(@typed.pool, original);
-        let field: bool8 = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
-        // Written arguments already carry the caller's indices. Only
-        // the callee's own parameters refer to operand positions.
+        let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, symbol);
+        // Instantiation has already substituted the caller's indices. Only
+        // a callee parameter or an uncaptured sibling field needs a value.
         let bind: bool8 = match source {
             Source::Call { callee,.. } ->
-                |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length
-                    && resolved.symbol_parent[(symbol - 1) as u64] == callee,
-            Source::Payload { .. } -> !(field && position != 0u32),
-            Source::Construction { .. } -> !(field && position != 0u32)
+                kind == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(symbol - 1) as u64] == callee,
+            _ -> kind == |symbols|::KIND_FIELD && position == 0
         };
         transition bind {
             false -> original,
@@ -227,21 +269,17 @@ machine bind_indices(
                 let captured: |types|::IndexValue = match source {
                     Source::Call { operands,.. } -> {
                         let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
-                        match !field && operands.start.arena_index > 0 && position < operands.count {
+                        match operands.start.arena_index > 0 && position < operands.count {
                             true -> capture_operand(expressions, resolved, handle, typed),
                             false -> |types|::IndexValue::Unknown
                         }
                     },
                     Source::Payload { capture } ->
-                        match field && position == 0 && capture != 0 {
+                        match capture != 0 {
                             true -> |types|::IndexValue::Input { symbol: symbol, position: capture },
                             false -> |types|::IndexValue::Unknown
                         },
-                    Source::Construction { base, count as field_count } ->
-                        match field && position == 0 {
-                            true -> capture_field(expressions, resolved, fields, base, field_count, symbol, typed),
-                            false -> |types|::IndexValue::Unknown
-                        }
+                    Source::Construction { base, count as field_count } -> capture_field(expressions, resolved, fields, base, field_count, symbol, typed)
                 };
                 match captured {
                     |types|::IndexValue::Input { symbol as binder,.. } ->
@@ -438,6 +476,24 @@ public machine unused_input(
     }
 }
 
+// A field write also ends the identity used by its siblings.
+public machine invalidate_place(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    target: |rel|::PageHandle,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    let row: u64 = target.arena_index as u64;
+    transition row > 0 && row <= expressions.count && row <= expressions.nodes.length {
+        true ->
+            match expressions.nodes[row - 1] {
+                |exprs|::ExpressionNode::Member { value } -> invalidate(resolved, value.receiver, typed),
+                _ -> invalidate(resolved, target, typed)
+            },
+        false -> {}
+    }
+}
+
 public machine invalidate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     target: |rel|::PageHandle,
@@ -456,6 +512,7 @@ public machine invalidate(
         transition binding > 0 && binding <= typed.index_values.length {
             true -> {
                 typed.index_values[binding - 1] = |types|::IndexValue::Unknown;
+                typed.receiver_captures[binding - 1] = 0;
             },
             false -> {}
         }

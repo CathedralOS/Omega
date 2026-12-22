@@ -713,108 +713,6 @@ impl Selector<'_> {
             } => {
                 self.borrow_at(result.place, *address, *element_count)?;
             }
-            Operation::InitializeByteRun {
-                result,
-                source,
-                source_base_offset,
-                source_length_offset,
-                result_base_offset,
-                result_length_offset,
-                result_count_offset,
-                element_layout,
-                ..
-            } => {
-                self.initialize_byte_run(
-                    result.place,
-                    source.place,
-                    *source_base_offset,
-                    *source_length_offset,
-                    *result_base_offset,
-                    *result_length_offset,
-                    *result_count_offset,
-                    *element_layout,
-                )?;
-            }
-            Operation::SplitRun {
-                result,
-                source,
-                cut,
-                source_base_offset,
-                source_length_offset,
-                source_count_offset,
-                left_base_offset,
-                left_length_offset,
-                left_count_offset,
-                right_base_offset,
-                right_length_offset,
-                right_count_offset,
-                ..
-            } => {
-                self.split_run(
-                    result.place,
-                    source.place,
-                    *cut,
-                    (
-                        *source_base_offset,
-                        *source_length_offset,
-                        *source_count_offset,
-                    ),
-                    (*left_base_offset, *left_length_offset, *left_count_offset),
-                    (
-                        *right_base_offset,
-                        *right_length_offset,
-                        *right_count_offset,
-                    ),
-                )?;
-            }
-            Operation::MergeRun {
-                result,
-                left,
-                right,
-                left_base_offset,
-                left_length_offset,
-                left_count_offset,
-                right_base_offset,
-                right_length_offset,
-                right_count_offset,
-                result_base_offset,
-                result_length_offset,
-                result_count_offset,
-                ..
-            } => {
-                self.merge_run(
-                    result.place,
-                    left.place,
-                    right.place,
-                    (*left_base_offset, *left_length_offset, *left_count_offset),
-                    (
-                        *right_base_offset,
-                        *right_length_offset,
-                        *right_count_offset,
-                    ),
-                    (
-                        *result_base_offset,
-                        *result_length_offset,
-                        *result_count_offset,
-                    ),
-                )?;
-            }
-            Operation::EstablishRunSlice {
-                result,
-                source,
-                source_pointer_offsets,
-                source_base_offset,
-                source_count_offset,
-                ..
-            } => {
-                self.establish_run_slice(
-                    result.place,
-                    source.place,
-                    source_pointer_offsets,
-                    *source_base_offset,
-                    *source_count_offset,
-                )?;
-            }
             Operation::CoreResidentStore { .. }
             | Operation::CoreResidentLoad { .. }
             | Operation::CoreResidentProject { .. } => {
@@ -1113,10 +1011,6 @@ impl Selector<'_> {
                     | Operation::ReleaseActivationClaim { .. }
                     | Operation::SplitActivationClaim { .. }
                     | Operation::MergeActivationClaim { .. }
-                    | Operation::SplitRun { .. }
-                    | Operation::MergeRun { .. }
-                    | Operation::InitializeByteRun { .. }
-                    | Operation::EstablishRunSlice { .. }
                     | Operation::CoreResidentStore { .. }
                     | Operation::CoreResidentLoad { .. }
                     | Operation::CoreResidentProject { .. }

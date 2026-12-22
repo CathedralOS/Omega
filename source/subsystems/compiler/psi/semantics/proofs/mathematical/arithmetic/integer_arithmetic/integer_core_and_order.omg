@@ -1,11 +1,7 @@
+// Integer theory handles and shared proof-term constructors.
 use plain_data.omg as plain;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
-// Integer declarations, term construction and executable arithmetic.
-// Mirrors:
-// `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/`
-// `{arithmetic.rs, core.rs, compare.rs, clamp.rs, mul.rs, pow2.rs}` and `order/`.
-//
 use {psi_mathematical_term_arena}/prefix.omg;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -22,8 +18,6 @@ public const ARITH_STATUS_STACK_OVERFLOW: u8 = 9u8;
 public const ARITH_STATUS_STEP_CEILING: u8 = 10u8;
 public const ARITH_STATUS_OVERFLOW: u8 = 11u8;
 public const U32_MAXIMUM: u32 = 4294967295u32;
-public const U64_MAXIMUM: u64 = 18446744073709551615u64;
-public const U64_MUL_SAFE_BOUND: u64 = 4294967295u64;
 
 // All levels used by the integer signature. Its two recursors quantify
 // over the universe of their motive, while applications instantiate it.
@@ -297,6 +291,270 @@ public data IntegerFloorDivLaws [copy] {
     int_floor_div_upper: u32;
 }
 
+public data BinaryOps [copy] {
+    cmp3: u32;
+    cmp_lt: u32;
+    cmp_eq: u32;
+    cmp_gt: u32;
+    cmp3_rec: u32;
+    bin_pos: u32;
+    pos_one: u32;
+    pos_x0: u32;
+    pos_x1: u32;
+    pos_rec: u32;
+    bin_int: u32;
+    bin_zero: u32;
+    bin_pos_ctor: u32;
+    bin_neg_ctor: u32;
+    bin_int_rec: u32;
+    cmp3_flip: u32;
+    cmp3_is_lt: u32;
+    cmp3_is_eq: u32;
+    pos_cmp_acc: u32;
+    pos_eq: u32;
+    pos_lt: u32;
+    pos_le: u32;
+    bin_neg: u32;
+    bin_eq: u32;
+    bin_lt: u32;
+    bin_le: u32;
+}
+
+public data BinaryArithOps [copy] {
+    pos_succ: u32;
+    pos_pred_double: u32;
+    pos_pred_int: u32;
+    pos_add_pair: u32;
+    pos_add: u32;
+    pos_add_carry: u32;
+    pos_sub_pair: u32;
+    pos_sub_int: u32;
+    pos_sub_pos: u32;
+    pos_mul: u32;
+    bin_double: u32;
+    bin_odd: u32;
+    bin_succ: u32;
+    bin_pred: u32;
+    bin_add: u32;
+    bin_sub: u32;
+    bin_mul: u32;
+    pos_pred_double_succ: u32;
+    pos_sub_add_cancel: u32;
+}
+
+public data BinaryOrderLaws [copy] {
+    bin_eq_sym: u32;
+    bin_eq_true_to_id: u32;
+    bin_eq_to_le: u32;
+    bin_lt_to_le: u32;
+    bin_eq_trans: u32;
+    bin_le_trans: u32;
+    bin_lt_trans: u32;
+    bin_lt_le_trans: u32;
+    bin_le_lt_trans: u32;
+    bin_pos_ne_zero: u32;
+    bin_neg_ne_zero: u32;
+}
+
+public data BinaryIntBridge [copy] {
+    pos_to_int: u32;
+    bin_to_int: u32;
+    nat_to_bin: u32;
+    int_to_bin: u32;
+    bin_neg_neg: u32;
+    bin_neg_succ: u32;
+    bin_neg_pred: u32;
+    bin_succ_succ_double: u32;
+    nat_to_bin_double: u32;
+    bin_neg_double: u32;
+    bin_pred_pred_double: u32;
+    bin_succ_double_eq_odd: u32;
+    bin_pred_double_eq_odd_pred: u32;
+    int_to_bin_zero: u32;
+    int_to_bin_one: u32;
+    int_to_bin_double: u32;
+    int_to_bin_odd: u32;
+    int_to_bin_neg: u32;
+    int_to_bin_pos_to_int: u32;
+    int_to_bin_bin_to_int: u32;
+}
+
+public data IntegerBinaryAddLaws [copy] {
+    int_sub_add_cancel_right: u32;
+    int_succ_double: u32;
+    int_succ_odd: u32;
+    int_add_dd: u32;
+    int_add_do: u32;
+    int_add_od: u32;
+    int_add_oo: u32;
+}
+
+public data IntegerBitwiseOps [copy] {
+    nat_lsb: u32;
+    nat_half: u32;
+    nat_bit_cons: u32;
+    nat_bit_op: u32;
+    bool_and: u32;
+    bool_or: u32;
+    bool_and_not: u32;
+    nat_and: u32;
+    nat_or: u32;
+    nat_and_not: u32;
+    int_and: u32;
+    int_or: u32;
+}
+
+public data IntegerBitwiseLaws [copy] {
+    int_and_comm: u32;
+    int_or_comm: u32;
+    int_and_zero_left: u32;
+    int_and_zero_right: u32;
+    int_or_zero_left: u32;
+    int_or_zero_right: u32;
+    int_double_nonneg: u32;
+    int_odd_nonneg: u32;
+    int_pow2_step: u32;
+    int_mul_pow2_zero: u32;
+    int_mul_pow2_step: u32;
+    int_and_double_double: u32;
+    int_and_double_odd: u32;
+    int_and_odd_double: u32;
+    int_and_odd_odd: u32;
+    int_or_double_double: u32;
+    int_or_double_odd: u32;
+    int_or_odd_double: u32;
+    int_or_odd_odd: u32;
+    int_and_nonneg: u32;
+    int_and_le_right: u32;
+    int_or_ge_left: u32;
+    int_or_ge_right: u32;
+    int_or_lt_pow2: u32;
+    int_and_nonneg_any_left: u32;
+    int_and_le_right_any_left: u32;
+    int_or_ge_left_any_left: u32;
+    int_or_neg_le_neg_one: u32;
+    int_or_lt_pow2_any_left: u32;
+    int_and_split_pow2: u32;
+    int_or_split_pow2: u32;
+    int_sub_add_one: u32;
+    int_sub_add_cancel_right: u32;
+    int_succ_double: u32;
+    int_succ_odd: u32;
+    int_add_dd: u32;
+    int_add_do: u32;
+    int_add_od: u32;
+    int_add_oo: u32;
+}
+
+public data BinaryDivSqrtOps [copy] {
+    bin_div_rem_ty: u32;
+    bin_div_rem_mk: u32;
+    bin_div_rem_rec: u32;
+    pos_div_rem: u32;
+    pos_div_rem_unique: u32;
+    pos_isqrt_rem: u32;
+    pos_isqrt_rem_unique: u32;
+}
+
+public data IeeeOps [copy] {
+    ieee_meaning: u32;
+    ieee_nan: u32;
+    ieee_neg_inf: u32;
+    ieee_pos_inf: u32;
+    ieee_neg_zero: u32;
+    ieee_finite: u32;
+    ieee_meaning_rec: u32;
+    ord_val: u32;
+    ieee_to_ord: u32;
+    ord_eq: u32;
+    ord_lt: u32;
+    ord_le: u32;
+    ieee_eq: u32;
+    ieee_lt: u32;
+    ieee_le: u32;
+}
+
+public data IeeeOrderLaws [copy] {
+    ieee_meaning: u32;
+    ieee_nan: u32;
+    ieee_neg_inf: u32;
+    ieee_pos_inf: u32;
+    ieee_neg_zero: u32;
+    ieee_finite: u32;
+    ieee_meaning_rec: u32;
+    ieee_eq: u32;
+    ieee_lt: u32;
+    ieee_le: u32;
+    ieee_eq_sym_eq: u32;
+    ieee_eq_sym: u32;
+    ieee_eq_trans: u32;
+    ieee_eq_to_le: u32;
+    ieee_lt_to_le: u32;
+    ieee_le_trans: u32;
+    ieee_lt_trans: u32;
+    ieee_lt_le_trans: u32;
+    ieee_le_lt_trans: u32;
+    ieee_eq_nonzero_finite_to_id: u32;
+}
+
+public data IeeeBasicOps [copy] {
+    bit_list: u32;
+    bit_nil: u32;
+    bit_0: u32;
+    bit_1: u32;
+    bit_list_rec: u32;
+    count: u32;
+    count_z: u32;
+    count_s: u32;
+    count_rec: u32;
+    split_bits_ty: u32;
+    split_small: u32;
+    split_full: u32;
+    split_bits_rec: u32;
+    split_bits: u32;
+    prepend_bits: u32;
+    prepend_zeros: u32;
+    bitlist_all_zero: u32;
+    ieee_negate: u32;
+    ieee_min: u32;
+    ieee_max: u32;
+    ieee_widen_32_to_64: u32;
+    ieee_narrow_64_to_32: u32;
+    strip_ty: u32;
+    strip_mk: u32;
+    strip_rec: u32;
+    sl_ty: u32;
+    sl_mk: u32;
+    sl_rec: u32;
+    narrow_ty: u32;
+    narrow_zero: u32;
+    narrow_inf: u32;
+    narrow_fin: u32;
+    narrow_rec: u32;
+    rem_info_ty: u32;
+    ri_mk: u32;
+    ri_rec: u32;
+    strip_msb: u32;
+    split_bitlist: u32;
+    bitlist_all_one: u32;
+    bitlist_to_bin: u32;
+    pad_to_bits: u32;
+    bitlist_rem_info: u32;
+    round_up_pos: u32;
+    widen_sub_dispatch: u32;
+    widen_mag: u32;
+    narrow_sub: u32;
+    narrow_norm: u32;
+    narrow_after_7: u32;
+    narrow_after_52: u32;
+    narrow_mag: u32;
+    wrap_narrow_res: u32;
+}
+
+public data IeeeNarrowWidenLaw [copy] {
+    ieee_narrow_widen_32: u32;
+}
+
 public data IntegerTheory [copy] {
     has_core: bool8;
     core: IntegerCore;
@@ -318,20 +576,32 @@ public data IntegerTheory [copy] {
     clamp_laws: IntegerClampLaws;
     has_mul_laws: bool8;
     mul_laws: IntegerMulLaws;
+    has_binary_ops: bool8;
+    binary_ops: BinaryOps;
+    has_ieee_ops: bool8;
+    ieee_ops: IeeeOps;
+    has_ieee_order_laws: bool8;
+    ieee_order_laws: IeeeOrderLaws;
+    has_ieee_basic_ops: bool8;
+    ieee_basic_ops: IeeeBasicOps;
+    has_ieee_narrow_widen_law: bool8;
+    ieee_narrow_widen_law: IeeeNarrowWidenLaw;
+    has_binary_arith_ops: bool8;
+    binary_arith_ops: BinaryArithOps;
+    has_binary_order_laws: bool8;
+    binary_order_laws: BinaryOrderLaws;
+    has_binary_int_bridge: bool8;
+    binary_int_bridge: BinaryIntBridge;
+    has_binary_add_laws: bool8;
+    binary_add_laws: IntegerBinaryAddLaws;
+    has_bitwise_ops: bool8;
+    bitwise_ops: IntegerBitwiseOps;
+    has_bitwise_laws: bool8;
+    bitwise_laws: IntegerBitwiseLaws;
+    has_binary_div_sqrt: bool8;
+    binary_div_sqrt: BinaryDivSqrtOps;
     has_pow2_laws: bool8;
     pow2_laws: IntegerPow2Laws;
-}
-
-// Exact inductive signed integer mirroring `Inductive Int := NonNeg Nat | NegSucc Nat`.
-// `NonNeg(magnitude)` represents `+magnitude`; `NegSucc(magnitude)` represents `-(magnitude + 1)`.
-public data KernelIntValue [copy] {
-    is_neg_succ: bool8;
-    magnitude: u64;
-}
-
-public data KernelIntResult [copy] {
-    ok: bool8;
-    value: KernelIntValue;
 }
 
 // --- Arena Initialization & Low-Level Term Node Operations ---
@@ -387,6 +657,18 @@ public machine integer_theory_reset(
     theory.has_compare_laws = false;
     theory.has_clamp_laws = false;
     theory.has_mul_laws = false;
+    theory.has_binary_ops = false;
+    theory.has_ieee_ops = false;
+    theory.has_ieee_order_laws = false;
+    theory.has_ieee_basic_ops = false;
+    theory.has_ieee_narrow_widen_law = false;
+    theory.has_binary_arith_ops = false;
+    theory.has_binary_order_laws = false;
+    theory.has_binary_int_bridge = false;
+    theory.has_binary_add_laws = false;
+    theory.has_bitwise_ops = false;
+    theory.has_bitwise_laws = false;
+    theory.has_binary_div_sqrt = false;
     theory.has_pow2_laws = false;
 }
 
@@ -509,6 +791,22 @@ public machine term_apply(
     argument_term: u32
 ) -> u32 {
     arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_APPLY, payload: 0u32, c0: function_term, c1: argument_term, c2: 0u32, c3: 0u32 })
+}
+
+public machine term_apply_many(
+    arena: @mutable IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    head: u32,
+    arguments: @[u32]
+) -> u32
+    terminates by arguments.length {
+    transition {
+        arguments.length == 0 || arena.status != ARITH_STATUS_OK -> head,
+        _ -> {
+            let next: u32 = term_apply(arena, terms, head, arguments[0]);
+            term_apply_many(arena, terms, next, @arguments[1..])
+        }
+    }
 }
 
 public machine term_apply_four(
@@ -1095,6 +1393,21 @@ public machine wrap_lambdas(
 
 // --- Layer 1: IntegerCore (1:1 with `core.rs::emit_core`, 28 declarations) ---
 
+public machine valid_prefix(
+    arena: @mutable IntegerProofState,
+    terms: @[|tw|::TermNode],
+    decls: @[|tw|::Declaration]
+) -> bool8 {
+    transition {
+        arena.status != ARITH_STATUS_OK -> false,
+        arena.term_count <= terms.length && arena.declaration_count <= decls.length -> true,
+        _ -> {
+            arena.status = ARITH_STATUS_INVALID_HANDLE;
+            false
+        }
+    }
+}
+
 public machine ensure_integer_core(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
@@ -1103,14 +1416,7 @@ public machine ensure_integer_core(
     decls: @mutable [|tw|::Declaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
-    transition {
-        arena.status != ARITH_STATUS_OK -> false,
-        arena.term_count > terms.length || arena.declaration_count > decls.length -> {
-            arena.status = ARITH_STATUS_INVALID_HANDLE;
-            false
-        },
-        _ -> available(arena, terms, memo, work, decls, theory)
-    }
+    valid_prefix(arena, @terms[..], @decls[..]) && available(arena, terms, memo, work, decls, theory)
 }
 
 machine available(
@@ -1656,412 +1962,4 @@ machine build_int_lt_body(
     let left_plus_one: u32 = term_apply2(arena, terms, int_add_decl, var_one, one_term);
     let le_term: u32 = term_apply2(arena, terms, int_le_decl, left_plus_one, var_zero);
     term_lambda2(arena, terms, int_term, int_term, le_term)
-}
-
-// --- Exact Executable `KernelIntValue` Semantics (`NonNeg Nat | NegSucc Nat`) ---
-
-public machine kernel_int_nonneg(
-    magnitude: u64
-) -> KernelIntValue {
-    KernelIntValue { is_neg_succ: false, magnitude: magnitude }
-}
-
-public machine kernel_int_negsucc(
-    magnitude: u64
-) -> KernelIntValue {
-    KernelIntValue { is_neg_succ: true, magnitude: magnitude }
-}
-
-public machine kernel_int_zero(
-) -> KernelIntValue {
-    KernelIntValue { is_neg_succ: false, magnitude: 0u64 }
-}
-
-public machine kernel_int_one(
-) -> KernelIntValue {
-    KernelIntValue { is_neg_succ: false, magnitude: 1u64 }
-}
-
-public machine kernel_int_neg_one(
-) -> KernelIntValue {
-    KernelIntValue { is_neg_succ: true, magnitude: 0u64 }
-}
-
-public machine kernel_int_neg_two(
-) -> KernelIntValue {
-    KernelIntValue { is_neg_succ: true, magnitude: 1u64 }
-}
-
-public machine kernel_int_equals(
-    left_value: KernelIntValue,
-    right_value: KernelIntValue
-) -> bool8 {
-    left_value.is_neg_succ == right_value.is_neg_succ && left_value.magnitude == right_value.magnitude
-}
-
-public machine kernel_int_is_nonneg(
-    value: KernelIntValue
-) -> bool8 {
-    !value.is_neg_succ
-}
-
-public machine kernel_int_is_pos(
-    value: KernelIntValue
-) -> bool8 {
-    !value.is_neg_succ && value.magnitude > 0u64
-}
-
-public machine kernel_int_succ(
-    value: KernelIntValue
-) -> KernelIntResult {
-    match value.is_neg_succ {
-        false ->
-            match value.magnitude < U64_MAXIMUM {
-                true -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: false, magnitude: value.magnitude + 1u64 }
-                    },
-                false -> KernelIntResult { ok: false, value: kernel_int_zero() }
-            },
-        true ->
-            match value.magnitude == 0u64 {
-                true -> KernelIntResult { ok: true, value: kernel_int_zero() },
-                false -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: true, magnitude: value.magnitude - 1u64 }
-                    }
-            }
-    }
-}
-
-public machine kernel_int_pred(
-    value: KernelIntValue
-) -> KernelIntResult {
-    match value.is_neg_succ {
-        false ->
-            match value.magnitude == 0u64 {
-                true -> KernelIntResult { ok: true, value: kernel_int_neg_one() },
-                false -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: false, magnitude: value.magnitude - 1u64 }
-                    }
-            },
-        true ->
-            match value.magnitude < U64_MAXIMUM {
-                true -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: true, magnitude: value.magnitude + 1u64 }
-                    },
-                false -> KernelIntResult { ok: false, value: kernel_int_zero() }
-            }
-    }
-}
-
-public machine kernel_int_neg(
-    value: KernelIntValue
-) -> KernelIntResult {
-    match value.is_neg_succ {
-        false ->
-            match value.magnitude == 0u64 {
-                true -> KernelIntResult { ok: true, value: kernel_int_zero() },
-                false -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: true, magnitude: value.magnitude - 1u64 }
-                    }
-            },
-        true ->
-            match value.magnitude < U64_MAXIMUM {
-                true -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: false, magnitude: value.magnitude + 1u64 }
-                    },
-                false -> KernelIntResult { ok: false, value: kernel_int_zero() }
-            }
-    }
-}
-
-public machine kernel_int_add(
-    left_value: KernelIntValue,
-    right_value: KernelIntValue
-) -> KernelIntResult {
-    match left_value.is_neg_succ {
-        false ->
-            match right_value.is_neg_succ {
-                false ->
-                    match left_value.magnitude <= U64_MAXIMUM - right_value.magnitude {
-                        true ->
-                            KernelIntResult {
-                                ok: true,
-                                value: KernelIntValue {
-                                    is_neg_succ: false,
-                                    magnitude: left_value.magnitude + right_value.magnitude
-                                }
-                            },
-                        false -> KernelIntResult { ok: false, value: kernel_int_zero() }
-                    },
-                true ->
-                    // NonNeg(a) + NegSucc(b) = a - (b + 1)
-                    match left_value.magnitude > right_value.magnitude {
-                        true -> {
-                            let right_plus_one: u64 = right_value.magnitude + 1u64;
-                            KernelIntResult {
-                                ok: true,
-                                value: KernelIntValue {
-                                    is_neg_succ: false,
-                                    magnitude: left_value.magnitude - right_plus_one
-                                }
-                            }
-                        },
-                        false ->
-                            KernelIntResult {
-                                ok: true,
-                                value: KernelIntValue {
-                                    is_neg_succ: true,
-                                    magnitude: right_value.magnitude - left_value.magnitude
-                                }
-                            }
-                    }
-            },
-        true ->
-            match right_value.is_neg_succ {
-                false ->
-                    // NegSucc(a) + NonNeg(b) = b - (a + 1)
-                    match right_value.magnitude > left_value.magnitude {
-                        true -> {
-                            let left_plus_one: u64 = left_value.magnitude + 1u64;
-                            KernelIntResult {
-                                ok: true,
-                                value: KernelIntValue {
-                                    is_neg_succ: false,
-                                    magnitude: right_value.magnitude - left_plus_one
-                                }
-                            }
-                        },
-                        false ->
-                            KernelIntResult {
-                                ok: true,
-                                value: KernelIntValue {
-                                    is_neg_succ: true,
-                                    magnitude: left_value.magnitude - right_value.magnitude
-                                }
-                            }
-                    },
-                true ->
-                    // NegSucc(a) + NegSucc(b) = -(a + 1 + b + 1) = NegSucc(a + b + 1)
-                    match left_value.magnitude < U64_MAXIMUM {
-                        false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                        true -> {
-                            let left_plus_one: u64 = left_value.magnitude + 1u64;
-                            match left_plus_one <= U64_MAXIMUM - right_value.magnitude {
-                                true ->
-                                    KernelIntResult {
-                                        ok: true,
-                                        value: KernelIntValue {
-                                            is_neg_succ: true,
-                                            magnitude: left_plus_one + right_value.magnitude
-                                        }
-                                    },
-                                false -> KernelIntResult { ok: false, value: kernel_int_zero() }
-                            }
-                        }
-                    }
-            }
-    }
-}
-
-public machine kernel_int_sub(
-    left_value: KernelIntValue,
-    right_value: KernelIntValue
-) -> KernelIntResult {
-    let negated: KernelIntResult = kernel_int_neg(right_value);
-    match negated.ok {
-        true -> kernel_int_add(left_value, negated.value),
-        false -> KernelIntResult { ok: false, value: kernel_int_zero() }
-    }
-}
-
-machine kernel_int_abs_bounded(
-    value: KernelIntValue
-) -> u64 {
-    match value.is_neg_succ {
-        true ->
-            match value.magnitude < U64_MAXIMUM {
-                true -> value.magnitude + 1u64,
-                false -> U64_MAXIMUM
-            },
-        false -> value.magnitude
-    }
-}
-
-public machine kernel_int_mul(
-    left_value: KernelIntValue,
-    right_value: KernelIntValue
-) -> KernelIntResult {
-    match (left_value.is_neg_succ && left_value.magnitude == U64_MAXIMUM) || (right_value.is_neg_succ && right_value.magnitude == U64_MAXIMUM) {
-        true -> KernelIntResult { ok: false, value: kernel_int_zero() },
-        false -> {
-            let left_abs: u64 = kernel_int_abs_bounded(left_value);
-            let right_abs: u64 = kernel_int_abs_bounded(right_value);
-            match left_abs == 0u64 || right_abs == 0u64 {
-                true -> KernelIntResult { ok: true, value: kernel_int_zero() },
-                false ->
-                    match left_abs <= U64_MUL_SAFE_BOUND && right_abs <= U64_MUL_SAFE_BOUND {
-                        false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                        true -> {
-                            let product_abs: u64 = left_abs * right_abs;
-                            let result_negative: bool8 = left_value.is_neg_succ != right_value.is_neg_succ;
-                            match result_negative {
-                                false -> KernelIntResult {
-                                        ok: true,
-                                        value: KernelIntValue { is_neg_succ: false, magnitude: product_abs }
-                                    },
-                                true -> KernelIntResult {
-                                        ok: true,
-                                        value: KernelIntValue { is_neg_succ: true, magnitude: product_abs - 1u64 }
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-public machine kernel_int_double(
-    value: KernelIntValue
-) -> KernelIntResult {
-    match value.magnitude <= U64_MUL_SAFE_BOUND {
-        false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-        true -> {
-            let doubled_mag: u64 = value.magnitude + value.magnitude;
-            match value.is_neg_succ {
-                false -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: false, magnitude: doubled_mag }
-                    },
-                true -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: true, magnitude: doubled_mag + 1u64 }
-                    }
-            }
-        }
-    }
-}
-
-public machine kernel_int_odd(
-    value: KernelIntValue
-) -> KernelIntResult {
-    match value.magnitude <= U64_MUL_SAFE_BOUND {
-        false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-        true -> {
-            let doubled_mag: u64 = value.magnitude + value.magnitude;
-            match value.is_neg_succ {
-                false -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: false, magnitude: doubled_mag + 1u64 }
-                    },
-                true -> KernelIntResult {
-                        ok: true,
-                        value: KernelIntValue { is_neg_succ: true, magnitude: doubled_mag }
-                    }
-            }
-        }
-    }
-}
-
-public machine kernel_int_le_bool(
-    left_value: KernelIntValue,
-    right_value: KernelIntValue
-) -> bool8 {
-    match left_value.is_neg_succ {
-        true ->
-            match right_value.is_neg_succ {
-                false -> true,
-                true -> left_value.magnitude >= right_value.magnitude
-            },
-        false ->
-            match right_value.is_neg_succ {
-                true -> false,
-                false -> left_value.magnitude <= right_value.magnitude
-            }
-    }
-}
-
-public machine kernel_int_lt_bool(
-    left_value: KernelIntValue,
-    right_value: KernelIntValue
-) -> bool8 {
-    match left_value.is_neg_succ {
-        true ->
-            match right_value.is_neg_succ {
-                false -> true,
-                true -> left_value.magnitude > right_value.magnitude
-            },
-        false ->
-            match right_value.is_neg_succ {
-                true -> false,
-                false -> left_value.magnitude < right_value.magnitude
-            }
-    }
-}
-
-public machine kernel_int_clamp_nonneg(
-    value: KernelIntValue
-) -> KernelIntValue {
-    match value.is_neg_succ {
-        true -> kernel_int_zero(),
-        false -> value
-    }
-}
-
-// Mirrors `clamp.rs::int_clamp_range`:
-// `hi - int_clamp_nonneg (hi - (lo + int_clamp_nonneg (x - lo)))`.
-public machine kernel_int_clamp_range(
-    lower_bound: KernelIntValue,
-    upper_bound: KernelIntValue,
-    value: KernelIntValue
-) -> KernelIntResult {
-    let diff_low: KernelIntResult = kernel_int_sub(value, lower_bound);
-    match diff_low.ok {
-        false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-        true -> {
-            let clamped_low_offset: KernelIntValue = kernel_int_clamp_nonneg(diff_low.value);
-            let raised_value: KernelIntResult = kernel_int_add(lower_bound, clamped_low_offset);
-            match raised_value.ok {
-                false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                true -> {
-                    let diff_high: KernelIntResult = kernel_int_sub(upper_bound, raised_value.value);
-                    match diff_high.ok {
-                        false -> KernelIntResult { ok: false, value: kernel_int_zero() },
-                        true -> {
-                            let clamped_high_offset: KernelIntValue = kernel_int_clamp_nonneg(diff_high.value);
-                            kernel_int_sub(upper_bound, clamped_high_offset)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine kernel_nat_pow2(
-    exponent: u64
-) -> KernelIntResult {
-    match exponent < 64u64 {
-        true -> KernelIntResult {
-                ok: true,
-                value: KernelIntValue { is_neg_succ: false, magnitude: 1u64 << exponent }
-            },
-        false -> KernelIntResult { ok: false, value: kernel_int_zero() }
-    }
-}
-
-// Mirrors `pow2.rs::int_pow2`: `NonNeg k => nat_pow2 k`, `NegSucc _ => int_zero`.
-public machine kernel_int_pow2(
-    exponent: KernelIntValue
-) -> KernelIntResult {
-    match exponent.is_neg_succ {
-        true -> KernelIntResult { ok: true, value: kernel_int_zero() },
-        false -> kernel_nat_pow2(exponent.magnitude)
-    }
 }

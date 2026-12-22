@@ -11,7 +11,6 @@ use source_compiler::{CompilationSources, CompileTimings};
 use source_provenance::DependencyScope;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use worker_budget::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct LogicalSourceInventory {
@@ -220,14 +219,10 @@ fn owner_inventory_at<'a>(
                     base_parsed
                         .units
                         .iter()
-                        .filter_map(|unit| {
-                            unit.syntax.as_ref().map(|syntax| {
-                                crate::source_assembly::SharedLogicalInventoryUnit {
-                                    path: unit.path.clone(),
-                                    declares_operator_family: unit.declares_operator_family,
-                                    syntax: Arc::clone(syntax),
-                                }
-                            })
+                        .map(|unit| crate::source_assembly::SharedLogicalInventoryUnit {
+                            path: unit.path.clone(),
+                            declares_operator_family: unit.declares_operator_family,
+                            syntax: unit.syntax.as_ref().map(Arc::clone),
                         })
                         .collect();
                 if shared_units.len() == base_parsed.units.len() {
@@ -334,7 +329,7 @@ fn filter_shared_inventory(
                 .map(|unit| LogicalSourceUnit {
                     path: unit.path.clone(),
                     declares_operator_family: unit.declares_operator_family,
-                    syntax: Some(Arc::clone(&unit.syntax)),
+                    syntax: unit.syntax.as_ref().map(Arc::clone),
                 })
                 .collect(),
             by_path: shared_by_path.to_vec(),
@@ -351,7 +346,7 @@ fn filter_shared_inventory(
         units.push(LogicalSourceUnit {
             path: unit.path.clone(),
             declares_operator_family: unit.declares_operator_family,
-            syntax: Some(Arc::clone(&unit.syntax)),
+            syntax: unit.syntax.as_ref().map(Arc::clone),
         });
     }
     let mut by_path = Vec::with_capacity(units.len());
@@ -366,6 +361,188 @@ fn filter_shared_inventory(
         units,
         by_path,
     }
+}
+
+/// Conservative byte-level check for whether `source` could contain a
+/// `machine <operator>` declaration (`Machine::spelling.is_some()`).
+///
+/// The parser only parses an operator spelling when the keyword `machine` is
+/// followed (after whitespace and comments) by a punctuation token other than
+/// `;` (never an identifier start). Any file returning `false` is guaranteed
+/// to have `declares_operator_family() == false`; any potential match or
+/// truncated `machine` keyword returns `true` so the full parser decides.
+fn is_operator_spelling_start(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'+' | b'-'
+            | b'*'
+            | b'/'
+            | b'%'
+            | b'='
+            | b'!'
+            | b'<'
+            | b'>'
+            | b'&'
+            | b'|'
+            | b'^'
+            | b'~'
+            | b'['
+    )
+}
+
+fn skip_trivia_and_comments(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut cursor = start;
+    loop {
+        while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b'\t' | b'\r' | b'\n') {
+            cursor += 1;
+        }
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'/' && bytes[cursor + 1] == b'/' {
+            cursor += 2;
+            while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                cursor += 1;
+            }
+            continue;
+        }
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'/' && bytes[cursor + 1] == b'*' {
+            cursor += 2;
+            let mut comment_depth = 1usize;
+            while cursor + 1 < bytes.len() && comment_depth > 0 {
+                if bytes[cursor] == b'/' && bytes[cursor + 1] == b'*' {
+                    comment_depth += 1;
+                    cursor += 2;
+                } else if bytes[cursor] == b'*' && bytes[cursor + 1] == b'/' {
+                    comment_depth -= 1;
+                    cursor += 2;
+                } else {
+                    cursor += 1;
+                }
+            }
+            if comment_depth > 0 {
+                return None;
+            }
+            continue;
+        }
+        return Some(cursor);
+    }
+}
+
+fn might_declare_operator_family(source: &str) -> bool {
+    const KEYWORD: &[u8] = b"machine";
+    let bytes = source.as_bytes();
+    if bytes.len() < KEYWORD.len() {
+        return false;
+    }
+    let is_word_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
+    let mut cursor = 0usize;
+    let mut brace_depth = 0usize;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if byte == b'/' && cursor + 1 < bytes.len() && bytes[cursor + 1] == b'/' {
+            cursor += 2;
+            while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                cursor += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && cursor + 1 < bytes.len() && bytes[cursor + 1] == b'*' {
+            cursor += 2;
+            let mut comment_depth = 1usize;
+            while cursor + 1 < bytes.len() && comment_depth > 0 {
+                if bytes[cursor] == b'/' && bytes[cursor + 1] == b'*' {
+                    comment_depth += 1;
+                    cursor += 2;
+                } else if bytes[cursor] == b'*' && bytes[cursor + 1] == b'/' {
+                    comment_depth -= 1;
+                    cursor += 2;
+                } else {
+                    cursor += 1;
+                }
+            }
+            if comment_depth > 0 {
+                return true;
+            }
+            continue;
+        }
+        if byte == b'"' {
+            cursor += 1;
+            while cursor < bytes.len() {
+                if bytes[cursor] == b'\\' {
+                    cursor = cursor.saturating_add(2);
+                } else if bytes[cursor] == b'"' {
+                    cursor += 1;
+                    break;
+                } else {
+                    cursor += 1;
+                }
+            }
+            continue;
+        }
+        if byte == b'\'' {
+            // Skip char literals `'a'` or `'\n'` without confusing lifetime `'storage`.
+            if cursor + 2 < bytes.len() && bytes[cursor + 1] == b'\\' {
+                cursor += 3;
+                if cursor < bytes.len() && bytes[cursor] == b'\'' {
+                    cursor += 1;
+                }
+                continue;
+            }
+            if cursor + 2 < bytes.len() && bytes[cursor + 2] == b'\'' {
+                cursor += 3;
+                continue;
+            }
+            cursor += 1;
+            continue;
+        }
+        if byte == b'{' {
+            brace_depth += 1;
+            cursor += 1;
+            continue;
+        }
+        if byte == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            cursor += 1;
+            continue;
+        }
+        if brace_depth == 0
+            && byte == b'm'
+            && cursor + KEYWORD.len() <= bytes.len()
+            && &bytes[cursor..cursor + KEYWORD.len()] == KEYWORD
+        {
+            let prev_ok = cursor == 0 || !is_word_byte(bytes[cursor - 1]);
+            let keyword_end = cursor + KEYWORD.len();
+            let next_ok = keyword_end == bytes.len() || !is_word_byte(bytes[keyword_end]);
+            if prev_ok && next_ok {
+                let Some(after_trivia) = skip_trivia_and_comments(bytes, keyword_end) else {
+                    return true;
+                };
+                let Some(&next_byte) = bytes.get(after_trivia) else {
+                    // Truncated `machine` at EOF: fail closed and let the parser report it.
+                    return true;
+                };
+                if is_operator_spelling_start(next_byte) {
+                    // Do not mistake a file-qualified `|alias|::Name` path for `|`.
+                    if next_byte == b'|' {
+                        let mut alias_end = after_trivia + 1;
+                        while alias_end < bytes.len() && is_word_byte(bytes[alias_end]) {
+                            alias_end += 1;
+                        }
+                        if alias_end > after_trivia + 1
+                            && alias_end + 2 < bytes.len()
+                            && &bytes[alias_end..alias_end + 3] == b"|::"
+                        {
+                            cursor = keyword_end;
+                            continue;
+                        }
+                    }
+                    return true;
+                }
+            }
+            cursor = keyword_end;
+            continue;
+        }
+        cursor += 1;
+    }
+    false
 }
 
 impl LogicalSourceInventory {
@@ -427,79 +604,105 @@ impl LogicalSourceInventory {
                 })
         };
         // An unregistered subpackage can own an entire subtree. Read its
-        // default entry before considering descendants. A same-named ordinary
-        // module stays in the inventory and reuses the catalogue's parsed unit.
-        let mut entries: Vec<_> = paths
+        // default entry shallowest-first in per-depth batches before
+        // considering descendants. A same-named ordinary module stays in the
+        // inventory and keeps its already-parsed unit.
+        let mut entries: Vec<(usize, &PathBuf)> = paths
             .iter()
             .filter(|path| {
                 path.file_name()
                     .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
             })
+            .map(|path| (path.components().count(), path))
             .collect();
-        entries.sort_unstable_by_key(|path| path.components().count());
-        let mut ordinary = Vec::new();
+        entries.sort_unstable_by_key(|(depth, _)| *depth);
+        let mut ordinary_parsed: Vec<(PathBuf, Arc<RetainedSourceParse>)> = Vec::new();
         let mut boundaries = Vec::<PathBuf>::new();
-        for path in entries {
-            if excluded_by(&boundaries, path) {
-                continue;
+        let mut entry_offset = 0usize;
+        while entry_offset < entries.len() {
+            let depth = entries[entry_offset].0;
+            let mut depth_end = entry_offset + 1;
+            while depth_end < entries.len() && entries[depth_end].0 == depth {
+                depth_end += 1;
             }
-            let source = load_one(path).map_err(|error| vec![error])?;
-            let parsed = catalogue.parsed_units(
-                std::slice::from_ref(&source),
-                &mut CompileTimings::default(),
-            )?;
-            let [unit] = parsed.as_slice() else {
-                return Err(vec![Diagnostic::error(
-                    "the source catalogue lost a package entry",
-                )]);
-            };
-            if unit.free_machines("build").next().is_some() {
-                // Entries are visited shallowest first. A parent would have
-                // excluded this entry already, and no child can precede it.
-                let boundary = path
-                    .parent()
-                    .filter(|parent| *parent != root)
-                    .unwrap_or(path);
-                let slot = boundaries.partition_point(|root| root.as_path() < boundary);
-                boundaries.insert(slot, boundary.to_owned());
-            } else {
-                ordinary.push(source);
+            let mut depth_sources = Vec::new();
+            let mut depth_paths = Vec::new();
+            for &(_, path) in &entries[entry_offset..depth_end] {
+                if excluded_by(&boundaries, path) {
+                    continue;
+                }
+                depth_sources.push(load_one(path).map_err(|error| vec![error])?);
+                depth_paths.push(path);
             }
+            if !depth_sources.is_empty() {
+                let parsed =
+                    catalogue.parsed_units(&depth_sources, &mut CompileTimings::default())?;
+                if parsed.len() != depth_paths.len() {
+                    return Err(vec![Diagnostic::error(
+                        "the source catalogue lost a package entry",
+                    )]);
+                }
+                for (path, unit) in depth_paths.into_iter().zip(parsed) {
+                    if unit.free_machines("build").next().is_some() {
+                        // Entries are visited shallowest first. A parent would have
+                        // excluded this entry already, and no child can precede it.
+                        let boundary = path
+                            .parent()
+                            .filter(|parent| *parent != root)
+                            .unwrap_or(path);
+                        let slot =
+                            boundaries.partition_point(|existing| existing.as_path() < boundary);
+                        boundaries.insert(slot, boundary.to_owned());
+                    } else {
+                        ordinary_parsed.push((path.clone(), unit));
+                    }
+                }
+            }
+            entry_offset = depth_end;
         }
         paths.retain(|path| !excluded_by(&boundaries, path));
-        ordinary.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-        let load_one = |path: &PathBuf| match ordinary.binary_search_by(|unit| unit.path.cmp(path))
-        {
-            Ok(index) => Ok(ordinary[index].clone()),
-            Err(_) => load_one(path),
-        };
-        // The parser owns coordinates for retained units and remaps them at adoption.
-        let loaded = if paths.len() >= 16 && worker_budget::current_workers() > 1 {
-            paths
-                .par_iter()
-                .map(load_one)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| vec![error])?
-        } else {
-            paths
-                .iter()
-                .map(load_one)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| vec![error])?
-        };
-        let parsed = catalogue.parsed_units(&loaded, &mut CompileTimings::default())?;
+        ordinary_parsed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        // Only files whose source text can possibly contain an operator-family
+        // declaration (`machine <op>`) need eager parsing during package
+        // inventory discovery. Ordinary modules are parsed lazily on admission.
+        let mut candidate_indices = Vec::new();
+        let mut candidate_sources = Vec::new();
+        let mut retained_by_index: Vec<Option<Arc<RetainedSourceParse>>> = vec![None; paths.len()];
+        for (unit_index, path) in paths.iter().enumerate() {
+            if let Ok(ordinary_index) =
+                ordinary_parsed.binary_search_by(|(existing, _)| existing.cmp(path))
+            {
+                retained_by_index[unit_index] =
+                    Some(Arc::clone(&ordinary_parsed[ordinary_index].1));
+                continue;
+            }
+            let loaded = load_one(path).map_err(|error| vec![error])?;
+            if might_declare_operator_family(&loaded.source) {
+                candidate_indices.push(unit_index);
+                candidate_sources.push(loaded);
+            }
+        }
+        if !candidate_sources.is_empty() {
+            let parsed =
+                catalogue.parsed_units(&candidate_sources, &mut CompileTimings::default())?;
+            for (unit_index, unit) in candidate_indices.into_iter().zip(parsed) {
+                retained_by_index[unit_index] = Some(unit);
+            }
+        }
         let mut result = Self {
             filesystem: filesystem.clone(),
             excluded_paths: excluded_paths.to_vec(),
-            units: Vec::with_capacity(parsed.len()),
+            units: Vec::with_capacity(paths.len()),
             by_path: Vec::new(),
         };
-        for (path, unit) in paths.into_iter().zip(parsed) {
-            let declares_operator_family = unit.declares_operator_family();
+        for (path, maybe_unit) in paths.into_iter().zip(retained_by_index) {
+            let declares_operator_family = maybe_unit
+                .as_ref()
+                .is_some_and(|unit| unit.declares_operator_family());
             result.units.push(LogicalSourceUnit {
                 path,
                 declares_operator_family,
-                syntax: Some(unit),
+                syntax: maybe_unit,
             });
         }
         let count = u32::try_from(result.units.len()).map_err(|_| {
@@ -650,14 +853,20 @@ mod tests {
         ) -> Arc<RetainedSourceParse> {
             // Each package assembles its own source selection, even when both
             // packages depend on the same captured source.
-            let mut owners = Vec::new();
             let mut catalogue = preparation.catalogue().unwrap();
-            let root = capture_root();
-            owner_inventory(&mut owners, &root, filesystem, &[], None, &mut catalogue)
+            let path = capture_root().join(filename);
+            let source = filesystem.read_to_string(&path).unwrap();
+            let loaded = LoadedSource {
+                path,
+                source,
+                scope: DependencyScope::Product,
+                ..Default::default()
+            };
+            catalogue
+                .parsed_units(&[loaded], &mut CompileTimings::default())
                 .unwrap()
-                .retained(&root.join(filename))
+                .pop()
                 .unwrap()
-                .clone()
         }
 
         #[test]
@@ -743,17 +952,21 @@ mod tests {
         owners
     }
 
-    // Eligible units keep their cached parse for admission; build files and
-    // paths outside the inventory are parsed by admission directly.
+    // Operator-home candidates retain their parsed unit for admission while
+    // ordinary modules avoid eager parsing until imported.
     #[test]
-    fn discovery_retains_each_unit_parse_for_admission() {
+    fn discovery_retains_operator_candidate_parses_and_skips_ordinary_modules() {
         let filesystem = captured(&[
             ("odd.omg", "public data Record {}"),
             ("api/renamed.omg", "public machine value() -> u8 { 7 }"),
+            (
+                "ops.omg",
+                "public machine + Distance::add(left: u32, right: u32) -> u32 { left }",
+            ),
             ("prepare.omg", "not product source syntax"),
         ]);
         let mut discovery = owner_with_build_file("prepare.omg");
-        discovery
+        let found = discovery
             .operator_family_sources(
                 &capture_root(),
                 &capture_root().join("api/renamed.omg"),
@@ -762,13 +975,44 @@ mod tests {
                 &mut CompilationSources::default(),
             )
             .unwrap();
-        let retained = retained_unit(&discovery, &capture_root().join("api/renamed.omg"))
-            .expect("discovery retained the unit it parsed");
-        assert_eq!(retained.free_machines("value").count(), 1);
-        assert!(!retained.declares_operator_family());
-        assert!(retained_unit(&discovery, &capture_root().join("odd.omg")).is_some());
+        assert_eq!(found, vec![capture_root().join("ops.omg")]);
+        let retained = retained_unit(&discovery, &capture_root().join("ops.omg"))
+            .expect("discovery retained the operator candidate it parsed");
+        assert!(retained.declares_operator_family());
+        assert!(retained_unit(&discovery, &capture_root().join("api/renamed.omg")).is_none());
+        assert!(retained_unit(&discovery, &capture_root().join("odd.omg")).is_none());
         assert!(retained_unit(&discovery, &capture_root().join("prepare.omg")).is_none());
         assert!(retained_unit(&discovery, Path::new("/elsewhere/odd.omg")).is_none());
+    }
+
+    #[test]
+    fn operator_family_prefilter_is_conservative_for_all_operator_forms() {
+        assert!(!might_declare_operator_family(
+            "public data Record { x: u64; }"
+        ));
+        assert!(!might_declare_operator_family(
+            "public machine answer() -> u64 { 42 }"
+        ));
+        assert!(!might_declare_operator_family(
+            "public machine _helper() {}"
+        ));
+        assert!(!might_declare_operator_family("machine_name + 1"));
+        assert!(!might_declare_operator_family("my_machine + 1"));
+        assert!(might_declare_operator_family(
+            "public machine + Distance::add() {}"
+        ));
+        assert!(might_declare_operator_family(
+            "public machine /* note */ * Distance::mul() {}"
+        ));
+        assert!(might_declare_operator_family(
+            "public machine /* a /* b */ c */ == Eq::eq() {}"
+        ));
+        assert!(might_declare_operator_family(
+            "public machine // comment
+ - Neg::neg() {}"
+        ));
+        assert!(might_declare_operator_family("machine"));
+        assert!(might_declare_operator_family("machine /* unclosed"));
     }
 
     #[test]
@@ -894,8 +1138,8 @@ mod tests {
                 &mut CompilationSources::default(),
             )
             .unwrap();
-            assert!(inventory.retained(&root.join(present)).is_some());
-            assert!(inventory.retained(&root.join(absent)).is_none());
+            assert!(inventory.contains_path(&root.join(present)));
+            assert!(!inventory.contains_path(&root.join(absent)));
         }
         assert_eq!(
             owners.len(),
@@ -912,7 +1156,9 @@ mod tests {
         let tree_entries = BTreeMap::from([(
             PathBuf::from("unit.omg"),
             CapturedSourceNode::File {
-                bytes: Arc::from(b"public machine answer() -> u64 { 42u64 }".as_slice()),
+                bytes: Arc::from(
+                    b"public machine + add(left: u64, right: u64) -> u64 { left }".as_slice(),
+                ),
                 executable: false,
             },
         )]);
@@ -967,7 +1213,10 @@ mod tests {
     fn owned_inventory_does_not_parse_another_packages_source() {
         let filesystem = captured(&[
             ("unit.omg", "public data Record {}"),
-            ("child/not-ours.omg", "deliberately invalid foreign source"),
+            (
+                "child/not-ours.omg",
+                "machine + deliberately invalid foreign source",
+            ),
         ]);
         let inventory = LogicalSourceInventory::parse(
             &capture_root(),
@@ -976,16 +1225,8 @@ mod tests {
             &mut CompilationSources::default(),
         )
         .unwrap();
-        assert!(
-            inventory
-                .retained(&capture_root().join("unit.omg"))
-                .is_some()
-        );
-        assert!(
-            inventory
-                .retained(&capture_root().join("child/not-ours.omg"))
-                .is_none()
-        );
+        assert!(inventory.contains_path(&capture_root().join("unit.omg")));
+        assert!(!inventory.contains_path(&capture_root().join("child/not-ours.omg")));
     }
 
     #[test]
@@ -1012,5 +1253,28 @@ mod tests {
             .captured_files(&capture_root())
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn operator_family_prefilter_distinguishes_top_level_operators_from_named_and_nested_items() {
+        assert!(might_declare_operator_family(
+            "public machine +(a: i32, b: i32) -> i32 { a }"
+        ));
+        assert!(might_declare_operator_family(
+            "machine /* comment */ [](x: i32) -> i32 { x }"
+        ));
+        assert!(might_declare_operator_family("machine"));
+        assert!(!might_declare_operator_family(
+            "public machine add(a: i32, b: i32) -> i32 { a }"
+        ));
+        assert!(!might_declare_operator_family(
+            r#"// machine +(a: i32)
+"machine +(a: i32)"
+public machine plain() {}"#
+        ));
+        assert!(!might_declare_operator_family(
+            r#"data Box { field: i32 }
+public machine run() { let text = "machine +"; }"#
+        ));
     }
 }

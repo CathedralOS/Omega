@@ -105,12 +105,19 @@ impl PreparedStates {
 
 pub(crate) enum PreparedStateCache {
     Preparing,
-    Ready(PreparedStates),
+    Ready(Arc<PreparedStates>),
     Failed(DescriptorGraphError),
 }
 
 impl PreparedStateCache {
     pub(crate) fn ready(&self) -> Option<&PreparedStates> {
+        match self {
+            Self::Ready(states) => Some(states.as_ref()),
+            Self::Preparing | Self::Failed(_) => None,
+        }
+    }
+
+    pub(crate) fn ready_arc(&self) -> Option<&Arc<PreparedStates>> {
         match self {
             Self::Ready(states) => Some(states),
             Self::Preparing | Self::Failed(_) => None,

@@ -150,12 +150,7 @@ pub(super) fn derive_admitted_provider_settlement_child(
             }
             None
         }
-        BoundaryRealization::EmptyRunRelease
-        | BoundaryRealization::RunPartition(_)
-        | BoundaryRealization::RunSlice(_)
-        | BoundaryRealization::ByteRun(_)
-        | BoundaryRealization::ZeroedRun { .. }
-        | BoundaryRealization::CoreResident(_)
+        BoundaryRealization::CoreResident(_)
         | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
         | BoundaryRealization::CoreEach(_)
         | BoundaryRealization::StaticInterrupt { .. }

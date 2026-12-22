@@ -235,6 +235,8 @@ public data ScalarGuard [copy] {
     case LengthBound(value: GuardSubject, collection: GuardSubject);
     case DifferenceBound(value: GuardSubject, lower: GuardSubject, upper: GuardSubject);
     case NotEqual(subject: GuardSubject, value: i128);
+    // Unsigned/address non-wrapping sum bound: embed(base) + embed(length) <= 2^64 (or <= 2^64 - 1 when strict_u64).
+    case NoWrap(base: GuardSubject, length: GuardSubject, strict_u64: bool8);
 }
 
 public data EntryGuard [copy] {

@@ -28,7 +28,6 @@ public machine boundary_execution_and_contract_queries_test()
     expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::StaticInterruptInstall) == |bm|::INTERRUPT_OP_INSTALL);
     expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::StaticInterruptArrivalFrame) == |bm|::INTERRUPT_OP_ARRIVAL_FRAME);
     expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::Provider) == |bm|::INTERRUPT_OP_NONE);
-    expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::AccessRelocate) == |bm|::PLACEMENT_OP_RELOCATE);
     expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::AccessView) == |bm|::PLACEMENT_OP_VIEW);
     expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::NumericPrimitive) == |bm|::PLACEMENT_OP_NONE);
 

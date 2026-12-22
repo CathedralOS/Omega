@@ -229,26 +229,6 @@ pub enum CollectionPrimitive {
     WriteArray,
 }
 
-/// Splits or merges cells already owned by a live `Run`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RunPartitionOperation {
-    Split,
-    Merge,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RunSliceOperation {
-    Shared,
-    Mutable,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ByteRunOperation {
-    InitializeZeroedBytes,
-    RetireByteRun,
-    RetirePlainRun,
-}
-
 /// Core memory single-cell residency, pinned in-place lifecycle, and scoped
 /// stack backing primitives in `core/memory/resident.omg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -377,20 +357,16 @@ pub enum PlacedPrimitiveOperation {
     Swap,
 }
 
-/// Lifecycle action on an `Access` or `Run` placement profile.
+/// Lifecycle action on an `Access` placement profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlacementOperation {
-    Initialize,
-    MoveOut,
     View,
-    Relocate,
 }
 
-/// Whether the profile holds a single resident (`Access`) or a run (`Run`).
+/// Content shape held by an `Access` placement profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlacementContent {
     Resident,
-    Run,
 }
 
 /// Hosted operations implemented by the compiler for every hosted target.
@@ -407,8 +383,6 @@ pub enum HostedOperation {
 /// Fixed-image operations implemented by the compiler for `uefi_x86_64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FixedImageOperation {
-    /// core `ProgramStorageEntry::enter`.
-    ProgramStorageEntry,
     /// core `ProgramImage::retained_suffix_start`.
     ProgramImageRetainedSuffixStart,
 }

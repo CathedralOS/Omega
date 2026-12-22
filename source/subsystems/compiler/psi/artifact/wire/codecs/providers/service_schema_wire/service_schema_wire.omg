@@ -52,7 +52,7 @@ public const TAG_HOSTED_CONSOLE_WRITE_BYTE: u8 = 2u8;
 public const TAG_HOSTED_RETIRED_CONSOLE_READ_BYTE: u8 = 3u8;
 public const TAG_HOSTED_PROCESS_EXIT: u8 = 4u8;
 
-public const TAG_FIXED_IMAGE_PROGRAM_STORAGE_ENTRY: u8 = 1u8;
+// Tag 1 (`ProgramStorageEntry`) is retired and never reused.
 public const TAG_FIXED_IMAGE_RETAINED_SUFFIX_START: u8 = 2u8;
 
 public const TAG_LINEAR_MEMORY_GROW: u8 = 1u8;
@@ -420,7 +420,7 @@ public machine validate_sealed_intrinsic_for_encode(
         false ->
             match intrinsic.family == TAG_SEALED_FIXED_IMAGE {
                 true ->
-                    match intrinsic.operation == TAG_FIXED_IMAGE_PROGRAM_STORAGE_ENTRY || intrinsic.operation == TAG_FIXED_IMAGE_RETAINED_SUFFIX_START {
+                    match intrinsic.operation == TAG_FIXED_IMAGE_RETAINED_SUFFIX_START {
                         true -> OK,
                         false -> ERR_INVALID_TAG
                     },

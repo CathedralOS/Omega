@@ -5738,7 +5738,7 @@ mod cfg_analysis_tests {
                     selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
                         edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
                         execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                            target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
                         ),
                         boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
                         source: semantic_vocabulary::ValueId::new(1).unwrap(),
@@ -6462,7 +6462,7 @@ mod cfg_analysis_tests {
                                     edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
                                     execution:
                                         target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                                            target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
                                         ),
                                     boundary: semantic_vocabulary::BoundaryMachineId::new(1)
                                         .unwrap(),

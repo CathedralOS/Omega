@@ -44,7 +44,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let requirement = profile_requirements.get(role_position).ok_or(malformed())?;
-        let operand = operands.get(role_position).ok_or(malformed())?;
+        let _operand = operands.get(role_position).ok_or(malformed())?;
         let completion = self
             .provider_storage
             .completed_profiles
@@ -52,36 +52,9 @@ impl TerminalExecution<'_> {
             .ok_or(TerminalInterpretError::ContentTransformationMismatch(
                 "placement profile is not an unchanged selected-provider result",
             ))?;
-        let content = match plan.operation {
-            terminal_psi::TerminalAccessLifecycleOperation::Initialize => Some(
-                plan.storage
-                    .owned_content()
-                    .map_err(TerminalInterpretError::ContentTransformationMismatch)?
-                    .0,
-            ),
-            terminal_psi::TerminalAccessLifecycleOperation::MoveOut => match plan.storage.owner {
-                terminal_psi::TerminalAccessOwner::Extent => Some(
-                    plan.storage
-                        .owned_content()
-                        .map_err(TerminalInterpretError::ContentTransformationMismatch)?
-                        .1,
-                ),
-                terminal_psi::TerminalAccessOwner::Run { .. } => None,
-            },
-            terminal_psi::TerminalAccessLifecycleOperation::View => None,
-            terminal_psi::TerminalAccessLifecycleOperation::Relocate => {
-                if operand.occupied {
-                    None
-                } else {
-                    Some(
-                        plan.storage
-                            .owned_content()
-                            .map_err(TerminalInterpretError::ContentTransformationMismatch)?
-                            .0,
-                    )
-                }
-            }
-        };
+        match plan.operation {
+            terminal_psi::TerminalAccessLifecycleOperation::View => {}
+        }
         if profile.structural_type != *profile_type
             || completion.result_type != *profile_type
             || completion.boundary != requirement.boundary
@@ -95,7 +68,6 @@ impl TerminalExecution<'_> {
                 &storage.qualifications,
                 &storage.projected_qualifications,
             )
-            || content.is_some_and(|content| !storage.qualifications.contains(&content))
         {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "placement lost its exact profile provider, result, or required grant",
@@ -110,20 +82,7 @@ impl TerminalExecution<'_> {
             .ok_or(TerminalInterpretError::ContentTransformationMismatch(
                 "placement extent has no actual provider backing",
             ))?;
-        if completion.backing != Some(binding)
-            || match plan.operation {
-                terminal_psi::TerminalAccessLifecycleOperation::Initialize => {
-                    binding.resident != arena::Handle::default()
-                }
-                terminal_psi::TerminalAccessLifecycleOperation::MoveOut => {
-                    binding.resident == arena::Handle::default()
-                }
-                terminal_psi::TerminalAccessLifecycleOperation::View => false,
-                terminal_psi::TerminalAccessLifecycleOperation::Relocate => {
-                    !operand.occupied && binding.resident != arena::Handle::default()
-                }
-            }
-            || !self.is_live_provider_descriptor(&home, &binding)
+        if completion.backing != Some(binding) || !self.is_live_provider_descriptor(&home, &binding)
         {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "placement profile belongs to a different or retired allocation window",

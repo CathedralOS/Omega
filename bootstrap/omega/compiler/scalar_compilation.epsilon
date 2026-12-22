@@ -2696,7 +2696,8 @@ machine OmegaScalarCompiler::check_value(
     machine joined_match_value(row: OmegaExpressionSyntax) {
         let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
         transition (before > 0) && (expected > 0) && (expected != 2) &&
-            (self.type_copy(source, expected) == 1) && (self.type_size(source, expected) > 0) {
+            ((self.type_copy(source, expected) == 1) || (self.affine_record(expected) == 1) ||
+             (self.affine_discardable_sum(expected) == 1)) && (self.type_size(source, expected) > 0) {
             true -> joined_match_prev(row, self.parser.statements[base + before - 1], self.parser.statements[base + before])
             _ -> unsupported(row.payload3)
         }
@@ -9599,7 +9600,20 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
     machine prior_case(offset: i32, earlier: i32, name: OmegaRelativeSpan) {
         transition earlier < offset {
             true -> cmp_case(offset, earlier, name, self.parser.data_cases[row.first_case + earlier].name)
+            _ -> payload(offset, row.first_case + offset, 0)
+        }
+    }
+    machine payload(offset: i32, variant: i32, position: i32) {
+        transition position < self.parser.data_cases[variant].payload_field_count {
+            true -> payload_name(offset, variant, position, self.parser.data_cases[variant].first_payload_field + position)
             _ -> case_item(offset + 1)
+        }
+    }
+    machine payload_name(offset: i32, variant: i32, position: i32, slot: i32) {
+        let name: OmegaRelativeSpan = self.parser.data_payload_fields[slot].name;
+        transition self.resolve_payload_field(source, variant, name.start, name.end) == 65536 + slot {
+            true -> payload(offset, variant, position + 1)
+            _ -> duplicate(name.start)
         }
     }
     machine cmp_case(offset: i32, earlier: i32, name: OmegaRelativeSpan, prev: OmegaRelativeSpan) {
@@ -10691,6 +10705,35 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine field_type(offset: i32, size: i32, slot: i32) {
+        transition (index < self.parser.data_count) && (self.parser.data_fields[slot].is_erased == 1) {
+            true -> witness(offset, size, slot)
+            _ -> stored(offset, size, slot)
+        }
+    }
+    // An erased field participates in name and type checking but has no
+    // place in the input loan. Its syntax belongs to the declaring file.
+    machine witness(offset: i32, size: i32, slot: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> witness_type(offset, size, slot, self.parser.data_fields[slot])
+            _ -> 0
+        }
+    }
+    machine witness_type(offset: i32, size: i32, slot: i32, row: OmegaDataFieldSyntax) {
+        transition self.template_type(source, index, -1, row.type_reference, 0) {
+            OmegaTypeVisibility::Public -> no_storage(offset, size, slot)
+            OmegaTypeVisibility::Unsupported -> unsupported()
+            _ -> invalid_witness(row.start)
+        }
+    }
+    machine invalid_witness(start: i32) { self.record_reject(-1, 4, start); return 0; }
+    machine no_storage(offset: i32, size: i32, slot: i32) {
+        self.field_types[slot] = 0;
+        self.field_offsets[slot] = -1;
+        self.field_upper_bounds[slot] = -1;
+        self.extent_peers[slot] = -1;
+        transition true { true -> field_name(offset, size, slot, 0) }
+    }
+    machine stored(offset: i32, size: i32, slot: i32) {
         transition (self.construction.active == 1) || (index >= self.parser.data_count) {
             true -> field_kind(offset, size, slot, self.field_types[slot])
             _ -> field_kind(offset, size, slot, self.stored_field_type(source, self.parser.data_fields[slot].type_reference))
@@ -10995,6 +11038,12 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine finish_known(size: i32) {
         transition size > 0 {
             true -> sized(size)
+            _ -> empty_extent()
+        }
+    }
+    machine empty_extent() {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Linear -> sized(0)
             _ -> sized(8)
         }
     }

@@ -2123,7 +2123,7 @@ incomplete layout alternatives and truncated payloads. Provider coverage and
 target storage composition remain the receiving Omega join's responsibility.
 
 A access lifecycle row encodes its boundary machine id, `u8` operation
-(`0` initialize, `1` move-out), then `u8` execution kind (`0` selected provider,
+(`2` view; retired tags `0`, `1`, and `3` reject), then `u8` execution kind (`0` selected provider,
 `1` compiler primitive; other tags reject). A compiler primitive adds a Boolean
 profile-type presence and, when present, its structural type id. Compiler primitives
 require that exact borrowed type at initialization's third input or extraction's
@@ -2218,10 +2218,9 @@ service must name the core operation's exact required service and occur in its
 published contract. These records retain checked associations; they do not grant
 native execution or hardware publication authority.
 
-The checked boundary execution byte retains tags 0–3 for Provider,
-AccessInitialize, AccessMoveOut and AccessView. Tag 4 names EmptyRunRelease,
-which consumes an empty run and returns its existing vacant backing. Tag 5 names
-AccessRelocate. Tags 6–9 name StaticInterruptInstall, StaticInterruptContext,
+The checked boundary execution byte retains tag 0 for Provider and tag 3 for
+AccessView (tags 1, 2, 4, and 5 are retired and reject on decode). Tags 6–9 name
+StaticInterruptInstall, StaticInterruptContext,
 StaticInterruptBeginCompletion and StaticInterruptFinishCompletion, respectively.
 Semantic format marker 274 adds tag 10, HostedPrimitive, followed by a `u8`
 operation (`0` ProcessExit; other operations reject), then the canonical public requirement's `u64` boundary
@@ -2245,24 +2244,11 @@ activation operation byte (0 for park, 2 for prepare, 3 for step_fixed, 4 for re
 and reply handles are created by checked source, not by a wire operation. A park is a
 checked specialization of core's `activation.omg` park, not an installable host
 import. Its owned request and result share the same closed reply type.
-Tag 14 names RunPartition and carries a `u8` operation byte (0 for split, 1 for
-merge); other values reject. It partitions or merges existing live run ownership
-in constant time without accessing payloads or selecting a provider.
-Tag 15 names RunSlice and carries a `u8` operation byte (0 for shared, 1 for
-mutable); other values reject. It borrows a live contiguous run under ordinary
-native Stable RAM placement as an element slice of `run.count` elements.
-Tag 16 names ByteRun and carries a `u8` operation byte (0 for
-`initialize_zeroed_bytes`, 1 for `retire_byte_run`, 2 for `retire_plain`);
-other values reject. It adopts a zero-filled `Granted & Vacant` OS anonymous
-page extent as a live `u8` run or retires a live byte or plain non-linear run
-directly back to its full `Granted & Vacant` backing extent.
+Tags 14, 15, 16, and 18 (legacy run custody primitives) are retired and reject
+on decode.
 Tag 17 names StaticInterruptArrivalFrame, with no additional tag payload. It
 borrows the captured 21-word x86-64 hardware arrival frame for an active
 `Pending` interrupt acknowledgement.
-Tag 18 names ZeroedRun and carries one `StructuralTypeId` element index. It
-zeroes one aligned element of that type directly inside a `Granted & Vacant`
-extent and adopts it as a live `Run<P, T>` (`count == 1` when `length` and
-alignment satisfy `T`, `count == 0` otherwise).
 Tag 19 names AlphaConsoleReadByte and tag 20 names AlphaConsoleWriteByte, each
 with no additional tag payload; they designate the target-sealed AlphaBootstrapV5
 scalar stream primitives (`0x11 READ` and `0x12 WRITE`) admitted only on

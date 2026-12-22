@@ -21,7 +21,6 @@ pub(crate) struct PlacementDecision {
     pub(crate) ready: VirtualRegisterId, // 1 if range, alignment congruence, and supply all hold; 0 otherwise.
     pub(crate) outcome_tag: VirtualRegisterId, // 0 for Ready, 1 for Rejected (`1 ^ ready`).
     pub(crate) failure_tag: VirtualRegisterId, // 0 = OutOfRange, 1 = Misaligned, 2 = IncompatibleSupply (meaningful when `ready == 0`).
-    pub(crate) copy_length: VirtualRegisterId, // `image_length` when ready, 0 when rejected so `CopyBytes` is a no-op on failure.
 }
 
 pub(crate) fn decide(
@@ -91,12 +90,10 @@ pub(crate) fn decide(
         range,
         supply_failure,
     )?;
-    let copy_length = binary!(SelectedInstructionKind::WrappingMultiplyI64 => required => ready)?;
     Ok(PlacementDecision {
         ready,
         outcome_tag,
         failure_tag,
-        copy_length,
     })
 }
 

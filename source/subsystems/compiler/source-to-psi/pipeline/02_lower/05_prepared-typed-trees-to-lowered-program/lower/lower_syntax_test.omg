@@ -6559,6 +6559,55 @@ public trait ResultLowerBoundLowerTests {
         crashes? Trap;
 }
 
+public machine test_service_parents_sealed_run_twins()
+    satisfies ResultLowerBoundLowerTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    resolved.symbol_count = 3u32;
+    typed.boundary_applications[0] = |tside|::BoundaryApplication { symbol: 2u32, .. };
+    typed.boundary_count = 1u64;
+
+    // Positive twin: standalone sealed-run primitive (`resident_adopt_zeroed`) with `boundary_owner == 0` succeeds.
+    typed.sealed_run.resident_adopt_zeroed = 2u32;
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BOUNDARY_CALL, |tside|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: block,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    |lowerer|::finish_callable_projection(@resolved, @typed, @mutable program);
+    require_ok(|lpir|::is_ok(@program));
+
+    // Negative twin: non-sealed boundary call with `boundary_owner == 0` fails closed with `LOWER_REFUSAL_INVALID_HANDLE`.
+    typed.sealed_run.resident_adopt_zeroed = 0u32;
+    |lpir|::init_lowered_program(@mutable program);
+    let bad_block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, bad_block);
+    _ = |lpir|::append_inst(@mutable program, bad_block, |lpir|::OP_BOUNDARY_CALL, |tside|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: bad_block,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    |lowerer|::finish_callable_projection(@resolved, @typed, @mutable program);
+    require_ok(!|lpir|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
+
 public machine test_result_lower_bound_lowering_twins()
     satisfies ResultLowerBoundLowerTests::run
     crashes? Trap {

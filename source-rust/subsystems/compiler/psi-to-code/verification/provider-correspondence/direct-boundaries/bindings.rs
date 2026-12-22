@@ -64,15 +64,7 @@ impl DirectBindingSource {
             | CheckedBoundaryExecution::NumericPrimitive => Ok(Self::CompilerCatalog),
             CheckedBoundaryExecution::LayoutTargetFacts
             | CheckedBoundaryExecution::OwnedActivation(_)
-            | CheckedBoundaryExecution::AccessInitialize
-            | CheckedBoundaryExecution::AccessMoveOut
-            | CheckedBoundaryExecution::AccessRelocate
             | CheckedBoundaryExecution::AccessView
-            | CheckedBoundaryExecution::EmptyRunRelease
-            | CheckedBoundaryExecution::RunPartition(_)
-            | CheckedBoundaryExecution::RunSlice(_)
-            | CheckedBoundaryExecution::ByteRun(_)
-            | CheckedBoundaryExecution::ZeroedRun { .. }
             | CheckedBoundaryExecution::CoreResident(_)
             | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
             | CheckedBoundaryExecution::CoreEach(_)
@@ -761,7 +753,7 @@ mod tests {
             Ok(DirectBindingSource::CompilerCatalog)
         );
         assert_eq!(
-            DirectBindingSource::try_from(CheckedBoundaryExecution::AccessMoveOut),
+            DirectBindingSource::try_from(CheckedBoundaryExecution::AccessView),
             Err("a direct native binding cannot supply this compiler-owned operation")
         );
     }

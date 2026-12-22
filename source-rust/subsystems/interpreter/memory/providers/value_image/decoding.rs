@@ -1,5 +1,5 @@
 // Decodes materialized byte images back into staged `ConstructorStorage`
-// according to a lifecycle placement plan or structural type geometry.
+// according to structural type geometry.
 
 use super::geometry::ImageGeometry;
 use super::{field_schema, record_layout, require_runtime_fields, zeroed};
@@ -12,85 +12,7 @@ use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::ConstructorStorage;
 use layout_plans::ByteOrder;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
-use terminal_psi::{
-    StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeShape,
-    TerminalAccessLifecyclePlan,
-};
-
-pub(crate) fn restore(
-    execution: &TerminalExecution<'_>,
-    plan: &TerminalAccessLifecyclePlan,
-    image: &[u8],
-    destination: &StructuralRuntimePlace,
-) -> Result<ConstructorStorage, TerminalInterpretError> {
-    let types = execution.structural_types();
-    let Some(StructuralTypeShape::Record { fields, .. }) =
-        types.get(&plan.schema).map(|row| &row.shape)
-    else {
-        return Err(malformed());
-    };
-    let geometry = ImageGeometry::new(execution, plan.target.as_ref())?;
-    require_runtime_fields(&geometry, fields)?;
-    let entries = plan.placement.access().plan().entries();
-    if entries.len() != plan.image_fields.len() {
-        return Err(malformed());
-    }
-    let mut decoder = ValueImageDecoder {
-        execution,
-        storage: ConstructorStorage::new(execution.account.as_ref()),
-        home: destination.clone(),
-        active: Vec::new(),
-        geometry,
-        byte_order: super::byte_order(execution, plan.target.as_ref()),
-    };
-    for (identity, entry) in plan.image_fields.iter().zip(entries) {
-        let field = fields
-            .iter()
-            .find(|field| field.id == *identity)
-            .ok_or(malformed())?;
-        let layout_entry = plan
-            .placement
-            .layout()
-            .entries
-            .iter()
-            .find(|layout| layout.field == entry.field())
-            .ok_or(malformed())?;
-        let schema = field_schema(
-            execution,
-            &geometry,
-            field,
-            entry.field(),
-            layout_entry.member_identity,
-        )?;
-        // Fields up to 16 bytes decode into a stack scratch buffer to avoid a
-        // metered `ByteSequenceStorage` allocation on every scalar or small field.
-        if schema.byte_size <= 16 {
-            let len = schema.byte_size as usize;
-            let mut stack_buf = [0_u8; 16];
-            crate::storage_materialization::decode_aggregate_field_into(
-                plan.placement.layout(),
-                &schema,
-                decoder.byte_order,
-                image,
-                &mut stack_buf[..len],
-            )
-            .map_err(TerminalInterpretError::ValueImage)?;
-            decoder.field(field, &stack_buf[..len], None)?;
-        } else {
-            let mut bytes = zeroed(schema.byte_size, execution.account.as_ref())?;
-            crate::storage_materialization::decode_aggregate_field_into(
-                plan.placement.layout(),
-                &schema,
-                decoder.byte_order,
-                image,
-                bytes.bytes_mut(),
-            )
-            .map_err(TerminalInterpretError::ValueImage)?;
-            decoder.field(field, bytes.bytes(), None)?;
-        }
-    }
-    Ok(decoder.storage)
-}
+use terminal_psi::{StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeShape};
 
 pub(crate) fn restore_structure(
     execution: &TerminalExecution<'_>,
@@ -313,7 +235,9 @@ impl ValueImageDecoder<'_, '_> {
             }
             StructuralTypeShape::Reference { .. } => {
                 // A reference codec does not reconstruct custody from address bytes.
-                self.storage.require_resident_reference(self.home.clone())?;
+                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                    "resident pointer slot has no retained reference",
+                ));
             }
             StructuralTypeShape::Opaque
             | StructuralTypeShape::BorrowingOpaque { .. }

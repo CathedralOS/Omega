@@ -5,6 +5,7 @@ use {psi_declaration_encoding}/cpu_feature.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as canonical;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
 use {wire}/record_views.omg as views;
 
@@ -133,7 +134,7 @@ machine decode_canonical_path_segments(
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let segment_result: |term_table|::ReadCanonicalSegmentResult = |term_table|::decode_canonical_structural_segment(reader, bytes);
+            let segment_result: |canonical|::ReadCanonicalSegmentResult = |canonical|::decode_canonical_structural_segment(reader, bytes);
             match segment_result.status != |codec|::CODEC_OK {
                 true -> segment_result.status,
                 false -> decode_canonical_path_segments(reader, bytes, remaining_segments - 1u64)
@@ -352,7 +353,7 @@ machine decode_scalar_term_row(
                     let field_status: u8 = decode_canonical_structural_field_stream(reader, bytes);
                     match field_status != |codec|::CODEC_OK {
                         true -> field_status,
-                        false -> |term_table|::decode_ieee_float_format(reader, bytes).status
+                        false -> |canonical|::decode_ieee_float_format(reader, bytes).status
                     }
                 },
                 row_tag == 39u8 -> {
@@ -420,7 +421,7 @@ machine decode_scalar_term_row(
                     }
                 },
                 row_tag == 46u8 -> {
-                    let format_result: |wire|::ReadU8Result = |term_table|::decode_ieee_float_format(reader, bytes);
+                    let format_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_format(reader, bytes);
                     result.tag = |places|::SCALAR_INTEGER;
                     result.sub_tag = |places|::INT_WIRE_UNSIGNED;
                     result.width_bits = match format_result.value == |places|::FLOAT_BINARY32 {
@@ -755,7 +756,7 @@ machine decode_float_meaning_operands(
             let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             let operand_status: u8 = match {
                 tag_result.status != |codec|::CODEC_OK -> tag_result.status,
-                tag_result.value == 0u8 -> |term_table|::decode_ieee_float_format(reader, bytes).status,
+                tag_result.value == 0u8 -> |canonical|::decode_ieee_float_format(reader, bytes).status,
                 tag_result.value == 1u8 -> |wire|::read_u32(reader, bytes).status,
                 tag_result.value == 2u8 -> decode_scalar_term(reader, bytes),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
@@ -787,7 +788,7 @@ machine decode_float_meaning_value(
             match contract_status != |codec|::CODEC_OK {
                 true -> contract_status,
                 false -> {
-                    let format_result: |wire|::ReadU8Result = |term_table|::decode_ieee_float_format(reader, bytes);
+                    let format_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_format(reader, bytes);
                     match format_result.status != |codec|::CODEC_OK {
                         true -> format_result.status,
                         false -> {
@@ -840,7 +841,7 @@ machine decode_identity_clause_values(
                 carrier_tag.status != |codec|::CODEC_OK -> carrier_tag.status,
                 carrier_tag.value == 1u8 -> |places|::decode_scalar_type_wire(reader, bytes).status,
                 carrier_tag.value == 2u8 -> |wire|::read_id(reader, bytes).status,
-                carrier_tag.value == 3u8 -> |term_table|::decode_ieee_float_format(reader, bytes).status,
+                carrier_tag.value == 3u8 -> |canonical|::decode_ieee_float_format(reader, bytes).status,
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             };
             match carrier_status != |codec|::CODEC_OK {
@@ -950,11 +951,11 @@ public machine decode_proposition_row(
                     }
                 },
                 row_tag == 11u8 -> {
-                    let comparison_result: |wire|::ReadU8Result = |term_table|::decode_ieee_float_comparison_kind(reader, bytes);
+                    let comparison_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_comparison_kind(reader, bytes);
                     match comparison_result.status != |codec|::CODEC_OK {
                         true -> comparison_result.status,
                         false -> {
-                            let format_result: |wire|::ReadU8Result = |term_table|::decode_ieee_float_format(reader, bytes);
+                            let format_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_format(reader, bytes);
                             match format_result.status != |codec|::CODEC_OK {
                                 true -> format_result.status,
                                 false -> {
@@ -987,11 +988,11 @@ public machine decode_proposition_row(
                     }
                 },
                 row_tag == 17u8 -> {
-                    let comparison_result: |wire|::ReadU8Result = |term_table|::decode_ieee_float_comparison_kind(reader, bytes);
+                    let comparison_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_comparison_kind(reader, bytes);
                     match comparison_result.status != |codec|::CODEC_OK {
                         true -> comparison_result.status,
                         false -> {
-                            let format_result: |wire|::ReadU8Result = |term_table|::decode_ieee_float_format(reader, bytes);
+                            let format_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_format(reader, bytes);
                             match format_result.status != |codec|::CODEC_OK {
                                 true -> format_result.status,
                                 false -> {
@@ -1035,7 +1036,7 @@ public machine decode_proposition_row(
                     let source_status: u8 = decode_scalar_term(reader, bytes);
                     match source_status != |codec|::CODEC_OK {
                         true -> source_status,
-                        false -> |term_table|::decode_ieee_float_format(reader, bytes).status
+                        false -> |canonical|::decode_ieee_float_format(reader, bytes).status
                     }
                 },
                 row_tag == 23u8 -> decode_declaration_identity(reader, bytes),

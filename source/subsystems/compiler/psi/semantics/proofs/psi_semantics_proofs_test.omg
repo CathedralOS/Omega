@@ -14,7 +14,6 @@ use {proof_admission_affine_and_quotient_bounds}/bitwise_prefix_image.omg as pre
 use {psi_bounded_elaboration_driver}/elaboration_driver.omg as elab;
 use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as casts;
 use {proof_admission_shift_and_forbidden_root}/forbidden_root.omg as affine;
-use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as binary;
 use {psi_proof_admission}/admission/admission_and_classicality.omg as rules;
 use {psi_proof_admission}/kernel/equality_and_order_rules.omg as order;
 use {proof_admission_bounded_denotation_core}/denotation/bounds_and_multiple_remainder.omg as bounds;
@@ -78,9 +77,6 @@ public machine test_arithmetic_and_cast_limits()
     let solution: |affine|::RootSolveResult = |affine|::solve_affine_root(2i64, 2i64, 10i64);
     require_ok(solution.ok && solution.has_root && solution.root == 4i64);
     require_ok(!|affine|::solve_affine_root(0i64, 2i64, 10i64).ok);
-    let square: |binary|::BinIsqrtRemResult = |binary|::eval_pos_isqrt_rem(9u64);
-    require_ok(square.ok && square.root == 3u64 && square.remainder == 0u64);
-    require_ok(!|binary|::eval_pos_isqrt_rem(0u64).ok);
     require_ok(|bounds|::quot_const_bound_route(7i64, true, 3i64).ok);
     require_ok(!|bounds|::quot_const_bound_route(7i64, true, 0i64).ok);
 }

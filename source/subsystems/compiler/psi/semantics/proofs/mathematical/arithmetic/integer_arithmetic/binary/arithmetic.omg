@@ -1,0 +1,1301 @@
+// Build paired carry and borrow operations, multiplication and subtraction cancellation.
+use binary/operations.omg;
+use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+
+public machine emit(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> |ico|::BinaryArithOps {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let int_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.bin_int_rec, |ico|::TYPE_ZERO);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let zero_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_zero);
+    let pos_to_pos: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, pos_type);
+    let pos_to_int: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, int_type);
+    let int_to_int: u32 = |ico|::term_arrow(state, terms, memo, work, int_type, int_type);
+    let pos_binop_pos: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, pos_to_pos);
+    let pos_binop_int: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, pos_to_int);
+    let int_binop_int: u32 = |ico|::term_arrow(state, terms, memo, work, int_type, int_to_int);
+    let motive_pos_pos: u32 = |ico|::term_lambda(state, terms, pos_type, pos_type);
+    let motive_pos_int: u32 = |ico|::term_lambda(state, terms, pos_type, int_type);
+    let motive_int_int: u32 = |ico|::term_lambda(state, terms, int_type, int_type);
+    let motive_int_bin: u32 = |ico|::term_lambda(state, terms, int_type, int_to_int);
+
+    // 1. pos_succ : BinPos -> BinPos
+    let ps_c1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, one_const);
+    let ps_a0: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ps_c0_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, ps_a0);
+    let ps_c0_ih: u32 = |ico|::term_lambda(state, terms, pos_type, ps_c0_body);
+    let ps_c0: u32 = |ico|::term_lambda(state, terms, pos_type, ps_c0_ih);
+    let ps_ih1: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ps_cx1_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, ps_ih1);
+    let ps_cx1_ih: u32 = |ico|::term_lambda(state, terms, pos_type, ps_cx1_body);
+    let ps_cx1: u32 = |ico|::term_lambda(state, terms, pos_type, ps_cx1_ih);
+    let ps_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ps_args: [u32; 5] = [motive_pos_pos, ps_c1, ps_c0, ps_cx1, ps_x];
+    let ps_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @ps_args[..]);
+    let ps_body: u32 = |ico|::term_lambda(state, terms, pos_type, ps_inner);
+    let pos_succ_decl: u32 = |ico|::define(state, terms, decls, pos_to_pos, ps_body, 1, |shape|::Conclusion::Value);
+
+    // 2. pos_pred_double : BinPos -> BinPos
+    let pd_ih0: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pd_c0_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, pd_ih0);
+    let pd_c0_ih: u32 = |ico|::term_lambda(state, terms, pos_type, pd_c0_body);
+    let pd_c0: u32 = |ico|::term_lambda(state, terms, pos_type, pd_c0_ih);
+    let pd_a1: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pd_x0a1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, pd_a1);
+    let pd_cx1_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, pd_x0a1);
+    let pd_cx1_ih: u32 = |ico|::term_lambda(state, terms, pos_type, pd_cx1_body);
+    let pd_cx1: u32 = |ico|::term_lambda(state, terms, pos_type, pd_cx1_ih);
+    let pd_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pd_args: [u32; 5] = [motive_pos_pos, one_const, pd_c0, pd_cx1, pd_x];
+    let pd_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @pd_args[..]);
+    let pd_body: u32 = |ico|::term_lambda(state, terms, pos_type, pd_inner);
+    let pos_pred_double_decl: u32 = |ico|::define(state, terms, decls, pos_to_pos, pd_body, 1, |shape|::Conclusion::Value);
+
+    // 3. pos_pred_int : BinPos -> BinInt
+    let pi_a0: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pi_pda0: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, pi_a0);
+    let pi_c0_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pi_pda0);
+    let pi_c0_ih: u32 = |ico|::term_lambda(state, terms, int_type, pi_c0_body);
+    let pi_c0: u32 = |ico|::term_lambda(state, terms, pos_type, pi_c0_ih);
+    let pi_a1: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pi_x0a1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, pi_a1);
+    let pi_cx1_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pi_x0a1);
+    let pi_cx1_ih: u32 = |ico|::term_lambda(state, terms, int_type, pi_cx1_body);
+    let pi_cx1: u32 = |ico|::term_lambda(state, terms, pos_type, pi_cx1_ih);
+    let pi_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pi_args: [u32; 5] = [motive_pos_int, zero_const, pi_c0, pi_cx1, pi_x];
+    let pi_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @pi_args[..]);
+    let pi_body: u32 = |ico|::term_lambda(state, terms, pos_type, pi_inner);
+    let pos_pred_int_decl: u32 = |ico|::define(state, terms, decls, pos_to_int, pi_body, 1, |shape|::Conclusion::Value);
+
+    // 4. pos_add_pair, pos_add, pos_add_carry
+    let pos_add_pair_decl: u32 = emit_pos_add_pair_def(terms, decls, state, binary_ops, pos_succ_decl, memo, work);
+    let pa_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pa_app: u32 = |ico|::term_apply1(state, terms, pos_add_pair_decl, pa_x);
+    let pa_fst: u32 = |ico|::term_fst(state, terms, pa_app);
+    let pa_body: u32 = |ico|::term_lambda(state, terms, pos_type, pa_fst);
+    let pos_add_decl: u32 = |ico|::define(state, terms, decls, pos_binop_pos, pa_body, 2, |shape|::Conclusion::Value);
+    let pac_snd: u32 = |ico|::term_snd(state, terms, pa_app);
+    let pac_body: u32 = |ico|::term_lambda(state, terms, pos_type, pac_snd);
+    let pos_add_carry_decl: u32 = |ico|::define(state, terms, decls, pos_binop_pos, pac_body, 2, |shape|::Conclusion::Value);
+
+    // 5. bin_double, bin_odd, bin_odd_minus1, bin_succ, bin_pred
+    let bd_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let bd_x0a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, bd_a);
+    let bd_cp_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, bd_x0a);
+    let bd_cp: u32 = |ico|::term_lambda(state, terms, pos_type, bd_cp_body);
+    let bd_cn_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, bd_x0a);
+    let bd_cn: u32 = |ico|::term_lambda(state, terms, pos_type, bd_cn_body);
+    let bd_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let bd_args: [u32; 5] = [motive_int_int, zero_const, bd_cp, bd_cn, bd_x];
+    let bd_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bd_args[..]);
+    let bd_body: u32 = |ico|::term_lambda(state, terms, int_type, bd_inner);
+    let bin_double_decl: u32 = |ico|::define(state, terms, decls, int_to_int, bd_body, 1, |shape|::Conclusion::Value);
+
+    let bpos_one: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, one_const);
+    let bneg_one: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, one_const);
+    let bo_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let bo_x1a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, bo_a);
+    let bo_pda: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, bo_a);
+    let bo_cp_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, bo_x1a);
+    let bo_cp: u32 = |ico|::term_lambda(state, terms, pos_type, bo_cp_body);
+    let bo_cn_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, bo_pda);
+    let bo_cn: u32 = |ico|::term_lambda(state, terms, pos_type, bo_cn_body);
+    let bo_args: [u32; 5] = [motive_int_int, bpos_one, bo_cp, bo_cn, bd_x];
+    let bo_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bo_args[..]);
+    let bo_body: u32 = |ico|::term_lambda(state, terms, int_type, bo_inner);
+    let bin_odd_decl: u32 = |ico|::define(state, terms, decls, int_to_int, bo_body, 1, |shape|::Conclusion::Value);
+
+    let bom_cp_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, bo_pda);
+    let bom_cp: u32 = |ico|::term_lambda(state, terms, pos_type, bom_cp_body);
+    let bom_cn_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, bo_x1a);
+    let bom_cn: u32 = |ico|::term_lambda(state, terms, pos_type, bom_cn_body);
+    let bom_args: [u32; 5] = [motive_int_int, bneg_one, bom_cp, bom_cn, bd_x];
+    let bom_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bom_args[..]);
+    let bom_body: u32 = |ico|::term_lambda(state, terms, int_type, bom_inner);
+    let bin_odd_minus1_decl: u32 = |ico|::define(state, terms, decls, int_to_int, bom_body, 1, |shape|::Conclusion::Value);
+
+    let bs_sa: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, bo_a);
+    let bs_cp_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, bs_sa);
+    let bs_cp: u32 = |ico|::term_lambda(state, terms, pos_type, bs_cp_body);
+    let bs_pia: u32 = |ico|::term_apply1(state, terms, pos_pred_int_decl, bo_a);
+    let bs_cn_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg, bs_pia);
+    let bs_cn: u32 = |ico|::term_lambda(state, terms, pos_type, bs_cn_body);
+    let bs_args: [u32; 5] = [motive_int_int, bpos_one, bs_cp, bs_cn, bd_x];
+    let bs_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bs_args[..]);
+    let bs_body: u32 = |ico|::term_lambda(state, terms, int_type, bs_inner);
+    let bin_succ_decl: u32 = |ico|::define(state, terms, decls, int_to_int, bs_body, 1, |shape|::Conclusion::Value);
+
+    let bp_cp: u32 = |ico|::term_lambda(state, terms, pos_type, bs_pia);
+    let bp_cn_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, bs_sa);
+    let bp_cn: u32 = |ico|::term_lambda(state, terms, pos_type, bp_cn_body);
+    let bp_args: [u32; 5] = [motive_int_int, bneg_one, bp_cp, bp_cn, bd_x];
+    let bp_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bp_args[..]);
+    let bp_body: u32 = |ico|::term_lambda(state, terms, int_type, bp_inner);
+    let bin_pred_decl: u32 = |ico|::define(state, terms, decls, int_to_int, bp_body, 1, |shape|::Conclusion::Value);
+
+    // 6. pos_sub_pair, pos_sub_int, pos_sub_pos
+    let pos_sub_pair_decl: u32 = emit_pos_sub_pair_def(
+        terms,
+        decls,
+        state,
+        binary_ops,
+        pos_pred_double_decl,
+        pos_pred_int_decl,
+        bin_double_decl,
+        bin_odd_decl,
+        bin_odd_minus1_decl,
+        memo,
+        work
+    );
+    let psub_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let psub_app: u32 = |ico|::term_apply1(state, terms, pos_sub_pair_decl, psub_x);
+    let psub_fst: u32 = |ico|::term_fst(state, terms, psub_app);
+    let psub_body: u32 = |ico|::term_lambda(state, terms, pos_type, psub_fst);
+    let pos_sub_int_decl: u32 = |ico|::define(state, terms, decls, pos_binop_int, psub_body, 2, |shape|::Conclusion::Value);
+
+    let psp_motive: u32 = |ico|::term_lambda(state, terms, int_type, pos_type);
+    let psp_d: u32 = |ico|::term_variable(state, terms, 0u32);
+    let psp_cp: u32 = |ico|::term_lambda(state, terms, pos_type, psp_d);
+    let psp_cn: u32 = |ico|::term_lambda(state, terms, pos_type, one_const);
+    let psp_x: u32 = |ico|::term_variable(state, terms, 1u32);
+    let psp_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let psp_scrut: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, psp_x, psp_y);
+    let psp_args: [u32; 5] = [psp_motive, one_const, psp_cp, psp_cn, psp_scrut];
+    let psp_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @psp_args[..]);
+    let psp_ly: u32 = |ico|::term_lambda(state, terms, pos_type, psp_inner);
+    let psp_body: u32 = |ico|::term_lambda(state, terms, pos_type, psp_ly);
+    let pos_sub_pos_decl: u32 = |ico|::define(state, terms, decls, pos_binop_pos, psp_body, 2, |shape|::Conclusion::Value);
+
+    // 7. bin_add, bin_sub : BinInt -> BinInt -> BinInt
+    let badd_cz_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let badd_cz: u32 = |ico|::term_lambda(state, terms, int_type, badd_cz_y);
+
+    let badd_cp_a_y: u32 = |ico|::term_variable(state, terms, 1u32);
+    let badd_cp_bz: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, badd_cp_a_y);
+    let badd_a_b: u32 = |ico|::term_variable(state, terms, 2u32);
+    let badd_b_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let badd_pa_ab: u32 = |ico|::term_apply2(state, terms, pos_add_decl, badd_a_b, badd_b_b);
+    let badd_cp_bp_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, badd_pa_ab);
+    let badd_cp_bp: u32 = |ico|::term_lambda(state, terms, pos_type, badd_cp_bp_body);
+    let badd_cp_bn_body: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, badd_a_b, badd_b_b);
+    let badd_cp_bn: u32 = |ico|::term_lambda(state, terms, pos_type, badd_cp_bn_body);
+    let badd_y_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let badd_cp_args: [u32; 5] = [motive_int_int, badd_cp_bz, badd_cp_bp, badd_cp_bn, badd_y_var];
+    let badd_cp_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @badd_cp_args[..]);
+    let badd_cp_ly: u32 = |ico|::term_lambda(state, terms, int_type, badd_cp_inner);
+    let badd_cp: u32 = |ico|::term_lambda(state, terms, pos_type, badd_cp_ly);
+
+    let badd_cn_bz: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, badd_cp_a_y);
+    let badd_cn_bp_body: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, badd_b_b, badd_a_b);
+    let badd_cn_bp: u32 = |ico|::term_lambda(state, terms, pos_type, badd_cn_bp_body);
+    let badd_cn_bn_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, badd_pa_ab);
+    let badd_cn_bn: u32 = |ico|::term_lambda(state, terms, pos_type, badd_cn_bn_body);
+    let badd_cn_args: [u32; 5] = [motive_int_int, badd_cn_bz, badd_cn_bp, badd_cn_bn, badd_y_var];
+    let badd_cn_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @badd_cn_args[..]);
+    let badd_cn_ly: u32 = |ico|::term_lambda(state, terms, int_type, badd_cn_inner);
+    let badd_cn: u32 = |ico|::term_lambda(state, terms, pos_type, badd_cn_ly);
+
+    let badd_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let badd_args: [u32; 5] = [motive_int_bin, badd_cz, badd_cp, badd_cn, badd_x];
+    let badd_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @badd_args[..]);
+    let badd_body: u32 = |ico|::term_lambda(state, terms, int_type, badd_inner);
+    let bin_add_decl: u32 = |ico|::define(state, terms, decls, int_binop_int, badd_body, 2, |shape|::Conclusion::Value);
+
+    let bsub_x: u32 = |ico|::term_variable(state, terms, 1u32);
+    let bsub_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let bsub_ny: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg, bsub_y);
+    let bsub_inner: u32 = |ico|::term_apply2(state, terms, bin_add_decl, bsub_x, bsub_ny);
+    let bsub_ly: u32 = |ico|::term_lambda(state, terms, int_type, bsub_inner);
+    let bsub_body: u32 = |ico|::term_lambda(state, terms, int_type, bsub_ly);
+    let bin_sub_decl: u32 = |ico|::define(state, terms, decls, int_binop_int, bsub_body, 2, |shape|::Conclusion::Value);
+
+    // 8. pos_mul : BinPos -> BinPos -> BinPos
+    let pm_c1: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pm_ih0: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pm_c0_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, pm_ih0);
+    let pm_c0_l1: u32 = |ico|::term_lambda(state, terms, pos_type, pm_c0_body);
+    let pm_c0: u32 = |ico|::term_lambda(state, terms, pos_type, pm_c0_l1);
+    // Under x(0), y(1), _a(2), ih(3): y = var(2), ih = var(0).
+    let pm_y_in: u32 = |ico|::term_variable(state, terms, 2u32);
+    let pm_x0_ih: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, pm_ih0);
+    let pm_cx1_body: u32 = |ico|::term_apply2(state, terms, pos_add_decl, pm_y_in, pm_x0_ih);
+    let pm_cx1_l1: u32 = |ico|::term_lambda(state, terms, pos_type, pm_cx1_body);
+    let pm_cx1: u32 = |ico|::term_lambda(state, terms, pos_type, pm_cx1_l1);
+    let pm_x: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pm_args: [u32; 5] = [motive_pos_pos, pm_c1, pm_c0, pm_cx1, pm_x];
+    let pm_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @pm_args[..]);
+    let pm_ly: u32 = |ico|::term_lambda(state, terms, pos_type, pm_inner);
+    let pm_body: u32 = |ico|::term_lambda(state, terms, pos_type, pm_ly);
+    let pos_mul_decl: u32 = |ico|::define(state, terms, decls, pos_binop_pos, pm_body, 2, |shape|::Conclusion::Value);
+
+    // 9. bin_mul : BinInt -> BinInt -> BinInt
+    let bmul_cz: u32 = |ico|::term_lambda(state, terms, int_type, zero_const);
+    let bmul_pm_ab: u32 = |ico|::term_apply2(state, terms, pos_mul_decl, badd_a_b, badd_b_b);
+    let bmul_pos_ab: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, bmul_pm_ab);
+    let bmul_neg_ab: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, bmul_pm_ab);
+    let bmul_lam_pos: u32 = |ico|::term_lambda(state, terms, pos_type, bmul_pos_ab);
+    let bmul_lam_neg: u32 = |ico|::term_lambda(state, terms, pos_type, bmul_neg_ab);
+
+    let bmul_cp_args: [u32; 5] = [
+        motive_int_int,
+        zero_const,
+        bmul_lam_pos,
+        bmul_lam_neg,
+        badd_y_var
+    ];
+    let bmul_cp_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bmul_cp_args[..]);
+    let bmul_cp_ly: u32 = |ico|::term_lambda(state, terms, int_type, bmul_cp_inner);
+    let bmul_cp: u32 = |ico|::term_lambda(state, terms, pos_type, bmul_cp_ly);
+
+    let bmul_cn_args: [u32; 5] = [
+        motive_int_int,
+        zero_const,
+        bmul_lam_neg,
+        bmul_lam_pos,
+        badd_y_var
+    ];
+    let bmul_cn_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bmul_cn_args[..]);
+    let bmul_cn_ly: u32 = |ico|::term_lambda(state, terms, int_type, bmul_cn_inner);
+    let bmul_cn: u32 = |ico|::term_lambda(state, terms, pos_type, bmul_cn_ly);
+
+    let bmul_args: [u32; 5] = [motive_int_bin, bmul_cz, bmul_cp, bmul_cn, badd_x];
+    let bmul_inner: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @bmul_args[..]);
+    let bmul_body: u32 = |ico|::term_lambda(state, terms, int_type, bmul_inner);
+    let bin_mul_decl: u32 = |ico|::define(state, terms, decls, int_binop_int, bmul_body, 2, |shape|::Conclusion::Value);
+
+    // 10. pos_subm1 : BinPos -> BinPos -> BinInt
+    let psubm1_snd: u32 = |ico|::term_snd(state, terms, psub_app);
+    let psubm1_body: u32 = |ico|::term_lambda(state, terms, pos_type, psubm1_snd);
+    let pos_subm1_decl: u32 = |ico|::define(state, terms, decls, pos_binop_int, psubm1_body, 2, |shape|::Conclusion::Value);
+
+    // 11. pos_pred_double_succ : Pi(x : BinPos). Id BinPos (pos_pred_double (pos_succ x)) (PX1 x)
+    let pds_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pds_sx: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, pds_x);
+    let pds_lhs: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, pds_sx);
+    let pds_rhs: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, pds_x);
+    let pds_prop: u32 = |ico|::term_id(state, terms, pos_type, pds_lhs, pds_rhs);
+    let pds_ty: u32 = |ico|::term_pi(state, terms, pos_type, pds_prop);
+    let pds_motive: u32 = |ico|::term_lambda(state, terms, pos_type, pds_prop);
+    let x1_one: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, one_const);
+    let pds_c1: u32 = |ico|::term_refl(state, terms, pos_type, x1_one);
+    let pds_a0_inner: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pds_x0a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, pds_a0_inner);
+    let pds_x1_x0a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, pds_x0a);
+    let pds_c0_body: u32 = |ico|::term_refl(state, terms, pos_type, pds_x1_x0a);
+    let pds_c0_l1: u32 = |ico|::term_lambda(state, terms, pds_prop, pds_c0_body);
+    let pds_c0: u32 = |ico|::term_lambda(state, terms, pos_type, pds_c0_l1);
+    let pds_z: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pds_x1_z: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, pds_z);
+    let pds_fn_x1: u32 = |ico|::term_lambda(state, terms, pos_type, pds_x1_z);
+    let pds_a1: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pds_sa1: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, pds_a1);
+    let pds_lhs_a1: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, pds_sa1);
+    let pds_rhs_a1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, pds_a1);
+    let pds_ih1: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pds_cx1_body: u32 = |ico|::proof_cong(state, terms, memo, work, pos_type, pos_type, pds_fn_x1, pds_lhs_a1, pds_rhs_a1, pds_ih1);
+    let pds_cx1_l1: u32 = |ico|::term_lambda(state, terms, pds_prop, pds_cx1_body);
+    let pds_cx1: u32 = |ico|::term_lambda(state, terms, pos_type, pds_cx1_l1);
+    let pds_args: [u32; 5] = [pds_motive, pds_c1, pds_c0, pds_cx1, pds_x];
+    let pds_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @pds_args[..]);
+    let pds_body: u32 = |ico|::term_lambda(state, terms, pos_type, pds_inner);
+    let pos_pred_double_succ_decl: u32 = |ico|::define(
+        state,
+        terms,
+        decls,
+        pds_ty,
+        pds_body,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_ops.bin_pos }
+    );
+
+    // 12. pos_pred_int_succ : Pi(x : BinPos). Id BinInt (pos_pred_int (pos_succ x)) (BPos x)
+    let pis_lhs: u32 = |ico|::term_apply1(state, terms, pos_pred_int_decl, pds_sx);
+    let pis_rhs: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pds_x);
+    let pis_prop: u32 = |ico|::term_id(state, terms, int_type, pis_lhs, pis_rhs);
+    let pis_ty: u32 = |ico|::term_pi(state, terms, pos_type, pis_prop);
+    let pis_motive: u32 = |ico|::term_lambda(state, terms, pos_type, pis_prop);
+    let pis_b1: u32 = |ico|::term_refl(state, terms, int_type, bpos_one);
+    let pis_a_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pis_x0a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, pis_a_var);
+    let pis_bpos_x0a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pis_x0a);
+    let pis_bx0: u32 = |ico|::term_refl(state, terms, int_type, pis_bpos_x0a);
+    let pis_fn_bpos_z: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pis_fn_bpos_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pis_fn_bpos_z);
+    let pis_fn_bpos: u32 = |ico|::term_lambda(state, terms, pos_type, pis_fn_bpos_body);
+    let pis_sa: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, pis_a_var);
+    let pis_pd_sa: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, pis_sa);
+    let pis_x1a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, pis_a_var);
+    let pis_pds_a: u32 = |ico|::term_apply1(state, terms, pos_pred_double_succ_decl, pis_a_var);
+    let pis_bx1: u32 = |ico|::proof_cong(state, terms, memo, work, pos_type, int_type, pis_fn_bpos, pis_pd_sa, pis_x1a, pis_pds_a);
+    let pis_case: u32 = |operations|::pos_case(terms, state, binary_ops, pis_motive, pds_x, pis_b1, pis_bx0, pis_bx1, memo, work);
+    let pis_body: u32 = |ico|::term_lambda(state, terms, pos_type, pis_case);
+    let pos_pred_int_succ_decl: u32 = |ico|::define(state, terms, decls, pis_ty, pis_body, 1, |shape|::Conclusion::Identity { declaration: binary_ops.bin_int });
+
+    // 13. pos_sub_self : Pi(x : BinPos). Id BinInt (pos_sub_int x x) BZero
+    let pss_lhs: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, pds_x, pds_x);
+    let pss_prop: u32 = |ico|::term_id(state, terms, int_type, pss_lhs, zero_const);
+    let pss_ty: u32 = |ico|::term_pi(state, terms, pos_type, pss_prop);
+    let pss_motive: u32 = |ico|::term_lambda(state, terms, pos_type, pss_prop);
+    let pss_c1: u32 = |ico|::term_refl(state, terms, int_type, zero_const);
+    let pss_z_int: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pss_dbl_z: u32 = |ico|::term_apply1(state, terms, bin_double_decl, pss_z_int);
+    let pss_fn_dbl: u32 = |ico|::term_lambda(state, terms, int_type, pss_dbl_z);
+    let pss_a_in: u32 = |ico|::term_variable(state, terms, 1u32);
+    let pss_sub_aa: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, pss_a_in, pss_a_in);
+    let pss_ih: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pss_step_body: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, pss_fn_dbl, pss_sub_aa, zero_const, pss_ih);
+    let pss_step_l1: u32 = |ico|::term_lambda(state, terms, pss_prop, pss_step_body);
+    let pss_step: u32 = |ico|::term_lambda(state, terms, pos_type, pss_step_l1);
+    let pss_args: [u32; 5] = [pss_motive, pss_c1, pss_step, pss_step, pds_x];
+    let pss_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @pss_args[..]);
+    let pss_body: u32 = |ico|::term_lambda(state, terms, pos_type, pss_inner);
+    let pos_sub_self_decl: u32 = |ico|::define(state, terms, decls, pss_ty, pss_body, 1, |shape|::Conclusion::Identity { declaration: binary_ops.bin_int });
+
+    // 14. pos_sub_succ_self : Pi(x : BinPos). Id BinInt (pos_sub_int (pos_succ x) x) (BPos POne)
+    let psss_lhs: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, pds_sx, pds_x);
+    let psss_prop: u32 = |ico|::term_id(state, terms, int_type, psss_lhs, bpos_one);
+    let psss_ty: u32 = |ico|::term_pi(state, terms, pos_type, psss_prop);
+    let psss_motive: u32 = |ico|::term_lambda(state, terms, pos_type, psss_prop);
+    let psss_c1: u32 = |ico|::term_refl(state, terms, int_type, bpos_one);
+    let psss_odd_z: u32 = |ico|::term_apply1(state, terms, bin_odd_decl, pss_z_int);
+    let psss_fn_odd: u32 = |ico|::term_lambda(state, terms, int_type, psss_odd_z);
+    let psss_sub_self_a: u32 = |ico|::term_apply1(state, terms, pos_sub_self_decl, pss_a_in);
+    let psss_c0_body: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, psss_fn_odd, pss_sub_aa, zero_const, psss_sub_self_a);
+    let psss_c0_l1: u32 = |ico|::term_lambda(state, terms, psss_prop, psss_c0_body);
+    let psss_c0: u32 = |ico|::term_lambda(state, terms, pos_type, psss_c0_l1);
+    let psss_oddm1_z: u32 = |ico|::term_apply1(state, terms, bin_odd_minus1_decl, pss_z_int);
+    let psss_fn_oddm1: u32 = |ico|::term_lambda(state, terms, int_type, psss_oddm1_z);
+    let psss_sa_in: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, pss_a_in);
+    let psss_sub_sa: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, psss_sa_in, pss_a_in);
+    let psss_cx1_body: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, psss_fn_oddm1, psss_sub_sa, bpos_one, pss_ih);
+    let psss_cx1_l1: u32 = |ico|::term_lambda(state, terms, psss_prop, psss_cx1_body);
+    let psss_cx1: u32 = |ico|::term_lambda(state, terms, pos_type, psss_cx1_l1);
+    let psss_args: [u32; 5] = [psss_motive, psss_c1, psss_c0, psss_cx1, pds_x];
+    let psss_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @psss_args[..]);
+    let psss_body: u32 = |ico|::term_lambda(state, terms, pos_type, psss_inner);
+    let pos_sub_succ_self_decl: u32 = |ico|::define(
+        state,
+        terms,
+        decls,
+        psss_ty,
+        psss_body,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_ops.bin_int }
+    );
+
+    // 15. pos_sub_add_triple
+    let pos_sub_add_triple_decl: u32 = emit_pos_sub_add_triple_def(
+        terms,
+        decls,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_pred_double_decl,
+        pos_pred_int_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        bin_double_decl,
+        bin_odd_decl,
+        bin_odd_minus1_decl,
+        pos_pred_double_succ_decl,
+        pos_pred_int_succ_decl,
+        pos_sub_succ_self_decl,
+        memo,
+        work
+    );
+
+    // 16. pos_sub_add_cancel : Pi(a b : BinPos). Id BinPos (pos_sub_pos (pos_add a b) b) a
+    let can_a: u32 = |ico|::term_variable(state, terms, 1u32);
+    let can_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let can_add_ab: u32 = |ico|::term_apply2(state, terms, pos_add_decl, can_a, can_b);
+    let can_sub_pos: u32 = |ico|::term_apply2(state, terms, pos_sub_pos_decl, can_add_ab, can_b);
+    let can_prop: u32 = |ico|::term_id(state, terms, pos_type, can_sub_pos, can_a);
+    let can_ty_b: u32 = |ico|::term_pi(state, terms, pos_type, can_prop);
+    let can_ty: u32 = |ico|::term_pi(state, terms, pos_type, can_ty_b);
+
+    let can_triple_app: u32 = |ico|::term_apply2(state, terms, pos_sub_add_triple_decl, can_a, can_b);
+    let can_e1: u32 = |ico|::term_fst(state, terms, can_triple_app);
+    let can_z_int: u32 = |ico|::term_variable(state, terms, 0u32);
+    let can_proj_args: [u32; 5] = [psp_motive, one_const, psp_cp, psp_cn, can_z_int];
+    let can_proj_body: u32 = |ico|::term_apply_many(state, terms, int_rec_zero, @can_proj_args[..]);
+    let can_proj_fn: u32 = |ico|::term_lambda(state, terms, int_type, can_proj_body);
+    let can_sub_int: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, can_add_ab, can_b);
+    let can_bpos_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, can_a);
+    let can_proof: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, pos_type, can_proj_fn, can_sub_int, can_bpos_a, can_e1);
+    let can_lb: u32 = |ico|::term_lambda(state, terms, pos_type, can_proof);
+    let can_body: u32 = |ico|::term_lambda(state, terms, pos_type, can_lb);
+    let pos_sub_add_cancel_decl: u32 = |ico|::define(
+        state,
+        terms,
+        decls,
+        can_ty,
+        can_body,
+        2,
+        |shape|::Conclusion::Identity { declaration: binary_ops.bin_pos }
+    );
+
+    |ico|::BinaryArithOps {
+        pos_succ: pos_succ_decl,
+        pos_pred_double: pos_pred_double_decl,
+        pos_pred_int: pos_pred_int_decl,
+        pos_add_pair: pos_add_pair_decl,
+        pos_add: pos_add_decl,
+        pos_add_carry: pos_add_carry_decl,
+        pos_sub_pair: pos_sub_pair_decl,
+        pos_sub_int: pos_sub_int_decl,
+        pos_sub_pos: pos_sub_pos_decl,
+        pos_mul: pos_mul_decl,
+        bin_double: bin_double_decl,
+        bin_odd: bin_odd_decl,
+        bin_succ: bin_succ_decl,
+        bin_pred: bin_pred_decl,
+        bin_add: bin_add_decl,
+        bin_sub: bin_sub_decl,
+        bin_mul: bin_mul_decl,
+        pos_pred_double_succ: pos_pred_double_succ_decl,
+        pos_sub_add_cancel: pos_sub_add_cancel_decl
+    }
+}
+
+machine emit_pos_add_pair_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_succ_decl: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let pos_to_pos: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, pos_type);
+    let pair_type: u32 = |ico|::term_sigma(state, terms, pos_to_pos, pos_to_pos);
+    let def_type: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, pair_type);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let motive_x: u32 = |ico|::term_lambda(state, terms, pos_type, pair_type);
+    let motive_y: u32 = |ico|::term_lambda(state, terms, pos_type, pos_type);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+
+    // x = POne:
+    let c1_add_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_add_body: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, c1_add_y);
+    let c1_add: u32 = |ico|::term_lambda(state, terms, pos_type, c1_add_body);
+
+    let three_term: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, one_const);
+    let c1_b0: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c1_sb0: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, c1_b0);
+    let c1_x0_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c1_sb0);
+    let c1_x0_ih: u32 = |ico|::term_lambda(state, terms, pos_type, c1_x0_body);
+    let c1_x0: u32 = |ico|::term_lambda(state, terms, pos_type, c1_x0_ih);
+
+    let c1_b1: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c1_sb1: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, c1_b1);
+    let c1_x1_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, c1_sb1);
+    let c1_x1_ih: u32 = |ico|::term_lambda(state, terms, pos_type, c1_x1_body);
+    let c1_x1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_x1_ih);
+
+    let c1_car_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_car_args: [u32; 5] = [motive_y, three_term, c1_x0, c1_x1, c1_car_y];
+    let c1_car_body: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @c1_car_args[..]);
+    let c1_carry: u32 = |ico|::term_lambda(state, terms, pos_type, c1_car_body);
+    let c1_pair: u32 = |ico|::term_pair(state, terms, c1_add, c1_carry);
+    let c1: u32 = |ico|::term_ascribe(state, terms, pair_type, c1_pair);
+
+    // Helper terms inside `a` (depth 0), `ih` (depth 1), `y` (depth 2):
+    // `a` = var(2), `ih` = var(1), `y` = var(0).
+    let ih_at_y: u32 = |ico|::term_variable(state, terms, 1u32);
+    let add_ih_at_y: u32 = |ico|::term_fst(state, terms, ih_at_y);
+    let car_ih_at_y: u32 = |ico|::term_snd(state, terms, ih_at_y);
+    let add_ih_inner: u32 = |ico|::term_shift(state, terms, memo, work, add_ih_at_y, 0u32, 2u32);
+    let car_ih_inner: u32 = |ico|::term_shift(state, terms, memo, work, car_ih_at_y, 0u32, 2u32);
+    let b_inner: u32 = |ico|::term_variable(state, terms, 1u32);
+    let add_ih_b: u32 = |ico|::term_apply(state, terms, add_ih_inner, b_inner);
+    let car_ih_b: u32 = |ico|::term_apply(state, terms, car_ih_inner, b_inner);
+
+    let x0_add_b_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, add_ih_b);
+    let x0_add_b_l1: u32 = |ico|::term_lambda(state, terms, pos_type, x0_add_b_body);
+    let x0_add_b: u32 = |ico|::term_lambda(state, terms, pos_type, x0_add_b_l1);
+
+    let x1_add_b_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, add_ih_b);
+    let x1_add_b_l1: u32 = |ico|::term_lambda(state, terms, pos_type, x1_add_b_body);
+    let x1_add_b: u32 = |ico|::term_lambda(state, terms, pos_type, x1_add_b_l1);
+
+    let x0_car_b_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, car_ih_b);
+    let x0_car_b_l1: u32 = |ico|::term_lambda(state, terms, pos_type, x0_car_b_body);
+    let x0_car_b: u32 = |ico|::term_lambda(state, terms, pos_type, x0_car_b_l1);
+
+    let x1_car_b_body: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, car_ih_b);
+    let x1_car_b_l1: u32 = |ico|::term_lambda(state, terms, pos_type, x1_car_b_body);
+    let x1_car_b: u32 = |ico|::term_lambda(state, terms, pos_type, x1_car_b_l1);
+
+    let a_at_y: u32 = |ico|::term_variable(state, terms, 2u32);
+    let y_at_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let x1_a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, a_at_y);
+    let succ_a: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, a_at_y);
+    let x0_succ_a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, succ_a);
+    let x1_succ_a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, succ_a);
+
+    // x = PX0 a:
+    let c0_add_args: [u32; 5] = [motive_y, x1_a, x0_add_b, x1_add_b, y_at_y];
+    let c0_add_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @c0_add_args[..]);
+    let c0_add: u32 = |ico|::term_lambda(state, terms, pos_type, c0_add_inner);
+
+    let c0_car_args: [u32; 5] = [motive_y, x0_succ_a, x1_add_b, x0_car_b, y_at_y];
+    let c0_car_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @c0_car_args[..]);
+    let c0_carry: u32 = |ico|::term_lambda(state, terms, pos_type, c0_car_inner);
+
+    let c0_pair: u32 = |ico|::term_pair(state, terms, c0_add, c0_carry);
+    let c0_asc: u32 = |ico|::term_ascribe(state, terms, pair_type, c0_pair);
+    let c0_ih: u32 = |ico|::term_lambda(state, terms, pair_type, c0_asc);
+    let c0: u32 = |ico|::term_lambda(state, terms, pos_type, c0_ih);
+
+    // x = PX1 a:
+    let cx1_add_args: [u32; 5] = [motive_y, x0_succ_a, x1_add_b, x0_car_b, y_at_y];
+    let cx1_add_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @cx1_add_args[..]);
+    let cx1_add: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_add_inner);
+
+    let cx1_car_args: [u32; 5] = [motive_y, x1_succ_a, x0_car_b, x1_car_b, y_at_y];
+    let cx1_car_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @cx1_car_args[..]);
+    let cx1_carry: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_car_inner);
+
+    let cx1_pair: u32 = |ico|::term_pair(state, terms, cx1_add, cx1_carry);
+    let cx1_asc: u32 = |ico|::term_ascribe(state, terms, pair_type, cx1_pair);
+    let cx1_ih: u32 = |ico|::term_lambda(state, terms, pair_type, cx1_asc);
+    let cx1: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_ih);
+
+    let outer_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let outer_args: [u32; 5] = [motive_x, c1, c0, cx1, outer_x];
+    let outer_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @outer_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, outer_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 1, |shape|::Conclusion::Sigma)
+}
+
+machine emit_pos_sub_pair_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_pred_double_decl: u32,
+    pos_pred_int_decl: u32,
+    bin_double_decl: u32,
+    bin_odd_decl: u32,
+    bin_odd_minus1_decl: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_to_int: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, int_type);
+    let pair_type: u32 = |ico|::term_sigma(state, terms, pos_to_int, pos_to_int);
+    let def_type: u32 = |ico|::term_arrow(state, terms, memo, work, pos_type, pair_type);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let motive_x: u32 = |ico|::term_lambda(state, terms, pos_type, pair_type);
+    let motive_y: u32 = |ico|::term_lambda(state, terms, pos_type, int_type);
+
+    // x = POne: (λy. bin_neg (pos_pred_int y), λy. BNeg y)
+    let c1_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_pred: u32 = |ico|::term_apply1(state, terms, pos_pred_int_decl, c1_y);
+    let c1_sub_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg, c1_pred);
+    let c1_sub: u32 = |ico|::term_lambda(state, terms, pos_type, c1_sub_body);
+    let c1_subm1_body: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, c1_y);
+    let c1_subm1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_subm1_body);
+    let c1_pair: u32 = |ico|::term_pair(state, terms, c1_sub, c1_subm1);
+    let c1: u32 = |ico|::term_ascribe(state, terms, pair_type, c1_pair);
+
+    // Under `a` (0), `ih` (1), `y` (2): `a` = var(2), `ih` = var(1), `y` = var(0).
+    let ih_at_y: u32 = |ico|::term_variable(state, terms, 1u32);
+    let sub_ih_at_y: u32 = |ico|::term_fst(state, terms, ih_at_y);
+    let subm1_ih_at_y: u32 = |ico|::term_snd(state, terms, ih_at_y);
+    let sub_ih_inner: u32 = |ico|::term_shift(state, terms, memo, work, sub_ih_at_y, 0u32, 2u32);
+    let subm1_ih_inner: u32 = |ico|::term_shift(state, terms, memo, work, subm1_ih_at_y, 0u32, 2u32);
+    let b_inner: u32 = |ico|::term_variable(state, terms, 1u32);
+    let sub_ih_b: u32 = |ico|::term_apply(state, terms, sub_ih_inner, b_inner);
+    let subm1_ih_b: u32 = |ico|::term_apply(state, terms, subm1_ih_inner, b_inner);
+
+    let dbl_sub_body: u32 = |ico|::term_apply1(state, terms, bin_double_decl, sub_ih_b);
+    let dbl_sub_l1: u32 = |ico|::term_lambda(state, terms, int_type, dbl_sub_body);
+    let dbl_sub_branch: u32 = |ico|::term_lambda(state, terms, pos_type, dbl_sub_l1);
+
+    let oddm1_sub_body: u32 = |ico|::term_apply1(state, terms, bin_odd_minus1_decl, sub_ih_b);
+    let oddm1_sub_l1: u32 = |ico|::term_lambda(state, terms, int_type, oddm1_sub_body);
+    let oddm1_sub_branch: u32 = |ico|::term_lambda(state, terms, pos_type, oddm1_sub_l1);
+
+    let odd_sub_body: u32 = |ico|::term_apply1(state, terms, bin_odd_decl, sub_ih_b);
+    let odd_sub_l1: u32 = |ico|::term_lambda(state, terms, int_type, odd_sub_body);
+    let odd_sub_branch: u32 = |ico|::term_lambda(state, terms, pos_type, odd_sub_l1);
+
+    let dbl_subm1_body: u32 = |ico|::term_apply1(state, terms, bin_double_decl, subm1_ih_b);
+    let dbl_subm1_l1: u32 = |ico|::term_lambda(state, terms, int_type, dbl_subm1_body);
+    let dbl_subm1_branch: u32 = |ico|::term_lambda(state, terms, pos_type, dbl_subm1_l1);
+
+    let a_at_y: u32 = |ico|::term_variable(state, terms, 2u32);
+    let y_at_y: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pd_a: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, a_at_y);
+    let bpos_pd_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pd_a);
+    let pi_a: u32 = |ico|::term_apply1(state, terms, pos_pred_int_decl, a_at_y);
+    let dbl_pi_a: u32 = |ico|::term_apply1(state, terms, bin_double_decl, pi_a);
+    let x0_a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, a_at_y);
+    let bpos_x0_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, x0_a);
+
+    // x = PX0 a:
+    let c0_sub_args: [u32; 5] = [motive_y, bpos_pd_a, dbl_sub_branch, oddm1_sub_branch, y_at_y];
+    let c0_sub_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @c0_sub_args[..]);
+    let c0_sub: u32 = |ico|::term_lambda(state, terms, pos_type, c0_sub_inner);
+
+    let c0_subm1_args: [u32; 5] = [motive_y, dbl_pi_a, oddm1_sub_branch, dbl_subm1_branch, y_at_y];
+    let c0_subm1_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @c0_subm1_args[..]);
+    let c0_subm1: u32 = |ico|::term_lambda(state, terms, pos_type, c0_subm1_inner);
+
+    let c0_pair: u32 = |ico|::term_pair(state, terms, c0_sub, c0_subm1);
+    let c0_asc: u32 = |ico|::term_ascribe(state, terms, pair_type, c0_pair);
+    let c0_ih: u32 = |ico|::term_lambda(state, terms, pair_type, c0_asc);
+    let c0: u32 = |ico|::term_lambda(state, terms, pos_type, c0_ih);
+
+    // x = PX1 a:
+    let cx1_sub_args: [u32; 5] = [motive_y, bpos_x0_a, odd_sub_branch, dbl_sub_branch, y_at_y];
+    let cx1_sub_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @cx1_sub_args[..]);
+    let cx1_sub: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_sub_inner);
+
+    let cx1_subm1_args: [u32; 5] = [motive_y, bpos_pd_a, dbl_sub_branch, oddm1_sub_branch, y_at_y];
+    let cx1_subm1_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @cx1_subm1_args[..]);
+    let cx1_subm1: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_subm1_inner);
+
+    let cx1_pair: u32 = |ico|::term_pair(state, terms, cx1_sub, cx1_subm1);
+    let cx1_asc: u32 = |ico|::term_ascribe(state, terms, pair_type, cx1_pair);
+    let cx1_ih: u32 = |ico|::term_lambda(state, terms, pair_type, cx1_asc);
+    let cx1: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_ih);
+
+    let outer_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let outer_args: [u32; 5] = [motive_x, c1, c0, cx1, outer_x];
+    let outer_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @outer_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, outer_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 1, |shape|::Conclusion::Sigma)
+}
+
+machine build_sub_add_triple_type(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_succ_decl: u32,
+    pos_add_decl: u32,
+    pos_add_carry_decl: u32,
+    pos_sub_int_decl: u32,
+    pos_subm1_decl: u32,
+    left_term: u32,
+    right_term: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let add_ab: u32 = |ico|::term_apply2(state, terms, pos_add_decl, left_term, right_term);
+    let sub_add_ab: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, add_ab, right_term);
+    let bpos_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, left_term);
+    let eq_one: u32 = |ico|::term_id(state, terms, int_type, sub_add_ab, bpos_a);
+
+    let carry_ab: u32 = |ico|::term_apply2(state, terms, pos_add_carry_decl, left_term, right_term);
+    let sub_carry_ab: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, carry_ab, right_term);
+    let succ_a: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, left_term);
+    let bpos_succ_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, succ_a);
+    let eq_two: u32 = |ico|::term_id(state, terms, int_type, sub_carry_ab, bpos_succ_a);
+
+    let subm1_carry_ab: u32 = |ico|::term_apply2(state, terms, pos_subm1_decl, carry_ab, right_term);
+    let eq_three: u32 = |ico|::term_id(state, terms, int_type, subm1_carry_ab, bpos_a);
+
+    let eq_two_shifted: u32 = |ico|::term_shift(state, terms, memo, work, eq_two, 0u32, 1u32);
+    let eq_three_shifted: u32 = |ico|::term_shift(state, terms, memo, work, eq_three, 0u32, 2u32);
+    let inner_sigma: u32 = |ico|::term_sigma(state, terms, eq_two_shifted, eq_three_shifted);
+    |ico|::term_sigma(state, terms, eq_one, inner_sigma)
+}
+
+machine pack_sub_add_triple(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_succ_decl: u32,
+    pos_add_decl: u32,
+    pos_add_carry_decl: u32,
+    pos_sub_int_decl: u32,
+    pos_subm1_decl: u32,
+    left_term: u32,
+    right_term: u32,
+    proof_one: u32,
+    proof_two: u32,
+    proof_three: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let triple_type: u32 = build_sub_add_triple_type(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        left_term,
+        right_term,
+        memo,
+        work
+    );
+    let carry_ab: u32 = |ico|::term_apply2(state, terms, pos_add_carry_decl, left_term, right_term);
+    let sub_carry_ab: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, carry_ab, right_term);
+    let succ_a: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, left_term);
+    let bpos_succ_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, succ_a);
+    let eq_two: u32 = |ico|::term_id(state, terms, int_type, sub_carry_ab, bpos_succ_a);
+
+    let subm1_carry_ab: u32 = |ico|::term_apply2(state, terms, pos_subm1_decl, carry_ab, right_term);
+    let bpos_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, left_term);
+    let eq_three: u32 = |ico|::term_id(state, terms, int_type, subm1_carry_ab, bpos_a);
+    let eq_three_shifted: u32 = |ico|::term_shift(state, terms, memo, work, eq_three, 0u32, 1u32);
+    let inner_type: u32 = |ico|::term_sigma(state, terms, eq_two, eq_three_shifted);
+    let inner_pair: u32 = |ico|::term_pair(state, terms, proof_two, proof_three);
+    let inner_asc: u32 = |ico|::term_ascribe(state, terms, inner_type, inner_pair);
+    let outer_pair: u32 = |ico|::term_pair(state, terms, proof_one, inner_asc);
+    |ico|::term_ascribe(state, terms, triple_type, outer_pair)
+}
+
+machine build_odd_minus1_from_eq(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_succ_decl: u32,
+    pos_pred_double_decl: u32,
+    bin_odd_minus1_decl: u32,
+    pos_pred_double_succ_decl: u32,
+    lhs_term: u32,
+    arg_a: u32,
+    eq_proof: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let z_int: u32 = |ico|::term_variable(state, terms, 0u32);
+    let oddm1_z: u32 = |ico|::term_apply1(state, terms, bin_odd_minus1_decl, z_int);
+    let fn_oddm1: u32 = |ico|::term_lambda(state, terms, int_type, oddm1_z);
+    let succ_a: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, arg_a);
+    let bpos_succ_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, succ_a);
+    let step_one: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_oddm1, lhs_term, bpos_succ_a, eq_proof);
+
+    let z_pos: u32 = |ico|::term_variable(state, terms, 0u32);
+    let bpos_z: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, z_pos);
+    let fn_bpos: u32 = |ico|::term_lambda(state, terms, pos_type, bpos_z);
+    let pd_succ_a: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, succ_a);
+    let x1_a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, arg_a);
+    let pds_a: u32 = |ico|::term_apply1(state, terms, pos_pred_double_succ_decl, arg_a);
+    let step_two: u32 = |ico|::proof_cong(state, terms, memo, work, pos_type, int_type, fn_bpos, pd_succ_a, x1_a, pds_a);
+
+    let start_term: u32 = |ico|::term_apply1(state, terms, bin_odd_minus1_decl, lhs_term);
+    let mid_term: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pd_succ_a);
+    let end_term: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, x1_a);
+    |ico|::proof_trans(state, terms, memo, work, int_type, start_term, mid_term, end_term, step_one, step_two)
+}
+
+machine emit_pos_sub_add_triple_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_succ_decl: u32,
+    pos_pred_double_decl: u32,
+    pos_pred_int_decl: u32,
+    pos_add_decl: u32,
+    pos_add_carry_decl: u32,
+    pos_sub_int_decl: u32,
+    pos_subm1_decl: u32,
+    bin_double_decl: u32,
+    bin_odd_decl: u32,
+    bin_odd_minus1_decl: u32,
+    pos_pred_double_succ_decl: u32,
+    pos_pred_int_succ_decl: u32,
+    pos_sub_succ_self_decl: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+
+    // Type: Pi(a : BinPos). Pi(b : BinPos). triple_ty(a, b)
+    let ty_a: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ty_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ty_triple: u32 = build_sub_add_triple_type(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        ty_a,
+        ty_b,
+        memo,
+        work
+    );
+    let ty_inner: u32 = |ico|::term_pi(state, terms, pos_type, ty_triple);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, ty_inner);
+
+    // Motive for induction on `a`:
+    let ma_a: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ma_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ma_triple: u32 = build_sub_add_triple_type(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        ma_a,
+        ma_b,
+        memo,
+        work
+    );
+    let ma_inner: u32 = |ico|::term_pi(state, terms, pos_type, ma_triple);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, pos_type, ma_inner);
+
+    // Reusable congruences `fn_double`, `fn_odd`, `fn_oddm1`, `fn_bpos` (all closed!):
+    let z_int: u32 = |ico|::term_variable(state, terms, 0u32);
+    let dbl_z: u32 = |ico|::term_apply1(state, terms, bin_double_decl, z_int);
+    let fn_double: u32 = |ico|::term_lambda(state, terms, int_type, dbl_z);
+    let odd_z: u32 = |ico|::term_apply1(state, terms, bin_odd_decl, z_int);
+    let fn_odd: u32 = |ico|::term_lambda(state, terms, int_type, odd_z);
+    let oddm1_z: u32 = |ico|::term_apply1(state, terms, bin_odd_minus1_decl, z_int);
+    let fn_oddm1: u32 = |ico|::term_lambda(state, terms, int_type, oddm1_z);
+    let z_pos: u32 = |ico|::term_variable(state, terms, 0u32);
+    let bpos_z: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, z_pos);
+    let fn_bpos: u32 = |ico|::term_lambda(state, terms, pos_type, bpos_z);
+
+    // Base case a = POne:
+    let c1_mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_mb_body: u32 = build_sub_add_triple_type(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        one_const,
+        c1_mb_b,
+        memo,
+        work
+    );
+    let c1_mb: u32 = |ico|::term_lambda(state, terms, pos_type, c1_mb_body);
+
+    let bpos_one: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, one_const);
+    let x0_one: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, one_const);
+    let bpos_x0_one: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, x0_one);
+    let refl_bpos_one: u32 = |ico|::term_refl(state, terms, int_type, bpos_one);
+    let refl_bpos_x0_one: u32 = |ico|::term_refl(state, terms, int_type, bpos_x0_one);
+    let c1_b1: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        one_const,
+        one_const,
+        refl_bpos_one,
+        refl_bpos_x0_one,
+        refl_bpos_one,
+        memo,
+        work
+    );
+
+    // a = POne, b = PX0 b0 (b0 = var(1) inside pos_case):
+    let b0_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let xb0: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, b0_var);
+    let c1_x0_p1: u32 = |ico|::term_apply1(state, terms, pos_sub_succ_self_decl, xb0);
+    let c1_x0_h: u32 = |ico|::term_apply1(state, terms, pos_sub_succ_self_decl, b0_var);
+    let succ_b0: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, b0_var);
+    let sub_succ_b0: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, succ_b0, b0_var);
+    let c1_x0_p2: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, sub_succ_b0, bpos_one, c1_x0_h);
+    let c1_x0_p3: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_oddm1, sub_succ_b0, bpos_one, c1_x0_h);
+    let c1_bx0: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        one_const,
+        xb0,
+        c1_x0_p1,
+        c1_x0_p2,
+        c1_x0_p3,
+        memo,
+        work
+    );
+
+    // a = POne, b = PX1 b1 (b1 = var(1) inside pos_case):
+    let b1_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let xb1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, b1_var);
+    let c1_x1_p1: u32 = |ico|::term_apply1(state, terms, pos_sub_succ_self_decl, xb1);
+    let c1_x1_h: u32 = |ico|::term_apply1(state, terms, pos_sub_succ_self_decl, b1_var);
+    let succ_b1: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, b1_var);
+    let sub_succ_b1: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, succ_b1, b1_var);
+    let c1_x1_p2: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, sub_succ_b1, bpos_one, c1_x1_h);
+    let c1_x1_p3: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_oddm1, sub_succ_b1, bpos_one, c1_x1_h);
+    let c1_bx1: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        one_const,
+        xb1,
+        c1_x1_p1,
+        c1_x1_p2,
+        c1_x1_p3,
+        memo,
+        work
+    );
+
+    let c1_scrutinee: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_case: u32 = |operations|::pos_case(terms, state, binary_ops, c1_mb, c1_scrutinee, c1_b1, c1_bx0, c1_bx1, memo, work);
+    let c1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_case);
+
+    // Shared IH type for step branches: under `a'` (depth 0), `Pi(b : BinPos). triple_ty(a', b)`
+    let ih_a_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ih_b_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ih_triple: u32 = build_sub_add_triple_type(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        ih_a_var,
+        ih_b_var,
+        memo,
+        work
+    );
+    let ih_type: u32 = |ico|::term_pi(state, terms, pos_type, ih_triple);
+
+    // Step a = PX0 a': under `a'` (0), `ih` (1), `b` (2) -> depth 3.
+    let c0_mb_a: u32 = |ico|::term_variable(state, terms, 3u32);
+    let c0_mb_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c0_mb_a);
+    let c0_mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c0_mb_body: u32 = build_sub_add_triple_type(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        c0_mb_xa,
+        c0_mb_b,
+        memo,
+        work
+    );
+    let c0_mb: u32 = |ico|::term_lambda(state, terms, pos_type, c0_mb_body);
+
+    // a = PX0 a', b = POne (depth 3: a' = var(2))
+    let c0_b1_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let c0_b1_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c0_b1_a);
+    let c0_b1_bpos_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, c0_b1_xa);
+    let c0_b1_p1: u32 = |ico|::term_refl(state, terms, int_type, c0_b1_bpos_xa);
+    let c0_b1_succ_a: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, c0_b1_a);
+    let c0_b1_pd_sa: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, c0_b1_succ_a);
+    let c0_b1_x1a: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, c0_b1_a);
+    let c0_b1_pds: u32 = |ico|::term_apply1(state, terms, pos_pred_double_succ_decl, c0_b1_a);
+    let c0_b1_p2: u32 = |ico|::proof_cong(state, terms, memo, work, pos_type, int_type, fn_bpos, c0_b1_pd_sa, c0_b1_x1a, c0_b1_pds);
+    let c0_b1_pi_sa: u32 = |ico|::term_apply1(state, terms, pos_pred_int_decl, c0_b1_succ_a);
+    let c0_b1_bpos_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, c0_b1_a);
+    let c0_b1_pis: u32 = |ico|::term_apply1(state, terms, pos_pred_int_succ_decl, c0_b1_a);
+    let c0_b1_p3: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, c0_b1_pi_sa, c0_b1_bpos_a, c0_b1_pis);
+    let c0_b1: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        c0_b1_xa,
+        one_const,
+        c0_b1_p1,
+        c0_b1_p2,
+        c0_b1_p3,
+        memo,
+        work
+    );
+
+    // a = PX0 a', b = PX0 b0 (depth 5: a' = var(4), ih = var(3), b0 = var(1))
+    let c0_x0_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let c0_x0_ih: u32 = |ico|::term_variable(state, terms, 3u32);
+    let c0_x0_b0: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c0_x0_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c0_x0_a);
+    let c0_x0_xb: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c0_x0_b0);
+    let c0_x0_ih_b: u32 = |ico|::term_apply(state, terms, c0_x0_ih, c0_x0_b0);
+    let c0_x0_e1: u32 = |ico|::term_fst(state, terms, c0_x0_ih_b);
+    let c0_x0_add: u32 = |ico|::term_apply2(state, terms, pos_add_decl, c0_x0_a, c0_x0_b0);
+    let c0_x0_lhs1: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, c0_x0_add, c0_x0_b0);
+    let c0_x0_bpos_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, c0_x0_a);
+    let c0_x0_p1: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, c0_x0_lhs1, c0_x0_bpos_a, c0_x0_e1);
+    let c0_x0_p2: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_odd, c0_x0_lhs1, c0_x0_bpos_a, c0_x0_e1);
+    let c0_bx0: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        c0_x0_xa,
+        c0_x0_xb,
+        c0_x0_p1,
+        c0_x0_p2,
+        c0_x0_p1,
+        memo,
+        work
+    );
+
+    // a = PX0 a', b = PX1 b1 (depth 5: a' = var(4), ih = var(3), b1 = var(1))
+    let c0_x1_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let c0_x1_ih: u32 = |ico|::term_variable(state, terms, 3u32);
+    let c0_x1_b1: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c0_x1_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c0_x1_a);
+    let c0_x1_xb: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, c0_x1_b1);
+    let c0_x1_ih_b: u32 = |ico|::term_apply(state, terms, c0_x1_ih, c0_x1_b1);
+    let c0_x1_e1: u32 = |ico|::term_fst(state, terms, c0_x1_ih_b);
+    let c0_x1_snd: u32 = |ico|::term_snd(state, terms, c0_x1_ih_b);
+    let c0_x1_e2: u32 = |ico|::term_fst(state, terms, c0_x1_snd);
+    let c0_x1_e3: u32 = |ico|::term_snd(state, terms, c0_x1_snd);
+    let c0_x1_add: u32 = |ico|::term_apply2(state, terms, pos_add_decl, c0_x1_a, c0_x1_b1);
+    let c0_x1_lhs1: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, c0_x1_add, c0_x1_b1);
+    let c0_x1_car: u32 = |ico|::term_apply2(state, terms, pos_add_carry_decl, c0_x1_a, c0_x1_b1);
+    let c0_x1_lhs2: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, c0_x1_car, c0_x1_b1);
+    let c0_x1_lhs3: u32 = |ico|::term_apply2(state, terms, pos_subm1_decl, c0_x1_car, c0_x1_b1);
+    let c0_x1_bpos_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, c0_x1_a);
+    let c0_x1_p1: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, c0_x1_lhs1, c0_x1_bpos_a, c0_x1_e1);
+    let c0_x1_p2: u32 = build_odd_minus1_from_eq(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_pred_double_decl,
+        bin_odd_minus1_decl,
+        pos_pred_double_succ_decl,
+        c0_x1_lhs2,
+        c0_x1_a,
+        c0_x1_e2,
+        memo,
+        work
+    );
+    let c0_x1_p3: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, c0_x1_lhs3, c0_x1_bpos_a, c0_x1_e3);
+    let c0_bx1: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        c0_x1_xa,
+        c0_x1_xb,
+        c0_x1_p1,
+        c0_x1_p2,
+        c0_x1_p3,
+        memo,
+        work
+    );
+
+    let c0_scrutinee: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c0_case: u32 = |operations|::pos_case(terms, state, binary_ops, c0_mb, c0_scrutinee, c0_b1, c0_bx0, c0_bx1, memo, work);
+    let c0_lam_b: u32 = |ico|::term_lambda(state, terms, pos_type, c0_case);
+    let c0_lam_ih: u32 = |ico|::term_lambda(state, terms, ih_type, c0_lam_b);
+    let c0: u32 = |ico|::term_lambda(state, terms, pos_type, c0_lam_ih);
+
+    // Step a = PX1 a': under `a'` (0), `ih` (1), `b` (2) -> depth 3.
+    let cx1_mb_a: u32 = |ico|::term_variable(state, terms, 3u32);
+    let cx1_mb_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, cx1_mb_a);
+    let cx1_mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cx1_mb_body: u32 = build_sub_add_triple_type(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        cx1_mb_xa,
+        cx1_mb_b,
+        memo,
+        work
+    );
+    let cx1_mb: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_mb_body);
+
+    // a = PX1 a', b = POne (depth 3: a' = var(2))
+    let cx1_b1_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let cx1_b1_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, cx1_b1_a);
+    let cx1_b1_sa: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, cx1_b1_a);
+    let cx1_b1_pd_sa: u32 = |ico|::term_apply1(state, terms, pos_pred_double_decl, cx1_b1_sa);
+    let cx1_b1_pds: u32 = |ico|::term_apply1(state, terms, pos_pred_double_succ_decl, cx1_b1_a);
+    let cx1_b1_p1: u32 = |ico|::proof_cong(state, terms, memo, work, pos_type, int_type, fn_bpos, cx1_b1_pd_sa, cx1_b1_xa, cx1_b1_pds);
+    let cx1_b1_x0sa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, cx1_b1_sa);
+    let cx1_b1_bpos_x0sa: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, cx1_b1_x0sa);
+    let cx1_b1_p2: u32 = |ico|::term_refl(state, terms, int_type, cx1_b1_bpos_x0sa);
+    let cx1_b1: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        cx1_b1_xa,
+        one_const,
+        cx1_b1_p1,
+        cx1_b1_p2,
+        cx1_b1_p1,
+        memo,
+        work
+    );
+
+    // a = PX1 a', b = PX0 b0 (depth 5: a' = var(4), ih = var(3), b0 = var(1))
+    let cx1_x0_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let cx1_x0_ih: u32 = |ico|::term_variable(state, terms, 3u32);
+    let cx1_x0_b0: u32 = |ico|::term_variable(state, terms, 1u32);
+    let cx1_x0_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, cx1_x0_a);
+    let cx1_x0_xb: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, cx1_x0_b0);
+    let cx1_x0_ih_b: u32 = |ico|::term_apply(state, terms, cx1_x0_ih, cx1_x0_b0);
+    let cx1_x0_e1: u32 = |ico|::term_fst(state, terms, cx1_x0_ih_b);
+    let cx1_x0_snd: u32 = |ico|::term_snd(state, terms, cx1_x0_ih_b);
+    let cx1_x0_e2: u32 = |ico|::term_fst(state, terms, cx1_x0_snd);
+    let cx1_x0_add: u32 = |ico|::term_apply2(state, terms, pos_add_decl, cx1_x0_a, cx1_x0_b0);
+    let cx1_x0_lhs1: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, cx1_x0_add, cx1_x0_b0);
+    let cx1_x0_car: u32 = |ico|::term_apply2(state, terms, pos_add_carry_decl, cx1_x0_a, cx1_x0_b0);
+    let cx1_x0_lhs2: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, cx1_x0_car, cx1_x0_b0);
+    let cx1_x0_bpos_a: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, cx1_x0_a);
+    let cx1_x0_sa: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, cx1_x0_a);
+    let cx1_x0_bpos_sa: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, cx1_x0_sa);
+    let cx1_x0_p1: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_odd, cx1_x0_lhs1, cx1_x0_bpos_a, cx1_x0_e1);
+    let cx1_x0_p2: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, cx1_x0_lhs2, cx1_x0_bpos_sa, cx1_x0_e2);
+    let cx1_x0_p3: u32 = build_odd_minus1_from_eq(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_pred_double_decl,
+        bin_odd_minus1_decl,
+        pos_pred_double_succ_decl,
+        cx1_x0_lhs2,
+        cx1_x0_a,
+        cx1_x0_e2,
+        memo,
+        work
+    );
+    let cx1_bx0: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        cx1_x0_xa,
+        cx1_x0_xb,
+        cx1_x0_p1,
+        cx1_x0_p2,
+        cx1_x0_p3,
+        memo,
+        work
+    );
+
+    // a = PX1 a', b = PX1 b1 (depth 5: a' = var(4), ih = var(3), b1 = var(1))
+    let cx1_x1_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let cx1_x1_ih: u32 = |ico|::term_variable(state, terms, 3u32);
+    let cx1_x1_b1: u32 = |ico|::term_variable(state, terms, 1u32);
+    let cx1_x1_xa: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, cx1_x1_a);
+    let cx1_x1_xb: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, cx1_x1_b1);
+    let cx1_x1_ih_b: u32 = |ico|::term_apply(state, terms, cx1_x1_ih, cx1_x1_b1);
+    let cx1_x1_snd: u32 = |ico|::term_snd(state, terms, cx1_x1_ih_b);
+    let cx1_x1_e2: u32 = |ico|::term_fst(state, terms, cx1_x1_snd);
+    let cx1_x1_car: u32 = |ico|::term_apply2(state, terms, pos_add_carry_decl, cx1_x1_a, cx1_x1_b1);
+    let cx1_x1_lhs2: u32 = |ico|::term_apply2(state, terms, pos_sub_int_decl, cx1_x1_car, cx1_x1_b1);
+    let cx1_x1_sa: u32 = |ico|::term_apply1(state, terms, pos_succ_decl, cx1_x1_a);
+    let cx1_x1_bpos_sa: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, cx1_x1_sa);
+    let cx1_x1_p1: u32 = build_odd_minus1_from_eq(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_pred_double_decl,
+        bin_odd_minus1_decl,
+        pos_pred_double_succ_decl,
+        cx1_x1_lhs2,
+        cx1_x1_a,
+        cx1_x1_e2,
+        memo,
+        work
+    );
+    let cx1_x1_p2: u32 = |ico|::proof_cong(state, terms, memo, work, int_type, int_type, fn_double, cx1_x1_lhs2, cx1_x1_bpos_sa, cx1_x1_e2);
+    let cx1_bx1: u32 = pack_sub_add_triple(
+        terms,
+        state,
+        binary_ops,
+        pos_succ_decl,
+        pos_add_decl,
+        pos_add_carry_decl,
+        pos_sub_int_decl,
+        pos_subm1_decl,
+        cx1_x1_xa,
+        cx1_x1_xb,
+        cx1_x1_p1,
+        cx1_x1_p2,
+        cx1_x1_p1,
+        memo,
+        work
+    );
+
+    let cx1_scrutinee: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cx1_case: u32 = |operations|::pos_case(terms, state, binary_ops, cx1_mb, cx1_scrutinee, cx1_b1, cx1_bx0, cx1_bx1, memo, work);
+    let cx1_lam_b: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_case);
+    let cx1_lam_ih: u32 = |ico|::term_lambda(state, terms, ih_type, cx1_lam_b);
+    let cx1: u32 = |ico|::term_lambda(state, terms, pos_type, cx1_lam_ih);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let outer_args: [u32; 5] = [motive_a, c1, c0, cx1, outer_a];
+    let outer_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @outer_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, outer_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 2, |shape|::Conclusion::Sigma)
+}

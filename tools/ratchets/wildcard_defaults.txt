@@ -130,8 +130,6 @@
 1 source/subsystems/compiler/psi/semantics/closed-predicates/evaluators/ieee.omg
 1 source/subsystems/compiler/psi/semantics/proofs/bounded/admission/wrapping_forbidden_and_truth.omg
 1 source/subsystems/compiler/psi/semantics/proofs/bounded/proof/equality_closed_eval/equality_closed_eval.omg
-1 source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/binary_numerals.omg
-1 source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_and_bitwise_arithmetic/bitwise_and_clamp.omg
 2 source/subsystems/compiler/psi/semantics/work/meter.omg
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/type_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg

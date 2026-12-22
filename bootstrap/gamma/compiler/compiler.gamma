@@ -322,21 +322,25 @@
 (def c_append_work ((xs Int) (work Int)) Int
   (if (p_length xs)
     (c_append_work (p_tail xs) (p_cons (p_head xs) work)) work))
-(def c_initializer_work ((bindings Int) (work Int)) Int
+; Gamma bindings are immutable. A direct name inherits the slot of its
+; initializer, including for a pair relocated by the collector.
+(def c_initializer_work ((bindings Int) (work Int) (total Int)) Int
   (if (p_length bindings)
-    (let binding Int (c_list (p_head bindings))
-      (c_initializer_work (p_tail bindings)
-        (p_cons (c_nth binding 2) work))) work))
+    (let value Int (c_nth (c_list (p_head bindings)) 2)
+      (if (eq (first value) 2)
+        (c_initializer_work (p_tail bindings) work total)
+        (c_initializer_work (p_tail bindings) (p_cons value work) (+ total 1))))
+    (pair work total)))
 (def c_local_count ((work Int) (total Int)) Int
   (if (p_length work)
     (let ((node Int (p_head work)) (rest Int (p_tail work)))
       (if (eq (first node) 3)
         (let ((xs Int (second node)) (kind Int (c_kind (p_head xs))))
           (if (eq kind 6)
-            (let shape Int (c_let xs)
-              (c_local_count
-                (c_initializer_work (first shape) (p_cons (second shape) rest))
-                (+ total (p_length (first shape)))))
+            (let ((shape Int (c_let xs))
+                  (pending Int (c_initializer_work (first shape)
+                    (p_cons (second shape) rest) total)))
+              (c_local_count (first pending) (second pending)))
             (c_local_count (c_append_work (p_tail xs) rest) total)))
         (c_local_count rest total))) total))
 
@@ -432,6 +436,14 @@
         (e Int (p_cons (a_simple 3 other 0 0 0) d)))
     (p_cons (a_expr (c_nth xs 1) env 0) e)))
 
+; An integer literal has no effects. Keep it in the finish action so
+; the target can consume it without another tagged value-stack slot.
+(def c_primitive_work ((kind Int) (args Int) (env Int) (work Int)) Int
+  (if (if (lt kind 14) (eq (first (c_nth args 1)) 1) 0)
+    (let finish Int (a_simple 1 kind 1 (second (c_nth args 1)) 0)
+      (p_cons (a_expr (p_head args) env 0) (p_cons finish work)))
+    (a_args (p_reverse args) env (p_cons (a_simple 1 kind 0 0 0) work))))
+
 (def c_expr_action ((s Int) (work Int) (functions Int) (parameters Int) (payload Int)) Int
   (let ((node Int (c_a payload)) (env Int (c_b payload))
         (tail Int (c_c payload)) (tag Int (first node)))
@@ -451,9 +463,8 @@
                 (c_loop s (p_cons (a_simple 6 (first shape) (second shape) env tail) work)
                   functions parameters))
               (if (c_is_primitive kind)
-                (let ((checked Int (c_check (eq (p_length args) (c_arity kind)) 0))
-                      (finish Int (p_cons (a_simple 1 kind 0 0 0) work)))
-                  (c_loop s (a_args (p_reverse args) env finish) functions parameters))
+                (let checked Int (c_check (eq (p_length args) (c_arity kind)) 0)
+                  (c_loop s (c_primitive_work kind args env work) functions parameters))
                 (let ((function Int (m_get functions (second op) 1))
                       (checked Int (c_check
                         (* (eq (p_length args) (p_length (c_b function)))
@@ -470,10 +481,15 @@
             (shapecheck Int (c_check (eq (p_length binding) 3) 0))
             (name Int (c_name (p_head binding)))
             (typecheck Int (c_check (eq (c_kind (c_nth binding 1)) 2) 0))
-            (unique Int (c_check (eq (first (c_env_find (p_length env) (second env) name)) 0) 0))
-            (finish Int (a_simple 7 name (p_tail bindings) body (pair env tail))))
-        (c_loop s (p_cons (a_expr (c_nth binding 2) env 0)
-          (p_cons finish work)) functions parameters))
+            (value Int (c_nth binding 2)))
+        (if (eq (first value) 2)
+          (let ((home Int (c_env_get env value))
+                (extended Int (c_env_add env name home))
+                (next Int (a_simple 6 (p_tail bindings) body extended tail)))
+            (c_loop s (p_cons next work) functions parameters))
+          (let finish Int (a_simple 7 name (p_tail bindings) body (pair env tail))
+            (c_loop s (p_cons (a_expr value env 0)
+              (p_cons finish work)) functions parameters))))
       (c_loop s (p_cons (a_expr body env tail) work) functions parameters))))
 
 (def c_loop ((s Int) (work Int) (functions Int) (parameters Int)) Int
@@ -482,7 +498,10 @@
           (payload Int (second action)) (rest Int (p_tail work)))
       (if (eq tag 0) (c_expr_action s rest functions parameters payload)
         (if (eq tag 1)
-          (c_loop (e_primitive s (c_a payload)) rest functions parameters)
+          (let next Int (if (c_b payload)
+              (e_primitive_imm s (c_a payload) (c_c payload))
+              (e_primitive s (c_a payload)))
+            (c_loop next rest functions parameters))
           (if (eq tag 2)
             (c_loop (e_call s (c_a payload) (c_b payload) (c_c payload) parameters)
               rest functions parameters)

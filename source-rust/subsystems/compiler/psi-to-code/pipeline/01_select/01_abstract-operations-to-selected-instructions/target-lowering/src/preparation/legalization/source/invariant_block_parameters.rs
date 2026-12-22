@@ -1384,9 +1384,6 @@ fn audit_instruction_places(
         }
         Kind::ReleaseActivationClaim { source, .. }
         | Kind::SplitActivationClaim { source, .. }
-        | Kind::SplitRun { source, .. }
-        | Kind::InitializeByteRun { source, .. }
-        | Kind::EstablishRunSlice { source, .. }
         | Kind::EstablishAccessReference { source, .. }
         | Kind::UpgradeMutability { source, .. }
         | Kind::EstablishReference { source, .. }
@@ -1422,10 +1419,6 @@ fn audit_instruction_places(
         Kind::MergeActivationClaim { lower, upper, .. } => {
             reject_if_candidate(lower.place, rejected);
             reject_if_candidate(upper.place, rejected);
-        }
-        Kind::MergeRun { left, right, .. } => {
-            reject_if_candidate(left.place, rejected);
-            reject_if_candidate(right.place, rejected);
         }
         Kind::ObserveStorageLocation { source, .. }
         | Kind::GlobalDescriptorTable { source, .. }
@@ -1805,10 +1798,6 @@ fn rewrite_instruction_places(
         | Kind::ReleaseActivationClaim { .. }
         | Kind::SplitActivationClaim { .. }
         | Kind::MergeActivationClaim { .. }
-        | Kind::SplitRun { .. }
-        | Kind::MergeRun { .. }
-        | Kind::InitializeByteRun { .. }
-        | Kind::EstablishRunSlice { .. }
         | Kind::CoreResidentStore { .. }
         | Kind::CoreResidentLoad { .. }
         | Kind::CoreResidentProject { .. }
@@ -2506,9 +2495,6 @@ fn audit_unsupported_scalar_uses(
         }
         Kind::ReleaseActivationClaim { source, .. }
         | Kind::SplitActivationClaim { source, .. }
-        | Kind::SplitRun { source, .. }
-        | Kind::InitializeByteRun { source, .. }
-        | Kind::EstablishRunSlice { source, .. }
         | Kind::DecomposeStructuralValue { subject: source } => {
             reject_path(&source.path, rejected);
         }
@@ -2541,10 +2527,6 @@ fn audit_unsupported_scalar_uses(
         Kind::MergeActivationClaim { lower, upper, .. } => {
             reject_path(&lower.path, rejected);
             reject_path(&upper.path, rejected);
-        }
-        Kind::MergeRun { left, right, .. } => {
-            reject_path(&left.path, rejected);
-            reject_path(&right.path, rejected);
         }
         Kind::ReleaseReference { path, .. } => {
             reject_path(path, rejected);
@@ -2865,8 +2847,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::SplitActivationClaim {
                 committed_at: committed,
                 ..
-            }
-            | Kind::SplitRun { cut: committed, .. } => remap_val(committed, map),
+            } => remap_val(committed, map),
             Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
                 left.remap_length(&mut map_fn);
                 right.remap_length(&mut map_fn);
@@ -3165,7 +3146,6 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::AccessLifecycle { .. }
             | Kind::ReleaseActivationClaim { .. }
             | Kind::MergeActivationClaim { .. }
-            | Kind::MergeRun { .. }
             | Kind::EstablishNativeCodeLayout { .. }
             | Kind::ProgramImageAddress { .. }
             | Kind::MachineAddress { .. }
@@ -3192,9 +3172,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::EstablishByteSequenceLiteral { .. }
             | Kind::Constant(_)
             | Kind::BoundarySettlement(_)
-            | Kind::NormalizedForeignCall(_)
-            | Kind::InitializeByteRun { .. }
-            | Kind::EstablishRunSlice { .. } => {}
+            | Kind::NormalizedForeignCall(_) => {}
             Kind::CoreResidentStore { address, value, .. } => {
                 remap_val(address, map);
                 match value {

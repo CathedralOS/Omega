@@ -443,7 +443,7 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     require_true(|shape|::matches_conclusion(
         @buffers.terms[..],
         interval_stripped.conclusion_term,
-        |shape|::Conclusion::Relation { declaration: core_table.int_le }
+        |shape|::Conclusion::Application { declaration: core_table.int_le, arguments: 2 }
     ));
 
     let split_decl: |tw|::Declaration = declaration_at(@buffers.decls[..], order_table.int_divisor_case_split);
@@ -838,109 +838,6 @@ public machine test_proof_combinators_shifting_and_structural_equality(
             require_true(!|groups|::containing(@buffers.decls[..last], ctor).valid);
         }
     }
-}
-
-public machine test_kernel_int_arithmetic_compare_clamp_mul_and_pow2_laws(
-    buffers: @mutable IntegerArithmeticTestBufs
-)
-    satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
-    let zero: |ico|::KernelIntValue = |ico|::kernel_int_zero();
-    let one: |ico|::KernelIntValue = |ico|::kernel_int_one();
-    let neg_one: |ico|::KernelIntValue = |ico|::kernel_int_neg_one();
-    let neg_two: |ico|::KernelIntValue = |ico|::kernel_int_neg_two();
-    let pos_3: |ico|::KernelIntValue = |ico|::kernel_int_nonneg(3u64);
-    let pos_5: |ico|::KernelIntValue = |ico|::kernel_int_nonneg(5u64);
-    let pos_10: |ico|::KernelIntValue = |ico|::kernel_int_nonneg(10u64);
-    let neg_5: |ico|::KernelIntValue = |ico|::kernel_int_negsucc(4u64);
-    let neg_7: |ico|::KernelIntValue = |ico|::kernel_int_negsucc(6u64);
-
-    // Succ / Pred / Neg inverse and group laws
-    let succ_neg_one: |ico|::KernelIntResult = |ico|::kernel_int_succ(neg_one);
-    require_true(succ_neg_one.ok && |ico|::kernel_int_equals(succ_neg_one.value, zero));
-    let pred_zero: |ico|::KernelIntResult = |ico|::kernel_int_pred(zero);
-    require_true(pred_zero.ok && |ico|::kernel_int_equals(pred_zero.value, neg_one));
-    let pred_neg_one: |ico|::KernelIntResult = |ico|::kernel_int_pred(neg_one);
-    require_true(pred_neg_one.ok && |ico|::kernel_int_equals(pred_neg_one.value, neg_two));
-    let neg_pos_5: |ico|::KernelIntResult = |ico|::kernel_int_neg(pos_5);
-    require_true(neg_pos_5.ok && |ico|::kernel_int_equals(neg_pos_5.value, neg_5));
-    let neg_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_neg(neg_5);
-    require_true(neg_neg_5.ok && |ico|::kernel_int_equals(neg_neg_5.value, pos_5));
-
-    // Addition, subtraction, cancellation, and double/odd laws
-    let sum_pos_neg: |ico|::KernelIntResult = |ico|::kernel_int_add(pos_5, neg_7);
-    require_true(sum_pos_neg.ok && |ico|::kernel_int_equals(sum_pos_neg.value, neg_two));
-    let sum_comm: |ico|::KernelIntResult = |ico|::kernel_int_add(neg_7, pos_5);
-    require_true(sum_comm.ok && |ico|::kernel_int_equals(sum_pos_neg.value, sum_comm.value));
-    let cancel_self: |ico|::KernelIntResult = |ico|::kernel_int_sub(neg_7, neg_7);
-    require_true(cancel_self.ok && |ico|::kernel_int_equals(cancel_self.value, zero));
-    let double_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_double(neg_5);
-    let add_self_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_add(neg_5, neg_5);
-    require_true(double_neg_5.ok && add_self_neg_5.ok && |ico|::kernel_int_equals(double_neg_5.value, add_self_neg_5.value));
-    let odd_neg_5: |ico|::KernelIntResult = |ico|::kernel_int_odd(neg_5);
-    let double_plus_one: |ico|::KernelIntResult = |ico|::kernel_int_add(double_neg_5.value, one);
-    require_true(odd_neg_5.ok && double_plus_one.ok && |ico|::kernel_int_equals(odd_neg_5.value, double_plus_one.value));
-    require_true(|ico|::kernel_int_lt_bool(double_neg_5.value, odd_neg_5.value));
-
-    // Comparison predicates (`int_is_nonneg`, `int_is_pos`, `int_le_bool`, `int_lt_bool`, `int_eq_bool`)
-    require_true(|ico|::kernel_int_is_nonneg(zero) && !|ico|::kernel_int_is_pos(zero));
-    require_true(|ico|::kernel_int_is_nonneg(one) && |ico|::kernel_int_is_pos(one));
-    require_true(!|ico|::kernel_int_is_nonneg(neg_one) && !|ico|::kernel_int_is_pos(neg_one));
-    require_true(|ico|::kernel_int_lt_bool(neg_7, neg_5));
-    require_true(|ico|::kernel_int_lt_bool(neg_5, zero));
-    require_true(|ico|::kernel_int_lt_bool(zero, pos_3));
-    require_true(|ico|::kernel_int_le_bool(neg_5, neg_5) && !|ico|::kernel_int_lt_bool(neg_5, neg_5));
-    require_true(!|ico|::kernel_int_le_bool(pos_3, neg_5));
-
-    // Clamp laws (`int_clamp_nonneg` & `int_clamp_range`)
-    require_true(|ico|::kernel_int_equals(|ico|::kernel_int_clamp_nonneg(neg_7), zero));
-    require_true(|ico|::kernel_int_equals(|ico|::kernel_int_clamp_nonneg(pos_5), pos_5));
-    let clamped_below: |ico|::KernelIntResult = |ico|::kernel_int_clamp_range(neg_5, pos_10, neg_7);
-    let clamped_inside: |ico|::KernelIntResult = |ico|::kernel_int_clamp_range(neg_5, pos_10, pos_3);
-    let clamped_above: |ico|::KernelIntResult = |ico|::kernel_int_clamp_range(neg_5, pos_10, |ico|::kernel_int_nonneg(25u64));
-    require_true(clamped_below.ok && |ico|::kernel_int_equals(clamped_below.value, neg_5));
-    require_true(clamped_inside.ok && |ico|::kernel_int_equals(clamped_inside.value, pos_3));
-    require_true(clamped_above.ok && |ico|::kernel_int_equals(clamped_above.value, pos_10));
-
-    // Multiplication ring & sign-order laws
-    let mul_neg_pos: |ico|::KernelIntResult = |ico|::kernel_int_mul(neg_5, pos_3);
-    let mul_pos_neg: |ico|::KernelIntResult = |ico|::kernel_int_mul(pos_3, neg_5);
-    require_true(mul_neg_pos.ok && mul_pos_neg.ok && |ico|::kernel_int_equals(mul_neg_pos.value, mul_pos_neg.value));
-    require_true(|ico|::kernel_int_equals(mul_neg_pos.value, |ico|::kernel_int_negsucc(14u64)));
-    let mul_neg_neg: |ico|::KernelIntResult = |ico|::kernel_int_mul(neg_5, neg_two);
-    require_true(mul_neg_neg.ok && |ico|::kernel_int_equals(mul_neg_neg.value, pos_10));
-    let mul_neg7_neg2: |ico|::KernelIntResult = |ico|::kernel_int_mul(neg_7, neg_two);
-    require_true(mul_neg7_neg2.ok && |ico|::kernel_int_le_bool(mul_neg_neg.value, mul_neg7_neg2.value));
-
-    // Power-of-two laws (`nat_pow2`, `int_pow2`, `int_pow2_add`, `int_pow2_double`, `int_pow2_odd`, `int_pow2_mono`)
-    let pow2_0: |ico|::KernelIntResult = |ico|::kernel_int_pow2(zero);
-    let pow2_neg: |ico|::KernelIntResult = |ico|::kernel_int_pow2(neg_5);
-    let pow2_3: |ico|::KernelIntResult = |ico|::kernel_int_pow2(pos_3);
-    let pow2_5: |ico|::KernelIntResult = |ico|::kernel_int_pow2(pos_5);
-    let pow2_8: |ico|::KernelIntResult = |ico|::kernel_int_pow2(|ico|::kernel_int_nonneg(8u64));
-    let pow2_3_mul_5: |ico|::KernelIntResult = |ico|::kernel_int_mul(pow2_3.value, pow2_5.value);
-    require_true(pow2_0.ok && |ico|::kernel_int_equals(pow2_0.value, one));
-    require_true(pow2_neg.ok && |ico|::kernel_int_equals(pow2_neg.value, zero));
-    require_true(pow2_3.ok && |ico|::kernel_int_equals(pow2_3.value, |ico|::kernel_int_nonneg(8u64)));
-    require_true(pow2_5.ok && |ico|::kernel_int_equals(pow2_5.value, |ico|::kernel_int_nonneg(32u64)));
-    require_true(pow2_8.ok && pow2_3_mul_5.ok && |ico|::kernel_int_equals(pow2_8.value, pow2_3_mul_5.value));
-    require_true(|ico|::kernel_int_le_bool(pow2_3.value, pow2_5.value));
-
-    // int_pow2_odd(3) == int_double(pow2(3) * pow2(3)) == 2 * 64 == 128 == 2^7
-    let odd_3: |ico|::KernelIntResult = |ico|::kernel_int_odd(pos_3);
-    let pow2_odd_3: |ico|::KernelIntResult = |ico|::kernel_int_pow2(odd_3.value);
-    let sq_pow2_3: |ico|::KernelIntResult = |ico|::kernel_int_mul(pow2_3.value, pow2_3.value);
-    let dbl_sq_pow2_3: |ico|::KernelIntResult = |ico|::kernel_int_double(sq_pow2_3.value);
-    require_true(odd_3.ok && pow2_odd_3.ok && sq_pow2_3.ok && dbl_sq_pow2_3.ok);
-    require_true(|ico|::kernel_int_equals(pow2_odd_3.value, dbl_sq_pow2_3.value));
-
-    // Overflow guard on nat_pow2(64)
-    let pow2_overflow: |ico|::KernelIntResult = |ico|::kernel_nat_pow2(64u64);
-    require_true(!pow2_overflow.ok);
-
-    // Touch buffers cleanly so parameter is used
-    |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
 }
 
 machine build_nested_pi_chain_step(

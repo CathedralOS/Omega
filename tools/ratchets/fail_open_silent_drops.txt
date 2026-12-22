@@ -39,7 +39,7 @@
 6 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/quotient_remainder.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/saturating_cancellation.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/access_lifecycles.rs
+3 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/access_lifecycles.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/result_contract.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/analysis/call_origins.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/case_flow.rs
@@ -89,7 +89,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_target_ranges/guards.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/scalars/numeric_primitives.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/scalars/proof_bearing_scalar/canonical_goal.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/storage/activation/run_custody.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/claims.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/fences.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/machine.rs
@@ -201,10 +200,8 @@
 2 source-rust/subsystems/interpreter/memory/primitives/primitive_storage/encoding.rs
 3 source-rust/subsystems/interpreter/memory/primitives/scalar_slots.rs
 2 source-rust/subsystems/interpreter/memory/primitives/structural_identities.rs
-1 source-rust/subsystems/interpreter/memory/providers/entry/initialization.rs
 1 source-rust/subsystems/interpreter/memory/providers/entry/supply.rs
-2 source-rust/subsystems/interpreter/memory/providers/providers.rs
-1 source-rust/subsystems/interpreter/memory/providers/resident/resident_fields.rs
+1 source-rust/subsystems/interpreter/memory/providers/providers.rs
 3 source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/initialization.rs
 3 source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/contents.rs
 2 source-rust/subsystems/interpreter/memory/references/capture.rs
@@ -350,8 +347,6 @@
 2 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/if-convert/arm_lowering_and_branch_extract.omg
 17 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/scalar-float-promotion/scalar_float_promotion.omg
 11 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/scalar-immediates/scalar_immediates.omg
-3 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vector_promotion.omg
-20 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vzeroupper_and_movemask.omg
 10 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/cold-call-split/cold_call_split.omg
 5 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/constraints/consecutive_tuples.omg
 12 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/constraints/physical_requirement_and_two_address.omg
@@ -573,7 +568,6 @@
 17 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/invocations.omg
 5 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
 6 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/results_dispatch.omg
-2 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/structural_fields.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/comparison_terms.omg
 7 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/content_projections.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/integer_types.omg

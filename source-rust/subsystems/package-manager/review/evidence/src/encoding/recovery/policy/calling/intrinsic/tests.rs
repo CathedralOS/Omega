@@ -24,24 +24,17 @@ fn recover(bytes: &[u8]) -> Result<Execution, Error> {
 }
 
 fn affected_executions() -> Vec<(Execution, Vec<u8>)> {
-    let mut cases = vec![(Execution::EmptyRunRelease, vec![16])];
+    let mut cases = Vec::new();
     for operation in StaticInterruptOperation::ALL {
         cases.push((
             Execution::StaticInterrupt(operation),
             vec![17, operation.code()],
         ));
     }
-    for (code, operation) in [
-        TerminalAccessLifecycleOperation::Initialize,
-        TerminalAccessLifecycleOperation::MoveOut,
-        TerminalAccessLifecycleOperation::View,
-        TerminalAccessLifecycleOperation::Relocate,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        cases.push((Execution::AccessLifecycle(operation), vec![11, code as u8]));
-    }
+    cases.push((
+        Execution::AccessLifecycle(TerminalAccessLifecycleOperation::View),
+        vec![11, 2],
+    ));
     for (code, operation) in [
         CompilerAccessorScalarOperation::Read,
         CompilerAccessorScalarOperation::Take,
@@ -113,7 +106,6 @@ fn existing_intrinsic_variants_still_round_trip() {
             ),
         },
         Execution::ProgramImageRetainedSuffixStart,
-        Execution::ProgramStorageEntry,
         Execution::TaskRegisterActivate,
         Execution::TaskRegisterRead,
         Execution::SegmentReload(terminal_psi::SegmentReload::Data),
@@ -121,7 +113,7 @@ fn existing_intrinsic_variants_still_round_trip() {
     ];
     for (value, tag) in cases
         .into_iter()
-        .zip([0, 1, 2, 3, 4, 5, 7, 9, 10, 12, 13, 14, 15])
+        .zip([0, 1, 2, 3, 4, 5, 7, 9, 12, 13, 14, 15])
     {
         let bytes = encode(&value);
         assert_eq!(bytes[0], tag);
@@ -192,7 +184,12 @@ fn intrinsic_recovery_rejects_truncation_trailing_bytes_and_unknown_operations()
             assert_eq!(recover(&malformed), Err(Error::InvalidTag));
         }
     }
-    assert_eq!(recover(&[6]), Err(Error::InvalidTag));
+    for retired_tag in [6, 10, 16] {
+        assert_eq!(recover(&[retired_tag]), Err(Error::InvalidTag));
+    }
+    for retired_lifecycle in [0, 1, 3] {
+        assert_eq!(recover(&[11, retired_lifecycle]), Err(Error::InvalidTag));
+    }
     for tag in 18..=u8::MAX {
         assert_eq!(recover(&[tag]), Err(Error::InvalidTag));
     }

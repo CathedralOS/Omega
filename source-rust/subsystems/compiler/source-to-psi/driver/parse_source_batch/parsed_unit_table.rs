@@ -50,10 +50,58 @@ fn paths_equal(left: &std::path::Path, right: &std::path::Path) -> bool {
 }
 
 #[derive(Default)]
+struct InFlightParses {
+    active: std::sync::Mutex<Vec<(RetainedUnitKey, PathBuf)>>, // Currently-parsing keys; workers always parse & release own claims before waiting.
+    ready: std::sync::Condvar,
+}
+
+impl InFlightParses {
+    fn contains(
+        active: &[(RetainedUnitKey, PathBuf)],
+        key: RetainedUnitKey,
+        path: &std::path::Path,
+    ) -> bool {
+        active.iter().any(|(existing_key, existing_path)| {
+            *existing_key == key && paths_equal(existing_path, path)
+        })
+    }
+
+    fn release(&self, claimed: &[(RetainedUnitKey, PathBuf)]) {
+        if claimed.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for (key, path) in claimed {
+            if let Some(position) = guard.iter().position(|(existing_key, existing_path)| {
+                *existing_key == *key && paths_equal(existing_path, path)
+            }) {
+                guard.swap_remove(position);
+            }
+        }
+        self.ready.notify_all();
+    }
+}
+
+struct InFlightClaimGuard<'a> {
+    in_flight: &'a InFlightParses,
+    claimed: Vec<(RetainedUnitKey, PathBuf)>,
+}
+
+impl Drop for InFlightClaimGuard<'_> {
+    fn drop(&mut self) {
+        self.in_flight.release(&self.claimed);
+    }
+}
+
+#[derive(Default)]
 pub(super) struct ParsedUnitTable {
     entries: Vec<RetainedUnitEntry>, // Bounded to `MAX_RETAINED_UNITS`; cleared wholesale if a batch would exceed it.
     // One-based handles let a zeroed bucket directory represent an empty table.
     buckets: Box<[Option<NonZeroU32>]>, // Power-of-two open-addressed directory kept at <= 50% load.
+    in_flight: Arc<InFlightParses>, // Coordinates concurrent misses without holding the table lock.
 }
 
 fn entry_handle(index: usize) -> NonZeroU32 {
@@ -207,47 +255,131 @@ impl ParsedUnitTable {
     }
 
     /// Look up retained parses under a shared read lock and insert misses under
-    /// a brief write lock while lexing and parsing missing files unlocked.
+    /// a brief write lock while deduplicating concurrent in-flight parses of the
+    /// same file across parallel handoff workers.
     pub(super) fn parse_shared(
         table: &std::sync::RwLock<Self>,
         files: &[&LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
-        let lookups: Vec<_> = {
+        let (mut results, in_flight): (
+            Vec<Result<Arc<RetainedSourceParse>, RetainedUnitKey>>,
+            Arc<InFlightParses>,
+        ) = {
             let guard = table.read().unwrap_or_else(|error| error.into_inner());
-            files.iter().map(|file| guard.lookup(file)).collect()
+            (
+                files.iter().map(|file| guard.lookup(file)).collect(),
+                Arc::clone(&guard.in_flight),
+            )
         };
-        let misses = lookups.iter().filter(|lookup| lookup.is_err()).count();
-        if misses == 0 {
-            return Ok(lookups.into_iter().filter_map(Result::ok).collect());
+        if results.iter().all(Result::is_ok) {
+            return Ok(results.into_iter().filter_map(Result::ok).collect());
         }
 
-        // Private IDs stay inside the parse and are remapped on adoption.
-        let mut sources = Arena::with_capacity(misses);
-        let batch = sources.insert_many(
-            lookups
-                .iter()
-                .enumerate()
-                .filter(|(_, lookup)| lookup.is_err())
-                .map(|(index, _)| LoadedSource {
-                    source_id: SourceId(usize::MAX - index),
-                    ..(*files[index]).clone()
-                }),
-        );
-        let mut fresh = SourceInput(LoadedSources { sources, batch })
-            .into_parsed_units(timings)?
-            .into_iter();
-        let mut guard = table.write().unwrap_or_else(|error| error.into_inner());
-        guard.prepare_batch(misses);
-        Ok(lookups
-            .into_iter()
-            .enumerate()
-            .map(|(file_index, lookup)| match lookup {
-                Ok(unit) => unit,
-                Err(key) => {
-                    let unit = Arc::new(fresh.next().expect("one parse per missing source"));
-                    guard.insert_retained(files[file_index], key, unit)
+        loop {
+            let mut claimed_indices = Vec::new();
+            let mut claimed_keys: Vec<(RetainedUnitKey, PathBuf)> = Vec::new();
+            let mut waited_indices = Vec::new();
+            {
+                let mut active = in_flight
+                    .active
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                for (index, slot) in results.iter().enumerate() {
+                    let Err(key) = *slot else { continue };
+                    let path = &files[index].path;
+                    if InFlightParses::contains(&active, key, path) {
+                        waited_indices.push(index);
+                    } else {
+                        let entry = (key, path.clone());
+                        active.push(entry.clone());
+                        claimed_keys.push(entry);
+                        claimed_indices.push(index);
+                    }
                 }
+            }
+
+            // Phase 1: Parse and publish every file this worker claimed BEFORE
+            // waiting on any peer-claimed file, guaranteeing a cycle-free wait graph.
+            if !claimed_indices.is_empty() {
+                let claim_guard = InFlightClaimGuard {
+                    in_flight: &in_flight,
+                    claimed: claimed_keys,
+                };
+                // Re-check once under read lock in case a peer published between our initial lookup and claim.
+                let mut to_parse = Vec::with_capacity(claimed_indices.len());
+                {
+                    let guard = table.read().unwrap_or_else(|error| error.into_inner());
+                    for index in claimed_indices {
+                        match guard.lookup(files[index]) {
+                            Ok(unit) => results[index] = Ok(unit),
+                            Err(key) => to_parse.push((index, key)),
+                        }
+                    }
+                }
+                if !to_parse.is_empty() {
+                    let mut sources = Arena::with_capacity(to_parse.len());
+                    let batch = sources.insert_many(to_parse.iter().enumerate().map(
+                        |(offset, &(file_index, _))| LoadedSource {
+                            source_id: SourceId(usize::MAX - offset),
+                            ..(*files[file_index]).clone()
+                        },
+                    ));
+                    let fresh =
+                        SourceInput(LoadedSources { sources, batch }).into_parsed_units(timings)?;
+                    let mut guard = table.write().unwrap_or_else(|error| error.into_inner());
+                    guard.prepare_batch(to_parse.len());
+                    for ((file_index, key), parsed) in to_parse.into_iter().zip(fresh) {
+                        let unit = guard.insert_retained(files[file_index], key, Arc::new(parsed));
+                        results[file_index] = Ok(unit);
+                    }
+                }
+                drop(claim_guard);
+            }
+
+            if waited_indices.is_empty() {
+                break;
+            }
+
+            // Phase 2: Wait (holding zero claims) for at least one peer-claimed file to finish.
+            {
+                let mut active = in_flight
+                    .active
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                while waited_indices.iter().all(|&index| {
+                    let Err(key) = results[index] else {
+                        return false;
+                    };
+                    InFlightParses::contains(&active, key, &files[index].path)
+                }) {
+                    active = in_flight
+                        .ready
+                        .wait(active)
+                        .unwrap_or_else(|error| error.into_inner());
+                }
+            }
+            let guard = table.read().unwrap_or_else(|error| error.into_inner());
+            let mut unresolved = false;
+            for index in waited_indices {
+                match guard.lookup(files[index]) {
+                    Ok(unit) => results[index] = Ok(unit),
+                    Err(key) => {
+                        results[index] = Err(key);
+                        unresolved = true;
+                    }
+                }
+            }
+            if !unresolved {
+                break;
+            }
+        }
+
+        Ok(results
+            .into_iter()
+            .map(|slot| {
+                slot.ok()
+                    .expect("every requested source resolved to a retained parse")
             })
             .collect())
     }
@@ -443,5 +575,49 @@ mod tests {
             .unwrap();
         assert!(Arc::ptr_eq(&left_unit, &right_unit));
         assert!(!Arc::ptr_eq(&left_unit, &changed_unit));
+    }
+
+    #[test]
+    fn parse_shared_deduplicates_concurrent_overlapping_batches_without_deadlock() {
+        let table = Arc::new(std::sync::RwLock::new(ParsedUnitTable::default()));
+        let files: Arc<[LoadedSource]> = Arc::from((0..8).map(file).collect::<Vec<_>>());
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|worker_index| {
+                let table = Arc::clone(&table);
+                let files = Arc::clone(&files);
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    // Request overlapping files in opposite orders across workers to
+                    // verify two-phase claim/parse/wait cannot deadlock.
+                    let mut ordered: Vec<&LoadedSource> = files.iter().collect();
+                    if worker_index % 2 == 1 {
+                        ordered.reverse();
+                    }
+                    barrier.wait();
+                    let parsed = ParsedUnitTable::parse_shared(
+                        &table,
+                        &ordered,
+                        &mut CompileTimings::default(),
+                    )
+                    .unwrap();
+                    if worker_index % 2 == 1 {
+                        parsed.into_iter().rev().collect::<Vec<_>>()
+                    } else {
+                        parsed
+                    }
+                })
+            })
+            .collect();
+        let results: Vec<Vec<Arc<RetainedSourceParse>>> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        for worker_units in &results[1..] {
+            assert_eq!(worker_units.len(), results[0].len());
+            for (left_unit, right_unit) in results[0].iter().zip(worker_units.iter()) {
+                assert!(Arc::ptr_eq(left_unit, right_unit));
+            }
+        }
     }
 }

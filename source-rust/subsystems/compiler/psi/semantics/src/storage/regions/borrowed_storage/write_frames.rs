@@ -39,7 +39,7 @@ impl std::fmt::Display for WriteFrameError {
 pub fn inferred_write_frames(
     module: &terminal_psi::TerminalModule,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
-    derive_write_frames(module, &|_| true, &|_| Ok(()))
+    derive_write_frames(module, None, &|_| true, &|_| Ok(()))
 }
 
 /// Every checked body infers and publishes its write frame. Bodyless headers
@@ -49,11 +49,28 @@ pub fn inferred_published_write_frames(
     module: &terminal_psi::TerminalModule,
     _selected_operations: impl Iterator<Item = MachineId>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
-    derive_write_frames(module, &|machine| !machine.blocks.is_empty(), &|_| Ok(()))
+    derive_write_frames(module, None, &|machine| !machine.blocks.is_empty(), &|_| {
+        Ok(())
+    })
+}
+
+/// Like [`inferred_published_write_frames`], reusing prebuilt module indices
+/// (`MachineSlots`, `ZeroedCases`, `StructuralTypeIndex`) from `analyses`.
+pub fn inferred_published_write_frames_in(
+    analyses: &crate::module_analyses::ModuleAnalyses<'_>,
+    _selected_operations: impl Iterator<Item = MachineId>,
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    derive_write_frames(
+        analyses.module(),
+        Some(analyses),
+        &|machine| !machine.blocks.is_empty(),
+        &|_| Ok(()),
+    )
 }
 
 fn derive_write_frames(
     module: &terminal_psi::TerminalModule,
+    analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
     include: &(dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
     unreadable: &dyn Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
@@ -72,7 +89,7 @@ fn derive_write_frames(
         return Ok(frames);
     }
     let mut graph = Vec::with_capacity(module.machines.len());
-    for row in write_frame_rows(module) {
+    for row in write_frame_rows(module, analyses) {
         match row {
             Ok(body) => graph.push(body),
             Err(
@@ -87,9 +104,18 @@ fn derive_write_frames(
             }
         }
     }
-    if worker_budget::current_workers() <= 1 || graph.len() < 2 {
-        let mut analysis =
-            DescriptorAnalysis::with_borrowed_storage_slots(&module.types.structural_types, &graph);
+    if worker_budget::current_workers() <= 1 || graph.len() < 32 {
+        let mut analysis = match analyses {
+            Some(analyses) => DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+                &module.types.structural_types,
+                analyses.types(),
+                &graph,
+            ),
+            None => DescriptorAnalysis::with_borrowed_storage_slots(
+                &module.types.structural_types,
+                &graph,
+            ),
+        };
         for body in &graph {
             let machine = frame_owner(module, body.id)?;
             if !include(machine) {
@@ -519,11 +545,26 @@ fn derive_write_frames(
 // in the initial rows. Both passes keep those reads, writes and edge bindings.
 fn write_frame_rows(
     module: &terminal_psi::TerminalModule,
+    analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
 ) -> Vec<Result<DescriptorMachine, DescriptorGraphError>> {
     let roster: Vec<_> = module.machines.iter().collect();
-    let zeroed = crate::module_analyses::ZeroedCases::new(&module.types.structural_types);
-    let machine_slots = crate::module_analyses::MachineSlots::new(module).ok();
-    let tracks_native_addresses = crate::storage::native_borrows::tracks_native_addresses(module);
+    let owned_zeroed = analyses
+        .is_none()
+        .then(|| crate::module_analyses::ZeroedCases::new(&module.types.structural_types));
+    let zeroed = analyses
+        .map(crate::module_analyses::ModuleAnalyses::zeroed_cases)
+        .unwrap_or_else(|| owned_zeroed.as_ref().expect("owned zeroed cases built"));
+    let owned_slots = analyses
+        .is_none()
+        .then(|| crate::module_analyses::MachineSlots::new(module).ok())
+        .flatten();
+    let machine_slots = analyses
+        .map(crate::module_analyses::ModuleAnalyses::machine_slots)
+        .or(owned_slots.as_ref());
+    let tracks_native_addresses = analyses.map_or_else(
+        || crate::storage::native_borrows::tracks_native_addresses(module),
+        crate::module_analyses::ModuleAnalyses::tracks_native_addresses,
+    );
     let adapt = |body, selectors: Option<&[DescriptorMachine]>| {
         terminal_flow::adapt(
             tracks_native_addresses,
@@ -534,8 +575,8 @@ fn write_frame_rows(
             &[],
             selectors,
             Default::default(),
-            &zeroed,
-            machine_slots.as_ref(),
+            zeroed,
+            machine_slots,
         )
     };
     let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 16 {
@@ -984,7 +1025,7 @@ pub fn direct_write_frame_dependencies(
         return Ok(Vec::new());
     }
     let mut graph = Vec::with_capacity(module.machines.len());
-    for row in write_frame_rows(module) {
+    for row in write_frame_rows(module, None) {
         match row {
             Ok(body) => graph.push(body),
             Err(
@@ -1182,6 +1223,7 @@ pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<()
     }
     let inferred = derive_write_frames(
         module,
+        None,
         &|machine| machine.contract.published_writes.is_some(),
         &|error| {
             let machine = error.machine();
@@ -1244,7 +1286,7 @@ mod tests {
         let mut module = TerminalModule::for_entry(id);
         module.machines.push(body);
         assert!(validate_write_frames(&module).is_ok());
-        let row = write_frame_rows(&module).pop().unwrap().unwrap();
+        let row = write_frame_rows(&module, None).pop().unwrap().unwrap();
         assert!(row.payload_entry_predicates.is_none());
 
         module.machines[0].erased_scalar_formals[0].scalar_type =

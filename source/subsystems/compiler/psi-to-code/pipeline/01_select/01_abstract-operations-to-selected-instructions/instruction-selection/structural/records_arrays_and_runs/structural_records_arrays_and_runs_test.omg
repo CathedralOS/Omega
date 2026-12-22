@@ -67,7 +67,7 @@ public machine test_record_covered_ranges_and_fragments()
     assert_true(!|rr|::fragment_field_fits_single_bucket(6u64, 4u64, 16u64));
 }
 
-public machine test_byte_slice_aliases_and_run_partitions()
+public machine test_byte_slice_aliases()
     satisfies StructuralRecordsArraysAndRunsTests::run
     crashes? Trap {
     assert_true(|rr|::can_pool_byte_literal(true, 16u64, 16u64, 8u64, 4u64));
@@ -88,27 +88,6 @@ public machine test_byte_slice_aliases_and_run_partitions()
     ];
     let bad_alias: |rr|::ByteSliceAliasResult = |rr|::match_byte_slice_array_alias(@reordered[..]);
     assert_true(!bad_alias.matched);
-
-    // Split run of 4 elements * 8 bytes = 32 bytes at cut=1 -> left [1000, 8, 1], right [1008, 24, 3].
-    let split_mid: |rr|::SplitRunResult = |rr|::compute_split_run(1000u64, 32u64, 4u64, 1u64);
-    assert_true(split_mid.left_base == 1000u64 && split_mid.left_length == 8u64 && split_mid.left_count == 1u64);
-    assert_true(split_mid.right_base == 1008u64 && split_mid.right_length == 24u64 && split_mid.right_count == 3u64);
-
-    // Split at cut == count -> right_len == 0 -> right_base stays base (1000, not 1032).
-    let split_end: |rr|::SplitRunResult = |rr|::compute_split_run(1000u64, 32u64, 4u64, 4u64);
-    assert_true(split_end.right_length == 0u64 && split_end.right_base == 1000u64 && split_end.right_count == 0u64);
-
-    // Merge empty left takes right_base; non-empty left keeps left_base.
-    let m1: |rr|::MergeRunResult = |rr|::compute_merge_run(1000u64, 0u64, 0u64, 2000u64, 16u64, 2u64);
-    assert_true(m1.base == 2000u64 && m1.length == 16u64 && m1.count == 2u64);
-    let m2: |rr|::MergeRunResult = |rr|::compute_merge_run(1000u64, 8u64, 1u64, 1008u64, 24u64, 3u64);
-    assert_true(m2.base == 1000u64 && m2.length == 32u64 && m2.count == 4u64);
-
-    // InitializeByteRun: aligned & big enough -> 1, unaligned -> 0, raw byte run -> length.
-    assert_true(|rr|::compute_init_byte_run_count(4096u64, 64u64, true, 32u64, 16u64) == 1u64);
-    assert_true(|rr|::compute_init_byte_run_count(4104u64, 64u64, true, 32u64, 16u64) == 0u64);
-    assert_true(|rr|::compute_init_byte_run_count(4096u64, 16u64, true, 32u64, 16u64) == 0u64);
-    assert_true(|rr|::compute_init_byte_run_count(4101u64, 64u64, false, 0u64, 1u64) == 64u64);
 }
 
 public machine test_wrapper_forwarding_and_outgoing_stack_span()
@@ -203,11 +182,7 @@ public machine test_structural_runs_fail_closed_soundness()
     ];
     assert_true(|rr|::count_uncovered_zero_chunks(16u64, @overlapping[..], 2u64) == 2u64);
 
-    // 3. Non-power-of-two elem_align fails closed in compute_init_byte_run_count.
-    assert_true(|rr|::compute_init_byte_run_count(1u64, 64u64, true, 16u64, 3u64) == 0u64);
-    assert_true(|rr|::compute_init_byte_run_count(0u64, 64u64, true, 16u64, 6u64) == 0u64);
-
-    // 4. Outgoing stack span rejects indirect u32 overflow and non-power-of-two / zero alignments.
+    // 3. Outgoing stack span rejects indirect u32 overflow and non-power-of-two / zero alignments.
     let ok_locs: [|rr|::StackLocationSpec; 1] = [|rr|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 8u64 }];
     assert_true(!|rr|::compute_outgoing_stack_span(@ok_locs[..], true, 4294967290u64, 16u64, 8u64, false).valid);
     let bad_align_locs: [|rr|::StackLocationSpec; 1] = [|rr|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 0u64 }];

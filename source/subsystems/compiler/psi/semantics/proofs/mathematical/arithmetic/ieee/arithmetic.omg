@@ -1,0 +1,1817 @@
+// IEEE-754 bit patterns, rounding and arithmetic over concrete operands.
+use ieee_meaning_order.omg as imo;
+
+// ============================================================================
+// Constants
+// ============================================================================
+
+const MAX_U64: u64 = 18446744073709551615u64;
+const HALF_MAX_U64: u64 = 9223372036854775807u64;
+const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+const LOW_32_MASK_U64: u64 = 4294967295u64;
+
+const F32_SIGN_BIT_U32: u32 = 2147483648u32; // 0x8000_0000
+const F32_MAG_MASK_U32: u32 = 2147483647u32; // 0x7FFF_FFFF
+const F32_INF_MAG_U32: u32 = 2139095040u32; // 0x7F80_0000
+const F32_QNAN_BITS_U32: u32 = 2143289344u32; // 0x7FC0_0000
+const F32_MIN_NORM_MAG_U64: u64 = 8388608u64; // 0x0080_0000
+const F32_FRAC_MASK_U64: u64 = 8388607u64; // 0x007F_FFFF
+const F32_MAX_FIN_MAG_U64: u64 = 2139095039u64; // 0x7F7F_FFFF
+const F32_TWO_P_U64: u64 = 16777216u64; // 2^24
+
+const F64_INF_MAG_U64: u64 = 9218868437227405312u64; // 0x7FF0_0000_0000_0000
+const F64_QNAN_BITS_U64: u64 = 9221120237041090560u64; // 0x7FF8_0000_0000_0000
+const F64_MIN_NORM_MAG_U64: u64 = 4503599627370496u64; // 0x0010_0000_0000_0000
+const F64_FRAC_MASK_U64: u64 = 4503599627370495u64; // 0x000F_FFFF_FFFF_FFFF
+const F64_MAX_FIN_MAG_U64: u64 = 9218868437227405311u64; // 0x7FEF_FFFF_FFFF_FFFF
+const F64_TWO_P_U64: u64 = 9007199254740992u64; // 2^53
+
+const EXPONENT_SAFE_LIMIT: i64 = 1000000i64;
+
+// IEEE-754 formats (`IeeeFormat` in `arith_ops.rs`)
+public const IEEE_FMT_BINARY32: u8 = 0u8;
+public const IEEE_FMT_BINARY64: u8 = 1u8;
+
+// IEEE-754 rounding directions (`IeeeRoundDir` in `arith_ops.rs`)
+public const IEEE_DIR_RNE: u8 = 0u8;
+public const IEEE_DIR_RTZ: u8 = 1u8;
+public const IEEE_DIR_RTP: u8 = 2u8;
+public const IEEE_DIR_RTN: u8 = 3u8;
+
+// IEEE-754 classification tags
+public const IEEE_CLASS_NAN: u8 = 0u8;
+public const IEEE_CLASS_NEG_INF: u8 = 1u8;
+public const IEEE_CLASS_POS_INF: u8 = 2u8;
+public const IEEE_CLASS_NEG_ZERO: u8 = 3u8;
+public const IEEE_CLASS_POS_ZERO: u8 = 4u8;
+public const IEEE_CLASS_NEG_SUBNORMAL: u8 = 5u8;
+public const IEEE_CLASS_POS_SUBNORMAL: u8 = 6u8;
+public const IEEE_CLASS_NEG_NORMAL: u8 = 7u8;
+public const IEEE_CLASS_POS_NORMAL: u8 = 8u8;
+
+// Exact product tags (`ExactProd` in `arith_ops.rs`)
+public const EXACT_PROD_NAN: u8 = 0u8;
+public const EXACT_PROD_INF: u8 = 1u8;
+public const EXACT_PROD_ZERO: u8 = 2u8;
+public const EXACT_PROD_FINITE: u8 = 3u8;
+
+// IEEE theorem builder identifiers
+public const IEEE_LAW_NEGATE_INVOLUTION: u32 = 100u32;
+public const IEEE_LAW_ABS_IDEMPOTENT: u32 = 101u32;
+public const IEEE_LAW_COPYSIGN_CONSISTENT: u32 = 102u32;
+public const IEEE_LAW_SPECIAL_CLASSIFY: u32 = 103u32;
+public const IEEE_LAW_NARROW_WIDEN_32: u32 = 104u32;
+public const IEEE_LAW_ADD_COMM: u32 = 105u32;
+public const IEEE_LAW_SUB_EQ_ADD_NEGATE: u32 = 106u32;
+public const IEEE_LAW_MUL_COMM: u32 = 107u32;
+public const IEEE_LAW_FMA_ZERO_EQ_MUL: u32 = 108u32;
+public const IEEE_LAW_ADD_EXACT_WITNESS: u32 = 109u32;
+public const IEEE_LAW_SUB_EXACT_WITNESS: u32 = 110u32;
+public const IEEE_LAW_MUL_EXACT_WITNESS: u32 = 111u32;
+public const IEEE_LAW_FMA_EXACT_WITNESS: u32 = 112u32;
+
+// ============================================================================
+// Public Data Carriers
+// ============================================================================
+
+public data Uint256 [copy] {
+    word0: u64;
+    word1: u64;
+    word2: u64;
+    word3: u64;
+}
+
+public data ShrRoundResult [copy] {
+    quotient: Uint256;
+    half_bit: bool8;
+    sticky_bit: bool8;
+}
+
+public data Operand [copy] {
+    tag: u8;
+    is_negative: bool8;
+    significand: u64;
+    exponent: i32;
+}
+
+public data ExactProduct [copy] {
+    tag: u8;
+    is_negative: bool8;
+    significand: Uint256;
+    exponent: i64;
+}
+
+public data IeeeTheoremRecord [copy] {
+    proved: bool8;
+    law_id: u32;
+    format: u8;
+    rounding_direction: u8;
+    result_value: |imo|::IeeeMeaning;
+}
+
+data LimbAddResult [copy] {
+    sum_word: u64;
+    carry_out: u64;
+}
+
+data LimbSubResult [copy] {
+    difference_word: u64;
+    borrow_out: u64;
+}
+
+data WideMulResult [copy] {
+    low_word: u64;
+    high_word: u64;
+}
+
+data FiniteExtraction [copy] {
+    valid: bool8;
+    is_zero: bool8;
+    is_negative: bool8;
+    magnitude: u64;
+}
+
+data ScanSignificandResult [copy] {
+    remaining_bits: u64;
+    top_quotient: u64;
+    half_bit: bool8;
+    sticky_bit: bool8;
+    dropped_bits: i64;
+}
+
+// ============================================================================
+// Exact Overflow-Free Multi-Limb Primitives (256-bit unsigned)
+// ============================================================================
+
+machine u64_add_two(
+    left_word: u64,
+    right_word: u64
+) -> LimbAddResult
+    ensures result.carry_out <= 1u64 {
+    let headroom: u64 = MAX_U64 - left_word;
+    match right_word <= headroom {
+        true -> LimbAddResult { sum_word: left_word + right_word, carry_out: 0u64 },
+        false -> {
+            let excess: u64 = right_word - headroom;
+            match excess >= 1u64 {
+                true -> LimbAddResult { sum_word: excess - 1u64, carry_out: 1u64 },
+                false -> LimbAddResult { sum_word: 0u64, carry_out: 1u64 }
+            }
+        }
+    }
+}
+
+machine u64_add_with_carry(
+    left_word: u64,
+    right_word: u64,
+    carry_in: u64
+) -> LimbAddResult
+    requires carry_in <= 1u64
+    ensures result.carry_out <= 1u64 {
+    let first_add: LimbAddResult = u64_add_two(left_word, right_word);
+    let second_add: LimbAddResult = u64_add_two(first_add.sum_word, carry_in);
+    let total_carry: u64 = match first_add.carry_out != 0u64 || second_add.carry_out != 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    LimbAddResult { sum_word: second_add.sum_word, carry_out: total_carry }
+}
+
+machine u64_sub_two(
+    left_word: u64,
+    right_word: u64
+) -> LimbSubResult
+    ensures result.borrow_out <= 1u64 {
+    match left_word >= right_word {
+        true -> LimbSubResult { difference_word: left_word - right_word, borrow_out: 0u64 },
+        false -> {
+            let borrow_delta: u64 = right_word - left_word;
+            let base_difference: u64 = MAX_U64 - borrow_delta;
+            match base_difference < MAX_U64 {
+                true -> LimbSubResult { difference_word: base_difference + 1u64, borrow_out: 1u64 },
+                false -> LimbSubResult { difference_word: MAX_U64, borrow_out: 1u64 }
+            }
+        }
+    }
+}
+
+machine u64_sub_with_borrow(
+    left_word: u64,
+    right_word: u64,
+    borrow_in: u64
+) -> LimbSubResult
+    requires borrow_in <= 1u64
+    ensures result.borrow_out <= 1u64 {
+    let first_sub: LimbSubResult = u64_sub_two(left_word, right_word);
+    let second_sub: LimbSubResult = u64_sub_two(first_sub.difference_word, borrow_in);
+    let total_borrow: u64 = match first_sub.borrow_out != 0u64 || second_sub.borrow_out != 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    LimbSubResult {
+        difference_word: second_sub.difference_word,
+        borrow_out: total_borrow
+    }
+}
+
+machine u64_mul_wide(
+    left_factor: u64,
+    right_factor: u64
+) -> WideMulResult {
+    let left_low: u64 = left_factor & LOW_32_MASK_U64;
+    let left_high: u64 = left_factor >> 32u64;
+    let right_low: u64 = right_factor & LOW_32_MASK_U64;
+    let right_high: u64 = right_factor >> 32u64;
+
+    let product_low_low: u64 = left_low * right_low;
+    let product_low_high: u64 = left_low * right_high;
+    let product_high_low: u64 = left_high * right_low;
+    let product_high_high: u64 = left_high * right_high;
+
+    let middle_first: u64 = (product_low_low >> 32u64) + (product_low_high & LOW_32_MASK_U64);
+    let middle_total: u64 = middle_first + (product_high_low & LOW_32_MASK_U64);
+
+    let low_word: u64 = (product_low_low & LOW_32_MASK_U64) | ((middle_total & LOW_32_MASK_U64) << 32u64);
+    let high_word: u64 = product_high_high + (product_low_high >> 32u64) + (product_high_low >> 32u64) + (middle_total >> 32u64);
+    WideMulResult { low_word: low_word, high_word: high_word }
+}
+
+machine u64_bit_len_step(
+    current_value: u64,
+    bit_index: u64
+) -> u64
+    requires bit_index <= 63u64
+    ensures result >= 1u64 && result <= 64u64
+    terminates by bit_index {
+    match bit_index == 0u64 {
+        true -> 1u64,
+        false ->
+            match ((current_value >> bit_index) & 1u64) != 0u64 {
+                true -> bit_index + 1u64,
+                false -> u64_bit_len_step(current_value, bit_index - 1u64)
+            }
+    }
+}
+
+public machine u64_bit_len(
+    value: u64
+) -> u64
+    ensures result <= 64u64 {
+    match value == 0u64 {
+        true -> 0u64,
+        false -> u64_bit_len_step(value, 63u64)
+    }
+}
+
+machine u64_shl_step(
+    current_value: u64,
+    remaining_shifts: u64
+) -> u64
+    requires remaining_shifts <= 64u64
+    terminates by remaining_shifts {
+    match remaining_shifts == 0u64 {
+        true -> current_value,
+        false -> {
+            let low_bits: u64 = current_value & HALF_MAX_U64;
+            u64_shl_step(low_bits + low_bits, remaining_shifts - 1u64)
+        }
+    }
+}
+
+public machine u256_zero(
+) -> Uint256 {
+    Uint256 { word0: 0u64, word1: 0u64, word2: 0u64, word3: 0u64 }
+}
+
+public machine u256_from_u64(
+    low_word: u64
+) -> Uint256 {
+    Uint256 { word0: low_word, word1: 0u64, word2: 0u64, word3: 0u64 }
+}
+
+public machine u256_from_u128_parts(
+    high_word: u64,
+    low_word: u64
+) -> Uint256 {
+    Uint256 { word0: low_word, word1: high_word, word2: 0u64, word3: 0u64 }
+}
+
+public machine u256_is_zero(
+    value: Uint256
+) -> bool8 {
+    value.word0 == 0u64 && value.word1 == 0u64 && value.word2 == 0u64 && value.word3 == 0u64
+}
+
+public machine u256_cmp(
+    left_value: Uint256,
+    right_value: Uint256
+) -> u8 {
+    match left_value.word3 != right_value.word3 {
+        true ->
+            match left_value.word3 < right_value.word3 {
+                true -> 0u8,
+                false -> 2u8
+            },
+        false ->
+            match left_value.word2 != right_value.word2 {
+                true ->
+                    match left_value.word2 < right_value.word2 {
+                        true -> 0u8,
+                        false -> 2u8
+                    },
+                false ->
+                    match left_value.word1 != right_value.word1 {
+                        true ->
+                            match left_value.word1 < right_value.word1 {
+                                true -> 0u8,
+                                false -> 2u8
+                            },
+                        false ->
+                            match left_value.word0 == right_value.word0 {
+                                true -> 1u8,
+                                false ->
+                                    match left_value.word0 < right_value.word0 {
+                                        true -> 0u8,
+                                        false -> 2u8
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine u256_add(
+    left_value: Uint256,
+    right_value: Uint256
+) -> Uint256 {
+    let lane0: LimbAddResult = u64_add_two(left_value.word0, right_value.word0);
+    let lane1: LimbAddResult = u64_add_with_carry(left_value.word1, right_value.word1, lane0.carry_out);
+    let lane2: LimbAddResult = u64_add_with_carry(left_value.word2, right_value.word2, lane1.carry_out);
+    let lane3: LimbAddResult = u64_add_with_carry(left_value.word3, right_value.word3, lane2.carry_out);
+    Uint256 {
+        word0: lane0.sum_word,
+        word1: lane1.sum_word,
+        word2: lane2.sum_word,
+        word3: lane3.sum_word
+    }
+}
+
+public machine u256_sub(
+    left_value: Uint256,
+    right_value: Uint256
+) -> Uint256 {
+    let lane0: LimbSubResult = u64_sub_two(left_value.word0, right_value.word0);
+    let lane1: LimbSubResult = u64_sub_with_borrow(left_value.word1, right_value.word1, lane0.borrow_out);
+    let lane2: LimbSubResult = u64_sub_with_borrow(left_value.word2, right_value.word2, lane1.borrow_out);
+    let lane3: LimbSubResult = u64_sub_with_borrow(left_value.word3, right_value.word3, lane2.borrow_out);
+    Uint256 {
+        word0: lane0.difference_word,
+        word1: lane1.difference_word,
+        word2: lane2.difference_word,
+        word3: lane3.difference_word
+    }
+}
+
+public machine u256_pred(
+    value: Uint256
+) -> Uint256 {
+    match u256_is_zero(value) {
+        true -> u256_zero(),
+        false -> u256_sub(value, u256_from_u64(1u64))
+    }
+}
+
+public machine u256_mul_u64(
+    left_factor: u64,
+    right_factor: u64
+) -> Uint256 {
+    let wide_product: WideMulResult = u64_mul_wide(left_factor, right_factor);
+    Uint256 {
+        word0: wide_product.low_word,
+        word1: wide_product.high_word,
+        word2: 0u64,
+        word3: 0u64
+    }
+}
+
+public machine u256_bit_len(
+    value: Uint256
+) -> u64
+    ensures result <= 256u64 {
+    match value.word3 != 0u64 {
+        true -> 192u64 + u64_bit_len(value.word3),
+        false ->
+            match value.word2 != 0u64 {
+                true -> 128u64 + u64_bit_len(value.word2),
+                false ->
+                    match value.word1 != 0u64 {
+                        true -> 64u64 + u64_bit_len(value.word1),
+                        false -> u64_bit_len(value.word0)
+                    }
+            }
+    }
+}
+
+machine u256_shl_one(
+    value: Uint256
+) -> Uint256 {
+    let carry0: u64 = value.word0 >> 63u64;
+    let carry1: u64 = value.word1 >> 63u64;
+    let carry2: u64 = value.word2 >> 63u64;
+    let low0: u64 = value.word0 & HALF_MAX_U64;
+    let low1: u64 = value.word1 & HALF_MAX_U64;
+    let low2: u64 = value.word2 & HALF_MAX_U64;
+    let low3: u64 = value.word3 & HALF_MAX_U64;
+    Uint256 {
+        word0: low0 + low0,
+        word1: (low1 + low1) | carry0,
+        word2: (low2 + low2) | carry1,
+        word3: (low3 + low3) | carry2
+    }
+}
+
+machine u256_shl_bits_step(
+    current_value: Uint256,
+    remaining_shifts: u64
+) -> Uint256
+    requires remaining_shifts <= 64u64
+    terminates by remaining_shifts {
+    match remaining_shifts == 0u64 {
+        true -> current_value,
+        false -> u256_shl_bits_step(u256_shl_one(current_value), remaining_shifts - 1u64)
+    }
+}
+
+public machine u256_shl(
+    value: Uint256,
+    shift_count: u64
+) -> Uint256 {
+    match shift_count >= 256u64 {
+        true -> u256_zero(),
+        false ->
+            match shift_count >= 192u64 {
+                true -> {
+                    let word_shifted: Uint256 = Uint256 { word0: 0u64, word1: 0u64, word2: 0u64, word3: value.word0 };
+                    u256_shl_bits_step(word_shifted, shift_count - 192u64)
+                },
+                false ->
+                    match shift_count >= 128u64 {
+                        true -> {
+                            let word_shifted: Uint256 = Uint256 {
+                                word0: 0u64,
+                                word1: 0u64,
+                                word2: value.word0,
+                                word3: value.word1
+                            };
+                            u256_shl_bits_step(word_shifted, shift_count - 128u64)
+                        },
+                        false ->
+                            match shift_count >= 64u64 {
+                                true -> {
+                                    let word_shifted: Uint256 = Uint256 {
+                                        word0: 0u64,
+                                        word1: value.word0,
+                                        word2: value.word1,
+                                        word3: value.word2
+                                    };
+                                    u256_shl_bits_step(word_shifted, shift_count - 64u64)
+                                },
+                                false -> u256_shl_bits_step(value, shift_count)
+                            }
+                    }
+            }
+    }
+}
+
+machine u256_shr_one(
+    value: Uint256
+) -> Uint256 {
+    let carry_into_word2: u64 = match (value.word3 & 1u64) != 0u64 {
+        true -> SIGN_BIT_U64,
+        false -> 0u64
+    };
+    let carry_into_word1: u64 = match (value.word2 & 1u64) != 0u64 {
+        true -> SIGN_BIT_U64,
+        false -> 0u64
+    };
+    let carry_into_word0: u64 = match (value.word1 & 1u64) != 0u64 {
+        true -> SIGN_BIT_U64,
+        false -> 0u64
+    };
+    Uint256 {
+        word0: (value.word0 >> 1u64) | carry_into_word0,
+        word1: (value.word1 >> 1u64) | carry_into_word1,
+        word2: (value.word2 >> 1u64) | carry_into_word2,
+        word3: value.word3 >> 1u64
+    }
+}
+
+machine u256_shr_round_step(
+    quotient: Uint256,
+    remaining_shifts: u64,
+    half_bit: bool8,
+    sticky_bit: bool8
+) -> ShrRoundResult
+    requires remaining_shifts <= 256u64
+    terminates by remaining_shifts {
+    match remaining_shifts == 0u64 {
+        true -> ShrRoundResult {
+                quotient: quotient,
+                half_bit: half_bit,
+                sticky_bit: sticky_bit
+            },
+        false -> {
+            let dropped_bit: bool8 = (quotient.word0 & 1u64) != 0u64;
+            let next_quotient: Uint256 = u256_shr_one(quotient);
+            let next_sticky: bool8 = half_bit || sticky_bit;
+            u256_shr_round_step(next_quotient, remaining_shifts - 1u64, dropped_bit, next_sticky)
+        }
+    }
+}
+
+// Tail-recursive right shift maintaining `(quotient, half_bit, sticky_bit)`.
+// Mirrors `shr_loop` in `ieee_arith/arith_ops.rs`.
+public machine u256_shr_round(
+    value: Uint256,
+    shift_count: u64,
+    initial_half: bool8,
+    initial_sticky: bool8
+) -> ShrRoundResult {
+    match shift_count > 256u64 {
+        true -> ShrRoundResult {
+                quotient: u256_zero(),
+                half_bit: false,
+                sticky_bit: initial_half || initial_sticky || !u256_is_zero(value)
+            },
+        false -> u256_shr_round_step(value, shift_count, initial_half, initial_sticky)
+    }
+}
+
+// ============================================================================
+// IEEE-754 Basic Operations (`ieee_arith/basic_ops.rs`)
+// ============================================================================
+
+public machine ieee_nan(
+) -> |imo|::IeeeMeaning {
+    |imo|::IeeeMeaning { tag: 0u8, payload: 0i64 }
+}
+
+public machine ieee_neg_inf(
+) -> |imo|::IeeeMeaning {
+    |imo|::IeeeMeaning { tag: 1u8, payload: 0i64 }
+}
+
+public machine ieee_pos_inf(
+) -> |imo|::IeeeMeaning {
+    |imo|::IeeeMeaning { tag: 2u8, payload: 0i64 }
+}
+
+public machine ieee_neg_zero(
+) -> |imo|::IeeeMeaning {
+    |imo|::IeeeMeaning { tag: 3u8, payload: 0i64 }
+}
+
+public machine ieee_pos_zero(
+) -> |imo|::IeeeMeaning {
+    |imo|::IeeeMeaning { tag: 4u8, payload: 0i64 }
+}
+
+public machine ieee_signed_zero(
+    is_negative: bool8
+) -> |imo|::IeeeMeaning {
+    match is_negative {
+        true -> ieee_neg_zero(),
+        false -> ieee_pos_zero()
+    }
+}
+
+public machine ieee_signed_inf(
+    is_negative: bool8
+) -> |imo|::IeeeMeaning {
+    match is_negative {
+        true -> ieee_neg_inf(),
+        false -> ieee_pos_inf()
+    }
+}
+
+public machine ieee_finite_signed(
+    is_negative: bool8,
+    magnitude: u64
+) -> |imo|::IeeeMeaning {
+    match magnitude == 0u64 {
+        true -> ieee_signed_zero(is_negative),
+        false ->
+            match magnitude > HALF_MAX_U64 {
+                true -> ieee_nan(),
+                false -> {
+                    let signed_mag: i64 = magnitude as i64;
+                    match is_negative {
+                        true -> |imo|::IeeeMeaning { tag: 4u8, payload: -signed_mag },
+                        false -> |imo|::IeeeMeaning { tag: 4u8, payload: signed_mag }
+                    }
+                }
+            }
+    }
+}
+
+machine extract_finite_payload(
+    payload: i64
+) -> FiniteExtraction {
+    match payload == 0i64 {
+        true -> FiniteExtraction {
+                valid: true,
+                is_zero: true,
+                is_negative: false,
+                magnitude: 0u64
+            },
+        false ->
+            match payload > 0i64 {
+                true -> FiniteExtraction {
+                        valid: true,
+                        is_zero: false,
+                        is_negative: false,
+                        magnitude: payload as u64
+                    },
+                false ->
+                    match payload == -9223372036854775808i64 {
+                        true -> FiniteExtraction {
+                                valid: false,
+                                is_zero: false,
+                                is_negative: true,
+                                magnitude: 0u64
+                            },
+                        false -> FiniteExtraction {
+                                valid: true,
+                                is_zero: false,
+                                is_negative: true,
+                                magnitude: (-payload) as u64
+                            }
+                    }
+            }
+    }
+}
+
+public machine ieee_meaning_from_f32_bits(
+    raw_bits: u32
+) -> |imo|::IeeeMeaning {
+    let is_negative: bool8 = (raw_bits & F32_SIGN_BIT_U32) != 0u32;
+    let magnitude_bits: u32 = raw_bits & F32_MAG_MASK_U32;
+    match magnitude_bits > F32_INF_MAG_U32 {
+        true -> ieee_nan(),
+        false ->
+            match magnitude_bits == F32_INF_MAG_U32 {
+                true -> ieee_signed_inf(is_negative),
+                false -> ieee_finite_signed(is_negative, magnitude_bits as u64)
+            }
+    }
+}
+
+public machine ieee_meaning_from_f64_bits(
+    raw_bits: u64
+) -> |imo|::IeeeMeaning {
+    let is_negative: bool8 = (raw_bits & SIGN_BIT_U64) != 0u64;
+    let magnitude_bits: u64 = raw_bits & HALF_MAX_U64;
+    match magnitude_bits > F64_INF_MAG_U64 {
+        true -> ieee_nan(),
+        false ->
+            match magnitude_bits == F64_INF_MAG_U64 {
+                true -> ieee_signed_inf(is_negative),
+                false -> ieee_finite_signed(is_negative, magnitude_bits)
+            }
+    }
+}
+
+public machine ieee_meaning_to_f32_bits(
+    meaning: |imo|::IeeeMeaning
+) -> u32 {
+    match meaning.tag {
+        0u8 -> F32_QNAN_BITS_U32,
+        1u8 -> F32_SIGN_BIT_U32 | F32_INF_MAG_U32,
+        2u8 -> F32_INF_MAG_U32,
+        3u8 -> F32_SIGN_BIT_U32,
+        4u8 -> {
+            let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
+            match parts.valid && parts.magnitude <= F32_MAX_FIN_MAG_U64 {
+                false -> F32_QNAN_BITS_U32,
+                true -> {
+                    let mag_u32: u32 = parts.magnitude as u32;
+                    match parts.is_negative {
+                        true -> F32_SIGN_BIT_U32 | mag_u32,
+                        false -> mag_u32
+                    }
+                }
+            }
+        },
+        _ -> F32_QNAN_BITS_U32
+    }
+}
+
+public machine ieee_meaning_to_f64_bits(
+    meaning: |imo|::IeeeMeaning
+) -> u64 {
+    match meaning.tag {
+        0u8 -> F64_QNAN_BITS_U64,
+        1u8 -> SIGN_BIT_U64 | F64_INF_MAG_U64,
+        2u8 -> F64_INF_MAG_U64,
+        3u8 -> SIGN_BIT_U64,
+        4u8 -> {
+            let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
+            match parts.valid && parts.magnitude <= F64_MAX_FIN_MAG_U64 {
+                false -> F64_QNAN_BITS_U64,
+                true ->
+                    match parts.is_negative {
+                        true -> SIGN_BIT_U64 | parts.magnitude,
+                        false -> parts.magnitude
+                    }
+            }
+        },
+        _ -> F64_QNAN_BITS_U64
+    }
+}
+
+// Structural equality on `IeeeMeaning`: retains signed zero (`-0.0 != +0.0`)
+// and treats `NaN == NaN`.
+public machine ieee_meaning_structural_eq(
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> bool8 {
+    match left_value.tag == right_value.tag {
+        false -> false,
+        true ->
+            match left_value.tag == 4u8 {
+                true -> left_value.payload == right_value.payload,
+                false -> true
+            }
+    }
+}
+
+public machine ieee_is_negative(
+    meaning: |imo|::IeeeMeaning
+) -> bool8 {
+    match meaning.tag {
+        1u8 -> true,
+        3u8 -> true,
+        4u8 -> meaning.payload < 0i64,
+        _ -> false
+    }
+}
+
+// Mirrors `ieee_negate` in `ieee_arith/basic_ops.rs`.
+public machine ieee_negate(
+    meaning: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    match meaning.tag {
+        0u8 -> ieee_nan(),
+        1u8 -> ieee_pos_inf(),
+        2u8 -> ieee_neg_inf(),
+        3u8 -> ieee_pos_zero(),
+        4u8 ->
+            match meaning.payload == 0i64 {
+                true -> ieee_neg_zero(),
+                false ->
+                    match meaning.payload == -9223372036854775808i64 {
+                        true -> ieee_nan(),
+                        false -> |imo|::IeeeMeaning { tag: 4u8, payload: -meaning.payload }
+                    }
+            },
+        _ -> ieee_nan()
+    }
+}
+
+public machine ieee_abs(
+    meaning: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    match meaning.tag {
+        0u8 -> ieee_nan(),
+        1u8 -> ieee_pos_inf(),
+        2u8 -> ieee_pos_inf(),
+        3u8 -> ieee_pos_zero(),
+        4u8 ->
+            match meaning.payload < 0i64 {
+                true ->
+                    match meaning.payload == -9223372036854775808i64 {
+                        true -> ieee_nan(),
+                        false -> |imo|::IeeeMeaning { tag: 4u8, payload: -meaning.payload }
+                    },
+                false -> meaning
+            },
+        _ -> ieee_nan()
+    }
+}
+
+public machine ieee_copysign(
+    magnitude_source: |imo|::IeeeMeaning,
+    sign_source: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    match magnitude_source.tag == 0u8 {
+        true -> ieee_nan(),
+        false -> {
+            let positive_magnitude: |imo|::IeeeMeaning = ieee_abs(magnitude_source);
+            match ieee_is_negative(sign_source) {
+                true -> ieee_negate(positive_magnitude),
+                false -> positive_magnitude
+            }
+        }
+    }
+}
+
+public machine ieee_classify(
+    format: u8,
+    meaning: |imo|::IeeeMeaning
+) -> u8 {
+    match meaning.tag {
+        0u8 -> IEEE_CLASS_NAN,
+        1u8 -> IEEE_CLASS_NEG_INF,
+        2u8 -> IEEE_CLASS_POS_INF,
+        3u8 -> IEEE_CLASS_NEG_ZERO,
+        4u8 -> {
+            let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
+            match parts.valid {
+                false -> IEEE_CLASS_NAN,
+                true ->
+                    match parts.is_zero {
+                        true -> IEEE_CLASS_POS_ZERO,
+                        false -> {
+                            let normal_threshold: u64 = match format == IEEE_FMT_BINARY32 {
+                                true -> F32_MIN_NORM_MAG_U64,
+                                false -> F64_MIN_NORM_MAG_U64
+                            };
+                            let max_finite: u64 = match format == IEEE_FMT_BINARY32 {
+                                true -> F32_MAX_FIN_MAG_U64,
+                                false -> F64_MAX_FIN_MAG_U64
+                            };
+                            match parts.magnitude > max_finite {
+                                true -> IEEE_CLASS_NAN,
+                                false ->
+                                    match parts.magnitude < normal_threshold {
+                                        true ->
+                                            match parts.is_negative {
+                                                true -> IEEE_CLASS_NEG_SUBNORMAL,
+                                                false -> IEEE_CLASS_POS_SUBNORMAL
+                                            },
+                                        false ->
+                                            match parts.is_negative {
+                                                true -> IEEE_CLASS_NEG_NORMAL,
+                                                false -> IEEE_CLASS_POS_NORMAL
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> IEEE_CLASS_NAN
+    }
+}
+
+// Mirrors `ieee_min` in `ieee_arith/basic_ops.rs`.
+public machine ieee_min(
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    match |imo|::ieee_lt(left_value, right_value) {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+// Mirrors `ieee_max` in `ieee_arith/basic_ops.rs`.
+public machine ieee_max(
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    match |imo|::ieee_lt(right_value, left_value) {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+// A finite operand already represents an exact dyadic. Widening fits
+// exactly. Narrowing uses the same nearest-even rounding as arithmetic.
+machine convert_format(
+    source_format: u8,
+    target_format: u8,
+    meaning: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    let value: Operand = decode_operand(source_format, meaning);
+    transition {
+        value.tag == EXACT_PROD_ZERO -> ieee_signed_zero(value.is_negative),
+        value.tag == EXACT_PROD_INF -> ieee_signed_inf(value.is_negative),
+        value.tag == EXACT_PROD_FINITE ->
+            ieee_round_dyadic(target_format, IEEE_DIR_RNE, value.is_negative, u256_from_u64(value.significand), value.exponent as i64, false),
+        _ -> ieee_nan()
+    }
+}
+
+public machine ieee_widen_32_to_64(
+    meaning: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    convert_format(IEEE_FMT_BINARY32, IEEE_FMT_BINARY64, meaning)
+}
+
+public machine ieee_narrow_64_to_32(
+    meaning: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    convert_format(IEEE_FMT_BINARY64, IEEE_FMT_BINARY32, meaning)
+}
+
+// ============================================================================
+// IEEE-754 Rounded Arithmetic Operations (`ieee_arith/arith_ops.rs`)
+// ============================================================================
+
+// Mirrors `ieee_decode` in `ieee_arith/arith_ops.rs`.
+machine decode_finite(
+    format: u8,
+    magnitude: u64,
+    is_negative: bool8
+) -> Operand {
+    match format == IEEE_FMT_BINARY32 {
+        true -> {
+            let biased_exp: u64 = (magnitude >> 23u64) & 255u64;
+            let fraction: u64 = magnitude & F32_FRAC_MASK_U64;
+            match biased_exp == 0u64 {
+                true -> Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
+                        significand: fraction,
+                        exponent: -149i32
+                    },
+                false ->
+                    Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
+                        significand: F32_MIN_NORM_MAG_U64 | fraction,
+                        exponent: (biased_exp as i32) - 150i32
+                    }
+            }
+        },
+        false -> {
+            let biased_exp: u64 = (magnitude >> 52u64) & 2047u64;
+            let fraction: u64 = magnitude & F64_FRAC_MASK_U64;
+            match biased_exp == 0u64 {
+                true -> Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
+                        significand: fraction,
+                        exponent: -1074i32
+                    },
+                false ->
+                    Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
+                        significand: F64_MIN_NORM_MAG_U64 | fraction,
+                        exponent: (biased_exp as i32) - 1075i32
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `dir_round_up` in `ieee_arith/arith_ops.rs`.
+public machine dir_round_up(
+    rounding_direction: u8,
+    is_negative: bool8,
+    quotient_is_odd: bool8,
+    half_bit: bool8,
+    sticky_bit: bool8
+) -> bool8 {
+    let inexact: bool8 = half_bit || sticky_bit;
+    match rounding_direction {
+        0u8 -> half_bit && (sticky_bit || quotient_is_odd),
+        1u8 -> false,
+        2u8 -> !is_negative && inexact,
+        3u8 -> is_negative && inexact,
+        _ -> false
+    }
+}
+
+// Mirrors `dir_overflow` in `ieee_arith/arith_ops.rs`.
+public machine dir_overflow(
+    format: u8,
+    rounding_direction: u8,
+    is_negative: bool8
+) -> |imo|::IeeeMeaning {
+    let max_magnitude: u64 = match format == IEEE_FMT_BINARY32 {
+        true -> F32_MAX_FIN_MAG_U64,
+        false -> F64_MAX_FIN_MAG_U64
+    };
+    match rounding_direction {
+        0u8 -> ieee_signed_inf(is_negative),
+        1u8 -> ieee_finite_signed(is_negative, max_magnitude),
+        2u8 ->
+            match is_negative {
+                true -> ieee_finite_signed(true, max_magnitude),
+                false -> ieee_pos_inf()
+            },
+        3u8 ->
+            match is_negative {
+                true -> ieee_neg_inf(),
+                false -> ieee_finite_signed(false, max_magnitude)
+            },
+        _ -> ieee_signed_inf(is_negative)
+    }
+}
+
+// Mirrors `cancel_zero` in `ieee_arith/arith_ops.rs`.
+public machine cancel_zero(
+    rounding_direction: u8
+) -> |imo|::IeeeMeaning {
+    match rounding_direction == IEEE_DIR_RTN {
+        true -> ieee_neg_zero(),
+        false -> ieee_pos_zero()
+    }
+}
+
+machine scan_significand(
+    precision_bits: u64,
+    significand: Uint256,
+    in_sticky: bool8
+) -> ScanSignificandResult
+    requires precision_bits == 24u64 || precision_bits == 53u64
+    ensures result.dropped_bits >= 0i64 && result.dropped_bits <= 256i64
+    ensures result.remaining_bits <= 53u64 {
+    let total_bits: u64 = u256_bit_len(significand);
+    match total_bits > precision_bits {
+        true -> {
+            let dropped: u64 = total_bits - precision_bits;
+            let shifted: ShrRoundResult = u256_shr_round(significand, dropped, false, in_sticky);
+            ScanSignificandResult {
+                remaining_bits: 0u64,
+                top_quotient: shifted.quotient.word0,
+                half_bit: shifted.half_bit,
+                sticky_bit: shifted.sticky_bit,
+                dropped_bits: dropped as i64
+            }
+        },
+        false ->
+            ScanSignificandResult {
+                remaining_bits: precision_bits - total_bits,
+                top_quotient: significand.word0,
+                half_bit: false,
+                sticky_bit: in_sticky,
+                dropped_bits: 0i64
+            }
+    }
+}
+
+machine shift_subnormal_significand(
+    precision_bits: u64,
+    top_quotient: u64,
+    right_shift_signed: i64,
+    subnormal_in_sticky: bool8
+) -> ShrRoundResult {
+    match right_shift_signed <= 0i64 {
+        true -> ShrRoundResult {
+                quotient: u256_from_u64(top_quotient),
+                half_bit: false,
+                sticky_bit: subnormal_in_sticky
+            },
+        false -> {
+            let right_shift_count: u64 = right_shift_signed as u64;
+            match right_shift_count > precision_bits {
+                true -> ShrRoundResult { quotient: u256_zero(), half_bit: false, sticky_bit: true },
+                false -> u256_shr_round(u256_from_u64(top_quotient), right_shift_count, false, subnormal_in_sticky)
+            }
+        }
+    }
+}
+
+machine emit_in_range_or_overflow(
+    format: u8,
+    rounding_direction: u8,
+    is_negative: bool8,
+    quotient: u64,
+    target_exponent: i64
+) -> |imo|::IeeeMeaning {
+    let min_exponent: i64 = match format == IEEE_FMT_BINARY32 {
+        true -> -149i64,
+        false -> -1074i64
+    };
+    let max_exponent: i64 = match format == IEEE_FMT_BINARY32 {
+        true -> 104i64,
+        false -> 971i64
+    };
+    let bias_plus_one: i64 = match format == IEEE_FMT_BINARY32 {
+        true -> 150i64,
+        false -> 1075i64
+    };
+    let two_to_precision_minus_one: u64 = match format == IEEE_FMT_BINARY32 {
+        true -> F32_MIN_NORM_MAG_U64,
+        false -> F64_MIN_NORM_MAG_U64
+    };
+    let two_to_precision: u64 = match format == IEEE_FMT_BINARY32 {
+        true -> F32_TWO_P_U64,
+        false -> F64_TWO_P_U64
+    };
+    match target_exponent > max_exponent {
+        true -> dir_overflow(format, rounding_direction, is_negative),
+        false ->
+            match quotient < two_to_precision_minus_one {
+                true -> ieee_finite_signed(is_negative, quotient),
+                false ->
+                    match target_exponent < min_exponent || quotient >= two_to_precision {
+                        true -> ieee_nan(),
+                        false -> {
+                            let biased_exponent_signed: i64 = target_exponent + bias_plus_one;
+                            let biased_exponent_unsigned: u64 = biased_exponent_signed as u64;
+                            match format == IEEE_FMT_BINARY32 {
+                                true -> {
+                                    let fraction: u64 = quotient & F32_FRAC_MASK_U64;
+                                    let packed_magnitude: u64 = u64_shl_step(biased_exponent_unsigned, 23u64) | fraction;
+                                    ieee_finite_signed(is_negative, packed_magnitude)
+                                },
+                                false -> {
+                                    let fraction: u64 = quotient & F64_FRAC_MASK_U64;
+                                    let packed_magnitude: u64 = u64_shl_step(biased_exponent_unsigned, 52u64) | fraction;
+                                    ieee_finite_signed(is_negative, packed_magnitude)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine finalize_positive_dyadic(
+    format: u8,
+    rounding_direction: u8,
+    is_negative: bool8,
+    quotient: u64,
+    target_exponent: i64,
+    half_bit: bool8,
+    sticky_bit: bool8
+) -> |imo|::IeeeMeaning {
+    let two_to_precision_minus_one: u64 = match format == IEEE_FMT_BINARY32 {
+        true -> F32_MIN_NORM_MAG_U64,
+        false -> F64_MIN_NORM_MAG_U64
+    };
+    let two_to_precision: u64 = match format == IEEE_FMT_BINARY32 {
+        true -> F32_TWO_P_U64,
+        false -> F64_TWO_P_U64
+    };
+    let quotient_is_odd: bool8 = (quotient & 1u64) != 0u64;
+    let should_round_up: bool8 = dir_round_up(rounding_direction, is_negative, quotient_is_odd, half_bit, sticky_bit);
+    match should_round_up {
+        false -> emit_in_range_or_overflow(format, rounding_direction, is_negative, quotient, target_exponent),
+        true ->
+            match quotient >= two_to_precision || target_exponent >= EXPONENT_SAFE_LIMIT {
+                true -> dir_overflow(format, rounding_direction, is_negative),
+                false -> {
+                    let incremented: u64 = quotient + 1u64;
+                    match incremented == two_to_precision {
+                        true -> emit_in_range_or_overflow(format, rounding_direction, is_negative, two_to_precision_minus_one, target_exponent + 1i64),
+                        false -> emit_in_range_or_overflow(format, rounding_direction, is_negative, incremented, target_exponent)
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `ieee_round_dyadic` in `ieee_arith/arith_ops.rs`.
+// Rounds `(-1)^is_negative * (significand + eps) * 2^exponent` in format `format`
+// under rounding direction `rounding_direction` (`eps > 0` iff `in_sticky`).
+public machine ieee_round_dyadic(
+    format: u8,
+    rounding_direction: u8,
+    is_negative: bool8,
+    significand: Uint256,
+    exponent: i64,
+    in_sticky: bool8
+) -> |imo|::IeeeMeaning {
+    transition {
+        u256_is_zero(significand) -> ieee_signed_zero(is_negative),
+        exponent > EXPONENT_SAFE_LIMIT -> dir_overflow(format, rounding_direction, is_negative),
+        exponent < -EXPONENT_SAFE_LIMIT -> {
+            match dir_round_up(rounding_direction, is_negative, false, false, true) {
+                true -> ieee_finite_signed(is_negative, 1u64),
+                false -> ieee_signed_zero(is_negative)
+            }
+        },
+        _ -> {
+            let precision_bits: u64 = match format == IEEE_FMT_BINARY32 {
+                true -> 24u64,
+                false -> 53u64
+            };
+            let min_exponent: i64 = match format == IEEE_FMT_BINARY32 {
+                true -> -149i64,
+                false -> -1074i64
+            };
+            let scanned: ScanSignificandResult = scan_significand(precision_bits, significand, in_sticky);
+            let adjusted: i64 = exponent + scanned.dropped_bits;
+            transition adjusted >= min_exponent {
+                true -> {
+                    // Normalize only as far as the smallest exponent permits.
+                    let room: i64 = adjusted - min_exponent;
+                    let shift: u64 = match room < (scanned.remaining_bits as i64) {
+                        true -> room as u64,
+                        false -> scanned.remaining_bits
+                    };
+                    finalize_positive_dyadic(
+                        format,
+                        rounding_direction,
+                        is_negative,
+                        u64_shl_step(scanned.top_quotient, shift),
+                        adjusted - (shift as i64),
+                        scanned.half_bit,
+                        scanned.sticky_bit
+                    )
+                },
+                false -> {
+                    let shifted: ShrRoundResult = shift_subnormal_significand(
+                        precision_bits,
+                        scanned.top_quotient,
+                        min_exponent - adjusted,
+                        scanned.half_bit || scanned.sticky_bit
+                    );
+                    transition {
+                        !u256_is_zero(shifted.quotient) ->
+                            finalize_positive_dyadic(
+                                format,
+                                rounding_direction,
+                                is_negative,
+                                shifted.quotient.word0,
+                                min_exponent,
+                                shifted.half_bit,
+                                shifted.sticky_bit
+                            ),
+                        dir_round_up(rounding_direction, is_negative, false, shifted.half_bit, shifted.sticky_bit) -> ieee_finite_signed(is_negative, 1u64),
+                        _ -> ieee_signed_zero(is_negative)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine combine_aligned_dyadics(
+    format: u8,
+    rounding_direction: u8,
+    left_is_negative: bool8,
+    aligned_left: Uint256,
+    right_is_negative: bool8,
+    right_significand: Uint256,
+    common_exponent: i64
+) -> |imo|::IeeeMeaning {
+    match left_is_negative == right_is_negative {
+        true -> ieee_round_dyadic(format, rounding_direction, left_is_negative, u256_add(aligned_left, right_significand), common_exponent, false),
+        false -> {
+            let ordering: u8 = u256_cmp(aligned_left, right_significand);
+            match ordering {
+                1u8 -> cancel_zero(rounding_direction),
+                2u8 -> ieee_round_dyadic(format, rounding_direction, left_is_negative, u256_sub(aligned_left, right_significand), common_exponent, false),
+                _ -> ieee_round_dyadic(format, rounding_direction, right_is_negative, u256_sub(right_significand, aligned_left), common_exponent, false)
+            }
+        }
+    }
+}
+
+// Mirrors `add_dyadic_ordered` in `ieee_arith/arith_ops.rs` (`left_exponent >= right_exponent`).
+machine add_dyadic_ordered(
+    format: u8,
+    rounding_direction: u8,
+    left_is_negative: bool8,
+    left_significand: Uint256,
+    left_exponent: i64,
+    right_is_negative: bool8,
+    right_significand: Uint256,
+    right_exponent: i64
+) -> |imo|::IeeeMeaning {
+    let range_ok: bool8 = left_exponent >= -EXPONENT_SAFE_LIMIT && left_exponent <= EXPONENT_SAFE_LIMIT && right_exponent >= -EXPONENT_SAFE_LIMIT
+        && right_exponent <= EXPONENT_SAFE_LIMIT && left_exponent >= right_exponent;
+    match range_ok {
+        false -> ieee_nan(),
+        true -> {
+            let exponent_gap_i64: i64 = left_exponent - right_exponent;
+            match exponent_gap_i64 == 0i64 {
+                true ->
+                    combine_aligned_dyadics(
+                        format,
+                        rounding_direction,
+                        left_is_negative,
+                        left_significand,
+                        right_is_negative,
+                        right_significand,
+                        right_exponent
+                    ),
+                false -> {
+                    let exponent_gap: u64 = exponent_gap_i64 as u64;
+                    let pad_bits: u64 = match format == IEEE_FMT_BINARY32 {
+                        true -> 27u64,
+                        false -> 56u64
+                    };
+                    let max_near_gap: u64 = u256_bit_len(right_significand) + pad_bits;
+                    match exponent_gap <= max_near_gap {
+                        true ->
+                            combine_aligned_dyadics(
+                                format,
+                                rounding_direction,
+                                left_is_negative,
+                                u256_shl(left_significand, exponent_gap),
+                                right_is_negative,
+                                right_significand,
+                                right_exponent
+                            ),
+                        false -> {
+                            let shifted_left: Uint256 = u256_shl(left_significand, pad_bits);
+                            let grid_exponent: i64 = left_exponent - (pad_bits as i64);
+                            let adjusted_left: Uint256 = match left_is_negative == right_is_negative {
+                                true -> shifted_left,
+                                false -> u256_pred(shifted_left)
+                            };
+                            ieee_round_dyadic(format, rounding_direction, left_is_negative, adjusted_left, grid_exponent, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine add_dyadic(
+    format: u8,
+    rounding_direction: u8,
+    left_is_negative: bool8,
+    left_significand: Uint256,
+    left_exponent: i64,
+    right_is_negative: bool8,
+    right_significand: Uint256,
+    right_exponent: i64
+) -> |imo|::IeeeMeaning {
+    match left_exponent < right_exponent {
+        false ->
+            add_dyadic_ordered(
+                format,
+                rounding_direction,
+                left_is_negative,
+                left_significand,
+                left_exponent,
+                right_is_negative,
+                right_significand,
+                right_exponent
+            ),
+        true ->
+            add_dyadic_ordered(
+                format,
+                rounding_direction,
+                right_is_negative,
+                right_significand,
+                right_exponent,
+                left_is_negative,
+                left_significand,
+                left_exponent
+            )
+    }
+}
+
+// Signed classification and exact dyadic value of one input.
+// The format bounds its significand to 53 bits and its exponent fits i32.
+public machine decode_operand(
+    format: u8,
+    meaning: |imo|::IeeeMeaning
+) -> Operand {
+    transition meaning.tag {
+        |imo|::MEANING_NEG_INF -> Operand { tag: EXACT_PROD_INF, is_negative: true, .. },
+        |imo|::MEANING_POS_INF -> Operand { tag: EXACT_PROD_INF, .. },
+        |imo|::MEANING_NEG_ZERO -> Operand { tag: EXACT_PROD_ZERO, is_negative: true, .. },
+        |imo|::MEANING_FINITE -> {
+            let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
+            let max_finite: u64 = match format == IEEE_FMT_BINARY32 {
+                true -> F32_MAX_FIN_MAG_U64,
+                false -> F64_MAX_FIN_MAG_U64
+            };
+            transition {
+                !parts.valid || parts.magnitude > max_finite -> Operand { tag: EXACT_PROD_NAN, .. },
+                parts.is_zero -> Operand { tag: EXACT_PROD_ZERO, .. },
+                _ -> {
+                    decode_finite(format, parts.magnitude, parts.is_negative)
+                }
+            }
+        },
+        _ -> Operand { tag: EXACT_PROD_NAN, .. }
+    }
+}
+
+machine exact_mul_product(
+    format: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> ExactProduct {
+    let left: Operand = decode_operand(format, left_value);
+    let right: Operand = decode_operand(format, right_value);
+    let negative: bool8 = left.is_negative != right.is_negative;
+    let infinite: bool8 = left.tag == EXACT_PROD_INF || right.tag == EXACT_PROD_INF;
+    let zero: bool8 = left.tag == EXACT_PROD_ZERO || right.tag == EXACT_PROD_ZERO;
+    transition {
+        left.tag == EXACT_PROD_NAN || right.tag == EXACT_PROD_NAN || (zero && infinite) -> ExactProduct { tag: EXACT_PROD_NAN, .. },
+        infinite -> ExactProduct { tag: EXACT_PROD_INF, is_negative: negative, .. },
+        zero -> ExactProduct { tag: EXACT_PROD_ZERO, is_negative: negative, .. },
+        _ ->
+            ExactProduct {
+                tag: EXACT_PROD_FINITE,
+                is_negative: negative,
+                significand: u256_mul_u64(left.significand, right.significand),
+                exponent: (left.exponent as i64) + (right.exponent as i64)
+            }
+    }
+}
+
+machine ieee_add_exact_product(
+    format: u8,
+    rounding_direction: u8,
+    left: ExactProduct,
+    right_value: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    let right: Operand = decode_operand(format, right_value);
+    let opposite: bool8 = left.is_negative != right.is_negative;
+    transition {
+        left.tag == EXACT_PROD_NAN || right.tag == EXACT_PROD_NAN -> ieee_nan(),
+        left.tag == EXACT_PROD_INF && right.tag == EXACT_PROD_INF && opposite -> ieee_nan(),
+        left.tag == EXACT_PROD_INF -> ieee_signed_inf(left.is_negative),
+        right.tag == EXACT_PROD_INF -> ieee_signed_inf(right.is_negative),
+        left.tag == EXACT_PROD_ZERO && right.tag == EXACT_PROD_ZERO && opposite -> cancel_zero(rounding_direction),
+        left.tag == EXACT_PROD_ZERO -> right_value,
+        right.tag == EXACT_PROD_ZERO -> ieee_round_dyadic(format, rounding_direction, left.is_negative, left.significand, left.exponent, false),
+        _ ->
+            add_dyadic(
+                format,
+                rounding_direction,
+                left.is_negative,
+                left.significand,
+                left.exponent,
+                right.is_negative,
+                u256_from_u64(right.significand),
+                right.exponent as i64
+            )
+    }
+}
+
+// Mirrors `ieee_add` in `ieee_arith/arith_ops.rs`.
+public machine ieee_add(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    let left: Operand = decode_operand(format, left_value);
+    let product: ExactProduct = ExactProduct {
+        tag: left.tag,
+        is_negative: left.is_negative,
+        significand: u256_from_u64(left.significand),
+        exponent: left.exponent as i64
+    };
+    ieee_add_exact_product(format, rounding_direction, product, right_value)
+}
+
+// Mirrors `ieee_sub` in `ieee_arith/arith_ops.rs`.
+public machine ieee_sub(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    ieee_add(format, rounding_direction, left_value, ieee_negate(right_value))
+}
+
+// Mirrors `ieee_mul` in `ieee_arith/arith_ops.rs`.
+public machine ieee_mul(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    let product: ExactProduct = exact_mul_product(format, left_value, right_value);
+    match product.tag {
+        0u8 -> ieee_nan(),
+        1u8 -> ieee_signed_inf(product.is_negative),
+        2u8 -> ieee_signed_zero(product.is_negative),
+        3u8 -> ieee_round_dyadic(format, rounding_direction, product.is_negative, product.significand, product.exponent, false),
+        _ -> ieee_nan()
+    }
+}
+
+// Mirrors `ieee_fma` in `ieee_arith/arith_ops.rs` (single rounding!).
+public machine ieee_fma(
+    format: u8,
+    rounding_direction: u8,
+    factor_left: |imo|::IeeeMeaning,
+    factor_right: |imo|::IeeeMeaning,
+    addend: |imo|::IeeeMeaning
+) -> |imo|::IeeeMeaning {
+    ieee_add_exact_product(format, rounding_direction, exact_mul_product(format, factor_left, factor_right), addend)
+}
+
+// Mirrors `ieee_from_bin_int` in `ieee_arith/arith_ops.rs` over 128-bit signed integers.
+public machine ieee_from_u128(
+    format: u8,
+    rounding_direction: u8,
+    is_negative: bool8,
+    high_word: u64,
+    low_word: u64
+) -> |imo|::IeeeMeaning {
+    match high_word == 0u64 && low_word == 0u64 {
+        true -> ieee_pos_zero(),
+        false -> ieee_round_dyadic(format, rounding_direction, is_negative, u256_from_u128_parts(high_word, low_word), 0i64, false)
+    }
+}
+
+// ============================================================================
+// IEEE-754 Special-Value & Rounded-Arithmetic Theorem Builders
+// ============================================================================
+
+public machine prove_ieee_negate_involution(
+    format: u8,
+    meaning: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let double_negated: |imo|::IeeeMeaning = ieee_negate(ieee_negate(meaning));
+    let proved: bool8 = ieee_meaning_structural_eq(double_negated, meaning);
+    IeeeTheoremRecord {
+        proved: proved,
+        law_id: IEEE_LAW_NEGATE_INVOLUTION,
+        format: format,
+        rounding_direction: IEEE_DIR_RNE,
+        result_value: double_negated
+    }
+}
+
+public machine prove_ieee_abs_laws(
+    format: u8,
+    meaning: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let abs_once: |imo|::IeeeMeaning = ieee_abs(meaning);
+    let abs_twice: |imo|::IeeeMeaning = ieee_abs(abs_once);
+    let abs_of_neg: |imo|::IeeeMeaning = ieee_abs(ieee_negate(meaning));
+    let proved: bool8 = ieee_meaning_structural_eq(abs_twice, abs_once) && ieee_meaning_structural_eq(abs_of_neg, abs_once) && !ieee_is_negative(abs_once);
+    IeeeTheoremRecord {
+        proved: proved,
+        law_id: IEEE_LAW_ABS_IDEMPOTENT,
+        format: format,
+        rounding_direction: IEEE_DIR_RNE,
+        result_value: abs_once
+    }
+}
+
+public machine prove_ieee_copysign_laws(
+    format: u8,
+    magnitude_source: |imo|::IeeeMeaning,
+    sign_source: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let same_sign: |imo|::IeeeMeaning = ieee_copysign(magnitude_source, magnitude_source);
+    let flipped_sign: |imo|::IeeeMeaning = ieee_copysign(magnitude_source, ieee_negate(magnitude_source));
+    let copied: |imo|::IeeeMeaning = ieee_copysign(magnitude_source, sign_source);
+    let abs_matches: bool8 = ieee_meaning_structural_eq(ieee_abs(copied), ieee_abs(magnitude_source));
+    let sign_matches: bool8 = magnitude_source.tag == 0u8 || ieee_is_negative(copied) == ieee_is_negative(sign_source);
+    let proved: bool8 = ieee_meaning_structural_eq(same_sign, magnitude_source) && ieee_meaning_structural_eq(flipped_sign, ieee_negate(magnitude_source))
+        && abs_matches && sign_matches;
+    IeeeTheoremRecord {
+        proved: proved,
+        law_id: IEEE_LAW_COPYSIGN_CONSISTENT,
+        format: format,
+        rounding_direction: IEEE_DIR_RNE,
+        result_value: copied
+    }
+}
+
+public machine prove_ieee_special_value_laws(
+    format: u8
+) -> IeeeTheoremRecord {
+    let nan_val: |imo|::IeeeMeaning = ieee_nan();
+    let neg_inf_val: |imo|::IeeeMeaning = ieee_neg_inf();
+    let pos_inf_val: |imo|::IeeeMeaning = ieee_pos_inf();
+    let neg_zero_val: |imo|::IeeeMeaning = ieee_neg_zero();
+    let pos_zero_val: |imo|::IeeeMeaning = ieee_pos_zero();
+    let classes_ok: bool8 = ieee_classify(format, nan_val) == IEEE_CLASS_NAN && ieee_classify(format, neg_inf_val) == IEEE_CLASS_NEG_INF && ieee_classify(
+        format,
+        pos_inf_val
+    ) == IEEE_CLASS_POS_INF && ieee_classify(format, neg_zero_val) == IEEE_CLASS_NEG_ZERO && ieee_classify(format, pos_zero_val) == IEEE_CLASS_POS_ZERO;
+    let inf_cancel_nan: bool8 = ieee_meaning_structural_eq(ieee_add(format, IEEE_DIR_RNE, pos_inf_val, neg_inf_val), nan_val);
+    let zero_times_inf_nan: bool8 = ieee_meaning_structural_eq(ieee_mul(format, IEEE_DIR_RNE, pos_zero_val, pos_inf_val), nan_val);
+    let neg_zero_add_neg_zero: bool8 = ieee_meaning_structural_eq(ieee_add(format, IEEE_DIR_RNE, neg_zero_val, neg_zero_val), neg_zero_val);
+    let pos_zero_add_neg_zero_rne: bool8 = ieee_meaning_structural_eq(ieee_add(format, IEEE_DIR_RNE, pos_zero_val, neg_zero_val), pos_zero_val);
+    let pos_zero_add_neg_zero_rtn: bool8 = ieee_meaning_structural_eq(ieee_add(format, IEEE_DIR_RTN, pos_zero_val, neg_zero_val), neg_zero_val);
+    let proved: bool8 = classes_ok && inf_cancel_nan && zero_times_inf_nan && neg_zero_add_neg_zero && pos_zero_add_neg_zero_rne && pos_zero_add_neg_zero_rtn;
+    IeeeTheoremRecord {
+        proved: proved,
+        law_id: IEEE_LAW_SPECIAL_CLASSIFY,
+        format: format,
+        rounding_direction: IEEE_DIR_RNE,
+        result_value: pos_zero_val
+    }
+}
+
+// Mirrors `IeeeNarrowWidenLaw::ieee_narrow_widen_32`:
+// `ieee_narrow_64_to_32(ieee_widen_32_to_64(x)) == x`.
+public machine prove_ieee_narrow_widen_32(
+    meaning_32: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let widened_64: |imo|::IeeeMeaning = ieee_widen_32_to_64(meaning_32);
+    let roundtripped_32: |imo|::IeeeMeaning = ieee_narrow_64_to_32(widened_64);
+    let proved: bool8 = ieee_meaning_structural_eq(roundtripped_32, meaning_32);
+    IeeeTheoremRecord {
+        proved: proved,
+        law_id: IEEE_LAW_NARROW_WIDEN_32,
+        format: IEEE_FMT_BINARY32,
+        rounding_direction: IEEE_DIR_RNE,
+        result_value: roundtripped_32
+    }
+}
+
+public machine prove_ieee_add_comm(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let left_then_right: |imo|::IeeeMeaning = ieee_add(format, rounding_direction, left_value, right_value);
+    let right_then_left: |imo|::IeeeMeaning = ieee_add(format, rounding_direction, right_value, left_value);
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(left_then_right, right_then_left),
+        law_id: IEEE_LAW_ADD_COMM,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: left_then_right
+    }
+}
+
+public machine prove_ieee_sub_eq_add_negate(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let subtracted: |imo|::IeeeMeaning = ieee_sub(format, rounding_direction, left_value, right_value);
+    let added_neg: |imo|::IeeeMeaning = ieee_add(format, rounding_direction, left_value, ieee_negate(right_value));
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(subtracted, added_neg),
+        law_id: IEEE_LAW_SUB_EQ_ADD_NEGATE,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: subtracted
+    }
+}
+
+public machine prove_ieee_mul_comm(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let left_then_right: |imo|::IeeeMeaning = ieee_mul(format, rounding_direction, left_value, right_value);
+    let right_then_left: |imo|::IeeeMeaning = ieee_mul(format, rounding_direction, right_value, left_value);
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(left_then_right, right_then_left),
+        law_id: IEEE_LAW_MUL_COMM,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: left_then_right
+    }
+}
+
+public machine prove_ieee_fma_zero_addend_eq_mul(
+    format: u8,
+    rounding_direction: u8,
+    factor_left: |imo|::IeeeMeaning,
+    factor_right: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let product_value: |imo|::IeeeMeaning = ieee_mul(format, rounding_direction, factor_left, factor_right);
+    let matching_zero: |imo|::IeeeMeaning = ieee_signed_zero(ieee_is_negative(product_value));
+    let fma_value: |imo|::IeeeMeaning = ieee_fma(format, rounding_direction, factor_left, factor_right, matching_zero);
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(fma_value, product_value),
+        law_id: IEEE_LAW_FMA_ZERO_EQ_MUL,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: fma_value
+    }
+}
+
+public machine prove_ieee_add_exact_witness(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning,
+    expected_value: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let computed: |imo|::IeeeMeaning = ieee_add(format, rounding_direction, left_value, right_value);
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(computed, expected_value),
+        law_id: IEEE_LAW_ADD_EXACT_WITNESS,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: computed
+    }
+}
+
+public machine prove_ieee_sub_exact_witness(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning,
+    expected_value: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let computed: |imo|::IeeeMeaning = ieee_sub(format, rounding_direction, left_value, right_value);
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(computed, expected_value),
+        law_id: IEEE_LAW_SUB_EXACT_WITNESS,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: computed
+    }
+}
+
+public machine prove_ieee_mul_exact_witness(
+    format: u8,
+    rounding_direction: u8,
+    left_value: |imo|::IeeeMeaning,
+    right_value: |imo|::IeeeMeaning,
+    expected_value: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let computed: |imo|::IeeeMeaning = ieee_mul(format, rounding_direction, left_value, right_value);
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(computed, expected_value),
+        law_id: IEEE_LAW_MUL_EXACT_WITNESS,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: computed
+    }
+}
+
+public machine prove_ieee_fma_exact_witness(
+    format: u8,
+    rounding_direction: u8,
+    factor_left: |imo|::IeeeMeaning,
+    factor_right: |imo|::IeeeMeaning,
+    addend: |imo|::IeeeMeaning,
+    expected_value: |imo|::IeeeMeaning
+) -> IeeeTheoremRecord {
+    let computed: |imo|::IeeeMeaning = ieee_fma(format, rounding_direction, factor_left, factor_right, addend);
+    IeeeTheoremRecord {
+        proved: ieee_meaning_structural_eq(computed, expected_value),
+        law_id: IEEE_LAW_FMA_EXACT_WITNESS,
+        format: format,
+        rounding_direction: rounding_direction,
+        result_value: computed
+    }
+}
+
+public data BitListSplit [copy] {
+    ok: bool8;
+    low_bits: u64;
+    high_bits: u64;
+    low_all_zero: bool8;
+}
+
+public machine eval_bitlist_split(
+    word_value: u64,
+    split_count: u8
+) -> BitListSplit {
+    match split_count >= 64u8 {
+        true -> BitListSplit {
+                ok: false,
+                low_bits: 0u64,
+                high_bits: 0u64,
+                low_all_zero: false
+            },
+        false -> {
+            let low_mask: u64 = (1u64 << (split_count as u64)) - 1u64;
+            let low_part: u64 = word_value & low_mask;
+            let high_part: u64 = word_value >>(split_count as u64);
+            BitListSplit {
+                ok: true,
+                low_bits: low_part,
+                high_bits: high_part,
+                low_all_zero: low_part == 0u64
+            }
+        }
+    }
+}
+
+public machine eval_bitlist_prepend(
+    low_bits: u64,
+    high_bits: u64,
+    low_width: u8
+) -> u64 {
+    match low_width >= 64u8 {
+        true -> low_bits,
+        false -> {
+            let shifted_high: u64 = u64_shl_step(high_bits, low_width as u64);
+            let low_mask: u64 = (1u64 << (low_width as u64)) - 1u64;
+            shifted_high | (low_bits & low_mask)
+        }
+    }
+}
+
+public machine verify_bitlist_split_prepend_roundtrip(
+    word_value: u64,
+    split_count: u8
+) -> bool8 {
+    let split_res: BitListSplit = eval_bitlist_split(word_value, split_count);
+    match split_res.ok {
+        false -> false,
+        true -> {
+            let rebuilt: u64 = eval_bitlist_prepend(split_res.low_bits, split_res.high_bits, split_count);
+            let shifted_zeros: u64 = eval_bitlist_prepend(0u64, split_res.high_bits, split_count);
+            let split_zeros: BitListSplit = eval_bitlist_split(shifted_zeros, split_count);
+            rebuilt == word_value && split_zeros.ok && split_zeros.low_all_zero
+        }
+    }
+}

@@ -28,8 +28,6 @@ pub(crate) mod collection_backing;
 pub(crate) mod element_representation;
 #[path = "collections/representation_regions.rs"]
 pub(crate) mod representation_regions;
-#[path = "activation/run_custody.rs"]
-pub(crate) mod run_custody;
 #[path = "regions/storage_dependencies.rs"]
 pub(crate) mod storage_dependencies;
 #[path = "regions/storage_regions.rs"]

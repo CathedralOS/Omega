@@ -24,7 +24,14 @@ pub(crate) struct CapturedLocalEntry {
 #[derive(Debug)]
 pub(crate) enum FileBytes {
     Owned(Vec<u8>),
-    Text(std::sync::Arc<str>), // Shared UTF-8 `.omg` buffer reused with `SourceReads` to avoid re-reading.
+    Shared {
+        bytes: std::sync::Arc<[u8]>, // Shared verified file bytes reused with `SourceReads`.
+        digest: std::sync::Arc<std::sync::OnceLock<[u8; 32]>>, // Lazily populated BLAKE3 content digest of `bytes`.
+    },
+    Text {
+        text: std::sync::Arc<str>, // Shared UTF-8 `.omg` buffer reused with `SourceReads` to avoid re-reading.
+        digest: std::sync::Arc<std::sync::OnceLock<[u8; 32]>>, // Lazily populated BLAKE3 content digest of `text`.
+    },
 }
 
 impl std::ops::Deref for FileBytes {
@@ -33,7 +40,8 @@ impl std::ops::Deref for FileBytes {
     fn deref(&self) -> &[u8] {
         match self {
             Self::Owned(bytes) => bytes,
-            Self::Text(text) => text.as_bytes(),
+            Self::Shared { bytes, .. } => bytes,
+            Self::Text { text, .. } => text.as_bytes(),
         }
     }
 }

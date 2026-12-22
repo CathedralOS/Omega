@@ -18,6 +18,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as canonical;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
 
 // Access view and placement wire tags (`declaration-encoding/src/access/views.rs`).
@@ -46,16 +47,13 @@ public const FIELD_ACCESS_ATOMIC: u8 = 3u8;
 public const FIELD_ACCESS_REGION: u8 = 5u8;
 
 // Access lifecycle wire tags (`declaration-encoding/src/access/lifecycles.rs`).
-public const LIFECYCLE_OP_INITIALIZE: u8 = 0u8;
-public const LIFECYCLE_OP_MOVE_OUT: u8 = 1u8;
+// Operation tags 0, 1, 3 (Initialize, MoveOut, Relocate) and owner tag 1 (Run) are retired.
 public const LIFECYCLE_OP_VIEW: u8 = 2u8;
-public const LIFECYCLE_OP_RELOCATE: u8 = 3u8;
 
 public const LIFECYCLE_EXEC_SELECTED_PROVIDER: u8 = 0u8;
 public const LIFECYCLE_EXEC_COMPILER_PRIMITIVE: u8 = 1u8;
 
 public const LIFECYCLE_OWNER_EXTENT: u8 = 0u8;
-public const LIFECYCLE_OWNER_RUN: u8 = 1u8;
 
 // Borrow restoration wire tags (`module_wire/storage/borrow_wire.rs`).
 public const BORROW_BOUNDARY_STATEMENT: u8 = 1u8;
@@ -1001,7 +999,7 @@ machine read_access_lifecycle_row(
                     let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     transition {
                         operation.status != |codec|::CODEC_OK -> operation.status,
-                        operation.value > LIFECYCLE_OP_RELOCATE -> |codec|::CODEC_ERR_INVALID_TAG,
+                        operation.value != LIFECYCLE_OP_VIEW -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> {
                             let execution_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                             let execution_status: u8 = match {
@@ -1062,7 +1060,6 @@ machine read_access_lifecycle_storage_and_tail(
                                     let owner_status: u8 = match {
                                         owner_tag.status != |codec|::CODEC_OK -> owner_tag.status,
                                         owner_tag.value == LIFECYCLE_OWNER_EXTENT -> |codec|::CODEC_OK,
-                                        owner_tag.value == LIFECYCLE_OWNER_RUN -> skip_lifecycle_run_owner(reader, bytes),
                                         _ -> |codec|::CODEC_ERR_INVALID_TAG
                                     };
                                     match owner_status != |codec|::CODEC_OK {
@@ -1080,15 +1077,9 @@ machine read_access_lifecycle_storage_and_tail(
                                             match granted.status != |codec|::CODEC_OK {
                                                 true -> granted.status,
                                                 false -> {
-                                                    let has_owned_content: bool8 = operation != LIFECYCLE_OP_VIEW;
-                                                    let vacant: |wire|::ReadU64Result = match has_owned_content {
-                                                        true -> |wire|::read_id(reader, bytes),
-                                                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
-                                                    };
-                                                    let resident: |wire|::ReadU64Result = match has_owned_content && vacant.status == |codec|::CODEC_OK {
-                                                        true -> |wire|::read_id(reader, bytes),
-                                                        false -> |wire|::ReadU64Result { status: vacant.status, value: 0u64 }
-                                                    };
+                                                    let has_owned_content: bool8 = false;
+                                                    let vacant: |wire|::ReadU64Result = |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 };
+                                                    let resident: |wire|::ReadU64Result = |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 };
                                                     match resident.status != |codec|::CODEC_OK {
                                                         true -> resident.status,
                                                         false -> {
@@ -1203,25 +1194,6 @@ machine skip_profile_requirements(
                 }
             }
         }
-    }
-}
-
-machine skip_lifecycle_run_owner(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let carrier: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let storage: |wire|::ReadU64Result = match carrier.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> carrier
-    };
-    let count: |wire|::ReadU64Result = match storage.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> storage
-    };
-    match count.status != |codec|::CODEC_OK {
-        true -> count.status,
-        false -> |wire|::read_optional_id(reader, bytes).status
     }
 }
 
@@ -4359,7 +4331,7 @@ machine skip_canonical_structural_segments(
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let segment_status: u8 = |term_table|::decode_canonical_structural_segment(reader, bytes).status;
+            let segment_status: u8 = |canonical|::decode_canonical_structural_segment(reader, bytes).status;
             match segment_status != |codec|::CODEC_OK {
                 true -> segment_status,
                 false -> skip_canonical_structural_segments(reader, bytes, remaining_segments - 1u64)

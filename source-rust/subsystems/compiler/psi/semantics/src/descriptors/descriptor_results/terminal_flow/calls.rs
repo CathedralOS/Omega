@@ -461,10 +461,7 @@ impl FlowAdapter<'_> {
                 })
         {
             let crate::AccessResultContract::View { ready, carrier, .. } =
-                crate::access_result_contract(self.module, plan).ok()?
-            else {
-                return None;
-            };
+                crate::access_result_contract(self.module, plan).ok()?;
             let result = result?;
             let shape = &self
                 .zeroed_cases

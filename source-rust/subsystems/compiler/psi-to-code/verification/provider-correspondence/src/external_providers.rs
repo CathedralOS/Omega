@@ -332,7 +332,6 @@ fn sealed_native_execution(
                 return Err("fixed-image intrinsic belongs to another target".into());
             }
             match operation {
-                FixedImageOperation::ProgramStorageEntry => Execution::ProgramStorageEntry,
                 FixedImageOperation::ProgramImageRetainedSuffixStart => {
                     Execution::ProgramImageRetainedSuffixStart
                 }
@@ -498,16 +497,10 @@ mod sealed_execution_tests {
             sealed_native_execution(Meaning::Hosted(HostedOperation::ProcessExit), "uefi_x86_64")
                 .is_err()
         );
-        for (operation, execution) in [
-            (
-                FixedImageOperation::ProgramStorageEntry,
-                Execution::ProgramStorageEntry,
-            ),
-            (
-                FixedImageOperation::ProgramImageRetainedSuffixStart,
-                Execution::ProgramImageRetainedSuffixStart,
-            ),
-        ] {
+        for (operation, execution) in [(
+            FixedImageOperation::ProgramImageRetainedSuffixStart,
+            Execution::ProgramImageRetainedSuffixStart,
+        )] {
             let meaning = Meaning::FixedImage(operation);
             assert_eq!(
                 sealed_native_execution(meaning, "uefi_x86_64").unwrap(),

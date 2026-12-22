@@ -110,8 +110,7 @@ output via Alpha `WRITE` (`0x12`), control flow, direct calls, first-class
 machine callables (`SelectMachine`, `MachineAddress`, `Callable` scalar values
 in locals/fields/arrays/parameters, and indirect calls via closed-world
 binary-search dispatch), storage location queries (`ObserveStorageLocation`
-`Address` and `Alignment`), byte runs (`InitializeByteRun`, `SplitRun`,
-`MergeRun`, `EstablishRunSlice`), native raw borrows (`BorrowAt` and
+`Address` and `Alignment`), native raw borrows (`BorrowAt` and
 `UpgradeMutability` over scalar references, structural references, element
 views, and byte views), activation-storage claims (`EstablishActivationClaim`,
 `SplitActivationClaim`, `MergeActivationClaim`, `ReleaseActivationClaim`),

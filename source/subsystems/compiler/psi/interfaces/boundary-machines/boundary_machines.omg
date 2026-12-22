@@ -8,9 +8,6 @@ public const INTERRUPT_OP_FINISH_COMPLETION: u8 = 4u8;
 public const INTERRUPT_OP_ARRIVAL_FRAME: u8 = 5u8;
 
 public const PLACEMENT_OP_NONE: u8 = 0u8;
-public const PLACEMENT_OP_INITIALIZE: u8 = 1u8;
-public const PLACEMENT_OP_MOVE_OUT: u8 = 2u8;
-public const PLACEMENT_OP_RELOCATE: u8 = 3u8;
 public const PLACEMENT_OP_VIEW: u8 = 4u8;
 
 public data BoundaryParameterKind [copy] {
@@ -44,15 +41,7 @@ public data CheckedBoundaryExecution [copy] {
     case LayoutTargetFacts;
     case OwnedActivation(op: u8);
     case HostedPrimitive(operation: u8, requirement: u64);
-    case AccessInitialize;
-    case AccessMoveOut;
-    case AccessRelocate;
     case AccessView;
-    case EmptyRunRelease;
-    case RunPartition(op: u8);
-    case RunSlice(op: u8);
-    case ByteRun(op: u8);
-    case ZeroedRun(element: u64);
     case CoreResident(op: u8);
     case StaticInterruptInstall;
     case StaticInterruptContext;
@@ -233,15 +222,7 @@ public machine static_interrupt_operation(
         CheckedBoundaryExecution::LayoutTargetFacts -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::OwnedActivation { op as _op } -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::AccessInitialize -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::AccessMoveOut -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::AccessRelocate -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::AccessView -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::EmptyRunRelease -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::RunPartition { op as _op } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::RunSlice { op as _op } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::ByteRun { op as _op } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::ZeroedRun { element as _el } -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::CoreResident { op as _op } -> INTERRUPT_OP_NONE
     }
 }
@@ -255,15 +236,7 @@ public machine execution_compiler_owned(
         CheckedBoundaryExecution::LayoutTargetFacts -> true,
         CheckedBoundaryExecution::OwnedActivation { op as _op } -> true,
         CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> true,
-        CheckedBoundaryExecution::AccessInitialize -> true,
-        CheckedBoundaryExecution::AccessMoveOut -> true,
-        CheckedBoundaryExecution::AccessRelocate -> true,
         CheckedBoundaryExecution::AccessView -> true,
-        CheckedBoundaryExecution::EmptyRunRelease -> true,
-        CheckedBoundaryExecution::RunPartition { op as _op } -> true,
-        CheckedBoundaryExecution::RunSlice { op as _op } -> true,
-        CheckedBoundaryExecution::ByteRun { op as _op } -> true,
-        CheckedBoundaryExecution::ZeroedRun { element as _el } -> true,
         CheckedBoundaryExecution::CoreResident { op as _op } -> true,
         CheckedBoundaryExecution::StaticInterruptInstall -> true,
         CheckedBoundaryExecution::StaticInterruptContext -> true,
@@ -277,20 +250,12 @@ public machine execution_placement_operation(
     exec: CheckedBoundaryExecution
 ) -> u8 {
     match exec {
-        CheckedBoundaryExecution::AccessInitialize -> PLACEMENT_OP_INITIALIZE,
-        CheckedBoundaryExecution::AccessMoveOut -> PLACEMENT_OP_MOVE_OUT,
-        CheckedBoundaryExecution::AccessRelocate -> PLACEMENT_OP_RELOCATE,
         CheckedBoundaryExecution::AccessView -> PLACEMENT_OP_VIEW,
         CheckedBoundaryExecution::Provider -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::NumericPrimitive -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::LayoutTargetFacts -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::OwnedActivation { op as _op } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> PLACEMENT_OP_NONE,
-        CheckedBoundaryExecution::EmptyRunRelease -> PLACEMENT_OP_NONE,
-        CheckedBoundaryExecution::RunPartition { op as _op } -> PLACEMENT_OP_NONE,
-        CheckedBoundaryExecution::RunSlice { op as _op } -> PLACEMENT_OP_NONE,
-        CheckedBoundaryExecution::ByteRun { op as _op } -> PLACEMENT_OP_NONE,
-        CheckedBoundaryExecution::ZeroedRun { element as _el } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::CoreResident { op as _op } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptInstall -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptContext -> PLACEMENT_OP_NONE,
@@ -310,15 +275,7 @@ machine execution_hosted_requirement(
         CheckedBoundaryExecution::NumericPrimitive -> fallback,
         CheckedBoundaryExecution::LayoutTargetFacts -> fallback,
         CheckedBoundaryExecution::OwnedActivation { op as _op } -> fallback,
-        CheckedBoundaryExecution::AccessInitialize -> fallback,
-        CheckedBoundaryExecution::AccessMoveOut -> fallback,
-        CheckedBoundaryExecution::AccessRelocate -> fallback,
         CheckedBoundaryExecution::AccessView -> fallback,
-        CheckedBoundaryExecution::EmptyRunRelease -> fallback,
-        CheckedBoundaryExecution::RunPartition { op as _op } -> fallback,
-        CheckedBoundaryExecution::RunSlice { op as _op } -> fallback,
-        CheckedBoundaryExecution::ByteRun { op as _op } -> fallback,
-        CheckedBoundaryExecution::ZeroedRun { element as _el } -> fallback,
         CheckedBoundaryExecution::CoreResident { op as _op } -> fallback,
         CheckedBoundaryExecution::StaticInterruptInstall -> fallback,
         CheckedBoundaryExecution::StaticInterruptContext -> fallback,

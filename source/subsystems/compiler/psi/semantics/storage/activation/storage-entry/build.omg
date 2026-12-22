@@ -1,4 +1,3 @@
-use run_custody_test.omg as custody;
 use calling_storage_test.omg as calling;
 use storage_entry_test.omg as setest;
 
@@ -7,6 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_semantics_storage_entry" };
     _ = builder.tests.group::<|calling|::CallingStorageTests::run>();
-    _ = builder.tests.group::<|custody|::RunCustodyTests::run>();
     _ = builder.tests.group::<|setest|::PsiSemanticsStorageEntryTests::run>();
 }

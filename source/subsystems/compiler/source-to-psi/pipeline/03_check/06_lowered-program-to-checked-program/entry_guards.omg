@@ -660,6 +660,8 @@ public machine admits(
                     program.field_bound_count
                 )))
             },
+            |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } ->
+                no_wrap_call_holds(program, facts, verdict, caller_machine_idx, call, base, length, strict_u64, branches, positive, negative),
             |ir|::ScalarGuard::NotEqual { subject, value } -> {
                 let passed: u32 = actual(program, call, subject);
                 let id: u64 = passed as u64;
@@ -1276,6 +1278,18 @@ machine difference_arg_ok(
     }
 }
 
+machine stable_or_param_local(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let row: |ir|::LoweredInst = instruction(program, value);
+    let slot: u64 = (row.arg_a as u64) -| 1u64;
+    transition row.op == |ir|::OP_PARAM && row.arg_a != 0u32 && slot < program.locals.length && !program.locals[slot].is_mutable && program.locals[slot].type_id == row.type_id {
+        true -> row.arg_a,
+        false -> |bounds|::stable_local(program, value)
+    }
+}
+
 public machine operand_subject(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1292,7 +1306,7 @@ public machine operand_subject(
             }
         },
         false -> |ir|::GuardSubject {
-                local: |bounds|::stable_local(program, value),
+                local: stable_or_param_local(program, value),
                 field: 0u32,
                 is_length: false
             }
@@ -1720,6 +1734,9 @@ public machine difference_bound_fits_sum(
                         value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local != 0u32 && ((value.local == b_subj.local && value.is_length == b_subj.is_length
                             && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local && value.is_length == a_subj.is_length
                             && lower.local == b_subj.local && lower.is_length == b_subj.is_length)),
+                    |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } ->
+                        strict_u64 && base.field == 0 && length.field == 0 && !a_subj.is_length && !b_subj.is_length && ((base.local == a_subj.local
+                            && length.local == b_subj.local) || (base.local == b_subj.local && length.local == a_subj.local)),
                     _ -> false
                 };
                 transition matched {
@@ -1729,4 +1746,276 @@ public machine difference_bound_fits_sum(
             }
         }
     }
+}
+
+// Unwrap exact 64-bit u64 <-> address casts to preserve scalar identity across no_wrap proofs.
+machine unwrap_u64_address_cast(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let row: |ir|::LoweredInst = instruction(program, value);
+    let is_addr_u64: bool8 = row.op == |ir|::OP_CAST && (row.type_id == |types|::TYPE_ADDRESS || row.type_id == |types|::TYPE_U64);
+    let src_ty: u32 = instruction(program, row.arg_a).type_id;
+    match is_addr_u64 && (src_ty == |types|::TYPE_ADDRESS || src_ty == |types|::TYPE_U64) {
+        true -> row.arg_a,
+        false -> value
+    }
+}
+
+machine no_wrap_by_ranges(
+    verdict: @|checks|::CheckedProgramVerdict,
+    left_val: u32,
+    right_val: u32,
+    strict_u64: bool8
+) -> bool8 {
+    let left_id: u64 = left_val as u64;
+    let right_id: u64 = right_val as u64;
+    let limit: i128 = match strict_u64 {
+        true -> 18446744073709551615i128,
+        false -> 18446744073709551616i128
+    };
+    transition left_id == 0u64 || right_id == 0u64 || left_id > verdict.ranges.length || right_id > verdict.ranges.length {
+        true -> false,
+        false -> {
+            let left_r: |checks|::Interval = verdict.ranges[left_id - 1u64];
+            let right_r: |checks|::Interval = verdict.ranges[right_id - 1u64];
+            left_r.known && right_r.known && left_r.minimum >= 0i128 && right_r.minimum >= 0i128 && left_r.maximum >= 0i128 && right_r.maximum >= 0i128
+                && left_r.maximum <= 18446744073709551615i128 && right_r.maximum <= 18446744073709551615i128 && left_r.maximum + right_r.maximum <= limit
+        }
+    }
+}
+
+machine no_wrap_by_entry_guard(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    left_local: u32,
+    right_local: u32,
+    strict_u64: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || left_local == 0u32 || right_local == 0u32 {
+        true -> false,
+        false -> {
+            let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
+            let matched: bool8 = guard.machine_id == machine_idx && match guard.predicate {
+                |ir|::ScalarGuard::NoWrap { base, length, strict_u64 as guard_strict } ->
+                    (!strict_u64 || guard_strict) && base.field == 0u32 && length.field == 0u32 && ((base.local == left_local && length.local == right_local)
+                        || (base.local == right_local && length.local == left_local)),
+                _ -> false
+            };
+            transition matched {
+                true -> true,
+                false -> no_wrap_by_entry_guard(program, machine_idx, left_local, right_local, strict_u64, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine no_wrap_by_entry_or_range(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    left_val: u32,
+    right_val: u32,
+    strict_u64: bool8
+) -> bool8 {
+    let left_raw: u32 = unwrap_u64_address_cast(program, left_val);
+    let right_raw: u32 = unwrap_u64_address_cast(program, right_val);
+    let left_local: u32 = stable_or_param_local(program, left_raw);
+    let right_local: u32 = stable_or_param_local(program, right_raw);
+    no_wrap_by_ranges(verdict, left_raw, right_raw, strict_u64) || no_wrap_by_entry_guard(
+        program,
+        machine_idx,
+        left_local,
+        right_local,
+        strict_u64,
+        program.guard_count
+    )
+}
+
+machine matches_u64_max_sub(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    sub_val: u32,
+    other_val: u32,
+    other_local: u32
+) -> bool8 {
+    let sub_row: |ir|::LoweredInst = instruction(program, sub_val);
+    let left_id: u64 = sub_row.arg_a as u64;
+    let is_u64_max: bool8 = left_id > 0u64 && left_id <= verdict.ranges.length && verdict.ranges[left_id - 1u64].known && verdict.ranges[left_id - 1u64].minimum == 18446744073709551615i128
+        && verdict.ranges[left_id - 1u64].maximum == 18446744073709551615i128;
+    let rhs_raw: u32 = unwrap_u64_address_cast(program, sub_row.arg_b);
+    let rhs_local: u32 = stable_or_param_local(program, rhs_raw);
+    sub_row.op == |ir|::OP_SUB && is_u64_max && (rhs_raw == other_val || (other_local != 0u32 && rhs_local == other_local))
+}
+
+machine edge_atom_no_wrap(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    left_val: u32,
+    left_local: u32,
+    right_val: u32,
+    right_local: u32,
+    op: u8,
+    edge_left: u32,
+    edge_right: u32,
+    is_positive: bool8
+) -> bool8 {
+    let ok_le: bool8 = (is_positive && (op == |ir|::OP_LE || op == |ir|::OP_LT)) || (!is_positive && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+    let lhs_raw: u32 = unwrap_u64_address_cast(program, edge_left);
+    let lhs_local: u32 = stable_or_param_local(program, lhs_raw);
+    let match_lr: bool8 = (lhs_raw == left_val || (left_local != 0u32 && lhs_local == left_local)) && matches_u64_max_sub(
+        program,
+        verdict,
+        edge_right,
+        right_val,
+        right_local
+    );
+    let match_rl: bool8 = (lhs_raw == right_val || (right_local != 0u32 && lhs_local == right_local)) && matches_u64_max_sub(
+        program,
+        verdict,
+        edge_right,
+        left_val,
+        left_local
+    );
+    ok_le && (match_lr || match_rl)
+}
+
+machine edge_proves_no_wrap(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    left_val: u32,
+    left_local: u32,
+    right_val: u32,
+    right_local: u32,
+    op: u8,
+    edge_left: u32,
+    edge_right: u32,
+    is_positive: bool8,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    transition {
+        !is_positive || op != |ir|::OP_LOG_AND ->
+            edge_atom_no_wrap(program, verdict, left_val, left_local, right_val, right_local, op, edge_left, edge_right, is_positive),
+        depth == 0u64 -> false,
+        _ -> {
+            let first: |ir|::LoweredInst = instruction(program, edge_left);
+            let second: |ir|::LoweredInst = instruction(program, edge_right);
+            transition {
+                !|types|::is_boolean_type(@facts.pool, first.type_id) || !|types|::is_boolean_type(@facts.pool, second.type_id) -> false,
+                edge_atom_no_wrap(program, verdict, left_val, left_local, right_val, right_local, second.op, second.arg_a, second.arg_b, true) -> true,
+                _ ->
+                    edge_proves_no_wrap(
+                        program,
+                        facts,
+                        verdict,
+                        left_val,
+                        left_local,
+                        right_val,
+                        right_local,
+                        first.op,
+                        first.arg_a,
+                        first.arg_b,
+                        true,
+                        depth - 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine no_wrap_by_branch(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    left_val: u32,
+    left_local: u32,
+    right_val: u32,
+    right_local: u32,
+    branches: @[|bounds|::Branch],
+    branch_facts: @|bounds|::BlockSet,
+    remaining: u64,
+    is_positive: bool8
+) -> bool8
+    terminates by remaining {
+    transition remaining == 0u64 || remaining > branches.length {
+        true -> false,
+        false -> {
+            let edge: |bounds|::Branch = branches[remaining - 1u64];
+            transition |bounds|::has_block(branch_facts, remaining - 1u64) && edge_proves_no_wrap(
+                    program,
+                    facts,
+                    verdict,
+                    left_val,
+                    left_local,
+                    right_val,
+                    right_local,
+                    edge.op,
+                    edge.left_value,
+                    edge.right_value,
+                    is_positive,
+                    12u64
+                ) {
+                true -> true,
+                false ->
+                    no_wrap_by_branch(
+                        program,
+                        facts,
+                        verdict,
+                        left_val,
+                        left_local,
+                        right_val,
+                        right_local,
+                        branches,
+                        branch_facts,
+                        remaining - 1u64,
+                        is_positive
+                    )
+            }
+        }
+    }
+}
+
+machine no_wrap_call_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    call: |ir|::LoweredInst,
+    base: |ir|::GuardSubject,
+    length: |ir|::GuardSubject,
+    strict_u64: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let base_arg: u32 = actual(program, call, base);
+    let len_arg: u32 = actual(program, call, length);
+    let base_raw: u32 = unwrap_u64_address_cast(program, base_arg);
+    let len_raw: u32 = unwrap_u64_address_cast(program, len_arg);
+    let base_local: u32 = |bounds|::stable_local(program, base_raw);
+    let len_local: u32 = |bounds|::stable_local(program, len_raw);
+    base.field == 0u32 && length.field == 0u32 && base_arg != 0u32 && len_arg != 0u32 && (no_wrap_by_entry_or_range(
+        program,
+        verdict,
+        caller_machine_idx,
+        base_raw,
+        len_raw,
+        strict_u64
+    ) || no_wrap_by_branch(program, facts, verdict, base_raw, base_local, len_raw, len_local, branches, positive, positive.limit, true) || no_wrap_by_branch(
+        program,
+        facts,
+        verdict,
+        base_raw,
+        base_local,
+        len_raw,
+        len_local,
+        branches,
+        negative,
+        negative.limit,
+        false
+    ))
 }

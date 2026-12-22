@@ -504,9 +504,6 @@ pub(crate) fn descriptor_home<'input>(
         LegalizedScalarInstructionKind::EstablishStructuralLocal {
             result: established,
             ..
-        } | LegalizedScalarInstructionKind::EstablishRunSlice {
-            result: established,
-            ..
         } | LegalizedScalarInstructionKind::CoreResidentProject {
             result: established,
             ..

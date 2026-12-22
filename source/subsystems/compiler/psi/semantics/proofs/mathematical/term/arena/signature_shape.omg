@@ -17,10 +17,12 @@ public data Conclusion [copy] {
     case Value;
     case TwoIdentity;
     case Empty;
+    case Sigma;
     case TaggedSum;
     case Motive;
+    case Variable(index: u32);
     case Identity(declaration: u32);
-    case Relation(declaration: u32);
+    case Application(declaration: u32, arguments: u32);
 }
 
 public data Entry [copy] {
@@ -91,6 +93,27 @@ machine constant(
     }
 }
 
+machine application_of(
+    terms: @[|tw|::TermNode],
+    handle: u32,
+    declaration: u32,
+    arguments: u32
+) -> bool8
+    terminates by arguments {
+    let index: u64 = handle as u64;
+    transition {
+        arguments == 0 -> constant(terms, handle, declaration),
+        index >= terms.length -> false,
+        _ -> {
+            let node: |tw|::TermNode = terms[index];
+            transition node.tag == |tw|::TERM_APPLY {
+                true -> application_of(terms, node.c0, declaration, arguments - 1),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine matches_conclusion(
     terms: @[|tw|::TermNode],
     handle: u32,
@@ -105,11 +128,13 @@ public machine matches_conclusion(
             match expected {
                 Conclusion::Value -> node.tag == |tw|::TERM_SORT || node.tag == |tw|::TERM_TWO || node.tag == |tw|::TERM_CONSTANT,
                 Conclusion::Empty -> node.tag == |tw|::TERM_EMPTY,
+                Conclusion::Sigma -> node.tag == |tw|::TERM_SIGMA,
                 Conclusion::TaggedSum ->
                     match first < terms.length {
                         true -> node.tag == |tw|::TERM_SIGMA && terms[first].tag == |tw|::TERM_TWO,
                         false -> false
                     },
+                Conclusion::Variable { index as expected_index } -> node.tag == |tw|::TERM_VARIABLE && node.payload == expected_index,
                 Conclusion::Motive ->
                     match first < terms.length {
                         true -> node.tag == |tw|::TERM_APPLY && terms[first].tag == |tw|::TERM_VARIABLE,
@@ -121,11 +146,7 @@ public machine matches_conclusion(
                         false -> false
                     },
                 Conclusion::Identity { declaration } -> node.tag == |tw|::TERM_ID && constant(terms, node.c0, declaration),
-                Conclusion::Relation { declaration } ->
-                    match first < terms.length {
-                        true -> node.tag == |tw|::TERM_APPLY && terms[first].tag == |tw|::TERM_APPLY && constant(terms, terms[first].c0, declaration),
-                        false -> false
-                    }
+                Conclusion::Application { declaration, arguments } -> application_of(terms, handle, declaration, arguments)
             }
         }
     }

@@ -1,0 +1,4 @@
+public data Token [linear, erased] {}
+public data Ticket [linear] { proof [erased]: Token; byte: u8; }
+machine create(p: Token) -> Ticket { Ticket { proof: move p, byte: 42 } }
+machine main() -> u8 { 42 }

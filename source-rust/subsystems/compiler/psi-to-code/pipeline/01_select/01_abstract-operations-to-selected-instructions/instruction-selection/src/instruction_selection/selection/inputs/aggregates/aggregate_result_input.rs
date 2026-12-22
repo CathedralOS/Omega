@@ -286,7 +286,6 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::UpgradeMutability { source, .. }
                 | LegalizedScalarInstructionKind::EstablishAccessReference { source, .. }
                 | LegalizedScalarInstructionKind::EstablishElementView { source, .. }
-                | LegalizedScalarInstructionKind::EstablishRunSlice { source, .. }
                 | LegalizedScalarInstructionKind::CoreResidentStore {
                     value: target_vocabulary::CoreResidentValueSource::Structural { source, .. },
                     ..
@@ -345,14 +344,8 @@ pub(crate) fn parameter_homes(
                     mark(destination.place);
                 }
                 LegalizedScalarInstructionKind::ElementViewFixedArray { source, .. }
-                | LegalizedScalarInstructionKind::SplitRun { source, .. }
-                | LegalizedScalarInstructionKind::InitializeByteRun { source, .. }
                 | LegalizedScalarInstructionKind::SplitActivationClaim { source, .. } => {
                     mark(source.place);
-                }
-                LegalizedScalarInstructionKind::MergeRun { left, right, .. } => {
-                    mark(left.place);
-                    mark(right.place);
                 }
                 LegalizedScalarInstructionKind::MergeActivationClaim { lower, upper, .. } => {
                     mark(lower.place);
@@ -361,29 +354,7 @@ pub(crate) fn parameter_homes(
                 LegalizedScalarInstructionKind::AccessLifecycle { operands, .. } => {
                     use operation_operands::access_lifecycles::AccessLifecycleOperands;
                     match operands {
-                        AccessLifecycleOperands::Relocate {
-                            source,
-                            destination,
-                            source_profile,
-                            destination_profile,
-                        } => {
-                            for argument in
-                                [source, destination, source_profile, destination_profile]
-                            {
-                                mark(argument.place);
-                            }
-                        }
-                        AccessLifecycleOperands::Initialize {
-                            storage,
-                            value,
-                            profile,
-                        } => {
-                            for argument in [storage, value, profile] {
-                                mark(argument.place);
-                            }
-                        }
-                        AccessLifecycleOperands::MoveOut { storage, profile }
-                        | AccessLifecycleOperands::View { storage, profile } => {
+                        AccessLifecycleOperands::View { storage, profile } => {
                             mark(storage.place);
                             mark(profile.place);
                         }

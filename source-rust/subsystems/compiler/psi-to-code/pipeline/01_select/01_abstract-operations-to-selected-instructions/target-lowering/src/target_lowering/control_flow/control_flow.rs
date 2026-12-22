@@ -106,9 +106,6 @@ mod core_resident;
 #[path = "operations/system/core_each.rs"]
 mod core_each;
 
-#[path = "operations/system/run_custody.rs"]
-mod run_custody;
-
 #[path = "operations/system/static_interrupts.rs"]
 mod static_interrupts;
 

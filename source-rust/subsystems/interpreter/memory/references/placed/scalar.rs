@@ -32,25 +32,13 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let returned = match &ram.storage {
-            AccessStorage::Resident { binding, .. } => self.execute_provider_field(
-                *binding,
-                crate::storage::provider_storage::field_access::ProviderFieldContent::Resident,
-                plan,
-                field,
-                &ram.projection,
-                kind,
-                ram.access,
-                arguments,
-            )?,
             AccessStorage::External {
                 binding,
                 compatibility,
                 ..
             } => self.execute_provider_field(
                 *binding,
-                crate::storage::provider_storage::field_access::ProviderFieldContent::Borrowed(
-                    compatibility,
-                ),
+                compatibility,
                 plan,
                 field,
                 &ram.projection,

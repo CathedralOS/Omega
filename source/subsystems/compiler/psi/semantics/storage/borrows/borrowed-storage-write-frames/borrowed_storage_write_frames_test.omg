@@ -1,7 +1,6 @@
 use claims_and_alias_tables.omg as cat;
 use structural_locals_and_referents.omg as slr;
 use write_frames_validation.omg as wf;
-use borrowed_storage_write_frames_entrypoints.omg as ep;
 
 public trait BorrowedStorageWriteFramesTests {
     machine run()
@@ -23,6 +22,8 @@ machine assert_true(
 public machine test_array_referent_counts()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
+    let fields: [u64; 0] = [];
+    mutable frames: [|slr|::WritableFrame; 6];
     mutable rows: [|slr|::TypeDeclRow; 6] = [
         |slr|::TypeDeclRow { type_id: 1u64, shape_kind: 6u64, .. },
         |slr|::TypeDeclRow {
@@ -52,29 +53,31 @@ public machine test_array_referent_counts()
             ..
         }
     ];
-    let plain: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 3u64, 0u64, false);
+    let plain: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 3u64, 0u64, false, @mutable frames[..]);
     assert_true(plain.finite && plain.exact_count == 0u64 && plain.element_view_count == 0u64);
-    let open: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false);
+    let open: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 6u64, 0u64, false, @mutable frames[..]);
     assert_true(!open.finite);
     rows[3u64].array_has_literal_len = true;
     rows[3u64].array_literal_len = 2048u64;
-    let nested: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, false);
+    let nested: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 5u64, 0u64, false, @mutable frames[..]);
     assert_true(nested.finite && nested.exact_count == 6144u64 && nested.element_view_count == 0u64);
-    let view: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false);
+    let view: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 6u64, 0u64, false, @mutable frames[..]);
     assert_true(view.finite && view.exact_count == 0u64 && view.element_view_count == 1u64);
     rows[3u64].array_literal_len = 4097u64;
-    assert_true(!|slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false).finite);
+    assert_true(!|slr|::carried_writable_referents(@rows[..], @fields[..], 6u64, 0u64, false, @mutable frames[..]).finite);
     rows[3u64].array_literal_len = 0u64;
     rows[4u64].array_has_literal_len = false;
-    let empty: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, false);
+    let empty: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 5u64, 0u64, false, @mutable frames[..]);
     assert_true(empty.finite && empty.exact_count == 0u64 && empty.element_view_count == 0u64);
     rows[3u64].target_type = 0u64;
-    assert_true(!|slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false).finite)
+    assert_true(!|slr|::carried_writable_referents(@rows[..], @fields[..], 6u64, 0u64, false, @mutable frames[..]).finite)
 }
 
 public machine test_writable_array_fields()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
+    let fields: [u64; 2] = [3u64, 3u64];
+    mutable frames: [|slr|::WritableFrame; 5];
     let rows: [|slr|::TypeDeclRow; 5] = [
         |slr|::TypeDeclRow { type_id: 1u64, shape_kind: 6u64, .. },
         |slr|::TypeDeclRow {
@@ -93,7 +96,7 @@ public machine test_writable_array_fields()
             target_type: 2u64,
             ..
         },
-        |slr|::TypeDeclRow { type_id: 4u64, child_a: 3u64, child_b: 3u64, .. },
+        |slr|::TypeDeclRow { type_id: 4u64, field_end: 2u64, .. },
         |slr|::TypeDeclRow {
             type_id: 5u64,
             shape_kind: 3u64,
@@ -103,9 +106,9 @@ public machine test_writable_array_fields()
             ..
         }
     ];
-    let shared: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, false);
+    let shared: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 5u64, 0u64, false, @mutable frames[..]);
     assert_true(shared.finite && shared.exact_count == 0u64 && shared.element_view_count == 0u64);
-    let upgraded: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, true);
+    let upgraded: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 5u64, 0u64, true, @mutable frames[..]);
     assert_true(upgraded.finite && upgraded.exact_count == 4u64 && upgraded.element_view_count == 4u64)
 }
 
@@ -117,45 +120,51 @@ public machine test_shared_sum_reachability()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
     mutable graph: ReachableRows = ReachableRows { .. };
-    fill(@mutable graph.rows[..], 0u64);
+    mutable fields: [u64; 260];
+    mutable seen: [bool8; 130];
+    mutable worklist: [u64; 130];
+    fill(@mutable graph.rows[..], @mutable fields[..], 0u64);
     graph.rows[129u64] = |slr|::TypeDeclRow { type_id: 130u64, shape_kind: 6u64, .. };
-    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
     graph.rows[129u64] = |slr|::TypeDeclRow { type_id: 130u64, shape_kind: 2u64, target_type: 1u64, .. };
-    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
     graph.rows[129u64].shape_kind = 1u64;
-    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
-    assert_true(|slr|::type_may_reach_sum(@graph.rows[..129u64], 1u64));
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..129u64], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
     // The cycle in the high word cannot hide the sum in a lower word.
-    graph.rows[0u64].child_a = 9000u64;
-    graph.rows[0u64].child_b = 129u64;
+    fields[0u64] = 9000u64;
+    fields[1u64] = 129u64;
     graph.rows[1u64] = |slr|::TypeDeclRow { type_id: 9000u64, shape_kind: 1u64, .. };
     graph.rows[129u64].shape_kind = 2u64;
-    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
     graph.rows[1u64].shape_kind = 6u64;
-    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
     graph.rows[1u64].shape_kind = 7u64;
-    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
     graph.rows[1u64].shape_kind = 3u64;
-    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 9000u64));
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 9000u64, @mutable seen[..], @mutable worklist[..]));
     graph.rows[1u64] = |slr|::TypeDeclRow { .. };
-    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 0u64))
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], @fields[..], 0u64, @mutable seen[..], @mutable worklist[..]))
 
     machine fill(
         rows: @mutable [|slr|::TypeDeclRow],
+        fields: @mutable [u64],
         position: u64
     )
-        requires rows.length <= 130u64
+        requires rows.length <= 130u64 && fields.length == 260u64
         requires position <= rows.length
         terminates by rows.length - position {
         transition position < rows.length {
             true -> {
+                fields[position * 2u64] = position + 2u64;
+                fields[position * 2u64 + 1u64] = position + 2u64;
                 rows[position] = |slr|::TypeDeclRow {
                     type_id: position + 1u64,
-                    child_a: position + 2u64,
-                    child_b: position + 2u64,
+                    first_field: position * 2u64,
+                    field_end: position * 2u64 + 2u64,
                     ..
                 };
-                fill(rows, position + 1u64)
+                fill(rows, fields, position + 1u64)
             },
             false -> {}
         }
@@ -175,8 +184,7 @@ public machine test_vacant_structural_local_validation()
         target_type: 0u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     decls[1u64] = |slr|::TypeDeclRow {
         type_id: 2u64,
@@ -186,8 +194,7 @@ public machine test_vacant_structural_local_validation()
         target_type: 1u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     decls[2u64] = |slr|::TypeDeclRow {
         type_id: 3u64,
@@ -197,8 +204,7 @@ public machine test_vacant_structural_local_validation()
         target_type: 1u64,
         array_has_literal_len: true,
         array_literal_len: 4u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     decls[3u64] = |slr|::TypeDeclRow {
         type_id: 4u64,
@@ -208,8 +214,7 @@ public machine test_vacant_structural_local_validation()
         target_type: 0u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
 
     mutable ref_proj: [|slr|::ProjectedQualRow; 1];
@@ -242,6 +247,10 @@ public machine test_vacant_structural_local_validation()
 public machine test_carried_writable_referents_and_sum_reachability()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
+    let fields: [u64; 4] = [13u64, 12u64, 15u64, 10u64];
+    mutable frames: [|slr|::WritableFrame; 7];
+    mutable seen: [bool8; 7];
+    mutable worklist: [u64; 7];
     mutable decls: [|slr|::TypeDeclRow; 7];
     // 10 = Scalar
     decls[0u64] = |slr|::TypeDeclRow {
@@ -252,8 +261,7 @@ public machine test_carried_writable_referents_and_sum_reachability()
         target_type: 0u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     // 11 = MutableRef(10)
     decls[1u64] = |slr|::TypeDeclRow {
@@ -264,8 +272,7 @@ public machine test_carried_writable_referents_and_sum_reachability()
         target_type: 10u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     // 12 = SharedRef(10)
     decls[2u64] = |slr|::TypeDeclRow {
@@ -276,8 +283,7 @@ public machine test_carried_writable_referents_and_sum_reachability()
         target_type: 10u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     // 13 = FixedArray[MutableRef(10); 3]
     decls[3u64] = |slr|::TypeDeclRow {
@@ -288,8 +294,7 @@ public machine test_carried_writable_referents_and_sum_reachability()
         target_type: 11u64,
         array_has_literal_len: true,
         array_literal_len: 3u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     // 14 = Record { a: 13, b: 12 }
     decls[4u64] = |slr|::TypeDeclRow {
@@ -300,8 +305,8 @@ public machine test_carried_writable_referents_and_sum_reachability()
         target_type: 0u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 13u64,
-        child_b: 12u64
+        first_field: 0u64,
+        field_end: 2u64
     };
     // 15 = Recursive Record { a: 15 }
     decls[5u64] = |slr|::TypeDeclRow {
@@ -312,8 +317,8 @@ public machine test_carried_writable_referents_and_sum_reachability()
         target_type: 0u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 15u64,
-        child_b: 0u64
+        first_field: 2u64,
+        field_end: 3u64
     };
     // 16 = Sum { a: 10 }
     decls[6u64] = |slr|::TypeDeclRow {
@@ -324,29 +329,29 @@ public machine test_carried_writable_referents_and_sum_reachability()
         target_type: 0u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 10u64,
-        child_b: 0u64
+        first_field: 3u64,
+        field_end: 4u64
     };
 
     // Without upgrade: Owned Record 14 carries 3 exact writable referents from FixedArray[MutRef; 3] (SharedRef ignored).
-    let s_no_up: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 14u64, 0u64, false);
+    let s_no_up: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], @fields[..], 14u64, 0u64, false, @mutable frames[..]);
     assert_true(s_no_up.finite && s_no_up.exact_count == 3u64 && s_no_up.element_view_count == 0u64);
 
     // With upgrade: SharedBorrow of Record 14 includes the SharedRef too (3 + 1 = 4).
-    let s_up: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 14u64, 2u64, true);
+    let s_up: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], @fields[..], 14u64, 2u64, true, @mutable frames[..]);
     assert_true(s_up.finite && s_up.exact_count == 4u64);
 
     // SharedBorrow without upgrade grants 0 writable referents.
-    let s_shared: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 14u64, 2u64, false);
+    let s_shared: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], @fields[..], 14u64, 2u64, false, @mutable frames[..]);
     assert_true(s_shared.finite && s_shared.exact_count == 0u64);
 
     // Recursive type 15 is not finite.
-    let s_rec: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 15u64, 0u64, false);
+    let s_rec: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], @fields[..], 15u64, 0u64, false, @mutable frames[..]);
     assert_true(!s_rec.finite);
 
     // Sum reachability: Record 14 does not reach a sum; Sum 16 does.
-    assert_true(!|slr|::type_may_reach_sum(@decls[..], 14u64));
-    assert_true(|slr|::type_may_reach_sum(@decls[..], 16u64));
+    assert_true(!|slr|::type_may_reach_sum(@decls[..], @fields[..], 14u64, @mutable seen[..], @mutable worklist[..]));
+    assert_true(|slr|::type_may_reach_sum(@decls[..], @fields[..], 16u64, @mutable seen[..], @mutable worklist[..]));
 }
 
 public machine test_write_frames_translation_and_validation()
@@ -362,6 +367,9 @@ public machine test_write_frames_translation_and_validation()
     let t_ok: |wf|::FormalOrdinalResult = |wf|::translate_storage_location(@s_places[..], 20u64, @field_segs[..]);
     assert_true(t_ok.ok && t_ok.ordinal == 1u64);
 
+    assert_true(|wf|::translate_storage_location(@s_places[..], 20u64, @field_segs[..0u64]).ok);
+    assert_true(!|wf|::translate_storage_location(@s_places[..], 99u64, @field_segs[..0u64]).ok);
+
     mutable non_field_segs: [u64; 2];
     non_field_segs[0u64] = 0u64;
     non_field_segs[1u64] = 1u64;
@@ -373,6 +381,7 @@ public machine test_write_frames_translation_and_validation()
     sc_ids[1u64] = 101u64;
     let t_nat: |wf|::FormalOrdinalResult = |wf|::translate_native_formal(2u64, @sc_ids[..], 101u64);
     assert_true(t_nat.ok && t_nat.ordinal == 3u64);
+    assert_true(!|wf|::translate_native_formal(2u64, @sc_ids[..], 77u64).ok);
 
     mutable rows: [|wf|::MachineWriteFrameCheckRow; 2];
     rows[0u64] = |wf|::MachineWriteFrameCheckRow {
@@ -412,19 +421,21 @@ public machine test_catalogue_matcher_and_alias_expand_set()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
     // Catalogue: paths 10 (unconditional), 30 (unconditional), 20 (conditional/case)
-    mutable cm: |cat|::CatalogueMatcher;
-    assert_true(|cat|::catalogue_register(@mutable cm, 30u64, true));
-    assert_true(|cat|::catalogue_register(@mutable cm, 10u64, true));
-    assert_true(|cat|::catalogue_register(@mutable cm, 20u64, false));
+    mutable cm: |cat|::CatalogueState = |cat|::CatalogueState { .. };
+    mutable paths: [|cat|::CatalogueEntry; 3];
+    mutable seen: [bool8; 3];
+    assert_true(|cat|::catalogue_register(@mutable cm, @mutable paths[..], 30u64, true));
+    assert_true(|cat|::catalogue_register(@mutable cm, @mutable paths[..], 10u64, true));
+    assert_true(|cat|::catalogue_register(@mutable cm, @mutable paths[..], 20u64, false));
     // Duplicate catalogue path rejected
-    assert_true(!|cat|::catalogue_register(@mutable cm, 10u64, true));
+    assert_true(!|cat|::catalogue_register(@mutable cm, @mutable paths[..], 10u64, true));
 
     // Valid return covering both unconditional paths
     let ok_min: [|cat|::ReturnBindingRow; 2] = [
         |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 30u64 },
         |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 10u64 }
     ];
-    assert_true(|cat|::catalogue_matches_return(@cm, @ok_min[..]));
+    assert_true(|cat|::catalogue_matches_return(cm, @paths[..], @ok_min[..], @mutable seen[..]));
 
     // Valid return covering all three (unconditional + conditional)
     let ok_all: [|cat|::ReturnBindingRow; 3] = [
@@ -432,55 +443,65 @@ public machine test_catalogue_matcher_and_alias_expand_set()
         |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 20u64 },
         |cat|::ReturnBindingRow { claim_id: 5u64, path_id: 30u64 }
     ];
-    assert_true(|cat|::catalogue_matches_return(@cm, @ok_all[..]));
+    assert_true(|cat|::catalogue_matches_return(cm, @paths[..], @ok_all[..], @mutable seen[..]));
 
     // Missing an unconditional path (only 10 + 20) rejected
     let missing_unc: [|cat|::ReturnBindingRow; 2] = [
         |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 10u64 },
         |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 20u64 }
     ];
-    assert_true(!|cat|::catalogue_matches_return(@cm, @missing_unc[..]));
+    assert_true(!|cat|::catalogue_matches_return(cm, @paths[..], @missing_unc[..], @mutable seen[..]));
 
     // Duplicate path in bindings rejected via dense seen array
     let dup_path: [|cat|::ReturnBindingRow; 2] = [
         |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 10u64 },
         |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 10u64 }
     ];
-    assert_true(!|cat|::catalogue_matches_return(@cm, @dup_path[..]));
+    assert_true(!|cat|::catalogue_matches_return(cm, @paths[..], @dup_path[..], @mutable seen[..]));
 
     // Non-increasing claim IDs rejected
     let bad_claims: [|cat|::ReturnBindingRow; 2] = [
         |cat|::ReturnBindingRow { claim_id: 5u64, path_id: 10u64 },
         |cat|::ReturnBindingRow { claim_id: 5u64, path_id: 30u64 }
     ];
-    assert_true(!|cat|::catalogue_matches_return(@cm, @bad_claims[..]));
+    assert_true(!|cat|::catalogue_matches_return(cm, @paths[..], @bad_claims[..], @mutable seen[..]));
 
     // AliasExpandSet: inline-8 -> open-addressed dedup of (place_id, proj_id)
-    mutable exp: |cat|::AliasExpandSet;
+    let unknown: [|cat|::ReturnBindingRow; 2] = [
+        |cat|::ReturnBindingRow { claim_id: 1u64, path_id: 10u64 },
+        |cat|::ReturnBindingRow { claim_id: 2u64, path_id: 99u64 }
+    ];
+    assert_true(!|cat|::catalogue_matches_return(cm, @paths[..], @unknown[..], @mutable seen[..]));
+    assert_true(!|cat|::catalogue_register(@mutable cm, @mutable paths[..], 40u64, true));
+    assert_true(cm.len == 3u64 && cm.unconditional_count == 2u64);
+
+    mutable exp: |cat|::AliasExpandState = |cat|::AliasExpandState { .. };
+    mutable keys: [|cat|::AliasExpandKey; 10];
+    mutable slots: [u64; 0];
     let e1: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 5u64, proj_id: 2u64 };
     let e2: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 2u64, proj_id: 9u64 };
     let e3: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 5u64, proj_id: 1u64 };
-    assert_true(|cat|::alias_expand_insert(@mutable exp, e1));
-    assert_true(|cat|::alias_expand_insert(@mutable exp, e2));
-    assert_true(|cat|::alias_expand_insert(@mutable exp, e3));
-    assert_true(!|cat|::alias_expand_insert(@mutable exp, e1));
-    assert_true(!exp.using_open_slots && exp.len == 3u64);
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e1));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e2));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e3));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e1));
+    assert_true(exp.indexed_slots == 0u64 && exp.len == 3u64);
 
     // Promote past inline-8 threshold into open-addressed slots and verify duplicate detection.
-    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 10u64, proj_id: 1u64 }));
-    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 10u64, proj_id: 2u64 }));
-    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 11u64, proj_id: 3u64 }));
-    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 12u64, proj_id: 4u64 }));
-    assert_true(|cat|::alias_expand_insert(@mutable exp, |cat|::AliasExpandKey { place_id: 13u64, proj_id: 5u64 }));
-    assert_true(!exp.using_open_slots && exp.len == 8u64);
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], |cat|::AliasExpandKey { place_id: 10u64, proj_id: 1u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], |cat|::AliasExpandKey { place_id: 10u64, proj_id: 2u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], |cat|::AliasExpandKey { place_id: 11u64, proj_id: 3u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], |cat|::AliasExpandKey { place_id: 12u64, proj_id: 4u64 }));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], |cat|::AliasExpandKey { place_id: 13u64, proj_id: 5u64 }));
+    assert_true(exp.indexed_slots == 0u64 && exp.len == 8u64);
     let e9: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 14u64, proj_id: 6u64 };
     let e10: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 15u64, proj_id: 7u64 };
-    assert_true(|cat|::alias_expand_insert(@mutable exp, e9));
-    assert_true(exp.using_open_slots && exp.len == 9u64);
-    assert_true(|cat|::alias_expand_insert(@mutable exp, e10));
-    assert_true(!|cat|::alias_expand_insert(@mutable exp, e2));
-    assert_true(!|cat|::alias_expand_insert(@mutable exp, e9));
-    assert_true(!|cat|::alias_expand_insert(@mutable exp, e10));
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e9));
+    assert_true(exp.indexed_slots == 0u64 && exp.len == 9u64);
+    assert_true(|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e10));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e2));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e9));
+    assert_true(!|cat|::alias_expand_insert(@mutable exp, @mutable keys[..], @mutable slots[..], e10));
     assert_true(exp.len == 10u64);
 }
 
@@ -499,7 +520,7 @@ public machine test_scc_callers_csr_and_wave_readiness()
     mutable remaining: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    assert_true(|ep|::build_scc_callers_csr(
+    assert_true(|wf|::build_scc_callers_csr(
         4u64,
         @dep_callees[..],
         @dep_callers[..],
@@ -587,68 +608,6 @@ public machine test_pack_callee_scalar_spans()
     ) == |wf|::PACK_SCALAR_SPANS_FAILED);
 }
 
-public machine test_wired_all_borrowed_storage_write_frames_entrypoints()
-    satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap {
-    // claims_and_alias_tables: catalogue_register, catalogue_matches_return, alias_expand_insert
-    mutable cm: |cat|::CatalogueMatcher;
-    assert_true(|ep|::catalogue_register(@mutable cm, 11u64, true));
-    let good_bindings: [|cat|::ReturnBindingRow; 1] = [|cat|::ReturnBindingRow { claim_id: 1u64, path_id: 11u64 }];
-    let bad_bindings: [|cat|::ReturnBindingRow; 1] = [|cat|::ReturnBindingRow { claim_id: 1u64, path_id: 99u64 }];
-    assert_true(|ep|::catalogue_matches_return(@cm, @good_bindings[..]));
-    assert_true(!|ep|::catalogue_matches_return(@cm, @bad_bindings[..]));
-
-    mutable aset: |cat|::AliasExpandSet;
-    let akey: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 3u64, proj_id: 7u64 };
-    assert_true(|ep|::alias_expand_insert(@mutable aset, akey));
-    assert_true(!|ep|::alias_expand_insert(@mutable aset, akey));
-
-    // structural_locals_and_referents: validate_vacant_structural_local, type_may_reach_sum, carried_writable_referents
-    mutable decls: [|slr|::TypeDeclRow; 1];
-    decls[0u64] = |slr|::TypeDeclRow {
-        type_id: 1u64,
-        shape_kind: 0u64,
-        ref_or_elem_access: 0u64,
-        has_ref_or_elem_access: false,
-        target_type: 0u64,
-        array_has_literal_len: false,
-        array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
-    };
-    let proj_empty: [|slr|::ProjectedQualRow; 0] = [];
-    let loc_ok: |slr|::LocalCheckResult = |ep|::validate_vacant_structural_local(@decls[..], 1u64, false, false, @proj_empty[..]);
-    assert_true(loc_ok.ok);
-    let loc_bad: |slr|::LocalCheckResult = |ep|::validate_vacant_structural_local(@decls[..], 1u64, true, false, @proj_empty[..]);
-    assert_true(!loc_bad.ok);
-    assert_true(!|ep|::type_may_reach_sum(@decls[..], 1u64));
-    let carried: |slr|::CarriedWritableSummary = |ep|::carried_writable_referents(@decls[..], 1u64, 0u64, false);
-    assert_true(carried.finite && carried.exact_count == 0u64);
-
-    // write_frames_validation: translate_storage_location, translate_native_formal, validate_write_frames_summary, count_initial_ready_sccs
-    let sparams: [u64; 2] = [10u64, 20u64];
-    let segs: [u64; 0] = [];
-    let sloc_ok: |wf|::FormalOrdinalResult = |ep|::translate_storage_location(@sparams[..], 20u64, @segs[..]);
-    assert_true(sloc_ok.ok && sloc_ok.ordinal == 1u64);
-    let sloc_bad: |wf|::FormalOrdinalResult = |ep|::translate_storage_location(@sparams[..], 99u64, @segs[..]);
-    assert_true(!sloc_bad.ok);
-
-    let sc_ids: [u64; 1] = [50u64];
-    let nfrm_ok: |wf|::FormalOrdinalResult = |ep|::translate_native_formal(2u64, @sc_ids[..], 50u64);
-    assert_true(nfrm_ok.ok && nfrm_ok.ordinal == 2u64);
-    let nfrm_bad: |wf|::FormalOrdinalResult = |ep|::translate_native_formal(2u64, @sc_ids[..], 77u64);
-    assert_true(!nfrm_bad.ok);
-
-    let wf_rows: [|wf|::MachineWriteFrameCheckRow; 1] = [|wf|::MachineWriteFrameCheckRow { machine_id: 1u64, has_published_writes: true, published_fingerprint: 42u64, has_inferred_writes: true, inferred_fingerprint: 42u64 }];
-    let wf_ok: |wf|::WriteFrameValidationResult = |ep|::validate_write_frames_summary(false, @wf_rows[..]);
-    assert_true(wf_ok.ok);
-    let wf_bad: |wf|::WriteFrameValidationResult = |ep|::validate_write_frames_summary(true, @wf_rows[..]);
-    assert_true(!wf_bad.ok);
-
-    let rem: [u64; 3] = [0u64, 2u64, 0u64];
-    assert_true(|ep|::count_initial_ready_sccs(@rem[..], 3u64) == 2u64);
-}
-
 public machine test_forwarded_arg_targets_csr_sort_dedup_and_fail_closed()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
@@ -657,11 +616,11 @@ public machine test_forwarded_arg_targets_csr_sort_dedup_and_fail_closed()
     mutable targets: [|wf|::ForwardedArgTarget; 8];
 
     // Fail-closed init on empty offset slice.
-    assert_true(!|ep|::forwarded_arg_targets_init(@mutable cursor, @mutable offsets[..0u64]));
+    assert_true(!|wf|::forwarded_arg_targets_init(@mutable cursor, @mutable offsets[..0u64]));
 
     // Empty CSR reports empty span on formal 0 and u32::MAX.
-    assert_true(|ep|::forwarded_arg_targets_init(@mutable cursor, @mutable offsets[..]));
-    let empty_0: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 0u32);
+    assert_true(|wf|::forwarded_arg_targets_init(@mutable cursor, @mutable offsets[..]));
+    let empty_0: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 0u32);
     assert_true(empty_0.start == 0u64 && empty_0.end == 0u64);
 
     let t1: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
@@ -682,38 +641,38 @@ public machine test_forwarded_arg_targets_csr_sort_dedup_and_fail_closed()
     let t_bad: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget { kind: 9u8, formal: 0u32, field_path_id: 0u64 };
 
     // Fail-closed invalid target kind.
-    assert_true(!|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t_bad));
+    assert_true(!|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t_bad));
 
     // Slot 0: unsorted with duplicates -> [t1, t2, t3] (compacted to 3 targets).
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t3));
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t1));
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t3));
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t2));
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t1));
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t3));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t1));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t3));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t2));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t1));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     // Slot 1: empty.
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     // Slot 2: repeats targets from slot 0 (must not merge across slot boundary).
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t2));
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t1));
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t2));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t1));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     // Slot 3: single target.
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t3));
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], t3));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     // Fail-closed when offset capacity (4 slots in length-5 buffer) is exhausted.
-    assert_true(!|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(!|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     assert_true(cursor.slot_count == 4u64 && cursor.target_count == 6u64);
-    let s0: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 0u32);
-    let s1: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 1u32);
-    let s2: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 2u32);
-    let s3: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 3u32);
-    let s4: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 4u32);
-    let smax: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 4294967295u32);
+    let s0: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 0u32);
+    let s1: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 1u32);
+    let s2: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 2u32);
+    let s3: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 3u32);
+    let s4: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 4u32);
+    let smax: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 4294967295u32);
 
     assert_true(s0.start == 0u64 && s0.end == 3u64);
     assert_true(|wf|::arg_target_eq(targets[0u64], t1) && |wf|::arg_target_eq(targets[1u64], t2) && |wf|::arg_target_eq(targets[2u64], t3));
@@ -728,9 +687,9 @@ public machine test_forwarded_arg_targets_csr_sort_dedup_and_fail_closed()
     mutable small_cursor: |wf|::ForwardedArgTargetsCursor = |wf|::ForwardedArgTargetsCursor { slot_count: 0u64, target_count: 0u64 };
     mutable small_offsets: [u32; 2];
     mutable small_targets: [|wf|::ForwardedArgTarget; 1];
-    assert_true(|ep|::forwarded_arg_targets_init(@mutable small_cursor, @mutable small_offsets[..]));
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable small_cursor, @mutable small_targets[..], t1));
-    assert_true(!|ep|::forwarded_arg_targets_push(@mutable small_cursor, @mutable small_targets[..], t2));
+    assert_true(|wf|::forwarded_arg_targets_init(@mutable small_cursor, @mutable small_offsets[..]));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable small_cursor, @mutable small_targets[..], t1));
+    assert_true(!|wf|::forwarded_arg_targets_push(@mutable small_cursor, @mutable small_targets[..], t2));
 }
 
 data DeepClaimsAliasScratch {
@@ -742,7 +701,7 @@ data DeepClaimsAliasScratch {
 }
 
 machine register_catalogue_range(
-    state: @mutable |cat|::CatalogueSliceState,
+    state: @mutable |cat|::CatalogueState,
     entries: @mutable [|cat|::CatalogueEntry],
     bindings: @mutable [|cat|::ReturnBindingRow],
     seen: @mutable [bool8],
@@ -756,7 +715,7 @@ machine register_catalogue_range(
         false -> {
             // Register in reverse order so binary search + right-shift runs on every insert.
             let path_id: u64 = 1000u64 - item_cursor;
-            let ok: bool8 = |ep|::catalogue_register_into(state, entries, path_id, item_cursor < 24u64);
+            let ok: bool8 = |cat|::catalogue_register(state, entries, path_id, item_cursor < 24u64);
             bindings[item_cursor] = |cat|::ReturnBindingRow { claim_id: item_cursor + 1u64, path_id: path_id };
             seen[item_cursor] = true;
             match ok {
@@ -768,7 +727,7 @@ machine register_catalogue_range(
 }
 
 machine insert_alias_range(
-    state: @mutable |cat|::AliasExpandSliceState,
+    state: @mutable |cat|::AliasExpandState,
     entries: @mutable [|cat|::AliasExpandKey],
     slots: @mutable [u64],
     item_cursor: u64,
@@ -783,7 +742,7 @@ machine insert_alias_range(
                 place_id: 100u64 + item_cursor,
                 proj_id: item_cursor * 3u64 + 1u64
             };
-            match |ep|::alias_expand_insert_into(state, entries, slots, key) {
+            match |cat|::alias_expand_insert(state, entries, slots, key) {
                 false -> false,
                 true -> insert_alias_range(state, entries, slots, item_cursor + 1u64, item_count)
             }
@@ -791,13 +750,13 @@ machine insert_alias_range(
     }
 }
 
-public machine test_claims_and_alias_tables_unbounded_scratch_past_16_cap()
+public machine test_reusing_catalogue_and_alias_storage()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
     mutable scratch: DeepClaimsAliasScratch = DeepClaimsAliasScratch { .. };
 
-    // 1. Register 32 catalogue paths (24 unconditional + 8 conditional), exceeding legacy 16-row cap.
-    mutable cat_state: |cat|::CatalogueSliceState = |cat|::CatalogueSliceState { len: 0u64, unconditional_count: 0u64 };
+    // Register 24 unconditional and 8 conditional paths.
+    mutable cat_state: |cat|::CatalogueState = |cat|::CatalogueState { len: 0u64, unconditional_count: 0u64 };
     assert_true(register_catalogue_range(
         @mutable cat_state,
         @mutable scratch.cat_entries[..],
@@ -808,54 +767,65 @@ public machine test_claims_and_alias_tables_unbounded_scratch_past_16_cap()
     ));
     assert_true(cat_state.len == 32u64 && cat_state.unconditional_count == 24u64);
     // Duplicate path rejected.
-    assert_true(!|ep|::catalogue_register_into(@mutable cat_state, @mutable scratch.cat_entries[..], 980u64, true));
+    assert_true(!|cat|::catalogue_register(@mutable cat_state, @mutable scratch.cat_entries[..], 980u64, true));
 
     // Dirty `seen` buffer cleared on entry; all 32 bindings match, and 24 unconditional bindings match.
-    assert_true(|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..], @mutable scratch.seen[..]));
-    assert_true(|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..24u64], @mutable scratch.seen[..]));
+    assert_true(|cat|::catalogue_matches_return(cat_state, @scratch.cat_entries[..], @scratch.bindings[..], @mutable scratch.seen[..]));
+    assert_true(|cat|::catalogue_matches_return(cat_state, @scratch.cat_entries[..], @scratch.bindings[..24u64], @mutable scratch.seen[..]));
     // Missing an unconditional path (only 23) rejected.
-    assert_true(!|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..23u64], @mutable scratch.seen[..]));
+    assert_true(!|cat|::catalogue_matches_return(cat_state, @scratch.cat_entries[..], @scratch.bindings[..23u64], @mutable scratch.seen[..]));
     // Undersized `seen` slice fails closed.
-    assert_true(!|ep|::catalogue_matches_return_with_scratch(cat_state, @scratch.cat_entries[..], @scratch.bindings[..], @mutable scratch.seen[..16u64]));
+    assert_true(!|cat|::catalogue_matches_return(cat_state, @scratch.cat_entries[..], @scratch.bindings[..], @mutable scratch.seen[..16u64]));
 
-    // 2. Insert 32 distinct alias keys (> legacy 16-key / 32-slot cap), promoting past inline-8 into open-addressed slots.
-    mutable alias_state: |cat|::AliasExpandSliceState = |cat|::AliasExpandSliceState { len: 0u64, using_open_slots: false };
+    // Promote the expansion set and reuse the same slots for subsequent lookups.
+    mutable alias_state: |cat|::AliasExpandState = |cat|::AliasExpandState { len: 0u64, indexed_slots: 0u64 };
     assert_true(insert_alias_range(@mutable alias_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..], 0u64, 32u64));
-    assert_true(alias_state.using_open_slots && alias_state.len == 32u64);
+    assert_true(alias_state.indexed_slots == 72u64 && alias_state.len == 32u64);
     // Duplicates at low and high indices rejected in O(1).
-    assert_true(!|ep|::alias_expand_insert_into(
+    assert_true(!|cat|::alias_expand_insert(
         @mutable alias_state,
         @mutable scratch.alias_entries[..],
         @mutable scratch.alias_slots[..],
         |cat|::AliasExpandKey { place_id: 100u64, proj_id: 1u64 }
     ));
-    assert_true(!|ep|::alias_expand_insert_into(
+    assert_true(!|cat|::alias_expand_insert(
         @mutable alias_state,
         @mutable scratch.alias_entries[..],
         @mutable scratch.alias_slots[..],
         |cat|::AliasExpandKey { place_id: 131u64, proj_id: 94u64 }
     ));
     // Undersized slot table on promotion fails closed without mutating state.
-    mutable tiny_state: |cat|::AliasExpandSliceState = |cat|::AliasExpandSliceState { len: 0u64, using_open_slots: false };
-    assert_true(insert_alias_range(@mutable tiny_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..8u64], 0u64, 8u64));
-    assert_true(!|ep|::alias_expand_insert_into(
+    mutable tiny_state: |cat|::AliasExpandState = |cat|::AliasExpandState { len: 0u64, indexed_slots: 0u64 };
+    assert_true(insert_alias_range(@mutable tiny_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..16u64], 0u64, 16u64));
+    assert_true(!|cat|::alias_expand_insert(
         @mutable tiny_state,
         @mutable scratch.alias_entries[..],
-        @mutable scratch.alias_slots[..8u64],
+        @mutable scratch.alias_slots[..16u64],
         |cat|::AliasExpandKey { place_id: 999u64, proj_id: 999u64 }
     ));
-    assert_true(tiny_state.len == 8u64 && !tiny_state.using_open_slots);
+    assert_true(tiny_state.len == 16u64 && tiny_state.indexed_slots == 0u64);
+    let boundary: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 999u64, proj_id: 999u64 };
+    assert_true(|cat|::alias_expand_insert(@mutable tiny_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..17u64], boundary));
+    assert_true(tiny_state.len == 17u64 && tiny_state.indexed_slots == 17u64);
+    assert_true(!|cat|::alias_expand_insert(@mutable tiny_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..17u64], boundary));
+    // A larger table changes every probe start. Re-index before checking a
+    // duplicate, then append a fresh key without losing the old entries.
+    assert_true(!|cat|::alias_expand_insert(@mutable tiny_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..], boundary));
+    let fresh: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 2000u64, proj_id: 4u64 };
+    assert_true(|cat|::alias_expand_insert(@mutable tiny_state, @mutable scratch.alias_entries[..], @mutable scratch.alias_slots[..], fresh));
+    assert_true(tiny_state.len == 18u64 && tiny_state.indexed_slots == 72u64);
 }
 
-public machine test_structural_locals_and_referents_unbounded_slices()
+public machine test_deep_record_referents_and_scratch_bounds()
     satisfies BorrowedStorageWriteFramesTests::run
     crashes? Trap {
-    // Build a 75-deep chain (> 65-frame legacy stack cap):
-    //   1..=73: Record -> child_a = id + 1
+    // Build a 75-deep chain.
+    //   1..=73: Record -> id + 1
     //   74:     MutableBorrow Ref -> target_type = 75
     //   75:     Scalar leaf
     mutable decls: [|slr|::TypeDeclRow; 75] = zero_value::<[|slr|::TypeDeclRow; 75]>();
-    init_deep_record_chain(@mutable decls[..], 0u64, 73u64);
+    mutable fields: [u64; 73];
+    init_deep_record_chain(@mutable decls[..], @mutable fields[..], 0u64, 73u64);
     decls[73u64] = |slr|::TypeDeclRow {
         type_id: 74u64,
         shape_kind: 2u64,
@@ -864,8 +834,7 @@ public machine test_structural_locals_and_referents_unbounded_slices()
         target_type: 75u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
     decls[74u64] = |slr|::TypeDeclRow {
         type_id: 75u64,
@@ -875,47 +844,43 @@ public machine test_structural_locals_and_referents_unbounded_slices()
         target_type: 0u64,
         array_has_literal_len: false,
         array_literal_len: 0u64,
-        child_a: 0u64,
-        child_b: 0u64
+        ..
     };
 
-    // Legacy 65-frame wrapper fails closed on depth 75.
-    let legacy_res: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], 1u64, 0u64, false);
-    assert_true(!legacy_res.finite);
-
-    // Caller-owned 80-frame slice succeeds past depth 65 and counts the deep mutable ref.
     mutable frames: [|slr|::WritableFrame; 80] = zero_value::<[|slr|::WritableFrame; 80]>();
-    let deep_res: |slr|::CarriedWritableSummary = |ep|::carried_writable_referents_slice(@decls[..], 1u64, 0u64, false, @mutable frames[..]);
+    let deep_res: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], @fields[..], 1u64, 0u64, false, @mutable frames[..]);
     assert_true(deep_res.finite && deep_res.exact_count == 1u64 && deep_res.element_view_count == 0u64);
 
     // Undersized 65-frame slice fails closed.
-    let tight_res: |slr|::CarriedWritableSummary = |ep|::carried_writable_referents_slice(@decls[..], 1u64, 0u64, false, @mutable frames[..65u64]);
+    let tight_res: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@decls[..], @fields[..], 1u64, 0u64, false, @mutable frames[..65u64]);
     assert_true(!tight_res.finite);
 
     // Unbounded slice `type_may_reach_sum_slice` with dirty `seen` buffer pre-filled with true.
     mutable seen: [bool8; 75] = zero_value::<[bool8; 75]>();
     fill_bools_true(@mutable seen[..], 0u64);
     mutable worklist: [u64; 75] = zero_value::<[u64; 75]>();
-    assert_true(!|ep|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    assert_true(!|slr|::type_may_reach_sum(@decls[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
 
     // Undersized scratch slices conservatively fail closed (`true`).
-    assert_true(|ep|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..74u64], @mutable worklist[..]));
-    assert_true(|ep|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..], @mutable worklist[..74u64]));
+    assert_true(|slr|::type_may_reach_sum(@decls[..], @fields[..], 1u64, @mutable seen[..74u64], @mutable worklist[..]));
+    assert_true(|slr|::type_may_reach_sum(@decls[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..74u64]));
 
     // Flipping leaf 75 to Sum (shape_kind = 1) reports reachable sum (`true`).
     decls[74u64].shape_kind = 1u64;
-    assert_true(|ep|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    assert_true(|slr|::type_may_reach_sum(@decls[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
 
     machine init_deep_record_chain(
         decls: @mutable [|slr|::TypeDeclRow],
+        fields: @mutable [u64],
         idx: u64,
         count: u64
     )
-        requires count <= decls.length && idx <= count && count <= 100u64
+        requires count <= decls.length && count <= fields.length && idx <= count && count <= 100u64
         terminates by count - idx {
         match idx >= count {
             true -> {},
             false -> {
+                fields[idx] = idx + 2u64;
                 decls[idx] = |slr|::TypeDeclRow {
                     type_id: idx + 1u64,
                     shape_kind: 0u64,
@@ -924,10 +889,10 @@ public machine test_structural_locals_and_referents_unbounded_slices()
                     target_type: 0u64,
                     array_has_literal_len: false,
                     array_literal_len: 0u64,
-                    child_a: idx + 2u64,
-                    child_b: 0u64
+                    first_field: idx,
+                    field_end: idx + 1u64
                 };
-                init_deep_record_chain(decls, idx + 1u64, count)
+                init_deep_record_chain(decls, fields, idx + 1u64, count)
             }
         }
     }
@@ -954,7 +919,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     mutable cursor: |wf|::ForwardedArgTargetsCursor = |wf|::ForwardedArgTargetsCursor { slot_count: 0u64, target_count: 0u64 };
     mutable offsets: [u32; 5];
     mutable targets: [|wf|::ForwardedArgTarget; 128];
-    assert_true(|ep|::forwarded_arg_targets_init(@mutable cursor, @mutable offsets[..]));
+    assert_true(|wf|::forwarded_arg_targets_init(@mutable cursor, @mutable offsets[..]));
 
     // Slot 0: 4 sentinel targets (must not be disturbed by heapsorting Slot 1).
     let s0_a: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
@@ -967,41 +932,41 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
         formal: 2u32,
         field_path_id: 5u64
     };
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], s0_a));
-    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], s0_b));
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], s0_a));
+    assert_true(|wf|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], s0_b));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     // Slot 1: 72 unsorted targets (48 unique + 24 duplicates) across all 3 kinds.
     push_unsorted_72(@mutable cursor, @mutable targets[..], 0u64);
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     // Slot 2: 24 non-decreasing targets (12 unique, each duplicated twice) -> non-decreasing fast path.
     push_non_decreasing_24(@mutable cursor, @mutable targets[..], 0u64);
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     // Slot 3: 12 strictly sorted targets -> strictly-sorted fast path.
     push_strict_12(@mutable cursor, @mutable targets[..], 0u64);
-    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+    assert_true(|wf|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
 
     assert_true(cursor.slot_count == 4u64 && cursor.target_count == 74u64);
 
     // Verify Slot 0 untouched.
-    let sp0: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 0u32);
+    let sp0: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 0u32);
     assert_true(sp0.start == 0u64 && sp0.end == 2u64);
     assert_true(|wf|::arg_target_eq(targets[0u64], s0_b) && |wf|::arg_target_eq(targets[1u64], s0_a));
 
     // Verify Slot 1 has all 48 unique targets in exact lexicographical order at [2..50).
-    let sp1: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 1u32);
+    let sp1: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 1u32);
     assert_true(sp1.start == 2u64 && sp1.end == 50u64);
     verify_slot1_48(@targets[..], 0u64);
 
     // Verify Slot 2 compacted from 24 -> 12 at [50..62).
-    let sp2: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 2u32);
+    let sp2: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 2u32);
     assert_true(sp2.start == 50u64 && sp2.end == 62u64);
     verify_linear_12(@targets[..], 50u64, 0u64);
 
     // Verify Slot 3 kept 12 strictly sorted targets at [62..74).
-    let sp3: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 3u32);
+    let sp3: |wf|::ForwardedArgSlotSpan = |wf|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 3u32);
     assert_true(sp3.start == 62u64 && sp3.end == 74u64);
     verify_linear_12(@targets[..], 62u64, 0u64);
 
@@ -1035,7 +1000,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
                     true -> (i * 29u64 + 7u64) % 48u64,
                     false -> ((i - 48u64) * 17u64 + 5u64) % 48u64
                 };
-                assert_true(|ep|::forwarded_arg_targets_push(cursor, targets, make_target_from_rank(rank)));
+                assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, make_target_from_rank(rank)));
                 push_unsorted_72(cursor, targets, i + 1u64)
             }
         }
@@ -1058,7 +1023,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
                     formal: k as u32,
                     field_path_id: k * 3u64
                 };
-                assert_true(|ep|::forwarded_arg_targets_push(cursor, targets, t));
+                assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, t));
                 push_non_decreasing_24(cursor, targets, i + 1u64)
             }
         }
@@ -1080,7 +1045,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
                     formal: i as u32,
                     field_path_id: i * 3u64
                 };
-                assert_true(|ep|::forwarded_arg_targets_push(cursor, targets, t));
+                assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, t));
                 push_strict_12(cursor, targets, i + 1u64)
             }
         }
@@ -1123,4 +1088,49 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
             }
         }
     }
+}
+
+public machine test_late_fields_and_shared_writable_paths()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap {
+    mutable rows: [|slr|::TypeDeclRow; 4] = [
+        |slr|::TypeDeclRow { type_id: 1u64, field_end: 4u64, .. },
+        |slr|::TypeDeclRow { type_id: 2u64, shape_kind: 6u64, .. },
+        |slr|::TypeDeclRow {
+            type_id: 3u64,
+            shape_kind: 2u64,
+            has_ref_or_elem_access: true,
+            ref_or_elem_access: 1u64,
+            target_type: 2u64,
+            ..
+        },
+        |slr|::TypeDeclRow { type_id: 4u64, first_field: 4u64, field_end: 6u64, .. }
+    ];
+    mutable fields: [u64; 6] = [2u64, 2u64, 3u64, 4u64, 3u64, 3u64];
+    mutable seen: [bool8; 4];
+    mutable worklist: [u64; 4];
+    mutable frames: [|slr|::WritableFrame; 4];
+    let paths: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 1u64, 0u64, false, @mutable frames[..]);
+    assert_true(paths.finite && paths.exact_count == 3u64);
+    assert_true(!|slr|::type_may_reach_sum(@rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    rows[3].shape_kind = 1u64;
+    assert_true(|slr|::type_may_reach_sum(@rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    let cases: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], @fields[..], 1u64, 0u64, false, @mutable frames[..]);
+    assert_true(cases.finite && cases.exact_count == 3u64);
+    rows[3].shape_kind = 0u64;
+    fields[5] = 1u64;
+    assert_true(!|slr|::carried_writable_referents(@rows[..], @fields[..], 1u64, 0u64, false, @mutable frames[..]).finite);
+    assert_true(!|slr|::type_may_reach_sum(@rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    fields[5] = 0u64;
+    assert_true(!|slr|::carried_writable_referents(@rows[..], @fields[..], 1u64, 0u64, false, @mutable frames[..]).finite);
+    assert_true(|slr|::type_may_reach_sum(@rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    fields[5] = 3u64;
+    assert_true(!|slr|::carried_writable_referents(@rows[..], @fields[..5u64], 1u64, 0u64, false, @mutable frames[..]).finite);
+    assert_true(|slr|::type_may_reach_sum(@rows[..], @fields[..5u64], 1u64, @mutable seen[..], @mutable worklist[..]));
+    rows[3].first_field = 6u64;
+    rows[3].field_end = 5u64;
+    assert_true(!|slr|::carried_writable_referents(@rows[..], @fields[..], 1u64, 0u64, false, @mutable frames[..]).finite);
+    assert_true(|slr|::type_may_reach_sum(@rows[..], @fields[..], 1u64, @mutable seen[..], @mutable worklist[..]));
+    rows[3].first_field = 4u64;
+    assert_true(|slr|::carried_writable_referents(@rows[..], @fields[..], 1u64, 0u64, false, @mutable frames[..]).exact_count == 2u64)
 }

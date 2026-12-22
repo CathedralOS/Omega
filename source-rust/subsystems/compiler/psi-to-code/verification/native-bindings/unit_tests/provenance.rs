@@ -692,20 +692,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
         .is_err()
     );
 
-    // Negative 5: non-View lifecycle (Initialize) or SelectedProvider rejects.
-    let mut wrong_op = base.clone();
-    wrong_op.access.access_lifecycle_plans[0].operation =
-        TerminalAccessLifecycleOperation::Initialize;
-    assert!(
-        function_field::check_table_issuers(
-            &wrong_op,
-            &op_boundary,
-            &evaluated,
-            &empty_retained,
-            profile,
-        )
-        .is_err()
-    );
+    // Negative 5: SelectedProvider lifecycle rejects.
     let mut selected_provider = base.clone();
     selected_provider.access.access_lifecycle_plans[0].execution =
         TerminalAccessLifecycleExecution::SelectedProvider;

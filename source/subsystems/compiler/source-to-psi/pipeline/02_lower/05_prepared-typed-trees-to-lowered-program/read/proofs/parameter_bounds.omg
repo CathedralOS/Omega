@@ -363,20 +363,7 @@ machine read_term(
         },
         |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) != |tside|::TY_KIND_MATHEMATICAL_SORT ->
             constrain(source, tables, resolved, typed, prepared, owner, term.generation, term.arena_index, program),
-        _ -> {
-            transition owner {
-                Target::Machine { machine_index, postcondition } -> {
-                    transition !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length {
-                        true -> {
-                            let target: |ir|::LoweredMachine = program.machines[machine_index];
-                            retain_identity(tables, resolved, typed, target, machine_index, term.generation, id - 1, program)
-                        },
-                        false -> false
-                    }
-                },
-                _ -> false
-            }
-        }
+        _ -> retain_math_predicate(tables, resolved, typed, prepared, owner, term.generation, id - 1, program)
     }
 }
 
@@ -413,6 +400,137 @@ machine retain_identity(
                         _ -> false
                     }
             }
+        }
+    }
+}
+
+machine retain_math_predicate(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: Target,
+    generation: u32,
+    slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    transition retain_no_wrap(tables, resolved, typed, prepared, owner, generation, slot, program) {
+        true -> true,
+        false ->
+            match owner {
+                Target::Machine { machine_index, postcondition } ->
+                    match !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length {
+                        true -> {
+                            let target: |ir|::LoweredMachine = program.machines[machine_index];
+                            retain_identity(tables, resolved, typed, target, machine_index, generation, slot, program)
+                        },
+                        false -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine is_unsigned_or_address_64(
+    pool: @|tside|::TypePool,
+    carrier: u32
+) -> bool8 {
+    carrier == |tside|::TYPE_ADDRESS || (|tside|::type_kind(pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(pool, carrier) == 0u32
+        && |tside|::type_data_b(pool, carrier) <= 64u32)
+}
+
+machine retain_no_wrap(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: Target,
+    generation: u32,
+    slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    transition {
+        generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length -> false,
+        owner in Target::Domain || owner in Target::Boundary -> false,
+        _ ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Call { value } -> retain_no_wrap_call(tables, resolved, typed, prepared, owner, generation, value, program),
+                _ -> false
+            }
+    }
+}
+
+machine retain_no_wrap_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: Target,
+    generation: u32,
+    call: |exprs|::TableCallExpression,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let head: u64 = call.callee.arena_index as u64;
+    let first: u64 = call.arguments.start.arena_index as u64;
+    let no_wrap_name: u32 = |rside|::lookup_name_id(@resolved.names, "no_wrap");
+    let callee: u32 = match head > 0 && head <= resolved.expr_syms.length {
+        true -> resolved.expr_syms[head - 1],
+        false -> 0u32
+    };
+    let callee_slot: u64 = (callee as u64) -| 1u64;
+    let named_no_wrap: bool8 = no_wrap_name != 0u32 && callee != 0u32 && callee_slot < resolved.symbol_name.length && mathematical_declaration(
+        resolved,
+        callee as u64
+    ) && resolved.symbol_name[callee_slot] == no_wrap_name;
+    transition {
+        !named_no_wrap || call.callee.generation != generation || call.receiver.arena_index != 0 || call.arguments.count != 2 -> false,
+        first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length || call.arguments.start.generation != generation ->
+            false,
+        _ ->
+            retain_no_wrap_args(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner,
+                generation,
+                tables.expressions.expression_handles[first - 1],
+                tables.expressions.expression_handles[first],
+                program
+            )
+    }
+}
+
+machine retain_no_wrap_args(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: Target,
+    generation: u32,
+    base_handle: |rel|::PageHandle,
+    len_handle: |rel|::PageHandle,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let base_idx: u64 = base_handle.arena_index as u64;
+    let len_idx: u64 = len_handle.arena_index as u64;
+    transition {
+        base_handle.generation != generation || len_handle.generation != generation -> false,
+        base_idx == 0 || len_idx == 0 || base_idx > typed.expr_types.length || len_idx > typed.expr_types.length -> false,
+        !is_unsigned_or_address_64(@typed.pool, typed.expr_types[base_idx - 1]) || !is_unsigned_or_address_64(@typed.pool, typed.expr_types[len_idx - 1]) ->
+            false,
+        _ -> {
+            let base_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, owner, base_idx - 1);
+            let len_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, owner, len_idx - 1);
+            let record_ok: bool8 = owner in Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32;
+            let machine_ok: bool8 = !(owner in Target::Record) && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
+                && len_subj.field == 0u32;
+            (record_ok || machine_ok) && retain_guard(
+                program,
+                owner,
+                |tside|::TYPE_U64,
+                |ir|::ScalarGuard::NoWrap { base: base_subj, length: len_subj, strict_u64: false }
+            )
         }
     }
 }
@@ -4859,12 +4977,18 @@ machine compound(
             let scalars: bool8 = value.field == 0 && lower.field == 0;
             let span: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.is_length && value.local == lower.local
                 && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
-            value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
-                program,
-                target,
-                typed.expr_types[test.left],
-                |ir|::ScalarGuard::DifferenceBound { value: value, lower: lower, upper: upper }
-            )
+            let max_const: bool8 = upper.local == 0 && scalars && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
+                && natural(prepared, diff.left) == 18446744073709551615i128;
+            match max_const {
+                true -> retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                false ->
+                    value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
+                        program,
+                        target,
+                        typed.expr_types[test.left],
+                        |ir|::ScalarGuard::DifferenceBound { value: value, lower: lower, upper: upper }
+                    )
+            }
         },
         _ -> {
             let sum: Pair = binary_pair(tables, typed, test.left);

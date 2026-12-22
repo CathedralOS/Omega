@@ -1,3 +1,4 @@
+use {psi_mathematical_integer_arithmetic}/binary/literals.omg;
 use {psi_mathematical_integer_arithmetic}/integer_theory.omg as theory;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as ints;
@@ -8,6 +9,26 @@ use typing/typing_and_conversion.omg as tc;
 use typing/inductive_blocks_test.omg as blocks;
 
 public trait IntegerSignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait BinarySignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait BitwiseSignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait IeeeSignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait BinaryDivisionTests {
     machine run()
         crashes? Trap;
 }
@@ -128,36 +149,26 @@ public machine test_verify_division_laws_and_signed_examples()
         equation(arena, terms, decls, integer, quotient, q);
         equation(arena, terms, decls, integer, remainder, r)
     }
+}
 
-    machine equation(
-        arena: @mutable |ints|::IntegerProofState,
-        terms: @mutable [|tw|::TermNode],
-        decls: @mutable [|tw|::Declaration],
-        integer: u32,
-        actual: u32,
-        expected: u32
-    ) {
-        let statement: u32 = |ints|::term_id(arena, terms, integer, actual, expected);
-        let proof: u32 = |ints|::term_refl(arena, terms, integer, expected);
-        _ = |ints|::arena_push_declaration(
-            arena,
-            decls,
-            |tw|::Declaration {
-                ty: statement,
-                has_body: true,
-                body: proof,
-                kind: |tw|::DeclarationKind::Ordinary,
-                ..
-            }
-        );
-    }
+machine equation(
+    arena: @mutable |ints|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    carrier: u32,
+    actual: u32,
+    expected: u32
+) {
+    let statement: u32 = |ints|::term_id(arena, terms, carrier, actual, expected);
+    let proof: u32 = |ints|::term_refl(arena, terms, carrier, expected);
+    _ = |ints|::arena_push_declaration(arena, decls, |tw|::Declaration { ty: statement, has_body: true, body: proof, kind: |tw|::DeclarationKind::Ordinary,.. });
 }
 
 public machine test_verify_integer_theory()
     satisfies IntegerSignatureTests::run
     crashes? Trap {
     mutable terms: [|tw|::TermNode; 131072];
-    mutable decls: [|tw|::Declaration; 168];
+    mutable decls: [|tw|::Declaration; 184];
     mutable slots: [|rm|::RemapSlot; 512];
     mutable work: [|tw|::RemapFrame; 320];
     mutable arena: |ints|::IntegerProofState;
@@ -172,12 +183,58 @@ public machine test_verify_integer_theory()
         @mutable decls[..],
         @mutable theory
     ));
+    let core: |ints|::IntegerCore = theory.core;
+    let cmp: |ints|::IntegerCompareOps = theory.compare_ops;
+    let integer: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_type);
+    let zero: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_zero);
+    let one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_one);
+    let minus_one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_one);
+    let minus_two: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_two);
+    let two: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, one);
+    let three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, two);
+    let four: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, three);
+    let boolean: u32 = |ints|::term_two(@mutable arena, @mutable terms[..]);
+    let yes: u32 = |ints|::term_two_one(@mutable arena, @mutable terms[..]);
+    let no: u32 = |ints|::term_two_zero(@mutable arena, @mutable terms[..]);
+    let bounded: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], theory.clamp_laws.int_clamp_range, zero, two);
+    let successor: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, successor, zero);
+    let predecessor: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_pred, zero);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, predecessor, minus_one);
+    let negated: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_neg, minus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, negated, two);
+    let sum: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], core.int_add, minus_two, three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, sum, one);
+    let difference: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], core.int_sub, one, three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, difference, minus_two);
+    let product: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], core.int_mul, minus_two, minus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, product, four);
+    let odd: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_odd, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, odd, minus_one);
+    let nonnegative: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], cmp.int_is_nonneg, zero);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, nonnegative, yes);
+    let positive: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], cmp.int_is_pos, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, positive, no);
+    let ordered: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], cmp.int_lt_bool, minus_two, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, ordered, yes);
+    let equal_le: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], cmp.int_le_bool, one, one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, equal_le, yes);
+    let clipped: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.clamp_laws.int_clamp_nonneg, minus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, clipped, zero);
+    let upper: u32 = |ints|::term_apply(@mutable arena, @mutable terms[..], bounded, three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, upper, two);
+    let lower: u32 = |ints|::term_apply(@mutable arena, @mutable terms[..], bounded, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, lower, zero);
+    let power: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.pow2_laws.int_pow2, two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, power, four);
+    let negative_power: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.pow2_laws.int_pow2, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, negative_power, zero);
     mutable levels: [|lv|::LevelNode; 1024];
     let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
     levels[0] = initial[0];
     levels[1] = initial[1];
     levels[2] = initial[2];
-    mutable checked_entries: [|tw|::SignatureEntry; 168];
+    mutable checked_entries: [|tw|::SignatureEntry; 184];
     let n: u64 = arena.term_count;
     transition n <= 131072 {
         false -> {
@@ -185,11 +242,11 @@ public machine test_verify_integer_theory()
         },
         true -> {
             let len: u32 = n as u32;
-            require_true(arena.declaration_count == 168);
+            require_true(arena.declaration_count == 184);
             let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
                 @mutable terms[..],
                 len,
-                @decls[..168],
+                @decls[..184],
                 0,
                 @mutable levels[..],
                 3,
@@ -211,4 +268,555 @@ public machine test_verify_integer_theory()
             require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 28);
         }
     }
+}
+
+public machine test_verify_binary_order_arithmetic_and_conversions()
+    satisfies BinarySignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 139];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_binary_order_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(|theory|::ensure_binary_arith_ops(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(!theory.has_core && arena.declaration_count == 77);
+    require_true(|theory|::ensure_binary_int_bridge(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(theory.has_core && arena.declaration_count == 125);
+    let ops: |ints|::BinaryOps = theory.binary_ops;
+    let arith: |ints|::BinaryArithOps = theory.binary_arith_ops;
+    let positive: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.bin_pos);
+    let signed: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.bin_int);
+    // Use the same 53-bit operands as the Rust kernel tests.
+    let max53: u128 = (1u128 << 53u128) - 1;
+    let b53: u128 = (1u128 << 52u128) + 0x123456789abcu128;
+    let a: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, max53);
+    let b: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, b53);
+    let sum: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.pos_add, a, b);
+    let expected_sum: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, max53 + b53);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], positive, sum, expected_sum);
+    let difference: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.pos_sub_int, a, b);
+    let expected_diff: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, max53 - b53);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, difference, expected_diff);
+    let product: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.pos_mul, a, b);
+    let expected_product: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, max53 * b53);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], positive, product, expected_product);
+
+    // Exercise signed arithmetic, sign ordering and the unique zero.
+    let minus_three: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 3);
+    let plus_two: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 2);
+    let plus_three: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 3);
+    let minus_six: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 6);
+    let minus_five: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 5);
+    let zero: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, true, 0);
+    let cancelled: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.bin_add, minus_three, plus_three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, cancelled, zero);
+    let negative: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.bin_sub, minus_three, plus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, negative, minus_five);
+    let mixed: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], arith.bin_mul, minus_three, plus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, mixed, minus_six);
+    let less: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], ops.bin_lt, minus_three, plus_two);
+    let boolean: u32 = |ints|::term_two(@mutable arena, @mutable terms[..]);
+    let yes: u32 = |ints|::term_two_one(@mutable arena, @mutable terms[..]);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, less, yes);
+
+    // Carry out of 140 consecutive one bits. This result cannot be
+    // computed by reducing the operands to machine integers.
+    let one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.pos_one);
+    let x0: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.pos_x0);
+    let x1: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.pos_x1);
+    let all_ones: u32 = repeat_bit(@mutable arena, @mutable terms[..], x1, one, 139);
+    let power: u32 = repeat_bit(@mutable arena, @mutable terms[..], x0, one, 140);
+    let carried: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], arith.pos_succ, all_ones);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], positive, carried, power);
+    let ordering: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp3);
+    let lt: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp_lt);
+    let eq: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp_eq);
+    let gt: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.cmp_gt);
+    let flipped_lt: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.cmp3_flip, lt);
+    let flipped_eq: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.cmp3_flip, eq);
+    let flipped_gt: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.cmp3_flip, gt);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_lt, gt);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_eq, eq);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_gt, lt);
+
+    // Reduce both directions using the integer core in the same signature.
+    let bridge: |ints|::BinaryIntBridge = theory.binary_int_bridge;
+    let unary: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.core.int_type);
+    let unary_minus_two: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.core.int_neg_two);
+    let unary_minus_three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.core.int_pred, unary_minus_two);
+    let decoded: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.bin_to_int, minus_three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], unary, decoded, unary_minus_three);
+    let encoded: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.int_to_bin, unary_minus_three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, encoded, minus_three);
+    let decoded_pos: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.bin_to_int, plus_three);
+    let roundtrip: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.int_to_bin, decoded_pos);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, roundtrip, plus_three);
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 139];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 139);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..139],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+        }
+    }
+
+    machine repeat_bit(
+        arena: @mutable |ints|::IntegerProofState,
+        terms: @mutable [|tw|::TermNode],
+        bit: u32,
+        head: u32,
+        count: u32
+    ) -> u32
+        terminates by count {
+        transition count == 0 {
+            true -> head,
+            false -> {
+                let value: u32 = |ints|::term_apply(arena, terms, bit, head);
+                repeat_bit(arena, terms, bit, value, count - 1)
+            }
+        }
+    }
+}
+
+public machine test_verify_signed_bitwise_operations()
+    satisfies BitwiseSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 48];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_integer_bitwise_ops(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(!theory.has_order_laws && arena.declaration_count == 40);
+    let core: |ints|::IntegerCore = theory.core;
+    let ops: |ints|::IntegerBitwiseOps = theory.bitwise_ops;
+    let integer: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_type);
+    let zero: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_zero);
+    let one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_one);
+    let minus_one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_one);
+    let minus_two: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_two);
+    let two: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, one);
+    let three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, two);
+    let minus_three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_pred, minus_two);
+    let minus_four: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_pred, minus_three);
+    // Exercise all four sign branches of each operation by conversion.
+    check_bits(@mutable arena, @mutable terms[..], @mutable decls[..], integer, ops, one, two, zero, three);
+    check_bits(@mutable arena, @mutable terms[..], @mutable decls[..], integer, ops, three, minus_two, two, minus_one);
+    check_bits(@mutable arena, @mutable terms[..], @mutable decls[..], integer, ops, minus_three, two, zero, minus_one);
+    check_bits(@mutable arena, @mutable terms[..], @mutable decls[..], integer, ops, minus_three, minus_two, minus_four, minus_one);
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 48];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 48);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..48],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+        }
+    }
+}
+
+machine check_bits(
+    arena: @mutable |ints|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    carrier: u32,
+    ops: |ints|::IntegerBitwiseOps,
+    x: u32,
+    y: u32,
+    expected_and: u32,
+    expected_or: u32
+) {
+    let conjunction: u32 = |ints|::term_apply2(arena, terms, ops.int_and, x, y);
+    let disjunction: u32 = |ints|::term_apply2(arena, terms, ops.int_or, x, y);
+    equation(arena, terms, decls, carrier, conjunction, expected_and);
+    equation(arena, terms, decls, carrier, disjunction, expected_or);
+}
+
+public machine test_verify_bitwise_laws()
+    satisfies BitwiseSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 228];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_integer_bitwise_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    let count: u64 = arena.term_count;
+    require_true(theory.bitwise_laws.int_add_oo == theory.binary_add_laws.int_add_oo);
+    require_true(|theory|::ensure_integer_bitwise_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(arena.term_count == count);
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 228];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 228);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..228],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+            // Substitute the proof of the preceding bound. Recheck only
+            // the final declaration against the verified prefix.
+            decls[227].body = decls[226].body;
+            let forged: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                all.term_len,
+                @decls[..],
+                227,
+                @mutable levels[..],
+                all.level_len,
+                @mutable checked_entries[..]
+            );
+            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 227);
+        }
+    }
+}
+
+public machine test_verify_binary_division_and_square_root()
+    satisfies BinaryDivisionTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 245];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_binary_div_sqrt_ops(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(theory.binary_int_bridge.int_to_bin_bin_to_int == 206);
+    require_true(arena.declaration_count == 242);
+    let ops: |ints|::BinaryOps = theory.binary_ops;
+    let div: |ints|::BinaryDivSqrtOps = theory.binary_div_sqrt;
+    let result_type: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], div.bin_div_rem_ty);
+    let two: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 2);
+    let four: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 4);
+    let five: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 5);
+    let zero: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 0);
+    let one: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 1);
+    let quotient: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.bin_pos_ctor, two);
+    let exact: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.bin_div_rem_mk, quotient, zero);
+    let remainder: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.bin_div_rem_mk, quotient, one);
+    let divided: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.pos_div_rem, four, two);
+    let rooted: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], div.pos_isqrt_rem, five);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], result_type, divided, exact);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], result_type, rooted, remainder);
+    let nine: u32 = |literals|::bin_pos_literal(@mutable arena, @mutable terms[..], ops, 9);
+    let three: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], ops, false, 3);
+    let perfect: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], div.bin_div_rem_mk, three, zero);
+    let square: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], div.pos_isqrt_rem, nine);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], result_type, square, perfect);
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable checked_entries: [|tw|::SignatureEntry; 245];
+    let n: u64 = arena.term_count;
+    transition n <= 131072 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let len: u32 = n as u32;
+            require_true(arena.declaration_count == 245);
+            // Check the common arithmetic prerequisites before the extension.
+            // The suffix reuses the checked signature and its term and level storage.
+            let prefix: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                len,
+                @decls[..207],
+                0,
+                @mutable levels[..],
+                3,
+                @mutable checked_entries[..]
+            );
+            require_true(prefix.status == |tc|::TYPE_OK);
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                prefix.term_len,
+                @decls[..],
+                207,
+                @mutable levels[..],
+                prefix.level_len,
+                @mutable checked_entries[..]
+            );
+            require_true(all.status == |tc|::TYPE_OK);
+            // The previous equation proves a different result. Recheck only
+            // the final declaration against the verified prefix.
+            decls[244].body = decls[243].body;
+            let forged: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                @mutable terms[..],
+                all.term_len,
+                @decls[..],
+                244,
+                @mutable levels[..],
+                all.level_len,
+                @mutable checked_entries[..]
+            );
+            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 244);
+        }
+    }
+}
+
+public machine test_ieee_keys_and_order_laws()
+    satisfies IeeeSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 118];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_ieee_order_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    let before: u64 = arena.term_count;
+    require_true(arena.declaration_count == 91 && !theory.has_core && !theory.has_binary_arith_ops);
+    require_true(|theory|::ensure_ieee_order_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(arena.term_count == before);
+    let ops: |ints|::IeeeOps = theory.ieee_ops;
+    let nan: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_nan);
+    let ninf: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_neg_inf);
+    let pinf: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_pos_inf);
+    let nz: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_neg_zero);
+    let z: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.binary_ops.bin_zero);
+    let zero: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.ieee_finite, z);
+    let n: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], theory.binary_ops, true, 3);
+    let neg: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.ieee_finite, n);
+    let yes: u32 = |ints|::term_two_one(@mutable arena, @mutable terms[..]);
+    let no: u32 = |ints|::term_two_zero(@mutable arena, @mutable terms[..]);
+    // The kernel reduces each comparison to its expected Two constructor.
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, nan, nan, no, no, no);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, pinf, nan, no, no, no);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, ninf, ninf, yes, no, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, pinf, pinf, yes, no, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, ninf, neg, no, yes, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, zero, pinf, no, yes, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, nz, zero, yes, no, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, neg, nz, no, yes, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, zero, neg, no, no, no);
+    // Try to prove the final false comparison by reflexivity on One.
+    let two: u32 = |ints|::term_two(@mutable arena, @mutable terms[..]);
+    let forged: u32 = |ints|::term_refl(@mutable arena, @mutable terms[..], two, yes);
+    verify_and_reject::<118>(@arena, @mutable terms[..], @mutable decls, forged);
+}
+
+machine check_order(
+    arena: @mutable |ints|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    ops: |ints|::IeeeOps,
+    x: u32,
+    y: u32,
+    eq: u32,
+    lt: u32,
+    le: u32
+) {
+    let two: u32 = |ints|::term_two(arena, terms);
+    let equal: u32 = |ints|::term_apply2(arena, terms, ops.ieee_eq, x, y);
+    let less: u32 = |ints|::term_apply2(arena, terms, ops.ieee_lt, x, y);
+    let weak: u32 = |ints|::term_apply2(arena, terms, ops.ieee_le, x, y);
+    equation(arena, terms, decls, two, equal, eq);
+    equation(arena, terms, decls, two, less, lt);
+    equation(arena, terms, decls, two, weak, le);
+}
+
+// Check the full signature, then retry only its last declaration against
+// the authenticated prefix with another well-scoped term as evidence.
+machine verify_and_reject<const N: u64>(
+    arena: @|ints|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration; N],
+    replacement: u32
+)
+    crashes? Trap
+    requires N > 0 {
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable entries: [|tw|::SignatureEntry; N];
+    require_true(arena.declaration_count == N && arena.term_count <= terms.length);
+    let count: u64 = arena.term_count;
+    transition count <= 4294967295 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(terms, count as u32, @decls[..], 0, @mutable levels[..], 3, @mutable entries[..]);
+            require_true(all.status == |tc|::TYPE_OK);
+            let last: u64 = N - 1;
+            decls[last].body = replacement;
+            let forged: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                terms,
+                all.term_len,
+                @decls[..],
+                last,
+                @mutable levels[..],
+                all.level_len,
+                @mutable entries[..]
+            );
+            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == last);
+        }
+    }
+}
+
+public machine test_ieee_narrow_widen_32()
+    satisfies IeeeSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 149];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_ieee_narrow_widen_law(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    let before: u64 = arena.term_count;
+    require_true(arena.declaration_count == 149 && !theory.has_core && !theory.has_ieee_order_laws);
+    require_true(|theory|::ensure_ieee_narrow_widen_law(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(arena.term_count == before);
+    let final_law: u32 = theory.ieee_narrow_widen_law.ieee_narrow_widen_32;
+    require_true(final_law == 148);
+    let wrong: u32 = decls[147].body;
+    verify_and_reject::<149>(@arena, @mutable terms[..], @mutable decls, wrong);
 }

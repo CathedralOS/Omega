@@ -1228,9 +1228,7 @@ impl<'a> Permissions<'_, 'a> {
         &self,
         id: semantic_vocabulary::BoundaryMachineId,
     ) -> Option<terminal_psi::StructuralAccess> {
-        use language_core::sealed_intrinsics::{
-            CoreEachOperation, CoreResidentOperation, RunSliceOperation,
-        };
+        use language_core::sealed_intrinsics::{CoreEachOperation, CoreResidentOperation};
         let execution = self
             .module
             .boundary_machine(id)?
@@ -1238,10 +1236,6 @@ impl<'a> Permissions<'_, 'a> {
             .as_ref()?
             .execution;
         match execution {
-            terminal_psi::CheckedBoundaryExecution::RunSlice(operation) => Some(match operation {
-                RunSliceOperation::Shared => terminal_psi::StructuralAccess::SharedBorrow,
-                RunSliceOperation::Mutable => terminal_psi::StructuralAccess::MutableBorrow,
-            }),
             terminal_psi::CheckedBoundaryExecution::CoreResident(operation) => match operation {
                 CoreResidentOperation::BorrowShared
                 | CoreResidentOperation::PinnedAsRef
@@ -1304,13 +1298,6 @@ impl<'a> Permissions<'_, 'a> {
             | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
             | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
             | terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
-            | terminal_psi::CheckedBoundaryExecution::AccessInitialize
-            | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
-            | terminal_psi::CheckedBoundaryExecution::AccessRelocate
-            | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-            | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-            | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
-            | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion

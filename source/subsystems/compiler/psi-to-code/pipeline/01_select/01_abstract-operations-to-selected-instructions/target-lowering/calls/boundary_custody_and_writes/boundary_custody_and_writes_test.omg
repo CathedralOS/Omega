@@ -129,24 +129,7 @@ public machine test_builtin_boundary_and_accessor_lowering()
     require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_OK);
 
     let wide_receipts: [u64; 18] = [
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64
+        1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64
     ];
     require_true(|bcw|::validate_accessor_access_with_receipts(@acc, @wide_receipts[..]) == |bcw|::ERR_OK);
 
@@ -167,75 +150,15 @@ public machine test_builtin_boundary_and_accessor_lowering()
     require_true(path_segs[19u64] == 77u64);
 }
 
-public machine test_run_custody_and_byte_writes()
+public machine test_byte_writes()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
     reaches none {
-    // Incremental run_field_offsets without prefix re-walk + overflow guard.
-    let offs: |bcw|::RunFieldOffsets = |bcw|::compute_run_field_offsets(16u64, 8u64, 0u64, 8u64, 24u64);
-    require_true(offs.error == |bcw|::ERR_OK);
-    require_true(offs.base == 24u64);
-    require_true(offs.length == 32u64);
-    require_true(offs.count == 40u64);
-
-    let ovf: |bcw|::RunFieldOffsets = |bcw|::compute_run_field_offsets(|bcw|::U32_MAX, 1u64, 0u64, 0u64, 0u64);
-    require_true(ovf.error == |bcw|::ERR_OFFSET_OVERFLOW);
-
-    // Run custody Split + Merge + ZeroedRun validation.
-    mutable rspec: |bcw|::RunCustodySpec;
-    rspec.op_kind = |bcw|::RUN_SPLIT;
-    rspec.execution_matches = true;
-    rspec.struct_arg_count = 1u64;
-    rspec.scalar_arg_count = 1u64;
-    rspec.first_access = |bcw|::ACCESS_OWNED;
-    rspec.result_type = 42u64;
-    rspec.contract_result_type = 42u64;
-    rspec.result_mult = |bcw|::MULT_AFFINE;
-    rspec.contract_result_mult = |bcw|::MULT_AFFINE;
-    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_OK);
-
-    rspec.op_kind = |bcw|::RUN_ZEROED_TYPED;
-    rspec.scalar_arg_count = 0u64;
-    rspec.element_matches = false;
-    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
-    rspec.element_matches = true;
-    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_OK);
-    rspec.op_kind = |bcw|::RUN_RETIRE_BYTES;
-    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_OK);
-    rspec.op_kind = 7u8;
-    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
-
-    // Invalid access/multiplicity tags must fail closed.
-    rspec.op_kind = |bcw|::RUN_SLICE;
-    rspec.first_access = 99u8;
-    rspec.expected_access = 99u8;
-    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
-    rspec.first_access = |bcw|::ACCESS_SHARED_BORROW;
-    rspec.expected_access = |bcw|::ACCESS_SHARED_BORROW;
-    rspec.result_mult = 2u8;
-    rspec.contract_result_mult = 2u8;
-    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
-
     // Byte field membership disjointness: fast-fail whole, fast-pass empty projected,
     // prefix overlap detected, sibling disjoint passes (including >16 projected paths).
     let sibling_row: |bcw|::PathRow = |bcw|::PathRow {
         segments: [
-            3u64,
-            7u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            3u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ],
         len: 2u64
     };

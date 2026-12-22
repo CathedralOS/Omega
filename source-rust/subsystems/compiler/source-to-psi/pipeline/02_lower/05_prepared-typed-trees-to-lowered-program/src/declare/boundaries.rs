@@ -377,32 +377,13 @@ impl BoundaryNamespace {
                         vec![terminal_psi::DeclaredResultLifetime { inputs, results }]
                     })
                 } else if let BoundaryMachineResult::Structural(output) = &result {
-                    // Trailing `@ResourceProfile` inputs on placement lifecycle
-                    // primitives are transient read-only profile queries that
-                    // never escape into the returned outcome.
-                    let excluded_profile_inputs = match execution.placement_operation() {
-                        Some(
-                            operation @ (terminal_psi::TerminalAccessLifecycleOperation::Initialize
-                            | terminal_psi::TerminalAccessLifecycleOperation::MoveOut
-                            | terminal_psi::TerminalAccessLifecycleOperation::Relocate),
-                        ) => operation.profile_operands().len(),
-                        _ => 0,
-                    };
-                    let candidate_parameters = if excluded_profile_inputs > 0
-                        && header.structural_parameters.len() > excluded_profile_inputs
-                    {
-                        &header.structural_parameters
-                            [..header.structural_parameters.len() - excluded_profile_inputs]
-                    } else {
-                        header.structural_parameters.as_slice()
-                    };
                     // An elided result lifetime takes its relation from one
                     // unambiguous reference input, or is caller-chosen when no
                     // input carries a borrow (lifetimes.md, "Returned views").
                     Some(
                         elided_boundary_result_lifetimes(
                             &module.types.structural_types,
-                            candidate_parameters,
+                            header.structural_parameters.as_slice(),
                             output,
                         )
                         .map_err(refusal)?,

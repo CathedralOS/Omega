@@ -91,9 +91,9 @@ public machine test_sealed_and_numeric_external_execution(
     require_true(rec_none.status == |ep|::EXT_OK && rec_none.execution_id == |ep|::EXEC_HOSTED_EXIT_PROCESS_I32);
 
     // Fixed-image intrinsics succeed only on UEFI.
-    let fixed_ok: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_FIXED_PROGRAM_STORAGE_ENTRY, |ep|::TARGET_KIND_UEFI_X86_64);
-    require_true(fixed_ok.status == |ep|::EXT_OK && fixed_ok.execution_id == |ep|::EXEC_PROGRAM_STORAGE_ENTRY);
-    let fixed_hosted: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_FIXED_PROGRAM_STORAGE_ENTRY, |ep|::TARGET_KIND_HOSTED);
+    let fixed_ok: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_FIXED_RETAINED_SUFFIX_START, |ep|::TARGET_KIND_UEFI_X86_64);
+    require_true(fixed_ok.status == |ep|::EXT_OK && fixed_ok.execution_id == |ep|::EXEC_PROGRAM_RETAINED_SUFFIX_START);
+    let fixed_hosted: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_FIXED_RETAINED_SUFFIX_START, |ep|::TARGET_KIND_HOSTED);
     require_true(fixed_hosted.status == |ep|::EXT_ERR_FIXED_IMAGE_TARGET);
 
     // Wasm intrinsics succeed only on Wasm targets.

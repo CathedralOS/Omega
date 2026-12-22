@@ -982,7 +982,8 @@ machine retained_alternative(
     program: @|lpir|::LoweredProgram,
     id: u64
 ) -> bool8 {
-    id > 0 && id <= program.guard_count && id <= program.guards.length && program.guards[id - 1].machine_id == 0 && program.guards[id - 1].predicate in |lpir|::ScalarGuard::Alternative
+    id > 0 && id <= program.guard_count && id <= program.guards.length && program.guards[id - 1].machine_id == 0 && (program.guards[id - 1].predicate in |lpir|::ScalarGuard::Alternative
+        || program.guards[id - 1].predicate in |lpir|::ScalarGuard::NoWrap)
 }
 
 machine direct_case_storage(

@@ -973,6 +973,14 @@ impl<'m> ModuleAnalyses<'m> {
         self.zeroed_cases.types()
     }
 
+    pub(crate) fn zeroed_cases(&self) -> &ZeroedCases<'m> {
+        &self.zeroed_cases
+    }
+
+    pub(crate) fn tracks_native_addresses(&self) -> bool {
+        self.tracks_native_addresses
+    }
+
     /// The affine walks of `machine`. They take the machine's borrowed-storage
     /// closure from this bundle's shared rows, unless the closure reaches a
     /// dynamic call, and share the bundle's call fences, type permissions and

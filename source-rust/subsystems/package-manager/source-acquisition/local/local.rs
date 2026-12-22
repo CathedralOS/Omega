@@ -106,6 +106,7 @@ pub fn capture_selected_local_source_input(
     )?;
     use crate::source_acquisition::tree::capture::FileBytes;
     let mut views = Vec::new();
+    let mut shared_digests = Vec::new();
     let mut entries = Vec::with_capacity(captured.entries.len());
     for entry in captured.entries {
         let node = match entry.kind {
@@ -116,8 +117,13 @@ pub fn capture_selected_local_source_input(
                 crate::source_acquisition::capture::CapturedSourceNode::File {
                     bytes: match bytes {
                         FileBytes::Owned(bytes) => bytes.into(),
-                        FileBytes::Text(text) => {
+                        FileBytes::Shared { bytes, digest } => {
+                            shared_digests.push((entry.relative_path.clone(), digest));
+                            bytes
+                        }
+                        FileBytes::Text { text, digest } => {
                             views.push((entry.relative_path.clone(), text.clone()));
+                            shared_digests.push((entry.relative_path.clone(), digest));
                             text.into()
                         }
                     },
@@ -138,6 +144,9 @@ pub fn capture_selected_local_source_input(
         })?;
     for (path, text) in views {
         tree.retain_text(&path, text);
+    }
+    for (path, digest) in shared_digests {
+        tree.retain_shared_digest(&path, digest);
     }
     Ok(CapturedLocalSource {
         requested_root,
@@ -234,7 +243,14 @@ pub fn capture_verified_package_source_snapshot(
                             crate::source_acquisition::tree::capture::FileBytes::Owned(bytes) => {
                                 bytes
                             }
-                            shared => shared.to_vec(),
+                            crate::source_acquisition::tree::capture::FileBytes::Shared {
+                                bytes,
+                                ..
+                            } => bytes.to_vec(),
+                            crate::source_acquisition::tree::capture::FileBytes::Text {
+                                text,
+                                ..
+                            } => text.as_bytes().to_vec(),
                         },
                         executable,
                     }

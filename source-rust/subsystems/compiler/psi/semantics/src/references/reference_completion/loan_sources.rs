@@ -516,7 +516,6 @@ pub(crate) fn provider_loan_access_indexed(
                 matches!(
                     decl.execution,
                     terminal_psi::CheckedBoundaryExecution::AccessView
-                        | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                             language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
                         )

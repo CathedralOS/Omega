@@ -15,7 +15,7 @@ pub mod reads;
 mod tree;
 
 pub use filesystem::SourceFileSystem;
-pub use tree::{CapturedSourceNode, CapturedSourceTree};
+pub use tree::{CapturedSourceNode, CapturedSourceTree, VerifiedContentDigest};
 
 /// Whether a local package's capture leaves out the root entry `name`: its
 /// `.git` metadata, its `omega.lock` control file and its `build/` output

@@ -132,7 +132,7 @@ machine prove_nat_pow2_nonneg(
     let s_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z_case, s_case, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // nat_pow2_le_double : Π(k : Nat). int_le (nat_pow2 k) (nat_pow2 (Succ k))
@@ -176,7 +176,7 @@ machine prove_nat_pow2_le_double(
     let applied_9: u32 = |ico|::term_apply(arena, terms, applied_8, equality);
     let applied_10: u32 = |ico|::term_apply(arena, terms, applied_9, raw);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, applied_10);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // nat_pow2_mono : Π(d k : Nat). int_le (nat_pow2 k) (nat_pow2 (nat_add d k))
@@ -220,7 +220,7 @@ machine prove_nat_pow2_mono(
     let s_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z_case, s_case, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // nat_pow2_add : Π(a y : Nat). Id Int (nat_pow2 (nat_add a y)) (int_mul (nat_pow2 a) (nat_pow2 y))
@@ -637,7 +637,7 @@ machine prove_int_pow2_mono(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, ha, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // 0 <= a -> Id Int (int_pow2 a) pa -> Id Int (int_mul pa pa) sq -> Id Int (int_pow2 (int_double a)) sq

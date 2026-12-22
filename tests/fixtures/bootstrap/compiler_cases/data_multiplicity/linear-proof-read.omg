@@ -1,0 +1,4 @@
+public data Token [linear, erased] {}
+public data Ticket [linear] { proof [erased]: u8; byte: u8; }
+machine peek(t: @Ticket) -> u8 { t.proof }
+machine main() -> u8 { 42 }

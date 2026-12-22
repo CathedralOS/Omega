@@ -178,6 +178,7 @@ public machine receiver_is_clean(
 // A constructor has no earlier resident to restore. Prove its owner's
 // obligations against its ordered arguments before the result can escape.
 public machine establishes(
+    machine_idx: u32,
     program: @|ir|::LoweredProgram,
     pool: @|types|::TypePool,
     inst: |ir|::LoweredInst,
@@ -192,6 +193,7 @@ public machine establishes(
         program.field_bound_count > program.field_bounds.length -> false,
         |ir|::field_bound_index_ready(program) ->
             satisfies_all_indexed(
+                machine_idx,
                 program,
                 pool,
                 inst,
@@ -203,10 +205,11 @@ public machine establishes(
                 |ir|::first_field_bound_for_owner(program, owner),
                 program.field_bound_count
             ),
-        _ -> satisfies_all(program, pool, inst, id, owner, masks, bits, verdict, program.field_bound_count)
+        _ -> satisfies_all(machine_idx, program, pool, inst, id, owner, masks, bits, verdict, program.field_bound_count)
     }
 
     machine satisfies_all_indexed(
+        machine_idx: u32,
         program: @|ir|::LoweredProgram,
         pool: @|types|::TypePool,
         inst: |ir|::LoweredInst,
@@ -224,10 +227,11 @@ public machine establishes(
             slot_one_based > program.field_bounds.length -> false,
             _ -> {
                 let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
-                transition bound.owner == owner && !establishes_path(program, pool, inst, id, bound, bound.depth, masks, bits, verdict) {
+                transition bound.owner == owner && !establishes_path(machine_idx, program, pool, inst, id, bound, bound.depth, masks, bits, verdict) {
                     true -> false,
                     false ->
                         satisfies_all_indexed(
+                            machine_idx,
                             program,
                             pool,
                             inst,
@@ -245,6 +249,7 @@ public machine establishes(
     }
 
     machine satisfies_all(
+        machine_idx: u32,
         program: @|ir|::LoweredProgram,
         pool: @|types|::TypePool,
         inst: |ir|::LoweredInst,
@@ -261,9 +266,9 @@ public machine establishes(
             remaining > program.field_bounds.length -> false,
             _ -> {
                 let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
-                transition bound.owner == owner && !establishes_path(program, pool, inst, id, bound, bound.depth, masks, bits, verdict) {
+                transition bound.owner == owner && !establishes_path(machine_idx, program, pool, inst, id, bound, bound.depth, masks, bits, verdict) {
                     true -> false,
-                    false -> satisfies_all(program, pool, inst, id, owner, masks, bits, verdict, remaining - 1)
+                    false -> satisfies_all(machine_idx, program, pool, inst, id, owner, masks, bits, verdict, remaining - 1)
                 }
             }
         }
@@ -273,6 +278,7 @@ public machine establishes(
 // Lowering orders constructor arguments by declaration. FieldBound
 // stores offsets in reverse, so start with the outermost argument.
 machine establishes_path(
+    machine_idx: u32,
     program: @|ir|::LoweredProgram,
     pool: @|types|::TypePool,
     inst: |ir|::LoweredInst,
@@ -304,6 +310,18 @@ machine establishes_path(
                                 first_max
                             ) || |guards|::within(verdict, right, second_max))
                         },
+                        |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> {
+                            let left: u32 = argument(program, owner, inst, (base.field as u64) -| 1);
+                            let right: u32 = argument(program, owner, inst, (length.field as u64) -| 1);
+                            base.field != 0 && length.field != 0 && left != 0 && right != 0 && left < id && right < id && |guards|::no_wrap_by_entry_or_range(
+                                program,
+                                verdict,
+                                machine_idx,
+                                left,
+                                right,
+                                strict_u64
+                            )
+                        },
                         _ -> false
                     }
                 }
@@ -322,7 +340,7 @@ machine establishes_path(
                 },
                 depth == 1 && bound.multiple != 0 && !unsigned_carrier(pool, program.insts[operand - 1].type_id) -> false,
                 depth == 1 -> proves(bound, operand, masks, bits, verdict),
-                _ -> establishes_path(program, pool, program.insts[operand - 1], value, bound, depth - 1, masks, bits, verdict)
+                _ -> establishes_path(machine_idx, program, pool, program.insts[operand - 1], value, bound, depth - 1, masks, bits, verdict)
             }
         }
     }

@@ -184,34 +184,6 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
             }
         };
         match plan.operation {
-            TerminalAccessLifecycleOperation::Relocate => {
-                let [run, destination, source_profile, destination_profile] =
-                    boundary.structural_parameters.as_slice()
-                else {
-                    return Err("run relocation lost its owners or their profile inputs");
-                };
-                let (vacant, _) = plan.storage.owned_content()?;
-                if !matches!(
-                    plan.storage.owner,
-                    terminal_psi::TerminalAccessOwner::Run { .. }
-                ) || run.access != StructuralAccess::Owned
-                    || destination.access != StructuralAccess::Owned
-                    || destination.multiplicity != StructuralMultiplicity::Linear
-                    || destination.structural_type != plan.storage.carrier
-                    || destination.qualifications.len() != 2
-                    || !destination.qualifications.contains(&plan.storage.granted)
-                    || !destination.qualifications.contains(&vacant)
-                    || !destination.projected_qualifications.is_empty()
-                    || [source_profile, destination_profile].iter().any(|profile| {
-                        profile.access != StructuralAccess::SharedBorrow
-                            || Some(profile.structural_type) != profile_type
-                    })
-                {
-                    return Err(
-                        "run relocation must own live and vacant backing and borrow both original profiles",
-                    );
-                }
-            }
             TerminalAccessLifecycleOperation::View => {
                 let [storage, profile] = boundary.structural_parameters.as_slice() else {
                     return Err("borrowed placement lost its storage and profile inputs");
@@ -225,53 +197,17 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                     );
                 }
             }
-            TerminalAccessLifecycleOperation::Initialize => {
-                let parameters = boundary.structural_parameters.as_slice();
-                let expected = if profile_type.is_some() { 3 } else { 2 };
-                if parameters.len() != expected {
-                    return Err("placement initialization lost its storage/value inputs");
-                }
-                let value = &parameters[1];
-                if value.structural_type != plan.schema
-                    || parameters[..2]
-                        .iter()
-                        .any(|parameter| parameter.access != StructuralAccess::Owned)
-                {
-                    return Err("placement initialization value differs from its schema");
-                }
-                if let Some(profile_type) = profile_type
-                    && (parameters[2].structural_type != profile_type
-                        || parameters[2].access != StructuralAccess::SharedBorrow)
-                {
-                    return Err(
-                        "placement initialization profile differs from its exact input type",
-                    );
-                }
-            }
-            TerminalAccessLifecycleOperation::MoveOut => {
-                let parameters = &boundary.structural_parameters;
-                if parameters.len() != if profile_type.is_some() { 2 } else { 1 } {
-                    return Err("placement extraction lost its storage input");
-                }
-                if boundary.structural_parameters[0].access != StructuralAccess::Owned {
-                    return Err("placement extraction must own its resident storage");
-                }
-                if let Some(profile_type) = profile_type
-                    && (parameters[1].structural_type != profile_type
-                        || parameters[1].access != StructuralAccess::SharedBorrow)
-                {
-                    return Err("placement extraction must borrow its original profile");
-                }
-            }
         }
-        validate_storage_with(module, plan, boundary, &type_index)?;
-        if plan.operation == TerminalAccessLifecycleOperation::View {
-            validate_access_view_content_with(
-                &type_index,
-                &module.types.scalar_qualifications,
-                plan,
-                &mut view_content_color,
-            )?;
+        validate_storage_with(module, plan, boundary)?;
+        match plan.operation {
+            TerminalAccessLifecycleOperation::View => {
+                validate_access_view_content_with(
+                    &type_index,
+                    &module.types.scalar_qualifications,
+                    plan,
+                    &mut view_content_color,
+                )?;
+            }
         }
         result_contract::access_result_contract_with(module, plan, boundary, &type_index)?;
         validate_image_fields_with(module, plan, &type_index)?;
@@ -313,10 +249,6 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                 || earlier.storage.base != plan.storage.base
                 || earlier.storage.length != plan.storage.length
                 || earlier.storage.granted != plan.storage.granted
-                || (earlier.operation != TerminalAccessLifecycleOperation::View
-                    && plan.operation != TerminalAccessLifecycleOperation::View
-                    && earlier.storage.owner_carrier() == plan.storage.owner_carrier()
-                    && earlier.storage.owned_content()? != plan.storage.owned_content()?)
                 || earlier.policy_plan_machine_identity != plan.policy_plan_machine_identity
                 || earlier.placement != plan.placement
                 || earlier.target != plan.target
@@ -604,7 +536,6 @@ fn validate_storage_with(
     module: &TerminalModule,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
-    type_index: &StructuralTypeIndex<'_>,
 ) -> Result<(), &'static str> {
     let storage = &plan.storage;
     crate::references::resident_references::validate_resident_owner_geometry(
@@ -613,108 +544,25 @@ fn validate_storage_with(
         storage.base,
         storage.length,
     )?;
-    let backing_segment = match storage.owner {
-        terminal_psi::TerminalAccessOwner::Extent => None,
-        terminal_psi::TerminalAccessOwner::Run {
-            carrier,
-            storage: backing,
-            count,
-            singleton,
-        } => {
-            if plan.operation == TerminalAccessLifecycleOperation::View
-                || singleton.is_some()
-                    != (plan.operation == TerminalAccessLifecycleOperation::Initialize)
-            {
-                return Err("typed run owner disagrees with its lifecycle operation");
-            }
-            let owner = type_index
-                .find(carrier)
-                .ok_or("typed run owner is absent")?;
-            let StructuralTypeShape::Record { fields, .. } = &owner.shape else {
-                return Err("typed run owner must be a linear record");
-            };
-            let backing = fields
-                .iter()
-                .find(|field| field.id == backing)
-                .ok_or("typed run backing field is absent")?;
-            let count = fields
-                .iter()
-                .find(|field| field.id == count)
-                .ok_or("typed run count field is absent")?;
-            if owner.owns_linear_claim
-                || owner.multiplicity != StructuralMultiplicity::Linear
-                || backing.id == count.id
-                || backing.relevance.is_erased()
-                || count.relevance.is_erased()
-                || backing.field_type.as_structural() != Some(storage.carrier)
-                || count
-                    .field_type
-                    .scalar_type()
-                    .and_then(|scalar| scalar.as_integer())
-                    .is_none_or(|integer| {
-                        integer.is_address()
-                            || integer.sign() != semantic_vocabulary::IntegerSign::Unsigned
-                            || integer.bits() != Some(64)
-                    })
-            {
-                return Err("typed run changed its owned backing or u64 count roles");
-            }
-            if let Some(singleton) = singleton
-                && !module
-                    .types
-                    .structural_domains
-                    .iter()
-                    .any(|domain| domain.id == singleton && domain.carrier == carrier)
-            {
-                return Err("typed run singleton qualification belongs to another carrier");
-            }
-            Some(terminal_psi::StructuralPathSegment::Field(backing.identity))
-        }
-    };
-    let region_field = (plan.operation == TerminalAccessLifecycleOperation::View)
-        .then(|| {
-            crate::references::resident_references::backing_range_region_field(
-                module,
-                storage.carrier,
-            )
-        })
-        .flatten();
+    match storage.owner {
+        terminal_psi::TerminalAccessOwner::Extent => {}
+    }
+    let region_field =
+        crate::references::resident_references::backing_range_region_field(module, storage.carrier);
     let granted_carrier = region_field.map_or(storage.carrier, |(_, region_type)| region_type);
-    let mut domains = [(storage.granted, granted_carrier); 3];
-    let mut domain_count = 1usize;
-    let content = match plan.operation {
+    match plan.operation {
         TerminalAccessLifecycleOperation::View => {
             if storage.vacant.is_some() || storage.resident.is_some() {
                 return Err("borrowed placement cannot declare owned content qualification roles");
             }
-            None
         }
-        operation => {
-            let (vacant, resident) = storage.owned_content()?;
-            domains[1] = (vacant, storage.carrier);
-            domains[2] = (resident, storage.owner_carrier());
-            domain_count = 3;
-            Some(
-                if operation == TerminalAccessLifecycleOperation::Initialize {
-                    vacant
-                } else {
-                    resident
-                },
-            )
-        }
-    };
-    let domains = &domains[..domain_count];
-    if domains.iter().enumerate().any(|(position, (identity, _))| {
-        domains[..position]
-            .iter()
-            .any(|(previous, _)| previous == identity)
-    }) || domains.iter().any(|(identity, carrier)| {
-        !module
-            .types
-            .structural_domains
-            .iter()
-            .any(|domain| domain.id == *identity && domain.carrier == *carrier)
-    }) {
+    }
+    if !module
+        .types
+        .structural_domains
+        .iter()
+        .any(|domain| domain.id == storage.granted && domain.carrier == granted_carrier)
+    {
         return Err("placement extent qualification roles are absent or aliased");
     }
     let parameter = boundary
@@ -723,27 +571,11 @@ fn validate_storage_with(
         .ok_or("placement extent input is absent")?;
     let input_multiplicity = match plan.operation {
         TerminalAccessLifecycleOperation::View => StructuralMultiplicity::Unrestricted,
-        TerminalAccessLifecycleOperation::Initialize
-        | TerminalAccessLifecycleOperation::MoveOut
-        | TerminalAccessLifecycleOperation::Relocate => StructuralMultiplicity::Linear,
-    };
-    let extracting = matches!(
-        plan.operation,
-        TerminalAccessLifecycleOperation::MoveOut | TerminalAccessLifecycleOperation::Relocate
-    );
-    let input_carrier = if extracting {
-        storage.owner_carrier()
-    } else {
-        storage.carrier
     };
     let mut backing_path_segments = [const {
         terminal_psi::StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex::ABSENT)
-    }; 2];
+    }; 1];
     let mut backing_path_len = 0usize;
-    if extracting && let Some(segment) = backing_segment {
-        backing_path_segments[backing_path_len] = segment;
-        backing_path_len += 1;
-    }
     if let Some((region_identity, _)) = region_field {
         backing_path_segments[backing_path_len] =
             terminal_psi::StructuralPathSegment::Field(region_identity);
@@ -754,10 +586,9 @@ fn validate_storage_with(
         &parameter.projected_qualifications,
         &backing_path_segments[..backing_path_len],
     );
-    if parameter.structural_type != input_carrier
+    if parameter.structural_type != storage.carrier
         || parameter.multiplicity != input_multiplicity
         || !backing_qualifications.contains(&storage.granted)
-        || content.is_some_and(|content| !parameter.qualifications.contains(&content))
     {
         return Err("placement extent input does not retain its exact grant and content");
     }

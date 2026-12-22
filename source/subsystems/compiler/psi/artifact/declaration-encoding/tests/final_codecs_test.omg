@@ -12,7 +12,8 @@ use declarations/structural_requirements.omg as clauses;
 public data FinalCodecsTestBufs {
     wire_a: [u8; 512];
     wire_b: [u8; 512];
-    field_in: |sf|::CanonicalStructuralField;
+    field_in: [|sf|::CanonicalStructuralSegment; 4];
+    segments: [|sf|::CanonicalStructuralSegment; 32];
     field_out: |sf|::CanonicalStructuralField;
     cat_in: |qt|::QuotientCatalogWire;
     cat_out: |qt|::QuotientCatalogWire;
@@ -46,14 +47,14 @@ public machine test_integer_leaf_operands()
     let bytes: @[u8] = "\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x0b\0\0\0\0\0\0\0\x01\x1c\0\0\0\0\0\0\0\x02\x40\0";
     mutable reader: |w|::WireReader = |w|::reader_new();
     mutable term: |leaf|::IntegerLeaf;
-    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
     assert_check(reader.offset == 25 && term.tag == |leaf|::LITERAL && term.low == 1 && term.high == 0);
     assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64 && term.segment_count == 0);
-    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
     assert_check(reader.offset == bytes.length && term.tag == |leaf|::CURRENT_FIELD && term.root == 1 && term.segment_count == 2);
     assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64);
-    assert_check(bufs.field_out.segments[0].tag == |sf|::SEG_CASE && bufs.field_out.segments[0].value == 11);
-    assert_check(bufs.field_out.segments[1].tag == |sf|::SEG_FIELD && bufs.field_out.segments[1].value == 28);
+    assert_check(bufs.segments[0].tag == |sf|::SEG_CASE && bufs.segments[0].value == 11);
+    assert_check(bufs.segments[1].tag == |sf|::SEG_FIELD && bufs.segments[1].value == 28);
 }
 
 public machine test_compact_literal_ranges()
@@ -105,7 +106,7 @@ public machine test_compact_literal_ranges()
         assert_check(|w|::write_u64(@mutable writer, @mutable scratch.wire_a[..], high) == |err|::CODEC_OK);
         mutable reader: |w|::WireReader = |w|::reader_new();
         mutable term: |leaf|::IntegerLeaf;
-        assert_check(|leaf|::decode_integer_leaf(@mutable reader, @scratch.wire_a[..], @mutable scratch.field_out.segments[..], @mutable term) == expected);
+        assert_check(|leaf|::decode_integer_leaf(@mutable reader, @scratch.wire_a[..], @mutable scratch.segments[..], @mutable term) == expected);
         match expected == |err|::CODEC_OK {
             true -> assert_check(term.low == low && term.high == high && term.integer.width_bits == width && reader.offset == writer.offset),
             false -> {}
@@ -121,14 +122,14 @@ public machine test_integer_leaf_paths_and_refusals()
     let extent: @[u8] = "\x01\0\0\0\x24\x09\0\0\0\0\0\0\0\0\0\0\0\x02\x40\0";
     mutable reader: |w|::WireReader = |w|::reader_new();
     mutable term: |leaf|::IntegerLeaf;
-    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
     assert_check(term.tag == |leaf|::ENTRY_FIELD && term.root == 9 && term.segment_count == 1 && reader.offset == entry.length);
-    assert_check(bufs.field_out.segments[0].tag == |sf|::SEG_REFERENT && term.integer.sub_tag == 4);
+    assert_check(bufs.segments[0].tag == |sf|::SEG_REFERENT && term.integer.sub_tag == 4);
     reader = |w|::reader_new();
-    assert_check(|leaf|::decode_integer_leaf(@mutable reader, extent, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, extent, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
     assert_check(term.tag == |leaf|::VIEW_EXTENT && term.root == 9 && term.segment_count == 0 && reader.offset == extent.length);
     reader = |w|::reader_new();
-    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.field_out.segments[0..0], @mutable term) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.segments[0..0], @mutable term) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
     assert_check(term.tag == |leaf|::VIEW_EXTENT);
     reject(@mutable bufs, "\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
     reject(@mutable bufs, "\x02\0\0\0\x03\x03", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
@@ -146,7 +147,7 @@ public machine test_integer_leaf_paths_and_refusals()
         crashes? Trap {
         mutable r: |w|::WireReader = |w|::reader_new();
         mutable row: |leaf|::IntegerLeaf;
-        assert_check(|leaf|::decode_integer_leaf(@mutable r, bytes, @mutable scratch.field_out.segments[..], @mutable row) == expected);
+        assert_check(|leaf|::decode_integer_leaf(@mutable r, bytes, @mutable scratch.segments[..], @mutable row) == expected);
     }
 }
 
@@ -158,7 +159,7 @@ public machine test_structural_requirements_preserve_order_and_extent()
     let bytes: @[u8] = "\xff\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02\xaa";
     mutable reader: |w|::WireReader = |w|::reader_new();
     reader.offset = 1;
-    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable bufs.field_out.segments[..]);
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable bufs.segments[..]);
     assert_check(span.status == |err|::CODEC_OK && span.clause_count == 2);
     assert_check(span.start == 1 && span.end == 15 && reader.offset == span.end);
     assert_check(|w|::read_u8(@mutable reader, bytes).value == 170);
@@ -224,7 +225,7 @@ machine check_list(
 )
     crashes? Trap {
     mutable reader: |w|::WireReader = |w|::reader_new();
-    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.segments[..]);
     assert_check(span.status == |err|::CODEC_OK && span.clause_count == 1 && span.start == 0 && span.end == bytes.length);
 }
 
@@ -248,7 +249,7 @@ public machine test_domain_guards()
     )
         crashes? Trap {
         mutable reader: |w|::WireReader = |w|::reader_new();
-        assert_check(|clauses|::decode_proposition(@mutable reader, bytes, @mutable scratch.field_out.segments[..]) == |err|::CODEC_OK);
+        assert_check(|clauses|::decode_proposition(@mutable reader, bytes, @mutable scratch.segments[..]) == |err|::CODEC_OK);
         assert_check(reader.offset == bytes.length);
         assert_check(reject_prefixes(scratch, bytes, bytes.length));
     }
@@ -264,7 +265,7 @@ public machine test_domain_guards()
             false -> true,
             true -> {
                 mutable reader: |w|::WireReader = |w|::reader_new();
-                let status: u8 = |clauses|::decode_proposition(@mutable reader, @bytes[..length - 1], @mutable scratch.field_out.segments[..]);
+                let status: u8 = |clauses|::decode_proposition(@mutable reader, @bytes[..length - 1], @mutable scratch.segments[..]);
                 match status == |err|::CODEC_OK {
                     true -> false,
                     false -> reject_prefixes(scratch, bytes, length - 1)
@@ -376,7 +377,7 @@ machine reject(
 )
     crashes? Trap {
     mutable reader: |w|::WireReader = |w|::reader_new();
-    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.segments[..]);
     assert_check(span.status == expected && span.clause_count == 0 && span.start == 0 && span.end == 0);
 }
 
@@ -420,13 +421,11 @@ public machine test_structural_fields_round_trip_and_refusals()
     assert_check(|sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_CMP_NOT_LESS_OR_EQUAL) == |err|::CODEC_OK);
     assert_check(|sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable bufs.wire_a[..], 7u8) == |err|::CODEC_ERR_INVALID_TAG);
 
-    bufs.field_in.root = 7u64;
-    bufs.field_in.seg_len = 4u64;
-    bufs.field_in.segments[0u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIELD, value: 11u64 };
-    bufs.field_in.segments[1u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIXED_INDEX, value: 3u64 };
-    bufs.field_in.segments[2u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_CASE, value: 5u64 };
-    bufs.field_in.segments[3u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_REFERENT, value: 0u64 };
-    assert_check(|sf|::encode_canonical_structural_field(@mutable wr, @mutable bufs.wire_a[..], @bufs.field_in) == |err|::CODEC_OK);
+    bufs.field_in[0u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIELD, value: 11u64 };
+    bufs.field_in[1u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIXED_INDEX, value: 3u64 };
+    bufs.field_in[2u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_CASE, value: 5u64 };
+    bufs.field_in[3u64] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_REFERENT, value: 0u64 };
+    assert_check(|sf|::encode_canonical_structural_field(@mutable wr, @mutable bufs.wire_a[..], 7u64, @bufs.field_in[..]) == |err|::CODEC_OK);
 
     let len_a: u64 = wr.offset;
     match len_a <= 512u64 {
@@ -441,13 +440,13 @@ public machine test_structural_fields_round_trip_and_refusals()
             assert_check(c1.status == |err|::CODEC_OK && c1.value == |sf|::IEEE_CMP_LESS_OR_EQUAL);
             assert_check(c2.status == |err|::CODEC_OK && c2.value == |sf|::IEEE_CMP_NOT_LESS_OR_EQUAL);
 
-            assert_check(|sf|::decode_canonical_structural_field(@mutable rd, @bufs.wire_a[..len_a], @mutable bufs.field_out) == |err|::CODEC_OK);
+            assert_check(|sf|::decode_canonical_structural_field(@mutable rd, @bufs.wire_a[..len_a], @mutable bufs.segments[..], @mutable bufs.field_out) == |err|::CODEC_OK);
             assert_check(|w|::reader_remaining(@rd, @bufs.wire_a[..len_a]) == 0u64);
             assert_check(bufs.field_out.root == 7u64 && bufs.field_out.seg_len == 4u64);
-            assert_check(bufs.field_out.segments[0u64].tag == 1u8 && bufs.field_out.segments[0u64].value == 11u64);
-            assert_check(bufs.field_out.segments[1u64].tag == 2u8 && bufs.field_out.segments[1u64].value == 3u64);
-            assert_check(bufs.field_out.segments[2u64].tag == 3u8 && bufs.field_out.segments[2u64].value == 5u64);
-            assert_check(bufs.field_out.segments[3u64].tag == 4u8);
+            assert_check(bufs.segments[0u64].tag == 1u8 && bufs.segments[0u64].value == 11u64);
+            assert_check(bufs.segments[1u64].tag == 2u8 && bufs.segments[1u64].value == 3u64);
+            assert_check(bufs.segments[2u64].tag == 3u8 && bufs.segments[2u64].value == 5u64);
+            assert_check(bufs.segments[3u64].tag == 4u8);
         },
         _ -> {
             crash Trap;

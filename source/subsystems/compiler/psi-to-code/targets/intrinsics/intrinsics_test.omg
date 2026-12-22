@@ -68,13 +68,21 @@ public machine test_retired_tag_and_identity_encodings(
     satisfies NativeIntrinsicsTests::run
     crashes? Trap {
     mutable out: [u8; 80];
-    // Tags 6 and 16 are retired; StaticInterrupt uses 17 and EmptyRunRelease uses 18.
+    // Tags 6, 10, 16, 18, 20, 21, 22, 23 are retired; StaticInterrupt uses 17.
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_6, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(10u8, 0u8, @mutable out[..]).ok);
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_16, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(18u8, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(20u8, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(21u8, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(22u8, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(23u8, 0u8, @mutable out[..]).ok);
     let r_int: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 2u8, @mutable out[..]);
     require_true(r_int.ok && r_int.len == 8u64 && out[0u64] == 17u8 && out[1u64] == 2u8 && out[7u64] == 0u8);
-    let r_rel: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_EMPTY_RUN_RELEASE, 0u8, @mutable out[..]);
-    require_true(r_rel.ok && r_rel.len == 8u64 && out[0u64] == 18u8 && out[1u64] == 0u8);
+    let r_suf: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, 0u8, @mutable out[..]);
+    require_true(r_suf.ok && r_suf.len == 8u64 && out[0u64] == 9u8 && out[1u64] == 0u8);
+    let r_view: |ti|::IdentityBytesResult = |ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, |ti|::ACCESS_LIFECYCLE_VIEW, @mutable out[..]);
+    require_true(r_view.ok && r_view.len == 8u64 && out[0u64] == 11u8 && out[1u64] == 2u8);
 
     // Builtin function big-endian ordinal at bytes 1..5.
     let r_bf: |ti|::IdentityBytesResult = |ti|::encode_builtin_function_identity(258u32, @mutable out[..]);
@@ -112,14 +120,17 @@ public machine test_retired_tag_and_identity_encodings(
     let r_acc: |ti|::IdentityBytesResult = |ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, |ti|::ACCESSOR_OP_READ, @mutable out[..]);
     require_true(r_acc.ok && r_acc.len == 76u64 && out[0u64] == 8u8 && out[75u64] == 3u8);
     require_true(|ti|::is_numeric_tag(|ti|::TAG_NAMED_FLOAT_CONVERSION, false));
-    require_true(!|ti|::is_numeric_tag(|ti|::TAG_EMPTY_RUN_RELEASE, false));
+    require_true(!|ti|::is_numeric_tag(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, false));
 
     // Simple identity encoding rejects unknown tags, complex multi-byte tags, non-zero unit subcodes,
-    // and out-of-range subcode enums.
+    // retired lifecycle subcodes, and out-of-range subcode enums.
     require_true(!|ti|::encode_simple_identity(28u8, 0u8, @mutable out[..]).ok);
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_BUILTIN_FUNCTION, 0u8, @mutable out[..]).ok);
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESSOR_SCALAR_ACCESS, 0u8, @mutable out[..]).ok);
-    require_true(!|ti|::encode_simple_identity(|ti|::TAG_EMPTY_RUN_RELEASE, 1u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_PROGRAM_IMAGE_RETAINED_SUFFIX_START, 1u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 1u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESS_LIFECYCLE, 3u8, @mutable out[..]).ok);
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 5u8, @mutable out[..]).ok);
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_RELOAD, 2u8, @mutable out[..]).ok);
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_READ, 6u8, @mutable out[..]).ok);

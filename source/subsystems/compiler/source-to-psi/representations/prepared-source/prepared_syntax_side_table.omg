@@ -323,6 +323,10 @@ public data PreparedSyntaxSideTable {
     closed_call_indexed_count: u32;
     closed_call_epoch: u16;
     sym_const: [ConstValue; MAX_PREPARED_SYMS];
+    // Unlike expression slots, the evaluated elements of a declared array
+    // remain addressable when preparation advances to another syntax page.
+    array_elements: [ConstValue; MAX_PREPARED_SYMS];
+    array_element_count: u64;
     expr_const: [ConstValue; MAX_PREPARED_EXPRS];
     sym_field_offset: [u32; MAX_PREPARED_SYMS];
     sym_field_count: [u32; MAX_PREPARED_SYMS];
@@ -445,6 +449,43 @@ public machine const_aggregate(
     }
 }
 
+// Array payloads keep the source handle for lowering. The two scalar
+// words of this aggregate hold a one-based start and an element count.
+public machine const_array(
+    expression: u32,
+    owner: u32,
+    first: u64,
+    count: u32
+) -> ConstValue {
+    ConstValue {
+        kind: CONST_AGGREGATE,
+        source_expression: expression,
+        source_module: owner,
+        u64_val: first +| 1,
+        i64_val: count as i64,
+        ..
+    }
+}
+
+public machine array_element(
+    prepared: @PreparedSyntaxSideTable,
+    array: ConstValue,
+    index: ConstValue
+) -> ConstValue {
+    let first: u64 = array.u64_val -| 1;
+    transition {
+        array.kind != CONST_AGGREGATE || array.u64_val == 0 || array.i64_val <= 0 || index.kind != CONST_UINT -> const_none(),
+        _ -> {
+            let count: u64 = array.i64_val as u64;
+            let slot: u64 = first +| index.u64_val;
+            transition index.u64_val < count && first +| count <= prepared.array_element_count && slot < prepared.array_elements.length {
+                true -> prepared.array_elements[slot],
+                false -> const_none()
+            }
+        }
+    }
+}
+
 public machine is_ok(
     prepared: @PreparedSyntaxSideTable
 ) -> bool8 {
@@ -497,6 +538,7 @@ public machine init_prepared_side_table(
         }
     };
     |record_layouts|::reset(@mutable prepared.record_plans);
+    prepared.array_element_count = 0;
     prepared.pending_bodies = 0;
     prepared.prepared_bodies = 0;
     prepared.open_count = 0;

@@ -118,9 +118,6 @@ fn verify_fixed_image_member(
         FixedImageOperation::ProgramImageRetainedSuffixStart => {
             (BundledFile::CoreProgramImage, core_revision::PROGRAM_IMAGE)
         }
-        FixedImageOperation::ProgramStorageEntry => {
-            return Err("legacy ProgramStorageEntry fixed-image operation is retired".into());
-        }
     };
     let catalog_path = |intrinsic| {
         SealedIntrinsicCatalog::exact_declaration(intrinsic)
@@ -188,9 +185,6 @@ fn verify_fixed_image_member(
 
     let parameters = match operation {
         FixedImageOperation::ProgramImageRetainedSuffixStart => String::new(),
-        FixedImageOperation::ProgramStorageEntry => {
-            return Err("legacy ProgramStorageEntry fixed-image operation is retired".into());
-        }
     };
     let exact = |path| {
         compound(
@@ -263,7 +257,6 @@ fn verify_fixed_image_member(
                     == BoundaryMachineResult::Scalar(ScalarType::Integer(address).into())
                 && text(module, declared.result_type)? == compiler_type_identity("address")
         }
-        FixedImageOperation::ProgramStorageEntry => false,
     };
     if !matches {
         return Err(

@@ -1,0 +1,1 @@
+data Secret [copy]{value:u8;}public data Bytes=[Secret;2];machine main()->u8{42}

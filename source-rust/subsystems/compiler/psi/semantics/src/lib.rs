@@ -115,12 +115,6 @@ pub use references::resident_references::{
 pub use storage::activation_storage;
 pub use storage::borrowed_storage;
 pub use storage::calling_storage::{callback_storage_has_slots, calling_abi_extent_dependencies};
-pub use storage::run_custody::{
-    ByteRunInitializeContract, ByteRunRetireContract, EmptyRunReleaseContract, RunDescriptorFields,
-    RunMergeContract, RunSliceContract, RunSplitContract, ZeroedRunInitializeContract,
-    byte_run_initialize_contract, byte_run_retire_contract, empty_run_release_contract,
-    run_merge_contract, run_slice_contract, run_split_contract, zeroed_run_initialize_contract,
-};
 pub use storage::storage_dependencies::{
     inline_storage_extent_dependencies, storage_operand_dependencies,
 };

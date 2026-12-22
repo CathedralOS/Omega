@@ -56,16 +56,10 @@ public const BEXEC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 public const BEXEC_NEAREST_IEEE_FLOAT: u8 = 4u8;
 public const BEXEC_ACCESSOR_SCALAR: u8 = 5u8;
 public const BEXEC_RETAINED_SUFFIX_START: u8 = 6u8;
-public const BEXEC_PROGRAM_STORAGE_ENTRY: u8 = 7u8;
 public const BEXEC_ACCESS_LIFECYCLE: u8 = 8u8;
-public const BEXEC_EMPTY_RUN_RELEASE: u8 = 9u8;
 public const BEXEC_STATIC_INTERRUPT: u8 = 10u8;
 public const BEXEC_NATIVE_BINDING: u8 = 11u8;
 public const BEXEC_FIXED_ACTIVATION: u8 = 12u8;
-public const BEXEC_RUN_PARTITION: u8 = 13u8;
-public const BEXEC_RUN_SLICE: u8 = 14u8;
-public const BEXEC_BYTE_RUN: u8 = 15u8;
-public const BEXEC_ZEROED_RUN: u8 = 16u8;
 public const BEXEC_WASM_MEMORY_GROW: u8 = 17u8;
 public const BEXEC_WASM_ATOMIC_WAIT32: u8 = 18u8;
 public const BEXEC_WASM_ATOMIC_WAIT64: u8 = 19u8;
@@ -84,12 +78,7 @@ public const BREAL_NORMALIZED_FOREIGN_CALL: u8 = 8u8;
 public const BREAL_ACCESSOR_SCALAR: u8 = 9u8;
 public const BREAL_RETAINED_SUFFIX_START: u8 = 10u8;
 public const BREAL_ACCESS_LIFECYCLE: u8 = 11u8;
-public const BREAL_EMPTY_RUN_RELEASE: u8 = 12u8;
 public const BREAL_STATIC_INTERRUPT: u8 = 13u8;
-public const BREAL_RUN_PARTITION: u8 = 14u8;
-public const BREAL_RUN_SLICE: u8 = 15u8;
-public const BREAL_BYTE_RUN: u8 = 16u8;
-public const BREAL_ZEROED_RUN: u8 = 17u8;
 public const BREAL_WASM_INTRINSIC: u8 = 18u8;
 public const BREAL_CORE_RESIDENT: u8 = 19u8;
 
@@ -702,20 +691,6 @@ public machine encode_boundary_execution_identity(
             |de|::dde_byte(enc, 12u8);
             |de|::dde_raw(enc, fixed_activation_bytes);
         },
-        exec.kind == BEXEC_EMPTY_RUN_RELEASE -> |de|::dde_byte(enc, 9u8),
-        exec.kind == BEXEC_RUN_PARTITION -> {
-            |de|::dde_byte(enc, 13u8);
-            |de|::dde_byte(enc, exec.sub_op);
-        },
-        exec.kind == BEXEC_RUN_SLICE -> {
-            |de|::dde_byte(enc, 14u8);
-            |de|::dde_byte(enc, exec.sub_op);
-        },
-        exec.kind == BEXEC_BYTE_RUN -> {
-            |de|::dde_byte(enc, 15u8);
-            |de|::dde_byte(enc, exec.sub_op);
-        },
-        exec.kind == BEXEC_ZEROED_RUN -> |de|::dde_byte(enc, 16u8),
         exec.kind == BEXEC_CORE_RESIDENT -> {
             |de|::dde_byte(enc, 19u8);
             |de|::dde_byte(enc, exec.sub_op);
@@ -730,7 +705,6 @@ public machine encode_boundary_execution_identity(
             |de|::dde_u64(enc, exec.boundary_id);
             |de|::dde_byte(enc, exec.sub_op);
         },
-        exec.kind == BEXEC_PROGRAM_STORAGE_ENTRY -> |de|::dde_byte(enc, 7u8),
         exec.kind == BEXEC_RETAINED_SUFFIX_START -> |de|::dde_byte(enc, 6u8),
         exec.kind == BEXEC_ACCESSOR_SCALAR -> {
             |de|::dde_byte(enc, 5u8);
@@ -772,23 +746,6 @@ public machine encode_boundary_builtin_realization(
     real: WireBoundaryRealization
 ) {
     transition {
-        real.kind == BREAL_EMPTY_RUN_RELEASE -> |de|::dde_byte(enc, 12u8),
-        real.kind == BREAL_RUN_PARTITION -> {
-            |de|::dde_byte(enc, 14u8);
-            |de|::dde_byte(enc, real.sub_op);
-        },
-        real.kind == BREAL_RUN_SLICE -> {
-            |de|::dde_byte(enc, 15u8);
-            |de|::dde_byte(enc, real.sub_op);
-        },
-        real.kind == BREAL_BYTE_RUN -> {
-            |de|::dde_byte(enc, 16u8);
-            |de|::dde_byte(enc, real.sub_op);
-        },
-        real.kind == BREAL_ZEROED_RUN -> {
-            |de|::dde_byte(enc, 17u8);
-            |de|::dde_u64(enc, real.boundary_or_element_id);
-        },
         real.kind == BREAL_CORE_RESIDENT -> {
             |de|::dde_byte(enc, 20u8);
             |de|::dde_byte(enc, real.sub_op);
@@ -1014,23 +971,7 @@ public machine encode_foreign_mechanism_header(
     transition {
         mechanism == MECH_FIXED_ACTIVATION -> {
             let tag_fa: [u8; 17] = [
-                64u8,
-                102u8,
-                105u8,
-                120u8,
-                101u8,
-                100u8,
-                45u8,
-                97u8,
-                99u8,
-                116u8,
-                105u8,
-                118u8,
-                97u8,
-                116u8,
-                105u8,
-                111u8,
-                110u8
+                64u8, 102u8, 105u8, 120u8, 101u8, 100u8, 45u8, 97u8, 99u8, 116u8, 105u8, 118u8, 97u8, 116u8, 105u8, 111u8, 110u8
             ];
             encode_string(enc, @tag_fa[..]);
             |de|::dde_raw(enc, fixed_activation_bytes);
@@ -1038,22 +979,7 @@ public machine encode_foreign_mechanism_header(
         },
         mechanism == MECH_COMPILER_IMPORT -> {
             let tag_ci: [u8; 16] = [
-                64u8,
-                99u8,
-                111u8,
-                109u8,
-                112u8,
-                105u8,
-                108u8,
-                101u8,
-                114u8,
-                45u8,
-                105u8,
-                109u8,
-                112u8,
-                111u8,
-                114u8,
-                116u8
+                64u8, 99u8, 111u8, 109u8, 112u8, 105u8, 108u8, 101u8, 114u8, 45u8, 105u8, 109u8, 112u8, 111u8, 114u8, 116u8
             ];
             encode_string(enc, @tag_ci[..]);
             |de|::dde_byte(enc, tag_or_dispatch);
@@ -1063,19 +989,7 @@ public machine encode_foreign_mechanism_header(
         },
         mechanism == MECH_BUILD_IMPORT -> {
             let tag_bi: [u8; 13] = [
-                64u8,
-                98u8,
-                117u8,
-                105u8,
-                108u8,
-                100u8,
-                45u8,
-                105u8,
-                109u8,
-                112u8,
-                111u8,
-                114u8,
-                116u8
+                64u8, 98u8, 117u8, 105u8, 108u8, 100u8, 45u8, 105u8, 109u8, 112u8, 111u8, 114u8, 116u8
             ];
             encode_string(enc, @tag_bi[..]);
             |de|::dde_raw(enc, @digest0[..]);
@@ -1090,16 +1004,7 @@ public machine encode_foreign_mechanism_header(
         },
         mechanism == MECH_COMPONENT -> {
             let tag_cmp: [u8; 10] = [
-                64u8,
-                99u8,
-                111u8,
-                109u8,
-                112u8,
-                111u8,
-                110u8,
-                101u8,
-                110u8,
-                116u8
+                64u8, 99u8, 111u8, 109u8, 112u8, 111u8, 110u8, 101u8, 110u8, 116u8
             ];
             encode_string(enc, @tag_cmp[..]);
             encode_string(enc, target_name);

@@ -1,4 +1,4 @@
-//! Activation claims, local storage slots, run partitions, and native code layouts.
+//! Activation claims, local storage slots, and native code layouts.
 
 // This module lowers operations that allocate, address, or partition function-local
 // storage homes during structural instruction selection. Each submodule owns one
@@ -14,8 +14,6 @@
 //     address/alignment queries, and GDT/FXSAVE register-state accesses).
 //   - `activation_storage`: lays out and splits/merges stack-backed activation
 //     claims whose payload lives immediately after the sum header in one local slot.
-//   - `run_partition`: lowers branchless `SplitRun`, `MergeRun`, `InitializeByteRun`,
-//     and `EstablishRunSlice` descriptor updates.
 //   - `native_code_layout`: copies a 24-byte `NativeCodeLayout` descriptor from its
 //     read-only image address into a local slot.
 
@@ -28,5 +26,4 @@ pub(crate) mod core_resident;
 pub(crate) mod local_storage;
 pub(crate) mod native_code_layout;
 pub(crate) mod primitive_locals;
-pub(crate) mod run_partition;
 pub(crate) mod structural_local;

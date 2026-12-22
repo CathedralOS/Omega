@@ -102,63 +102,6 @@ pub enum TargetUnitOperation {
         covered_case: semantic_vocabulary::StructuralCaseId,
         rejected_case: semantic_vocabulary::StructuralCaseId,
     },
-    SplitRun {
-        psi_operation: OperationId,
-        result_home: TargetStructuralHomeRequirement,
-        source: StructuralArgument,
-        cut: TargetUnitScalarArgumentSource,
-        source_base_offset: u32,
-        source_length_offset: u32,
-        source_count_offset: u32,
-        left_base_offset: u32,
-        left_length_offset: u32,
-        left_count_offset: u32,
-        right_base_offset: u32,
-        right_length_offset: u32,
-        right_count_offset: u32,
-        result_byte_size: u32,
-        result_alignment: u32,
-    },
-    MergeRun {
-        psi_operation: OperationId,
-        result_home: TargetStructuralHomeRequirement,
-        left: StructuralArgument,
-        right: StructuralArgument,
-        left_base_offset: u32,
-        left_length_offset: u32,
-        left_count_offset: u32,
-        right_base_offset: u32,
-        right_length_offset: u32,
-        right_count_offset: u32,
-        result_base_offset: u32,
-        result_length_offset: u32,
-        result_count_offset: u32,
-        result_byte_size: u32,
-        result_alignment: u32,
-    },
-    InitializeByteRun {
-        psi_operation: OperationId,
-        result_home: TargetStructuralHomeRequirement,
-        source: StructuralArgument,
-        source_base_offset: u32,
-        source_length_offset: u32,
-        result_base_offset: u32,
-        result_length_offset: u32,
-        result_count_offset: u32,
-        result_byte_size: u32,
-        result_alignment: u32,
-        element_layout: Option<(u64, u32)>,
-    },
-    EstablishRunSlice {
-        psi_operation: OperationId,
-        result_home: TargetStructuralHomeRequirement,
-        source: StructuralArgument,
-        source_pointer_offsets: Vec<u32>,
-        source_base_offset: u32,
-        source_count_offset: u32,
-        result_byte_size: u32,
-        result_alignment: u32,
-    },
     CoreResidentStore {
         psi_operation: OperationId,
         result_home: TargetStructuralHomeRequirement,
@@ -777,10 +720,6 @@ impl TargetUnitOperation {
             | Self::ReleaseActivationClaim { .. }
             | Self::SplitActivationClaim { .. }
             | Self::MergeActivationClaim { .. }
-            | Self::SplitRun { .. }
-            | Self::MergeRun { .. }
-            | Self::InitializeByteRun { .. }
-            | Self::EstablishRunSlice { .. }
             | Self::CoreResidentStore { .. }
             | Self::CoreResidentLoad { .. }
             | Self::CoreResidentProject { .. }
@@ -949,26 +888,6 @@ impl TargetUnitOperation {
                 ..
             }
             | Self::MergeActivationClaim {
-                psi_operation,
-                result_home,
-                ..
-            }
-            | Self::SplitRun {
-                psi_operation,
-                result_home,
-                ..
-            }
-            | Self::MergeRun {
-                psi_operation,
-                result_home,
-                ..
-            }
-            | Self::InitializeByteRun {
-                psi_operation,
-                result_home,
-                ..
-            }
-            | Self::EstablishRunSlice {
                 psi_operation,
                 result_home,
                 ..

@@ -65,14 +65,14 @@ fn lifecycle_liveness_retains_original_owner_and_projection_evidence() {
         result: None,
         kind: LegalizedScalarInstructionKind::AccessLifecycle {
             boundary: id(401),
-            operands: operation_operands::access_lifecycles::AccessLifecycleOperands::MoveOut {
+            operands: operation_operands::access_lifecycles::AccessLifecycleOperands::View {
                 storage: terminal_psi::StructuralArgument {
                     place: id(402),
                     path: vec![terminal_psi::StructuralPathSegment::RuntimeIndex {
                         index: id(403),
                         obligation: id(404),
                     }],
-                    access: terminal_psi::StructuralAccess::Owned,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
                 },
                 profile: terminal_psi::StructuralArgument {
                     place: id(412),

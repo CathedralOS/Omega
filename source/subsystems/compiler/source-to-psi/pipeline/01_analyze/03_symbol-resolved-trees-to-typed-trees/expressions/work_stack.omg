@@ -49,8 +49,9 @@ data ExprWorkItem [copy] {
     // Expression expansion and finish carry the selected contract embed
     // symbol instead, only down binary operators of a machine fact.
     index: u32;
-    // Assignment expansion types the target before visiting the value.
-    assignment_target: |rel|::PageHandle;
+    // An assignment uses the target type when expanding the RHS.
+    // An exclusive loan invalidates its target when the borrow finishes.
+    write_target: |rel|::PageHandle;
     direct_callee: u32;
     position: u32;
 }
@@ -199,7 +200,7 @@ machine expression_destination(
 ) -> u32 {
     let callee: u32 = work.direct_callee;
     transition {
-        work.assignment_target.arena_index != 0 -> |queries|::get_expr_type(typed, work.assignment_target),
+        work.write_target.arena_index != 0 -> |queries|::get_expr_type(typed, work.write_target),
         work.expected_type != 0 || callee == 0 || |rside|::overloaded(resolved, callee) -> work.expected_type,
         _ -> {
             let signature: u32 = |type_declarations|::get_sym_type(typed, callee);

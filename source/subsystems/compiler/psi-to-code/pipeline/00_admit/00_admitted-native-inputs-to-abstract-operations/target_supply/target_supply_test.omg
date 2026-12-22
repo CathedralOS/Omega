@@ -443,10 +443,10 @@ public machine test_runtime_boundaries_shared_receivers_and_folded_entry()
     assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, false, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, true, false, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_OWNED_ACTIVATION, false, false, false, false));
-    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ZEROED_RUN, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_CORE_RESIDENT, false, false, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, true, false, false));
-    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_RELOCATE, false, false, true, false));
-    assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_RELOCATE, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_VIEW, false, false, true, false));
+    assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_VIEW, false, false, false, false));
     assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, false, false, true));
 
     // Shared inherited receiver conflict detection (mirrors Rust `shared_inherited_receiver_compares_calling_promises`).

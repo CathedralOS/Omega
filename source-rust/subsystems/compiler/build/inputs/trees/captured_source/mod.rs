@@ -117,6 +117,26 @@ impl CapturedSourceEntry {
         }
     }
 
+    /// Construct a file entry reusing a BLAKE3 digest already computed and bound
+    /// to these exact immutable bytes by `CapturedSourceTree::content_digest_at`.
+    pub fn file_verified(
+        bytes: impl Into<Arc<[u8]>>,
+        digest: crate::source_acquisition::capture::VerifiedContentDigest,
+        executable: bool,
+    ) -> Self {
+        let bytes = bytes.into();
+        let digest = digest.as_bytes();
+        debug_assert_eq!(
+            digest,
+            crate::build_output::digest_encoder::content_identity(bytes.as_ref())
+        );
+        Self::File {
+            bytes,
+            digest,
+            executable,
+        }
+    }
+
     pub fn symlink(target: impl Into<Arc<[u8]>>) -> Self {
         let target = target.into();
         Self::Symlink {

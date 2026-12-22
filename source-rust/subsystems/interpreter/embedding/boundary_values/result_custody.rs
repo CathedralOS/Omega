@@ -7,11 +7,9 @@ use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::execution::{CompletedReturn, TerminalExecution};
 use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
-use crate::storage::provider_storage::{
-    ProviderStorageBinding, ProviderStorageSlot, ResidentStorageSlot,
-};
+use crate::storage::provider_storage::{ProviderStorageBinding, ProviderStorageSlot};
 use crate::storage::structural_storage::{StorageKey, cells};
-use arena::{Handle, HandleSet};
+use arena::HandleSet;
 use build_model::contracts::{EvaluationAccountingError, EvaluationResource};
 use std::marker::PhantomData;
 
@@ -20,7 +18,6 @@ pub(crate) struct ResultCustody<'storage> {
     payload_bytes: u64, // Deduplicated retained byte payload across all reachable views.
     byte_backing_identities: crate::SortedIdSet<usize>, // Prevents double-charging aliased byte backings.
     allocations: HandleSet<ProviderStorageSlot>, // Deduplicates reachable provider allocations.
-    residents: HandleSet<ResidentStorageSlot>,   // Deduplicates reachable resident storage slots.
     _storage_lifetime: PhantomData<&'storage ByteSequenceView>,
 }
 
@@ -37,7 +34,6 @@ impl<'storage> ResultCustody<'storage> {
             payload_bytes: 0,
             byte_backing_identities: crate::SortedIdSet::new(),
             allocations: HandleSet::new(),
-            residents: HandleSet::new(),
             _storage_lifetime: PhantomData,
         }
     }
@@ -168,30 +164,6 @@ impl<'storage> ResultCustody<'storage> {
             }
             self.allocations.insert(binding.allocation);
             self.add_cells(1)?;
-        }
-        if binding.resident != Handle::default() && !self.residents.contains(&binding.resident) {
-            match execution.provider_storage.residents.get(binding.resident) {
-                ResidentStorageSlot::Live { cells, .. } => {
-                    self.residents.insert(binding.resident);
-                    self.add_cells(cells.len().max(1))?;
-                    for custody in cells {
-                        custody.storage.measure_result_custody(execution, self)?;
-                    }
-                }
-                ResidentStorageSlot::PlainElements { elements, .. } => {
-                    self.residents.insert(binding.resident);
-                    self.add_cells(elements.len().max(1))?;
-                    for position in 0..elements.len() {
-                        if let Some(element) = elements.element(position) {
-                            execution.measure_result_storage(
-                                &StructuralRuntimePlace::from(element),
-                                self,
-                            )?;
-                        }
-                    }
-                }
-                ResidentStorageSlot::Empty => return Err(malformed()),
-            }
         }
         Ok(())
     }

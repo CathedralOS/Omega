@@ -1,0 +1,3 @@
+data Secret<T> [linear, erased] {}
+public data Wrapper<T> [linear] { proof [erased]: Secret<T>; }
+machine main() -> u8 { 42 }

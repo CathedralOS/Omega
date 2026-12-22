@@ -1,0 +1,4 @@
+public data Token [linear, erased] {}
+public data Ticket [linear] { proof [erased]: u8; byte: u8; }
+machine update(t: @mutable Ticket) { t.proof = 42; }
+machine main() -> u8 { 42 }

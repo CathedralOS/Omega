@@ -222,23 +222,17 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::StaticInterrupt { .. } => 254,
         CompilerBuiltinExecution::AccessLifecycle { .. } => 253,
         CompilerBuiltinExecution::FixedActivation(_) => 248,
-        CompilerBuiltinExecution::EmptyRunRelease => 249,
-        CompilerBuiltinExecution::RunPartition(_) => 247,
-        CompilerBuiltinExecution::RunSlice(_) => 246,
-        CompilerBuiltinExecution::ByteRun(_) => 245,
-        CompilerBuiltinExecution::ZeroedRun => 244,
         CompilerBuiltinExecution::CoreResident(_) => 239,
         CompilerBuiltinExecution::CoreResidentPinnedFieldMut => 240,
         CompilerBuiltinExecution::CoreEach(_) => 238,
         CompilerBuiltinExecution::AccessorScalarAccess { .. } => 250,
         CompilerBuiltinExecution::ProgramImageRetainedSuffixStart => 251,
-        CompilerBuiltinExecution::ProgramStorageEntry => 252,
         CompilerBuiltinExecution::HostedExitProcessI32 => 1,
         CompilerBuiltinExecution::HostedWriteByteI32 => 3,
         CompilerBuiltinExecution::WasmMemoryGrow => 241,
         CompilerBuiltinExecution::WasmAtomicWait32 => 242,
         CompilerBuiltinExecution::WasmAtomicWait64 => 243,
-        CompilerBuiltinExecution::WasmAtomicNotify => 244, // @Robustness: tag 244 is shared with `ZeroedRun`.
+        CompilerBuiltinExecution::WasmAtomicNotify => 244,
         CompilerBuiltinExecution::AlphaConsoleReadByte => 245,
         CompilerBuiltinExecution::AlphaConsoleWriteByte => 246,
         CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
@@ -267,7 +261,7 @@ fn hash_boundary_realization(
             boundary,
             operation,
         } => {
-            // Tag 12 is `EmptyRunRelease`; this matches the target-vocabulary encoder.
+            // Tag 12 is retired; this matches the target-vocabulary encoder.
             digest.byte(13);
             digest.raw(&boundary.get().to_le_bytes());
             digest.byte(operation.code());
@@ -275,23 +269,6 @@ fn hash_boundary_realization(
         BoundaryRealization::AccessLifecycle { boundary } => {
             digest.byte(11);
             digest.raw(&boundary.get().to_le_bytes());
-        }
-        BoundaryRealization::EmptyRunRelease => digest.byte(12),
-        BoundaryRealization::RunPartition(operation) => {
-            digest.byte(14);
-            digest.byte(*operation as u8);
-        }
-        BoundaryRealization::RunSlice(operation) => {
-            digest.byte(15);
-            digest.byte(*operation as u8);
-        }
-        BoundaryRealization::ByteRun(operation) => {
-            digest.byte(16);
-            digest.byte(*operation as u8);
-        }
-        BoundaryRealization::ZeroedRun { element } => {
-            digest.byte(17);
-            digest.raw(&element.get().to_le_bytes());
         }
         BoundaryRealization::CoreResident(operation) => {
             digest.byte(20);
@@ -307,7 +284,7 @@ fn hash_boundary_realization(
             digest.byte(*operation as u8);
         }
         BoundaryRealization::ProgramImageRetainedSuffixStart => digest.byte(10),
-        BoundaryRealization::WasmIntrinsic => digest.byte(17), // @Robustness: tag 17 is shared with `ZeroedRun`.
+        BoundaryRealization::WasmIntrinsic => digest.byte(17),
         BoundaryRealization::AlphaConsoleReadByte => digest.byte(18),
         BoundaryRealization::AlphaConsoleWriteByte => digest.byte(19),
         BoundaryRealization::AccessorScalarAccess(access) => {

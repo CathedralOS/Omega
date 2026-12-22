@@ -152,7 +152,6 @@ impl TerminalExecution<'_> {
                 allocation: existing_handle.unwrap_or_default(),
                 offset,
                 length: request.length,
-                resident: arena::Handle::default(),
             },
         )?;
         if existing_handle.is_none() {

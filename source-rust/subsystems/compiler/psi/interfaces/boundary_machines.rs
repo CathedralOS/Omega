@@ -270,17 +270,7 @@ pub enum CheckedBoundaryExecution {
         operation: language_core::sealed_intrinsics::HostedOperation,
         requirement: semantic_vocabulary::BoundaryMachineId,
     },
-    AccessInitialize,
-    AccessMoveOut,
-    AccessRelocate,
     AccessView,
-    EmptyRunRelease,
-    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
-    RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
-    ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
-    ZeroedRun {
-        element: semantic_vocabulary::StructuralTypeId,
-    },
     CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
     CoreResidentPinnedFieldMut {
         owner: semantic_vocabulary::StructuralTypeId,
@@ -314,17 +304,9 @@ impl CheckedBoundaryExecution {
             | Self::LayoutTargetFacts
             | Self::OwnedActivation(_)
             | Self::HostedPrimitive { .. }
-            | Self::EmptyRunRelease
-            | Self::RunPartition(_)
-            | Self::RunSlice(_)
-            | Self::ByteRun(_)
-            | Self::ZeroedRun { .. }
             | Self::CoreResident(_)
             | Self::CoreResidentPinnedFieldMut { .. }
             | Self::CoreEach(_)
-            | Self::AccessInitialize
-            | Self::AccessMoveOut
-            | Self::AccessRelocate
             | Self::AccessView
             | Self::AlphaConsoleReadByte
             | Self::AlphaConsoleWriteByte => None,
@@ -342,11 +324,6 @@ impl CheckedBoundaryExecution {
             | Self::LayoutTargetFacts
             | Self::OwnedActivation(_)
             | Self::HostedPrimitive { .. }
-            | Self::EmptyRunRelease
-            | Self::RunPartition(_)
-            | Self::RunSlice(_)
-            | Self::ByteRun(_)
-            | Self::ZeroedRun { .. }
             | Self::CoreResident(_)
             | Self::CoreResidentPinnedFieldMut { .. }
             | Self::CoreEach(_)
@@ -357,9 +334,6 @@ impl CheckedBoundaryExecution {
             | Self::StaticInterruptArrivalFrame
             | Self::AlphaConsoleReadByte
             | Self::AlphaConsoleWriteByte => None,
-            Self::AccessInitialize => Some(crate::TerminalAccessLifecycleOperation::Initialize),
-            Self::AccessMoveOut => Some(crate::TerminalAccessLifecycleOperation::MoveOut),
-            Self::AccessRelocate => Some(crate::TerminalAccessLifecycleOperation::Relocate),
             Self::AccessView => Some(crate::TerminalAccessLifecycleOperation::View),
         }
     }

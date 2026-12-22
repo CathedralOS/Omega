@@ -378,10 +378,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                                 .find(|plan| plan.boundary == boundary)?;
                             let crate::AccessResultContract::View {
                                 carrier: formed, ..
-                            } = crate::access_result_contract(self.module, plan).ok()?
-                            else {
-                                return None;
-                            };
+                            } = crate::access_result_contract(self.module, plan).ok()?;
                             if formed != carrier {
                                 return None;
                             }

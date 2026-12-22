@@ -49,10 +49,7 @@ wire_record! {
 
 wire_enum! {
     Operation: TerminalAccessLifecycleOperation, "access lifecycle operation" {
-        0 => Initialize,
-        1 => MoveOut,
         2 => View,
-        3 => Relocate,
     }
     Execution: TerminalAccessLifecycleExecution, "access lifecycle execution" {
         0 => SelectedProvider,
@@ -63,7 +60,6 @@ wire_enum! {
     }
     Owner: TerminalAccessOwner, "placement content owner" {
         0 => Extent,
-        1 => Run { carrier: Id, storage: Id, count: Id, singleton: OptionalId },
     }
 }
 
@@ -81,16 +77,12 @@ pub fn encode(writer: &mut Writer, plan: &TerminalAccessLifecyclePlan) -> Result
     writer.id(storage.length);
     writer.id(storage.granted);
     // A view borrows content it does not own, so it names no content domains.
-    if plan.operation == TerminalAccessLifecycleOperation::View {
-        if storage.vacant.is_some() || storage.resident.is_some() {
-            return Err(CodecError::NonCanonicalEncoding);
+    match plan.operation {
+        TerminalAccessLifecycleOperation::View => {
+            if storage.vacant.is_some() || storage.resident.is_some() {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
         }
-    } else {
-        let (vacant, resident) = storage
-            .owned_content()
-            .map_err(|_| CodecError::NonCanonicalEncoding)?;
-        writer.id(vacant);
-        writer.id(resident);
     }
     for identity in [
         plan.policy_identity,
@@ -114,10 +106,8 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<TerminalAccessLifecyclePlan, Co
     let base = Id::read(reader)?;
     let length = Id::read(reader)?;
     let granted = Id::read(reader)?;
-    let (vacant, resident) = if operation == TerminalAccessLifecycleOperation::View {
-        (None, None)
-    } else {
-        (Some(Id::read(reader)?), Some(Id::read(reader)?))
+    let (vacant, resident) = match operation {
+        TerminalAccessLifecycleOperation::View => (None, None),
     };
     Ok(TerminalAccessLifecyclePlan {
         boundary,

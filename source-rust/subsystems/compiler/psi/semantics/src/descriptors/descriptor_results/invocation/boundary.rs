@@ -146,16 +146,12 @@ pub(crate) fn boundary_call_write_effect_for_row(
     // Pure compiler-supplied custody transitions (`retire_empty`, `split`,
     // `merge`, `adopt_zeroed`, `retire_plain`) carry erased content-transfer
     // receipts after Stage 05 claim publication. They consume only owned
-    // runs/residents, have no service reach, and perform no caller-storage writes.
-    let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
+    // residents/each custody, have no service reach, and perform no caller-storage writes.
+    let is_pure_core_custody = declaration.declaration.as_ref().is_some_and(|decl| {
         use language_core::sealed_intrinsics::CoreResidentOperation;
         matches!(
             decl.execution,
-            terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-                | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
-                | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
-                | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
+            terminal_psi::CheckedBoundaryExecution::CoreEach(_)
                 | terminal_psi::CheckedBoundaryExecution::CoreResident(
                     CoreResidentOperation::Initialize
                         | CoreResidentOperation::InitializePinned
@@ -169,7 +165,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
                 )
         )
     });
-    if is_pure_run_custody
+    if is_pure_core_custody
         && declaration.published_service_ceiling.is_empty()
         && structural_arguments
             .iter()
@@ -182,47 +178,6 @@ pub(crate) fn boundary_call_write_effect_for_row(
                     )
             })
     {
-        return ProviderWriteEffect::None;
-    }
-    // Planned compiler-supplied access lifecycles (`initialize_from_profile`,
-    // `extract_resident`, `Run::{initialize,extract,relocate}_from_profile*`)
-    // also carry erased content-transfer receipts after Stage 05 claim
-    // publication. They consume owned extents/runs and read a shared profile
-    // without mutating caller-retained storage.
-    let is_planned_access_lifecycle = declaration.published_service_ceiling.is_empty()
-        && declaration
-            .declaration
-            .as_ref()
-            .and_then(|decl| match decl.execution {
-                terminal_psi::CheckedBoundaryExecution::AccessInitialize => {
-                    Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
-                }
-                terminal_psi::CheckedBoundaryExecution::AccessMoveOut => {
-                    Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut)
-                }
-                terminal_psi::CheckedBoundaryExecution::AccessRelocate => {
-                    Some(terminal_psi::TerminalAccessLifecycleOperation::Relocate)
-                }
-                _ => None,
-            })
-            .is_some_and(|op| {
-                module
-                    .access
-                    .access_lifecycle_plans
-                    .iter()
-                    .any(|plan| plan.boundary == *boundary && plan.operation == op)
-            })
-        && structural_arguments
-            .iter()
-            .zip(&declaration.structural_parameters)
-            .all(|(argument, parameter)| {
-                argument.access == parameter.access
-                    && matches!(
-                        argument.access,
-                        StructuralAccess::Owned | StructuralAccess::SharedBorrow
-                    )
-            });
-    if is_planned_access_lifecycle {
         return ProviderWriteEffect::None;
     }
     // Generated `AccessView` field accessors (`read`, `write`, `swap`, `take`)
@@ -390,16 +345,9 @@ pub(crate) fn boundary_call_write_effect_for_row(
         matches!(
             decl.execution,
             terminal_psi::CheckedBoundaryExecution::AccessView
-                | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
         )
     });
     if is_access_view_execution {
-        let is_run_slice = declaration.declaration.as_ref().is_some_and(|decl| {
-            matches!(
-                decl.execution,
-                terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-            )
-        });
         let preserves_all = structural_arguments
             .iter()
             .zip(&declaration.structural_parameters)
@@ -417,7 +365,6 @@ pub(crate) fn boundary_call_write_effect_for_row(
                         .is_some_and(|tip| {
                             let ident = module.identities.text(tip.declaration_identity);
                             matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
-                                || (is_run_slice && ident == Some("toolchain::Run"))
                         }),
                     StructuralAccess::Owned => machine
                         .structural_place_type(argument.place)

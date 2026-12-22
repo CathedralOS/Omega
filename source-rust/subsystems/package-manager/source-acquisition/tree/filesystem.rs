@@ -167,24 +167,33 @@ pub(crate) fn read_capability_file_observed(
     }
     let remaining = reserve_budget(metadata.len())?;
     use super::capture::FileBytes;
-    let reads = reads.filter(|_| display_path.extension().is_some_and(|ext| ext == "omg"));
-    let retained = reads.and_then(|reads| reads.lookup(display_path, &metadata));
+    let is_omega_source = display_path.extension().is_some_and(|ext| ext == "omg");
+    let retained = reads.and_then(|reads| reads.lookup_file(display_path, &metadata));
     let missing = retained.is_none();
-    let bytes = if let Some(text) = retained {
+    let bytes = if let Some(retained_bytes) = retained {
         if metadata.len() > remaining {
             return Err(SourceResolveError::TooManyBytes { limit });
         }
         let completed = file.metadata().at(display_path)?;
         require_unchanged_source_file(&metadata, &completed, display_path)?;
-        FileBytes::Text(text)
+        retained_bytes
     } else {
         let bytes =
             read_opened_file_bounded(&mut file, &metadata, display_path, remaining, limit, chunk)?;
         record_source_file_read("tree_capture", display_path, bytes.len() as u64);
-        if reads.is_some()
-            && let Ok(text) = std::str::from_utf8(&bytes)
-        {
-            FileBytes::Text(text.into())
+        if reads.is_some() {
+            let digest = std::sync::Arc::new(std::sync::OnceLock::new());
+            if is_omega_source && let Ok(text) = std::str::from_utf8(&bytes) {
+                FileBytes::Text {
+                    text: text.into(),
+                    digest,
+                }
+            } else {
+                FileBytes::Shared {
+                    bytes: bytes.into(),
+                    digest,
+                }
+            }
         } else {
             FileBytes::Owned(bytes)
         }
@@ -200,8 +209,8 @@ pub(crate) fn read_capability_file_observed(
     };
     require_unchanged_source_file(&metadata, &final_entry, display_path)?;
 
-    if missing && let (Some(reads), FileBytes::Text(text)) = (reads, &bytes) {
-        reads.retain(display_path, &metadata, text);
+    if missing && let Some(reads) = reads {
+        reads.retain_file(display_path, &metadata, &bytes);
     }
     let executable = capability_metadata_is_executable(&metadata);
     Ok((metadata, bytes, executable))

@@ -13,12 +13,30 @@ pub enum CapturedSourceNode {
     Symlink { target: PathBuf },
 }
 
+/// BLAKE3 content digest guaranteed to match a file node's exact immutable bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifiedContentDigest([u8; 32]);
+
+impl VerifiedContentDigest {
+    pub const fn as_bytes(self) -> [u8; 32] {
+        self.0
+    }
+}
+
+enum DigestSlot {
+    Shared(Arc<OnceLock<[u8; 32]>>),
+    Computed([u8; 32]),
+}
+
 #[derive(Default)]
 pub struct CapturedSourceTree {
     entries: Vec<(PathBuf, CapturedSourceNode)>, // Strictly sorted unique canonical relative paths; every ancestor is an explicit `Directory`.
     // Lazily validated UTF-8 views indexed alongside `entries` so repeated
     // reads share one `Arc<str>` without re-validating or copying bytes.
     utf8_views: Box<[OnceLock<Option<Arc<str>>>]>,
+    // Lazily computed BLAKE3 content digests indexed alongside `entries`;
+    // shared across overlapping local captures via `SourceReads`.
+    content_digests: Box<[OnceLock<DigestSlot>]>,
 }
 
 impl std::fmt::Debug for CapturedSourceTree {
@@ -82,13 +100,40 @@ impl record_storage::Record for CapturedSourceTree {
 
 impl CapturedSourceTree {
     fn from_sorted_entries(entries: Vec<(PathBuf, CapturedSourceNode)>) -> Self {
-        let utf8_views = std::iter::repeat_with(OnceLock::new)
-            .take(entries.len())
-            .collect();
+        let count = entries.len();
+        let utf8_views = std::iter::repeat_with(OnceLock::new).take(count).collect();
+        let content_digests = std::iter::repeat_with(OnceLock::new).take(count).collect();
         Self {
             entries,
             utf8_views,
+            content_digests,
         }
+    }
+
+    pub fn entries_slice(&self) -> &[(PathBuf, CapturedSourceNode)] {
+        &self.entries
+    }
+
+    /// Return the verified BLAKE3 content digest of the `File` entry at `index`,
+    /// computing it at most once across overlapping captures sharing the same
+    /// verified `SourceReads` observation.
+    pub fn content_digest_at(&self, index: usize) -> Option<VerifiedContentDigest> {
+        let (_, CapturedSourceNode::File { bytes, .. }) = self.entries.get(index)? else {
+            return None;
+        };
+        let digest = match self.content_digests[index].get() {
+            Some(DigestSlot::Shared(cell)) => *cell.get_or_init(|| {
+                crate::source_acquisition::digest_encoder::content_identity(bytes.as_ref())
+            }),
+            Some(DigestSlot::Computed(digest)) => *digest,
+            None => {
+                let computed =
+                    crate::source_acquisition::digest_encoder::content_identity(bytes.as_ref());
+                let _ = self.content_digests[index].set(DigestSlot::Computed(computed));
+                computed
+            }
+        };
+        Some(VerifiedContentDigest(digest))
     }
 
     fn get_index(&self, path: &Path) -> Option<usize> {
@@ -361,6 +406,15 @@ impl CapturedSourceTree {
         };
         assert!(std::ptr::eq(bytes.as_ref(), text.as_bytes()));
         let _ = self.utf8_views[index].set(Some(text));
+    }
+
+    pub(crate) fn retain_shared_digest(&self, path: &Path, digest: Arc<OnceLock<[u8; 32]>>) {
+        let index = self.get_index(path).expect("selected file");
+        debug_assert!(matches!(
+            self.entries[index].1,
+            CapturedSourceNode::File { .. }
+        ));
+        let _ = self.content_digests[index].set(DigestSlot::Shared(digest));
     }
 
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {

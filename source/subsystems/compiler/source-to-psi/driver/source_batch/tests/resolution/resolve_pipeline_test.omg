@@ -75,6 +75,59 @@ public machine test_call_keeps_the_address_and_length_of_an_unpacked_record()
     };
 }
 
+public machine test_projected_record_arguments_keep_the_callers_indices()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "data R<n: u64> {} data Pair<n: u64> { item: R<n>; } machine take<n: u64>(x: R<n>) {} machine f(n: u64, p: Pair<n>) { let { item } = move p; take::<n>(move item); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let other: @[u8] = "data R<n: u64> {} data Pair<n: u64> { item: R<n>; } machine take<n: u64>(x: R<n>) {} machine f(n: u64, m: u64, p: Pair<n>) { let { item } = move p; take::<m>(move item); }";
+    match |envelope|::parse_resolve_and_type_text(other, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_applied_record_fields_require_the_selected_index()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let same: @[u8] = "data R<size: u64> {} data Pair<size: u64> { item: R<size>; } machine f<n: u64>(x: R<n>) -> Pair<n> { Pair::<n> { item: x } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(same, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let other: @[u8] = "data R<size: u64> {} data Pair<size: u64> { item: R<size>; } machine f<n: u64, m: u64>(x: R<m>) -> Pair<n> { Pair::<n> { item: x } }";
+    match |envelope|::parse_resolve_and_type_text(other, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_named_receiver_binds_sibling_indices_until_a_write()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let nested: @[u8] = "data Inner<T, n: address> {} data Outer<T, X, n: address, k: u64> {} data P<T> { base: address; count: u64; live: Outer<T, Inner<T, base>, base, count>; } machine take<T, a: address, c: u64>(x: @mutable Outer<T, Inner<T, a>, a, c>) {} machine f<T>(p: @mutable P<T>) { let a: address = p.base; let c: u64 = p.count; take::<T, a, c>(@mutable p.live); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let other: @[u8] = "data R<n: u64> {} data Pair { n: u64; item: R<n>; } machine take<i: u64>(x: @R<i>) {} machine f(p: @Pair, q: @Pair) { let a: u64 = q.n; take::<a>(@p.item); }";
+    reject(other, @mutable workspace);
+    let changed: @[u8] = "data R<n: u64> {} data Pair { n: u64; item: R<n>; } machine take<i: u64>(x: @R<i>) {} machine f(p: @mutable Pair) { let a: u64 = p.n; p.n = 42; take::<a>(@p.item); }";
+    reject(changed, @mutable workspace);
+    let borrowed: @[u8] = "data R<n: u64> {} data Pair { n: u64; item: R<n>; } machine take<i: u64>(x: @R<i>) {} machine touch(n: @mutable u64) { let b: @mutable u64 = n; } machine f(p: @mutable Pair) { let a: u64 = p.n; touch(@mutable p.n); take::<a>(@p.item); }";
+    reject(borrowed, @mutable workspace);
+    let fresh: @[u8] = "data R<n: u64> {} data Pair { n: u64; item: R<n>; } machine take<i: u64>(x: @R<i>) {} machine f(p: @mutable Pair) { let a: u64 = p.n; p.n = 42; let b: u64 = p.n; take::<b>(@p.item); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(fresh, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+
+    machine reject(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap {
+        match |envelope|::parse_resolve_and_type_text(source, workspace) {
+            |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+            _ -> require_ok(false)
+        }
+    }
+}
+
 public machine test_computed_local_indices_survive_aliases_until_written()
     satisfies ResolvePipelineTests::run
     crashes? Trap {

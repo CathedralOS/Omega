@@ -98,9 +98,6 @@ impl TerminalExecution<'_> {
         else {
             return Err("provider storage result allocation has already retired".into());
         };
-        if binding.resident != arena::Handle::default() {
-            return Err("provider storage handback cannot discard resident custody".into());
-        }
         if binding.offset != 0 || binding.length != allocation.extent().length() {
             return Err("provider storage handback does not own its complete allocation".into());
         }
@@ -259,7 +256,6 @@ impl TerminalExecution<'_> {
                         allocation: arena::Handle::default(),
                         offset: 0,
                         length,
-                        resident: arena::Handle::default(),
                     },
                 )
                 .map(|descriptor| (lease, descriptor))

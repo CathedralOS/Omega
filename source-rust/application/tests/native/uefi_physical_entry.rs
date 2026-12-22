@@ -893,10 +893,7 @@ terminates?
         .iter()
         .find_map(|plan| {
             let terminal_semantics::AccessResultContract::View { result, .. } =
-                terminal_semantics::access_result_contract(module, plan).ok()?
-            else {
-                return None;
-            };
+                terminal_semantics::access_result_contract(module, plan).ok()?;
             Some((plan, result.projected_qualifications.first()?.domain))
         })
         .expect("firmware handoff must retain the table view's access policy");

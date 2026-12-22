@@ -3737,6 +3737,62 @@ machine constant_children(
     }
 }
 
+// Publish a contiguous payload after all children have folded. An alias
+// just copies the resulting ConstValue, including across page retries.
+machine array_constant(
+    expressions: @|exprs|::ExpressionTable,
+    elements: |rel|::PageHandleSpan,
+    expression: u32,
+    owner: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue {
+    let first: u64 = prepared.array_element_count;
+    let count: u64 = elements.count as u64;
+    let base: u64 = (elements.start.arena_index as u64) -| 1;
+    transition {
+        count > 0 && elements.start.arena_index == 0 -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+            |pside|::const_none()
+        },
+        first > prepared.array_elements.length || count > prepared.array_elements.length - first -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0);
+            |pside|::const_none()
+        },
+        !copy_elements(expressions, base, first, count, prepared) -> |pside|::const_none(),
+        _ -> {
+            prepared.array_element_count = first + count;
+            |pside|::const_array(expression, owner, first, elements.count)
+        }
+    }
+
+    machine copy_elements(
+        expressions: @|exprs|::ExpressionTable,
+        base: u64,
+        first: u64,
+        remaining: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> bool8
+        terminates by remaining {
+        let source: u64 = base +| (remaining -| 1);
+        let target: u64 = first +| (remaining -| 1);
+        transition {
+            remaining == 0 -> true,
+            source >= expressions.expression_handles.length || source >= expressions.handle_count as u64 || target >= prepared.array_elements.length -> false,
+            _ -> {
+                let child: u32 = expressions.expression_handles[source].arena_index;
+                let value: |pside|::ConstValue = |pside|::get_expr_const(prepared, child);
+                transition value.kind != |pside|::CONST_NONE {
+                    false -> false,
+                    true -> {
+                        prepared.array_elements[target] = value;
+                        copy_elements(expressions, base, first, remaining - 1, prepared)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine finish_prep_expr(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -3803,6 +3859,20 @@ machine finish_prep_expr(
                         |exprs|::ExpressionNode::Float { .. } -> |pside|::const_float(),
                         |exprs|::ExpressionNode::StructLiteral { value } if constant_children(@tables.expressions, SPAN_FIELDS, value.fields, value.fields.count, prepared) ->
                             |pside|::const_aggregate(handle.arena_index, resolved.active_module),
+                        |exprs|::ExpressionNode::ArrayLiteral { elements } if require_const ->
+                            array_constant(@tables.expressions, elements, handle.arena_index, resolved.active_module, prepared),
+                        |exprs|::ExpressionNode::Indexed { expression } if require_const -> {
+                            let array: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.collection.arena_index);
+                            let index: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.index.arena_index);
+                            let value: |pside|::ConstValue = |pside|::array_element(prepared, array, index);
+                            match value.kind == |pside|::CONST_NONE {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                                false -> {
+                                    prepared.metrics.projection_folded_count = increment_u32_saturating(prepared.metrics.projection_folded_count);
+                                }
+                            };
+                            value
+                        },
                         |exprs|::ExpressionNode::ArrayLiteral { elements } if constant_children(@tables.expressions, SPAN_EXPRESSIONS, elements, elements.count, prepared) ->
                             |pside|::const_aggregate(handle.arena_index, resolved.active_module),
                         |exprs|::ExpressionNode::String { .. } -> |pside|::const_aggregate(handle.arena_index, resolved.active_module),
@@ -4677,8 +4747,8 @@ machine drain_with_initializers(
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.start, false, prepared);
                                                 },
                                                 |exprs|::ExpressionNode::Indexed { expression } -> {
-                                                    push_work(stack, WORK_EXPR_EXPAND, expression.index, false, prepared);
-                                                    push_work(stack, WORK_EXPR_EXPAND, expression.collection, false, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.index, work.require_const, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.collection, work.require_const, prepared);
                                                 },
                                                 |exprs|::ExpressionNode::Membership { expression } -> {
                                                     let indices: |rel|::PageHandleSpan = expression.domain_arguments;

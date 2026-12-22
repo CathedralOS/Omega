@@ -85,7 +85,7 @@ machine prove_int_clamp_nonneg_nonneg(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_clamp_nonneg_of_nonneg : Π(x : Int). int_le int_zero x -> Id Int (int_clamp_nonneg x) x
@@ -189,7 +189,7 @@ machine prove_int_le_clamp_nonneg(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, ascribe);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_clamp_nonneg_le_of_le : Π(a y : Int). int_le a y -> int_le int_zero y -> int_le (int_clamp_nonneg a) y
@@ -239,7 +239,7 @@ machine prove_int_clamp_nonneg_le_of_le(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_1);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_clamp_nonneg_lt_of_lt : Π(a y : Int). int_lt a y -> int_lt int_zero y -> int_lt (int_clamp_nonneg a) y
@@ -289,7 +289,7 @@ machine prove_int_clamp_nonneg_lt_of_lt(
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_1);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_sub_lt_monotone_antitone_left :
@@ -376,7 +376,7 @@ machine prove_int_sub_lt_monotone_antitone_left(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_sub_lt_monotone_antitone_right :
@@ -434,7 +434,7 @@ machine prove_int_sub_lt_monotone_antitone_right(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt_to_sub_pos : Π(b m : Int). int_lt b m -> int_lt int_zero (m - b)
@@ -480,7 +480,7 @@ machine prove_int_lt_to_sub_pos(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_10);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_clamp_nonneg_of_le_zero : Π(x : Int). int_le x int_zero -> Id Int (int_clamp_nonneg x) int_zero
@@ -552,7 +552,7 @@ machine prove_int_clamp_nonneg_mono(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, apply_four);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_clamp_range : Int -> Int -> Int -> Int
@@ -697,7 +697,7 @@ machine prove_int_clamp_range_mono(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_sub_def_eq : Π(a b : Int). Id Int (int_sub a b) (int_add a (int_neg b))

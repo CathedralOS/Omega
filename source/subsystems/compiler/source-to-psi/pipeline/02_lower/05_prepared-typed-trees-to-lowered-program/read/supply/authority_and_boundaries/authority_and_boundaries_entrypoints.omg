@@ -79,30 +79,16 @@ public machine read_boundary_dispatch(
     |bnd|::read_boundary_dispatch(input)
 }
 
-public machine validate_run_custody_placement(
-    input: @|bnd|::RunCustodyInput
-) -> u64 {
-    |bnd|::validate_run_custody_placement(input)
-}
-
 public machine classify_sealed_boundary_execution(
-    intrinsic_kind: u64,
-    has_zeroed_element: bool8,
-    zeroed_element_id: u64
+    intrinsic_kind: u64
 ) -> |bnd|::BoundaryExecutionResult {
-    |bnd|::classify_sealed_boundary_execution(intrinsic_kind, has_zeroed_element, zeroed_element_id)
+    |bnd|::classify_sealed_boundary_execution(intrinsic_kind)
 }
 
 public machine boundary_execution_suppresses_reference_outputs(
     execution_kind: u64
 ) -> bool8 {
     |bnd|::boundary_execution_suppresses_reference_outputs(execution_kind)
-}
-
-public machine validate_specialized_run_boundary(
-    input: @|bnd|::SpecializedRunBoundaryInput
-) -> u64 {
-    |bnd|::validate_specialized_run_boundary(input)
 }
 
 public machine record_requires_explicit_disposal(
