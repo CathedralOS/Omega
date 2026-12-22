@@ -13,6 +13,7 @@ use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 use driver/source_batch/adapter_requests.omg;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/packed_syntax.omg as packed;
+use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/resolve_source_batch.omg as resolve;
 use driver/source_batch/type_source_batch.omg as typing;
 
@@ -790,6 +791,7 @@ public machine load_page(
     page: @PreparedPage,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
+    prepared.expressions_empty = false;
     prepared.expr_const = page.expr_const;
     prepared.calls = page.calls;
 }
@@ -853,6 +855,21 @@ public machine clear_expressions(
     }
 }
 
+// A wholesale column clear stages its zero value in the frame of the machine
+// that owns it, and that frame is probed on entry whether or not the clear
+// runs. Each helper owns one column, so callers keep small frames.
+machine clear_page_expr_const(
+    page: @mutable PreparedPage
+) {
+    page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
+}
+
+machine clear_page_calls(
+    page: @mutable PreparedPage
+) {
+    page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
+}
+
 // On first use the incoming storage can contain arbitrary scratch.
 // Later visits overwrite the new prefix and retire only the old tail.
 machine resize_page(
@@ -861,8 +878,8 @@ machine resize_page(
 ) {
     match page.generation == 0 || page.expr_count > page.calls.length {
         true -> {
-            page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
-            page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
+            clear_page_expr_const(page);
+            clear_page_calls(page);
         },
         false -> {
             let old: u64 = page.expr_count;
@@ -1096,8 +1113,6 @@ public machine prepare_with_entry(
     prepare_with_adapters(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, @empty[..])
 }
 
-// An adapter is a requested specialization, not an extra source call.
-// Wait for every header before seeding it into the normal body pass.
 public machine prepare_with_adapters(
     roots: @|parser|::ParsedRootItems,
     entry: @|resolve|::ResolvedPage,
@@ -1110,17 +1125,55 @@ public machine prepare_with_adapters(
     output: @mutable [PreparedPage],
     requests: @[|adapter_requests|::Request]
 ) -> ModuleResult {
+    mutable prior: |typing|::TypedPage;
+    mutable restored: |syntax|::ParsedText;
+    mutable scratch_types: |typing|::TypedPage;
+    mutable scratch_page: PreparedPage;
+    prepare_with_scratch(
+        roots,
+        entry,
+        additional,
+        bindings,
+        pages,
+        resolved,
+        typed,
+        prepared,
+        output,
+        requests,
+        @mutable prior,
+        @mutable restored,
+        @mutable scratch_types,
+        @mutable scratch_page
+    )
+}
+
+// An adapter is a requested specialization, not an extra source call.
+// Wait for every header before seeding it into the normal body pass.
+// The caller can keep the four work pages between batches. Saving replaces
+// all of prior, and the others track the rows left by their last file.
+public machine prepare_with_scratch(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    output: @mutable [PreparedPage],
+    requests: @[|adapter_requests|::Request],
+    prior: @mutable |typing|::TypedPage,
+    restored: @mutable |syntax|::ParsedText,
+    scratch_types: @mutable |typing|::TypedPage,
+    scratch_page: @mutable PreparedPage
+) -> ModuleResult {
     |stage04_prepare|::init_prepared_side_table(prepared);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
         bindings.length != |packed|::length(additional) || pages.length == 0 || output.length == 0 -> ModuleResult::Capacity,
         _ -> {
             let saved: |typing|::ActiveBinding = |typing|::current_binding(resolved);
-            mutable prior: |typing|::TypedPage;
-            mutable restored: |batch|::ParsedSource;
-            mutable scratch_types: |typing|::TypedPage;
-            mutable scratch_page: PreparedPage;
-            |typing|::save_page(typed, @mutable prior);
+            |typing|::save_page(typed, prior);
             |typing|::clear_typed_page(typed);
             mutable coverage: |adapter_requests|::Coverage = |adapter_requests|::Coverage { remaining: requests.length };
             mutable progress: |stage04_prepare|::ConstPassOutcome;
@@ -1138,9 +1191,9 @@ public machine prepare_with_adapters(
                 requests,
                 @mutable coverage,
                 @mutable progress,
-                @mutable restored,
-                @mutable scratch_types,
-                @mutable scratch_page,
+                restored,
+                scratch_types,
+                scratch_page,
                 0,
                 0
             );
@@ -1159,9 +1212,9 @@ public machine prepare_with_adapters(
                         output,
                         requests,
                         @mutable coverage,
-                        @mutable restored,
-                        @mutable scratch_types,
-                        @mutable scratch_page,
+                        restored,
+                        scratch_types,
+                        scratch_page,
                         |pside|::MAX_PREPARED_SYMS
                     )
             };
@@ -1182,9 +1235,9 @@ public machine prepare_with_adapters(
                         requests,
                         @mutable coverage,
                         @mutable progress,
-                        @mutable restored,
-                        @mutable scratch_types,
-                        @mutable scratch_page,
+                        restored,
+                        scratch_types,
+                        scratch_page,
                         0,
                         0
                     )
@@ -1211,14 +1264,18 @@ public machine prepare_with_adapters(
                         typed,
                         prepared,
                         output,
-                        @mutable restored,
-                        @mutable scratch_types,
-                        @mutable scratch_page,
+                        restored,
+                        scratch_types,
+                        scratch_page,
                         |pside|::MAX_PREPARED_SYMS
                     )
             };
             |typing|::restore_binding(@saved, resolved);
-            finish(complete, entry.source_id, @prior, resolved, typed, prepared)
+            let finished: ModuleResult = finish(complete, entry.source_id, prior, resolved, typed, prepared);
+            // Every visit published its rows and emptied the columns. Closing
+            // applications writes only the specialization tables.
+            prepared.expressions_empty = finished in ModuleResult::Complete;
+            finished
         }
     }
 
@@ -1237,7 +1294,7 @@ public machine prepare_with_adapters(
         output: @mutable [PreparedPage],
         requests: @[|adapter_requests|::Request],
         coverage: @mutable |adapter_requests|::Coverage,
-        restored: @mutable |batch|::ParsedSource,
+        restored: @mutable |syntax|::ParsedText,
         scratch_types: @mutable |typing|::TypedPage,
         scratch_page: @mutable PreparedPage,
         fuel: u64
@@ -1328,7 +1385,7 @@ public machine prepare_with_adapters(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         output: @mutable [PreparedPage],
-        restored: @mutable |batch|::ParsedSource,
+        restored: @mutable |syntax|::ParsedText,
         scratch_types: @mutable |typing|::TypedPage,
         scratch_page: @mutable PreparedPage,
         fuel: u64
@@ -1388,7 +1445,7 @@ public machine prepare_with_adapters(
         requests: @[|adapter_requests|::Request],
         coverage: @mutable |adapter_requests|::Coverage,
         progress: @mutable |stage04_prepare|::ConstPassOutcome,
-        restored: @mutable |batch|::ParsedSource,
+        restored: @mutable |syntax|::ParsedText,
         types: @mutable |typing|::TypedPage,
         scratch_page: @mutable PreparedPage,
         index: u64,
@@ -1402,18 +1459,18 @@ public machine prepare_with_adapters(
                 let prior: u64 = index - 1;
                 let id: u64 = |packed|::source_file(additional, prior).source_id.index;
                 let previous: |typing|::PageIdentity = |typing|::identity(pages, prior);
-                match !|packed|::read(additional, prior, @mutable restored.parsed) || !previous.present || bindings[prior].source_id != id || id <= previous.source_id
+                match !|packed|::read(additional, prior, restored) || !previous.present || bindings[prior].source_id != id || id <= previous.source_id
                         || bindings[prior].generation <= previous.generation || !|typing|::unpack(
                         @pages[1..],
                         prior,
                         start,
-                        restored.parsed.roots.tables.expressions.count,
+                        restored.roots.tables.expressions.count,
                         types
                     ) {
                     true -> ModuleResult::InvalidPage { source_id: id },
                     false ->
                         visit_packed(
-                            @restored.parsed.roots,
+                            @restored.roots,
                             @bindings[prior],
                             types,
                             phase,
@@ -1435,7 +1492,7 @@ public machine prepare_with_adapters(
             true -> {
                 let count: u64 = match index == 0 {
                     true -> 0,
-                    false -> restored.parsed.roots.tables.expressions.count
+                    false -> restored.roots.tables.expressions.count
                 };
                 transition start > 18446744073709551615u64 - count {
                     true -> ModuleResult::Capacity,

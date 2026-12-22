@@ -113,10 +113,23 @@ public machine parse_range(
 ) -> BatchResult
     crashes? Trap {
     mutable scratch: |syntax|::ParsedText;
+    parse_range_with_scratch(files, bytes, first, blocks, @mutable scratch)
+}
+
+// Each parse clears the page before use, so the caller can keep one page for
+// all of its batches. Its previous contents do not matter.
+public machine parse_range_with_scratch(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first: u64,
+    blocks: @mutable [ParsedSource],
+    scratch: @mutable |syntax|::ParsedText
+) -> BatchResult
+    crashes? Trap {
     transition {
         first == 0 || first > files.length -> BatchResult::InvalidSource,
         files.length > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
-        _ -> scan(files, bytes, first, blocks, @mutable scratch, BatchResult::Complete { count: 0 })
+        _ -> scan(files, bytes, first, blocks, scratch, BatchResult::Complete { count: 0 })
     }
 
     machine scan(

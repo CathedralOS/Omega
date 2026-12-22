@@ -10,6 +10,7 @@ use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use project_build/bundled_input.omg as bundle;
@@ -245,11 +246,11 @@ machine select_page(
     generation: u32,
     output: @mutable |authored|::EntryImports
 ) -> |imports|::Selection {
-    mutable restored: |batch|::ParsedSource;
+    mutable restored: |syntax|::ParsedText;
     match {
         id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output),
-        !|packed|::read(additional, id - 1, @mutable restored.parsed) -> |imports|::Selection::Refused,
-        _ -> from_page(@restored.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
+        !|packed|::read(additional, id - 1, @mutable restored) -> |imports|::Selection::Refused,
+        _ -> from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
     }
 }
 

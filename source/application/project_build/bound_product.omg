@@ -8,6 +8,7 @@ use arguments/build_inputs.omg as capture;
 use project_build/build_sources.omg as build;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use project_build/local_build_imports.omg as local;
@@ -382,18 +383,33 @@ machine binding_pages(
     roots: @|parser|::ParsedRootItems,
     primary: u64,
     pages: @|build|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
     parameters: @mutable [|product|::Parameters],
     output: @mutable [|imported|::Page],
     i: u64
 ) -> bool8
     requires i <= imports.count {
-    let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
-    let additional_bindings: @[|resolver|::ResolvedPage] = @page_slabs.additional_bindings[..];
-    binding_pages_loop(imports, roots, primary, pages, additional, additional_bindings, parameters, output, i)
+    transition {
+        i == imports.count -> true,
+        page_slabs.scratch.length == 0 -> false,
+        _ ->
+            binding_pages_loop(
+                @mutable page_slabs.scratch[0].parsed,
+                imports,
+                roots,
+                primary,
+                pages,
+                @page_slabs.additional[..],
+                @page_slabs.additional_bindings[..],
+                parameters,
+                output,
+                i
+            )
+    }
 }
 
 machine binding_pages_loop(
+    restored: @mutable |syntax|::ParsedText,
     imports: @|authored|::EntryImports,
     roots: @|parser|::ParsedRootItems,
     primary: u64,
@@ -434,11 +450,9 @@ machine binding_pages_loop(
                             false -> additional_bindings[page - 1].module_scope
                         }
                     };
-                    mutable restored: |batch|::ParsedSource;
                     transition {
-                        page != 0 && (!|packed|::read(additional, page - 1, @mutable restored.parsed) || !capture_modes(@restored.parsed.roots, @mutable parameters[page])) ->
-                            false,
-                        _ -> binding_pages_loop(imports, roots, primary, pages, additional, additional_bindings, parameters, output, i + 1)
+                        page != 0 && (!|packed|::read(additional, page - 1, restored) || !capture_modes(@restored.roots, @mutable parameters[page])) -> false,
+                        _ -> binding_pages_loop(restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, i + 1)
                     }
                 }
             }
@@ -452,7 +466,7 @@ public machine select_entry(
     inputs: @|build|::Workspace,
     roots: @|parser|::ParsedRootItems,
     pages: @|build|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
     target: u8,
     workspace: @mutable Workspace
 ) -> Preparation
@@ -466,10 +480,10 @@ public machine select_entry(
     let start: u64 = member.source.start;
     let length: u64 = member.source.len;
     let used: u64 = workspace.files.used;
-    let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
     transition {
         used > workspace.pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
-        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(additional) -> Preparation::InvalidSources,
+        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(@page_slabs.additional[..]) ->
+            Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
         !binding_pages(@workspace.imports, roots, workspace.primary, pages, page_slabs, @mutable parameters[..], @mutable rows[..], 0) ->
             Preparation::InvalidImport,

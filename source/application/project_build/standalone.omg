@@ -108,11 +108,13 @@ machine with_publication(
     mutable prepared_pages: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
     mutable inputs: |build_sources|::Workspace;
     mutable publication: |frontend|::ApplicationPublicationWorkspace;
+    mutable scratch: [|page_slabs|::Scratch; 1];
     mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
         additional: additional,
         additional_bindings: additional_bindings,
         typed_pages: @mutable typed_pages[..],
-        prepared_pages: @mutable prepared_pages[..]
+        prepared_pages: @mutable prepared_pages[..],
+        scratch: @mutable scratch[..]
     };
     evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, output, application)
 }
@@ -459,11 +461,13 @@ machine resume_supplier(
                     mutable typed: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
                     // A declaration query stops at typed headers in Stage 03.
                     mutable prepared: [|preparation|::PreparedPage; 0];
+                    mutable scratch: [|page_slabs|::Scratch; 1];
                     mutable pages: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
                         additional: @mutable additional[..],
                         additional_bindings: @mutable bindings[..],
                         typed_pages: @mutable typed[..],
-                        prepared_pages: @mutable prepared[..]
+                        prepared_pages: @mutable prepared[..],
+                        scratch: @mutable scratch[..]
                     };
                     |queries|::answer_captured(
                         paused,

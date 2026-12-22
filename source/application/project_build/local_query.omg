@@ -273,12 +273,12 @@ machine drive_step_with_additional(
     transition selection {
         |inputs|::Request::Refused -> refuse(execution),
         |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
-            mutable restored: |batch|::ParsedSource;
+            mutable restored: |syntax|::ParsedText;
             transition {
                 issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
                     refuse(execution),
                 written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length -> refuse(execution),
-                file >= build.files.length || (file > 0 && !|packed|::read(build_additional, file - 1, @mutable restored.parsed)) || build.prepared.byte_count > build.pool.length ->
+                file >= build.files.length || (file > 0 && !|packed|::read(build_additional, file - 1, @mutable restored)) || build.prepared.byte_count > build.pool.length ->
                     refuse(execution),
                 _ -> {
                     match subject.path_len == 0 {
@@ -325,7 +325,7 @@ machine drive_step_with_additional(
                                         entry,
                                         @artifact[..written],
                                         publication,
-                                        @restored.parsed.roots,
+                                        @restored.roots,
                                         joined,
                                         scratch,
                                         scratch_slabs,

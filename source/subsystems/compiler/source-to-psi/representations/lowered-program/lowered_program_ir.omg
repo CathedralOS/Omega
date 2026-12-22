@@ -1306,6 +1306,257 @@ public machine record_native_binding(
     }
 }
 
+// These short tables fit together in a small frame.
+machine clear_result_tables(
+    program: @mutable LoweredProgram
+) {
+    program.result_field_identities = zero_value::<[ResultFieldIdentity; MAX_RESULT_FIELD_IDENTITIES]>();
+    program.result_lower_bounds = zero_value::<[ResultLowerBound; MAX_RESULT_LOWER_BOUNDS]>();
+}
+
+// A wholesale column clear stages its zero value in the frame of the machine
+// that owns it, and that frame is probed on entry whether or not the clear
+// runs. Each helper owns one column, so callers keep small frames.
+machine clear_empty_records(
+    program: @mutable LoweredProgram
+) {
+    program.empty_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
+}
+
+machine clear_zeroable_applications(
+    program: @mutable LoweredProgram
+) {
+    program.zeroable_applications = zero_value::<[u32; MAX_RECORD_SYMBOLS]>();
+}
+
+machine clear_zeroable_records(
+    program: @mutable LoweredProgram
+) {
+    program.zeroable_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
+}
+
+machine clear_reach_authored(
+    program: @mutable LoweredProgram
+) {
+    program.reach.authored = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_reach_counts(
+    program: @mutable LoweredProgram
+) {
+    program.reach.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_entries_authored(
+    program: @mutable LoweredProgram
+) {
+    program.entries.authored = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_entries_counts(
+    program: @mutable LoweredProgram
+) {
+    program.entries.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_result_binary(
+    program: @mutable LoweredProgram
+) {
+    program.result_binary = zero_value::<[ResultBinary; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_result_embeddings(
+    program: @mutable LoweredProgram
+) {
+    program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_callable_bounds(
+    program: @mutable LoweredProgram
+) {
+    program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
+}
+
+machine clear_guarantees(
+    program: @mutable LoweredProgram
+) {
+    program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_result_ranges(
+    program: @mutable LoweredProgram
+) {
+    program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_result_upper_param(
+    program: @mutable LoweredProgram
+) {
+    program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_deref_ensures(
+    program: @mutable LoweredProgram
+) {
+    program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_callback_symbols(
+    program: @mutable LoweredProgram
+) {
+    program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_impossible_return(
+    program: @mutable LoweredProgram
+) {
+    program.impossible_return = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_residual_ensures(
+    program: @mutable LoweredProgram
+) {
+    program.residual_ensures = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_affine_records(
+    program: @mutable LoweredProgram
+) {
+    program.affine_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
+}
+
+machine clear_records(
+    program: @mutable LoweredProgram
+) {
+    program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
+}
+
+machine clear_residual_requires(
+    program: @mutable LoweredProgram
+) {
+    program.residual_requires = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_progress(
+    program: @mutable LoweredProgram
+) {
+    program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_machine_requirement(
+    program: @mutable LoweredProgram
+) {
+    program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_machine_result_lifetime_binder(
+    program: @mutable LoweredProgram
+) {
+    program.machine_result_lifetime_binder = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_machine_result_lifetime_params(
+    program: @mutable LoweredProgram
+) {
+    program.machine_result_lifetime_params = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_comparison_first(
+    program: @mutable LoweredProgram
+) {
+    program.comparison_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_comparison_last(
+    program: @mutable LoweredProgram
+) {
+    program.comparison_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_field_bound_first(
+    program: @mutable LoweredProgram
+) {
+    program.field_bound_first = zero_value::<[u32; FIELD_BOUND_BUCKETS]>();
+}
+
+machine clear_field_bound_last(
+    program: @mutable LoweredProgram
+) {
+    program.field_bound_last = zero_value::<[u32; FIELD_BOUND_BUCKETS]>();
+}
+
+machine clear_param_field_bound_first(
+    program: @mutable LoweredProgram
+) {
+    program.param_field_bound_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_param_field_bound_last(
+    program: @mutable LoweredProgram
+) {
+    program.param_field_bound_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_crash_route_first(
+    program: @mutable LoweredProgram
+) {
+    program.crash_route_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_crash_route_last(
+    program: @mutable LoweredProgram
+) {
+    program.crash_route_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_guard_first(
+    program: @mutable LoweredProgram
+) {
+    program.guard_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_guard_last(
+    program: @mutable LoweredProgram
+) {
+    program.guard_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+}
+
+machine clear_boundary_requires_first(
+    program: @mutable LoweredProgram
+) {
+    program.boundary_requires_first = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+}
+
+machine clear_boundary_requires_last(
+    program: @mutable LoweredProgram
+) {
+    program.boundary_requires_last = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+}
+
+machine clear_boundary_crash_first(
+    program: @mutable LoweredProgram
+) {
+    program.boundary_crash_first = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+}
+
+machine clear_boundary_crash_last(
+    program: @mutable LoweredProgram
+) {
+    program.boundary_crash_last = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+}
+
+machine clear_boundary_result_range_head(
+    program: @mutable LoweredProgram
+) {
+    program.boundary_result_range_head = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+}
+
+machine clear_machine_spec_buckets(
+    program: @mutable LoweredProgram
+) {
+    program.machine_spec_buckets = zero_value::<[u64; MACHINE_SPEC_BUCKETS]>();
+}
+
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
@@ -1379,32 +1630,31 @@ public machine init_lowered_program(
     match was_initialized {
         false -> {},
         true -> {
-            program.empty_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
-            program.zeroable_applications = zero_value::<[u32; MAX_RECORD_SYMBOLS]>();
-            program.zeroable_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
-            program.reach.authored = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
-            program.reach.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
-            program.entries.authored = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
-            program.entries.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
-            program.result_binary = zero_value::<[ResultBinary; MAX_LOWERED_MACHINES]>();
-            program.result_field_identities = zero_value::<[ResultFieldIdentity; MAX_RESULT_FIELD_IDENTITIES]>();
-            program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
-            program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
-            program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
-            program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.result_lower_bounds = zero_value::<[ResultLowerBound; MAX_RESULT_LOWER_BOUNDS]>();
-            program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
-            program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.impossible_return = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
-            program.residual_ensures = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
-            program.affine_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
-            program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
-            program.residual_requires = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
-            program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
-            program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.machine_result_lifetime_binder = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
-            program.machine_result_lifetime_params = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+            clear_empty_records(program);
+            clear_zeroable_applications(program);
+            clear_zeroable_records(program);
+            clear_reach_authored(program);
+            clear_reach_counts(program);
+            clear_entries_authored(program);
+            clear_entries_counts(program);
+            clear_result_binary(program);
+            clear_result_tables(program);
+            clear_result_embeddings(program);
+            clear_callable_bounds(program);
+            clear_guarantees(program);
+            clear_result_ranges(program);
+            clear_result_upper_param(program);
+            clear_deref_ensures(program);
+            clear_callback_symbols(program);
+            clear_impossible_return(program);
+            clear_residual_ensures(program);
+            clear_affine_records(program);
+            clear_records(program);
+            clear_residual_requires(program);
+            clear_progress(program);
+            clear_machine_requirement(program);
+            clear_machine_result_lifetime_binder(program);
+            clear_machine_result_lifetime_params(program);
         }
     };
 }
@@ -1441,8 +1691,8 @@ machine bump_comparison_epoch(
             program.comparison_epoch = program.comparison_epoch + 1u16;
         },
         false -> {
-            program.comparison_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.comparison_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            clear_comparison_first(program);
+            clear_comparison_last(program);
             program.comparison_epoch = 1u16;
         }
     }
@@ -1679,8 +1929,8 @@ machine bump_field_bound_epoch(
             program.field_bound_epoch = program.field_bound_epoch + 1u16;
         },
         false -> {
-            program.field_bound_first = zero_value::<[u32; FIELD_BOUND_BUCKETS]>();
-            program.field_bound_last = zero_value::<[u32; FIELD_BOUND_BUCKETS]>();
+            clear_field_bound_first(program);
+            clear_field_bound_last(program);
             program.field_bound_epoch = 1u16;
         }
     }
@@ -1814,8 +2064,8 @@ machine bump_param_field_bound_epoch(
             program.param_field_bound_epoch = program.param_field_bound_epoch + 1u16;
         },
         false -> {
-            program.param_field_bound_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.param_field_bound_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            clear_param_field_bound_first(program);
+            clear_param_field_bound_last(program);
             program.param_field_bound_epoch = 1u16;
         }
     }
@@ -1964,8 +2214,8 @@ machine bump_crash_route_epoch(
             program.crash_route_epoch = program.crash_route_epoch + 1u16;
         },
         false -> {
-            program.crash_route_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.crash_route_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            clear_crash_route_first(program);
+            clear_crash_route_last(program);
             program.crash_route_epoch = 1u16;
         }
     }
@@ -2151,8 +2401,8 @@ machine bump_guard_epoch(
             program.guard_epoch = program.guard_epoch + 1u16;
         },
         false -> {
-            program.guard_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.guard_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            clear_guard_first(program);
+            clear_guard_last(program);
             program.guard_epoch = 1u16;
         }
     }
@@ -2308,8 +2558,8 @@ machine bump_boundary_requires_epoch(
             program.boundary_requires_epoch = program.boundary_requires_epoch + 1u16;
         },
         false -> {
-            program.boundary_requires_first = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
-            program.boundary_requires_last = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            clear_boundary_requires_first(program);
+            clear_boundary_requires_last(program);
             program.boundary_requires_epoch = 1u16;
         }
     }
@@ -2442,8 +2692,8 @@ machine bump_boundary_crash_epoch(
             program.boundary_crash_epoch = program.boundary_crash_epoch + 1u16;
         },
         false -> {
-            program.boundary_crash_first = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
-            program.boundary_crash_last = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            clear_boundary_crash_first(program);
+            clear_boundary_crash_last(program);
             program.boundary_crash_epoch = 1u16;
         }
     }
@@ -2576,7 +2826,7 @@ machine bump_boundary_result_range_epoch(
             program.boundary_result_range_epoch = program.boundary_result_range_epoch + 1u16;
         },
         false -> {
-            program.boundary_result_range_head = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            clear_boundary_result_range_head(program);
             program.boundary_result_range_epoch = 1u16;
         }
     }
@@ -2733,7 +2983,7 @@ machine bump_machine_spec_epoch(
             program.machine_spec_epoch = program.machine_spec_epoch + 1u16;
         },
         false -> {
-            program.machine_spec_buckets = zero_value::<[u64; MACHINE_SPEC_BUCKETS]>();
+            clear_machine_spec_buckets(program);
             program.machine_spec_epoch = 1u16;
         }
     };
