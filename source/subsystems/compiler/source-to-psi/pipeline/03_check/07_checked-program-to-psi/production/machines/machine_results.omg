@@ -10,6 +10,7 @@ use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 
@@ -105,8 +106,10 @@ public machine describe(
                 _ -> {
                     let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1];
                     let placeholder: |scalar|::ScalarType = |scalar|::unit_result_type();
-                    // ReturnClaimBinding is empty only for claim-free layouts.
-                    transition record.owns_linear_claim || !record.descriptor_cleanup {
+                    // Linear records return by ownership transfer; non-linear records require descriptor cleanup.
+                    let linear_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_LINEAR && (record.shape_tag == |stype|::TAG_RECORD_PACKED
+                        || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
+                    transition !linear_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
                         true -> plain,
                         false ->
                             Shape {

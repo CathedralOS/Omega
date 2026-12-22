@@ -694,7 +694,13 @@ machine checked_execution(
 ) -> bool8 {
     let op: |execution|::Execution = spec.source.execution;
     transition {
-        op.id != 0 || op.operation != 0 -> false,
+        op.id != 0 -> false,
+        op.tag == |execution|::CORE_RESIDENT ->
+            (op.operation == 10u8 || op.operation == 11u8 || op.operation == 12u8 || op.operation == 14u8) && spec.source.present && !spec.has_attachment
+                && !spec.has_owning_service && spec.role == |acall|::BOUNDARY_ROLE_CALLABLE && spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE
+                && spec.completion == |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && !spec.source.may_suspend && !spec.source.may_block && spec.fixed_reach_count == 0
+                && spec.service_ceiling_count == 0,
+        op.operation != 0 -> false,
         op.tag == |execution|::PROVIDER -> true,
         !|execution|::is_alpha_stream(op) || !spec.source.present || spec.has_attachment || spec.has_owning_service -> false,
         spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE -> false,
