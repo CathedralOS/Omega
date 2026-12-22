@@ -115,23 +115,114 @@ fn encode_program(
         Arc::clone(&input.frame_demands),
         machine_code::SelectedFormEncodingHandle::of(&program),
     ));
+    let exit_requirements = Arc::new(
+        exit_requirements::prepare_exit_requirements(&input.instructions, &program)
+            .map_err(OptimizedSelectedFormEncodingError::ExitRequirements)?,
+    );
+    let layout_requirements = Arc::new(layout_requirements::prepare_layout_requirements(
+        &input.instructions,
+    ));
+    let machine_code::FramedMachineProgram {
+        bindings,
+        fragment_origins,
+        frame_demands,
+        storage,
+        instructions,
+        frame,
+        protocol,
+    } = input;
+    parallel_drop_post_allocation_program(instructions);
     Ok(machine_code::EncodedMachineProgram {
-        bindings: input.bindings,
-        exit_requirements: Arc::new(
-            exit_requirements::prepare_exit_requirements(&input.instructions, &program)
-                .map_err(OptimizedSelectedFormEncodingError::ExitRequirements)?,
-        ),
-        fragment_origins: input.fragment_origins,
-        layout_requirements: Arc::new(layout_requirements::prepare_layout_requirements(
-            &input.instructions,
-        )),
-        frame_demands: input.frame_demands,
-        storage: input.storage,
+        bindings,
+        exit_requirements,
+        fragment_origins,
+        layout_requirements,
+        frame_demands,
+        storage,
         context,
-        frame: input.frame,
-        protocol: input.protocol,
+        frame,
+        protocol,
         encoding: program,
     })
+}
+
+fn parallel_drop_post_allocation_program(
+    program: post_allocation_machine::PostAllocationMachineProgram,
+) {
+    if worker_budget::current_workers() <= 1 || program.functions.len() < 2 {
+        drop(program);
+        return;
+    }
+    use worker_budget::prelude::*;
+    let post_allocation_machine::PostAllocationMachineProgram {
+        contracts,
+        psi: _,
+        work_schedule: _,
+        entry: _,
+        machine,
+        environment,
+        preservation,
+        publication,
+        phase: _,
+        mut functions,
+        identity: _,
+    } = program;
+    // Release this handle's shared function pages first so `machine.selected`
+    // can unwrap its pages uniquely when no audit snapshot retains them.
+    let direct_functions = functions.take_owned_entries();
+    drop(functions);
+    worker_budget::join(
+        || {
+            if let Some(plan) = Arc::into_inner(machine) {
+                let post_allocation_machine::PostAllocationMachinePlan {
+                    selected,
+                    homes: _,
+                    post_allocation_manifest,
+                    target: _,
+                    register_environment: _,
+                    physical_register_model: _,
+                    register_constraints: _,
+                    machine_effect_catalog: _,
+                    choice_rule: _,
+                    functions: machine_functions,
+                } = plan;
+                worker_budget::join(
+                    || machine_functions.into_par_iter().for_each(drop),
+                    || {
+                        worker_budget::join(
+                            || {
+                                if let Some(mut selected_plan) = Arc::into_inner(selected) {
+                                    let owned = selected_plan.functions.take_owned_entries();
+                                    worker_budget::join(
+                                        || owned.into_par_iter().for_each(drop),
+                                        || drop(selected_plan),
+                                    );
+                                }
+                            },
+                            || drop(post_allocation_manifest),
+                        );
+                    },
+                );
+            }
+        },
+        || {
+            worker_budget::join(
+                || direct_functions.into_par_iter().for_each(drop),
+                || {
+                    worker_budget::join(
+                        || {
+                            drop(preservation);
+                            drop(environment);
+                        },
+                        || {
+                            drop(contracts);
+                            drop(publication);
+                        },
+                    );
+                },
+            );
+        },
+    );
 }
 
 fn compute(
