@@ -322,47 +322,13 @@ public machine fmt_adversarial_nesting_and_escape_bounds(
     require_true(!res_esc.ok && res_esc.err_code == |fmt|::FMT_ERR_LEX);
 
     let nul_outside: [u8; 19] = [
-        109u8,
-        97u8,
-        99u8,
-        104u8,
-        105u8,
-        110u8,
-        101u8,
-        32u8,
-        102u8,
-        40u8,
-        41u8,
-        32u8,
-        123u8,
-        0u8,
-        125u8,
-        10u8,
-        32u8,
-        32u8,
-        10u8
+        109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8, 32u8, 102u8, 40u8, 41u8, 32u8, 123u8, 0u8, 125u8, 10u8, 32u8, 32u8, 10u8
     ];
     let res_nul: |fmt|::FormatResult = |fmt|::format_text(@nul_outside[..], @mutable bufs.ws, @mutable bufs.out1[..]);
     require_true(!res_nul.ok && res_nul.err_code == |fmt|::FMT_ERR_LEX);
 
     let utf8_bom: [u8; 17] = [
-        239u8,
-        187u8,
-        191u8,
-        109u8,
-        97u8,
-        99u8,
-        104u8,
-        105u8,
-        110u8,
-        101u8,
-        32u8,
-        102u8,
-        40u8,
-        41u8,
-        32u8,
-        123u8,
-        125u8
+        239u8, 187u8, 191u8, 109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8, 32u8, 102u8, 40u8, 41u8, 32u8, 123u8, 125u8
     ];
     let res_bom: |fmt|::FormatResult = |fmt|::format_text(@utf8_bom[..], @mutable bufs.ws, @mutable bufs.out1[..]);
     require_true(!res_bom.ok && res_bom.err_code == |fmt|::FMT_ERR_LEX);
@@ -447,4 +413,73 @@ public machine fmt_hardened_outbuf_overflow_numeric_lex_and_delim_bounds(
     mutable short_delim: [u32; 2];
     let short_ok: bool8 = |sc|::compute_delim_match(@bufs.ws.tokens[..], meta.token_count, @mutable short_delim[..], @mutable bufs.ws.delim_stack[..]);
     require_true(meta.ok && meta.token_count > 2u64 && !short_ok);
+}
+
+// Scalar arrays wider than `array_width` fill rows up to and including column 160.
+public machine fmt_packs_wide_scalar_literal_arrays(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    let sixty_four_bytes_input: @[u8] = "machine main() {\n    let values: Values = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];\n}\n";
+    let sixty_four_bytes_expected: @[u8] = "machine main() {\n    let values: Values = [\n        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,\n        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,\n        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8\n    ];\n}\n";
+    require_true(check_format_exact(bufs, sixty_four_bytes_input, sixty_four_bytes_expected));
+
+    let comma_ends_exactly_at_the_limit_input: @[u8] = "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 1000u16, 1u8];\n}\n";
+    let comma_ends_exactly_at_the_limit_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 1000u16,\n        1u8\n    ];\n}\n";
+    require_true(check_format_exact(bufs, comma_ends_exactly_at_the_limit_input, comma_ends_exactly_at_the_limit_expected));
+
+    let comma_would_pass_the_limit_input: @[u8] = "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10000u16, 1u8];\n}\n";
+    let comma_would_pass_the_limit_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8,\n        10000u16, 1u8\n    ];\n}\n";
+    require_true(check_format_exact(bufs, comma_would_pass_the_limit_input, comma_would_pass_the_limit_expected));
+
+    let final_item_needs_no_comma_input: @[u8] = "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10000u16];\n}\n";
+    let final_item_needs_no_comma_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10000u16\n    ];\n}\n";
+    require_true(check_format_exact(bufs, final_item_needs_no_comma_input, final_item_needs_no_comma_expected));
+}
+
+// Signed, float, radix and boolean literals pack; a final comma is dropped.
+public machine fmt_packs_signed_float_and_boolean_literals(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    let negative_with_trailing_comma_input: @[u8] = "machine main() {\n    let values: Values = [-1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32];\n}\n";
+    let negative_with_trailing_comma_expected: @[u8] = "machine main() {\n    let values: Values = [\n        -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32\n    ];\n}\n";
+    require_true(check_format_exact(bufs, negative_with_trailing_comma_input, negative_with_trailing_comma_expected));
+
+    let mixed_literals_input: @[u8] = "machine main() {\n    let values: Values = [-1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false];\n}\n";
+    let mixed_literals_expected: @[u8] = "machine main() {\n    let values: Values = [\n        -1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false\n    ];\n}\n";
+    require_true(check_format_exact(bufs, mixed_literals_input, mixed_literals_expected));
+}
+
+// A comment or any non-scalar item keeps one item per line; short arrays stay inline.
+public machine fmt_keeps_non_scalar_arrays_vertical(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    let comment_input: @[u8] = "machine main() {\n    let values: Values = [\n10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, // last byte\n 0u8];\n}\n";
+    let comment_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8, // last byte\n        0u8\n    ];\n}\n";
+    require_true(check_format_exact(bufs, comment_input, comment_expected));
+
+    let identifier_input: @[u8] = "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, terminator];\n}\n";
+    let identifier_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        terminator\n    ];\n}\n";
+    require_true(check_format_exact(bufs, identifier_input, identifier_expected));
+
+    let negated_identifier_input: @[u8] = "machine main() {\n    let values: Values = [10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, -offset];\n}\n";
+    let negated_identifier_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        -offset\n    ];\n}\n";
+    require_true(check_format_exact(bufs, negated_identifier_input, negated_identifier_expected));
+
+    let expression_input: @[u8] = "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 1u8 + 2u8];\n}\n";
+    let expression_expected: @[u8] = "machine main() {\n    let values: Values = [\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        1u8 + 2u8\n    ];\n}\n";
+    require_true(check_format_exact(bufs, expression_input, expression_expected));
+
+    let struct_literals_input: @[u8] = "machine main() {\n    let values: Values = [Pair { left: 1u64, right: 2u64 }, Pair { left: 1u64, right: 2u64 }, Pair { left: 1u64, right: 2u64 }];\n}\n";
+    let struct_literals_expected: @[u8] = "machine main() {\n    let values: Values = [\n        Pair { left: 1u64, right: 2u64 },\n        Pair { left: 1u64, right: 2u64 },\n        Pair { left: 1u64, right: 2u64 }\n    ];\n}\n";
+    require_true(check_format_exact(bufs, struct_literals_input, struct_literals_expected));
+
+    let short_input: @[u8] = "machine main() {\n    let values: Values = [1u8, 2u8, 3u8];\n}\n";
+    let short_expected: @[u8] = "machine main() {\n    let values: Values = [1u8, 2u8, 3u8];\n}\n";
+    require_true(check_format_exact(bufs, short_input, short_expected));
 }

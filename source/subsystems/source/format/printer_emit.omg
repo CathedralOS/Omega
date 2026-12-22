@@ -859,6 +859,139 @@ public machine emit_inline_list_items(
     }
 }
 
+// Fills rows with comment-free scalar items, breaking before an item that would pass `max_width`.
+public machine emit_packed_array(
+    source_bytes: @[u8],
+    tokens: @[|stream|::CodeToken],
+    token_count: u64,
+    comments: @[|stream|::Comment],
+    generic_close: @[u32],
+    rules: |rules_mod|::FormatRules,
+    scratch: @[|scan_mod|::ListItem],
+    open_token_index: u64,
+    close_token_index: u64,
+    base: u64,
+    item_count: u64,
+    indent: u64,
+    output_bytes: @mutable [u8],
+    out_buffer: @mutable OutBuf
+) {
+    let item_indent: u64 = add_indent(indent, rules.indent_width);
+    emit_token_text(source_bytes, tokens, comments, open_token_index, output_bytes, out_buffer);
+    push_newline(output_bytes, out_buffer);
+    start_line(output_bytes, out_buffer, item_indent);
+    emit_packed_item_loop(
+        source_bytes,
+        tokens,
+        token_count,
+        comments,
+        generic_close,
+        rules,
+        scratch,
+        base,
+        item_count,
+        0,
+        item_indent,
+        output_bytes,
+        out_buffer
+    );
+    push_newline(output_bytes, out_buffer);
+    start_line(output_bytes, out_buffer, indent);
+    emit_token_text(source_bytes, tokens, comments, close_token_index, output_bytes, out_buffer);
+
+    machine emit_packed_item_loop(
+        source_bytes: @[u8],
+        tokens: @[|stream|::CodeToken],
+        token_count: u64,
+        comments: @[|stream|::Comment],
+        generic_close: @[u32],
+        rules: |rules_mod|::FormatRules,
+        scratch: @[|scan_mod|::ListItem],
+        base: u64,
+        item_count: u64,
+        item_index: u64,
+        item_indent: u64,
+        output_bytes: @mutable [u8],
+        out_buffer: @mutable OutBuf
+    )
+        requires item_index <= item_count
+        terminates by item_count - item_index {
+        transition item_index < item_count && base <= scratch.length && item_index < scratch.length - base && !out_buffer.overflow {
+            true -> {
+                let current_item: |scan_mod|::ListItem = scratch[base + item_index];
+                let item_start: u64 = current_item.start as u64;
+                let item_end: u64 = current_item.end as u64;
+                let emits_comma: bool8 = current_item.comma > 0 && (item_index + 1 < item_count || rules.trailing_comma != |rules_mod|::TRAILING_COMMA_NEVER);
+                match item_index > 0 {
+                    true -> {
+                        let item_width: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, item_start, item_end);
+                        match row_has_room(col(out_buffer), item_width, emits_comma, rules.max_width) {
+                            true -> push_byte(output_bytes, out_buffer, 32),
+                            _ -> {
+                                push_newline(output_bytes, out_buffer);
+                                start_line(output_bytes, out_buffer, item_indent);
+                            }
+                        };
+                    },
+                    _ -> {}
+                };
+                format_inline_tokens(
+                    source_bytes,
+                    tokens,
+                    token_count,
+                    comments,
+                    generic_close,
+                    rules,
+                    item_start,
+                    item_end,
+                    item_indent,
+                    output_bytes,
+                    out_buffer
+                );
+                match emits_comma {
+                    true -> emit_token_text(source_bytes, tokens, comments, (current_item.comma - 1) as u64, output_bytes, out_buffer),
+                    _ -> {}
+                };
+                emit_packed_item_loop(
+                    source_bytes,
+                    tokens,
+                    token_count,
+                    comments,
+                    generic_close,
+                    rules,
+                    scratch,
+                    base,
+                    item_count,
+                    item_index + 1,
+                    item_indent,
+                    output_bytes,
+                    out_buffer
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    // Room for the separating space, the item, and its comma when one follows.
+    machine row_has_room(
+        column: u64,
+        item_width: u64,
+        emits_comma: bool8,
+        max_width: u64
+    ) -> bool8 {
+        transition column < max_width {
+            true -> {
+                let width_after_space: u64 = max_width - column - 1;
+                match emits_comma {
+                    true -> item_width < width_after_space,
+                    _ -> item_width <= width_after_space
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 // --- Non-recursive item formatters (`use`, `clause`, `params`, `assembly instruction`) --
 
 public machine redundant_import_alias_start(
