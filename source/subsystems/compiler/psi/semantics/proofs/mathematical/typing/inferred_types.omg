@@ -1,472 +1,97 @@
-// Scoped inferred-type cache and binder-extension scope trie over generational
-// term handles, with zero heap allocation.
-// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/judgments.rs`
-// (`InferredTypes`, `InferenceScope`) 1:1.
-
-use {psi_mathematical_term_arena}/handles.omg;
-
-public const IT_OK: u8 = 0u8;
-public const IT_ERR_FULL: u8 = 1u8;
-
-public data ScopeEdge [copy] {
-    parent: u32;
-    binding: |handles|::GenHandle;
-    child: u32;
+// One judgment owns a growing term arena and a fixed signature. A key
+// names a term under a particular sequence of binders. The same key also
+// names the child scope obtained by binding that term as a domain.
+public data Slot [copy] {
+    head: u64;
+    previous: u64;
+    parent: u64;
+    term: u32;
+    inferred: bool8;
+    ty: u32;
 }
 
-public data ActiveBinding [copy] {
-    binding: |handles|::GenHandle;
-    scope: u32;
-}
+// Zero is the root scope and the miss sentinel. All other keys index the
+// current drive's dense prefix, starting at one. No clearing pass is needed.
+public machine request(
+    slots: @mutable [Slot],
+    used: @mutable u64,
+    bindings: @[u32],
+    term: u32
+) -> u64 {
+    extend(slots, used, bindings, 0, 0, term)
 
-public data PrefixEntry [copy] {
-    term: |handles|::GenHandle;
-    ty: |handles|::GenHandle;
-}
-
-public data ScopeZeroSlot [copy] {
-    populated: bool8;
-    generation: u32;
-    ty: |handles|::GenHandle;
-}
-
-public data ScopedTypeEntry [copy] {
-    scope: u32;
-    term: |handles|::GenHandle;
-    ty: |handles|::GenHandle;
-}
-
-public data ScopeResult [copy] {
-    status: u8;
-    scope: u32;
-}
-
-public data TypeLookup [copy] {
-    found: bool8;
-    ty: |handles|::GenHandle;
-}
-
-public data InferredTypes [copy] {
-    initial_bindings: u64;
-    base_len: u32;
-    scope_edge_count: u64;
-    active_len: u64;
-    prefix_count: u64;
-    scoped_type_count: u64;
-}
-
-public machine handle_eq(
-    a: |handles|::GenHandle,
-    b: |handles|::GenHandle
-) -> bool8 {
-    a.index == b.index && a.generation == b.generation
-}
-
-public machine it_init(
-    header: @mutable InferredTypes,
-    scope_zero: @mutable [ScopeZeroSlot],
-    initial_bindings: u64,
-    base_len: u32
-) {
-    header.initial_bindings = initial_bindings;
-    header.base_len = base_len;
-    header.scope_edge_count = 0u64;
-    header.active_len = 0u64;
-    header.prefix_count = 0u64;
-    header.scoped_type_count = 0u64;
-    clear_slots(scope_zero, 0u64);
-
-    machine clear_slots(
-        slots: @mutable [ScopeZeroSlot],
-        slot_index: u64
-    )
-        requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+    machine extend(
+        slots: @mutable [Slot],
+        used: @mutable u64,
+        bindings: @[u32],
+        index: u64,
+        parent: u64,
+        term: u32
+    ) -> u64
+        requires index <= bindings.length
+        terminates by bindings.length - index {
+        transition index < bindings.length {
+            false -> intern(slots, used, parent, term),
             true -> {
-                slots[slot_index] = ScopeZeroSlot {
-                    populated: false,
-                    generation: 0u32,
-                    ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
-                };
-                clear_slots(slots, slot_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-// Mirrors `InferredTypes::clear_scoped`: clears scoped binder trie, active
-// prefix, and non-zero scoped types while retaining scope-zero entries.
-public machine it_clear_scoped(
-    header: @mutable InferredTypes
-) {
-    header.initial_bindings = 0u64;
-    header.scope_edge_count = 0u64;
-    header.active_len = 0u64;
-    header.scoped_type_count = 0u64;
-}
-
-// The first term after the existing prefix occupies dense slot zero.
-machine local_slot(
-    base: u32,
-    index: u32
-) -> u64
-    requires index > base {
-    (index - base - 1u32) as u64
-}
-
-// Mirrors `InferredTypes::get` over caller-owned slices: O(1)
-// generation-authenticated lookup for local scope-zero handles, prefix table
-// lookup for `index <= base_len`, and scoped key lookup for non-zero scopes.
-public machine it_get(
-    header: InferredTypes,
-    prefix_scope_zero: @[PrefixEntry],
-    scope_zero: @[ScopeZeroSlot],
-    scoped_types: @[ScopedTypeEntry],
-    scope: u32,
-    term: |handles|::GenHandle
-) -> TypeLookup {
-    match scope == 0u32 {
-        true ->
-            match term.index <= header.base_len {
-                true -> {
-                    match header.prefix_count <= prefix_scope_zero.length {
-                        true -> lookup_prefix(prefix_scope_zero, header.prefix_count, term, 0u64),
-                        false -> TypeLookup { .. }
-                    }
-                },
-                _ -> {
-                    let slot: u64 = local_slot(header.base_len, term.index);
-                    match slot < scope_zero.length {
-                        true -> {
-                            let entry: ScopeZeroSlot = scope_zero[slot];
-                            match entry.populated && entry.generation == term.generation {
-                                true -> TypeLookup { found: true, ty: entry.ty },
-                                _ -> TypeLookup {
-                                        found: false,
-                                        ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
-                                    }
-                            }
-                        },
-                        _ -> TypeLookup {
-                                found: false,
-                                ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
-                            }
-                    }
+                let child: u64 = intern(slots, used, parent, bindings[index]);
+                transition child == 0 {
+                    true -> 0,
+                    false -> extend(slots, used, bindings, index + 1, child, term)
                 }
-            },
-        _ -> {
-            match header.scoped_type_count <= scoped_types.length {
-                true -> lookup_scoped(scoped_types, header.scoped_type_count, scope, term, 0u64),
-                false -> TypeLookup { .. }
             }
         }
     }
-
-    machine lookup_prefix(
-        rows: @[PrefixEntry],
-        len: u64,
-        term: |handles|::GenHandle,
-        entry_index: u64
-    ) -> TypeLookup
-        requires len <= rows.length && entry_index <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
-            true -> {
-                let row: PrefixEntry = rows[entry_index];
-                match handle_eq(row.term, term) {
-                    true -> TypeLookup { found: true, ty: row.ty },
-                    _ -> lookup_prefix(rows, len, term, entry_index + 1u64)
-                }
-            },
-            _ -> TypeLookup {
-                    found: false,
-                    ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
-                }
-        }
-    }
-
-    machine lookup_scoped(
-        rows: @[ScopedTypeEntry],
-        len: u64,
-        scope: u32,
-        term: |handles|::GenHandle,
-        entry_index: u64
-    ) -> TypeLookup
-        requires len <= rows.length && entry_index <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
-            true -> {
-                let row: ScopedTypeEntry = rows[entry_index];
-                match row.scope == scope && handle_eq(row.term, term) {
-                    true -> TypeLookup { found: true, ty: row.ty },
-                    _ -> lookup_scoped(rows, len, scope, term, entry_index + 1u64)
-                }
-            },
-            _ -> TypeLookup {
-                    found: false,
-                    ty: |handles|::GenHandle { index: 0u32, generation: 0u32 }
-                }
-        }
-    }
 }
 
-// Mirrors `InferredTypes::insert` 1:1 over caller-owned slices.
-public machine it_insert(
-    header: @mutable InferredTypes,
-    prefix_scope_zero: @mutable [PrefixEntry],
-    scope_zero: @mutable [ScopeZeroSlot],
-    scoped_types: @mutable [ScopedTypeEntry],
-    scope: u32,
-    term: |handles|::GenHandle,
-    ty: |handles|::GenHandle
-) -> u8 {
+machine intern(
+    slots: @mutable [Slot],
+    used: @mutable u64,
+    parent: u64,
+    term: u32
+) -> u64 {
+    let count: u64 = $used;
     transition {
-        scope != 0 && header.scoped_type_count > scoped_types.length -> IT_ERR_FULL,
-        scope == 0 && term.index <= header.base_len && header.prefix_count > prefix_scope_zero.length -> IT_ERR_FULL,
-        scope == 0 ->
-            match term.index <= header.base_len {
-                true -> insert_prefix(header, prefix_scope_zero, term, ty),
-                _ -> {
-                    let slot: u64 = local_slot(header.base_len, term.index);
-                    match slot < scope_zero.length {
-                        true -> {
-                            scope_zero[slot] = ScopeZeroSlot { populated: true, generation: term.generation, ty: ty };
-                            IT_OK
-                        },
-                        _ -> IT_ERR_FULL
-                    }
-                }
-            },
-        _ -> insert_scoped(header, scoped_types, scope, term, ty)
-    }
-
-    machine insert_prefix(
-        header: @mutable InferredTypes,
-        rows: @mutable [PrefixEntry],
-        term: |handles|::GenHandle,
-        ty: |handles|::GenHandle
-    ) -> u8
-        requires header.prefix_count <= rows.length {
-        let pn: u64 = header.prefix_count;
-        let pos: u64 = find_prefix(@rows[..], pn, term, 0u64);
-        match pos < pn {
-            true -> {
-                rows[pos].ty = ty;
-                IT_OK
-            },
-            _ ->
-                match pn >= rows.length {
-                    true -> IT_ERR_FULL,
-                    _ -> {
-                        rows[pn] = PrefixEntry { term: term, ty: ty };
-                        header.prefix_count = pn + 1u64;
-                        IT_OK
-                    }
-                }
-        }
-    }
-
-    machine find_prefix(
-        rows: @[PrefixEntry],
-        len: u64,
-        term: |handles|::GenHandle,
-        entry_index: u64
-    ) -> u64
-        requires len <= rows.length && entry_index <= len
-        ensures result <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
-            true ->
-                match handle_eq(rows[entry_index].term, term) {
-                    true -> entry_index,
-                    _ -> find_prefix(rows, len, term, entry_index + 1u64)
-                },
-            _ -> len
-        }
-    }
-
-    machine insert_scoped(
-        header: @mutable InferredTypes,
-        rows: @mutable [ScopedTypeEntry],
-        scope: u32,
-        term: |handles|::GenHandle,
-        ty: |handles|::GenHandle
-    ) -> u8
-        requires header.scoped_type_count <= rows.length {
-        let sn: u64 = header.scoped_type_count;
-        let pos: u64 = find_scoped(@rows[..], sn, scope, term, 0u64);
-        match pos < sn {
-            true -> {
-                rows[pos].ty = ty;
-                IT_OK
-            },
-            _ ->
-                match sn >= rows.length {
-                    true -> IT_ERR_FULL,
-                    _ -> {
-                        rows[sn] = ScopedTypeEntry { scope: scope, term: term, ty: ty };
-                        header.scoped_type_count = sn + 1u64;
-                        IT_OK
-                    }
-                }
-        }
-    }
-
-    machine find_scoped(
-        rows: @[ScopedTypeEntry],
-        len: u64,
-        scope: u32,
-        term: |handles|::GenHandle,
-        entry_index: u64
-    ) -> u64
-        requires len <= rows.length && entry_index <= len
-        ensures result <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
-            true -> {
-                let row: ScopedTypeEntry = rows[entry_index];
-                match row.scope == scope && handle_eq(row.term, term) {
-                    true -> entry_index,
-                    _ -> find_scoped(rows, len, scope, term, entry_index + 1u64)
-                }
-            },
-            _ -> len
-        }
-    }
-}
-
-// Mirrors `InferredTypes::scope` over caller-owned `scope_edges` and
-// `active_bindings` slices: assigns scope keys only to binders introduced
-// after `initial_bindings`, reusing the longest shared prefix cached in
-// `active_bindings`. Fails closed if either slice is exhausted or if
-// `scope_edge_count` would overflow `u32` scope IDs.
-public machine it_scope(
-    header: @mutable InferredTypes,
-    scope_edges: @mutable [ScopeEdge],
-    active_bindings: @mutable [ActiveBinding],
-    bindings: @[|handles|::GenHandle],
-    binding_len: u64
-) -> ScopeResult
-    requires binding_len <= bindings.length {
-    transition {
-        header.active_len > active_bindings.length || header.scope_edge_count > scope_edges.length -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
-        binding_len <= header.initial_bindings -> {
-            header.active_len = 0u64;
-            ScopeResult { status: IT_OK, scope: 0u32 }
-        },
+        slots.length == 0 || count > slots.length -> 0,
         _ -> {
-            let ext_base: u64 = header.initial_bindings;
-            let ext_len: u64 = binding_len - ext_base;
-            let cur_active: u64 = header.active_len;
-            let common: u64 = count_common(@active_bindings[..], cur_active, bindings, ext_base, ext_len, 0u64);
-            header.active_len = common;
-            let start_scope: u32 = match common > 0u64 {
-                true -> active_bindings[common - 1u64].scope,
-                _ -> 0u32
-            };
-            extend_loop(header, scope_edges, active_bindings, bindings, ext_base, ext_len, common, start_scope)
-        }
-    }
-
-    machine count_common(
-        active: @[ActiveBinding],
-        active_len: u64,
-        bindings: @[|handles|::GenHandle],
-        ext_base: u64,
-        ext_len: u64,
-        binding_index: u64
-    ) -> u64
-        requires active_len <= active.length
-            && ext_base <= bindings.length
-            && ext_len <= bindings.length - ext_base
-            && binding_index <= active_len
-            && binding_index <= ext_len
-        ensures result <= active_len && result <= ext_len
-        terminates by ext_len - binding_index {
-        transition binding_index < active_len && binding_index < ext_len {
-            true ->
-                match handle_eq(active[binding_index].binding, bindings[ext_base + binding_index]) {
-                    true -> count_common(active, active_len, bindings, ext_base, ext_len, binding_index + 1u64),
-                    _ -> binding_index
-                },
-            _ -> binding_index
-        }
-    }
-
-    machine find_edge(
-        edges: @[ScopeEdge],
-        len: u64,
-        parent: u32,
-        binding: |handles|::GenHandle,
-        edge_index: u64
-    ) -> u64
-        requires len <= edges.length && edge_index <= len
-        ensures result <= len
-        terminates by len - edge_index {
-        transition edge_index < len {
-            true -> {
-                let e: ScopeEdge = edges[edge_index];
-                match e.parent == parent && handle_eq(e.binding, binding) {
-                    true -> edge_index,
-                    _ -> find_edge(edges, len, parent, binding, edge_index + 1u64)
-                }
-            },
-            _ -> len
-        }
-    }
-
-    machine extend_loop(
-        header: @mutable InferredTypes,
-        scope_edges: @mutable [ScopeEdge],
-        active_bindings: @mutable [ActiveBinding],
-        bindings: @[|handles|::GenHandle],
-        ext_base: u64,
-        ext_len: u64,
-        binding_index: u64,
-        scope: u32
-    ) -> ScopeResult
-        requires ext_base <= bindings.length && ext_len <= bindings.length - ext_base && binding_index <= ext_len
-        terminates by ext_len - binding_index {
-        let en: u64 = header.scope_edge_count;
-        transition {
-            binding_index == ext_len -> ScopeResult { status: IT_OK, scope: scope },
-            en > scope_edges.length || binding_index >= active_bindings.length -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
-            _ -> {
-                let binding: |handles|::GenHandle = bindings[ext_base + binding_index];
-                let next: u32 = intern_child(header, scope_edges, scope, binding, en);
-                transition next == 0 {
-                    true -> ScopeResult { status: IT_ERR_FULL, scope: 0 },
-                    false -> {
-                        active_bindings[binding_index] = ActiveBinding { binding: binding, scope: next };
-                        header.active_len = binding_index + 1;
-                        extend_loop(header, scope_edges, active_bindings, bindings, ext_base, ext_len, binding_index + 1, next)
-                    }
+            let hash: u64 = (parent *% 11400714819323198485u64) ^ ((term as u64) *% 5871781006564002453u64);
+            let bucket: u64 = (hash ^ (hash >> 32u64)) % slots.length;
+            let head: u64 = slots[bucket].head;
+            let key: u64 = lookup(@slots[..], count, head, parent, term);
+            transition {
+                key != 0 -> key,
+                count >= slots.length -> 0,
+                _ -> {
+                    slots[count].previous = head;
+                    slots[count].parent = parent;
+                    slots[count].term = term;
+                    slots[count].inferred = false;
+                    slots[bucket].head = count + 1;
+                    $used = count + 1;
+                    count + 1
                 }
             }
         }
     }
 
-    // Every edge introduces a nonzero scope. Zero denotes the base
-    // scope and can never be the destination of a binder extension.
-    machine intern_child(
-        header: @mutable InferredTypes,
-        edges: @mutable [ScopeEdge],
-        scope: u32,
-        binding: |handles|::GenHandle,
-        count: u64
-    ) -> u32
-        requires count <= edges.length {
-        let pos: u64 = find_edge(@edges[..], count, scope, binding, 0);
+    machine lookup(
+        slots: @[Slot],
+        count: u64,
+        link: u64,
+        parent: u64,
+        term: u32
+    ) -> u64
+        terminates by link {
         transition {
-            pos < count -> edges[pos].child,
-            count == edges.length || count >= 4294967295u64 -> 0,
+            link == 0 || link > count || link > slots.length -> 0,
             _ -> {
-                let next: u32 = (count + 1) as u32;
-                edges[count] = ScopeEdge { parent: scope, binding: binding, child: next };
-                header.scope_edge_count = count + 1;
-                next
+                let row: Slot = slots[link - 1];
+                // Old bucket heads may point into a newly populated prefix.
+                // Only exact matches are hits, and links must move backwards.
+                transition {
+                    row.parent == parent && row.term == term -> link,
+                    row.previous < link -> lookup(slots, count, row.previous, parent, term),
+                    _ -> 0
+                }
             }
         }
     }

@@ -1,3 +1,4 @@
+use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/builder.omg as b;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
@@ -107,6 +108,7 @@ public machine test_mutual_family_parameters()
 
         mutable state: |blocks|::State = |blocks|::State { term_len: 7, level_len: 2, budget: |tw|::budget_default(), .. };
         mutable ctx: [u32; 8];
+        mutable frames_types: [|types|::Slot; 128];
         mutable frames: [|tc|::JudgmentFrame; 32];
         mutable applications: [|delta|::Application; 64];
         mutable visits: [|seq_eq|::PairVisit; 64];
@@ -137,6 +139,7 @@ public machine test_mutual_family_parameters()
             @mutable seen[..],
             @mutable pending[..],
             @mutable ctx[..],
+            @mutable frames_types[..],
             @mutable frames[..],
             @mutable applications[..],
             @mutable visits[..],
@@ -216,6 +219,7 @@ public machine test_constructor_positivity_and_universe_bounds()
         mutable storage: [u32; 8];
         mutable state: |blocks|::State = |blocks|::State { term_len: 5, level_len: 1, budget: |tw|::budget_default(), .. };
         mutable ctx: [u32; 8];
+        mutable frames_types: [|types|::Slot; 128];
         mutable frames: [|tc|::JudgmentFrame; 32];
         mutable applications: [|delta|::Application; 64];
         mutable visits: [|seq_eq|::PairVisit; 64];
@@ -244,6 +248,7 @@ public machine test_constructor_positivity_and_universe_bounds()
             @mutable seen[..],
             @mutable pending[..],
             @mutable ctx[..],
+            @mutable frames_types[..],
             @mutable frames[..],
             @mutable applications[..],
             @mutable visits[..],
@@ -452,6 +457,7 @@ public machine verify_signature(
     mutable recursive: [|rules|::RecursiveField; 2];
     mutable storage: [u32; 32];
     mutable ctx: [u32; 128];
+    mutable frames_types: [|types|::Slot; 4096];
     mutable frames: [|tc|::JudgmentFrame; 512];
     mutable applications: [|delta|::Application; 128];
     mutable visits: [|seq_eq|::PairVisit; 512];
@@ -480,6 +486,7 @@ public machine verify_signature(
         @mutable seen[..],
         @mutable pending[..],
         @mutable ctx[..],
+        @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
         @mutable visits[..],

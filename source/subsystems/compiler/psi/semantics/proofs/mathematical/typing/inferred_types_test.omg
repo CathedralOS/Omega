@@ -1,7 +1,11 @@
-// Unit & parity tests for `inferred_types.omg`.
-
-use typing/inferred_types.omg as it;
-use {psi_mathematical_term_arena}/handles.omg;
+use typing/inferred_types.omg as types;
+use typing/typing_and_conversion.omg as tc;
+use typing/delta_congruence.omg as delta;
+use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
+use {psi_mathematical_term_arena}/syntax.omg;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 
 public trait InferredTypesTests {
     machine run()
@@ -9,288 +13,98 @@ public trait InferredTypesTests {
 }
 
 machine assert_check(
-    cond: bool8
+    ok: bool8
 )
-    ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+    ensures ok {
+    transition ok {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
 }
 
-// Mirrors `only_binders_introduced_during_inference_receive_scope_keys` 1:1.
-public machine test_initial_bindings_and_scope_trie_sharing()
+public machine test_scope_keys_follow_the_whole_binder_prefix()
     satisfies InferredTypesTests::run
     crashes? Trap {
-    mutable header: |it|::InferredTypes;
-    mutable bindings: [|handles|::GenHandle; 4];
-    mutable scope_edges: [|it|::ScopeEdge; 2];
-    mutable active: [|it|::ActiveBinding; 1];
-    mutable dense: [|it|::ScopeZeroSlot; 0];
-    let two: |handles|::GenHandle = |handles|::GenHandle { index: 1u32, generation: 1u32 };
-    let empty: |handles|::GenHandle = |handles|::GenHandle { index: 2u32, generation: 1u32 };
-    bindings[0u64] = two;
-    bindings[1u64] = two;
-    bindings[2u64] = two;
-
-    // 3 initial bindings receive scope 0 with 0 scope edges allocated.
-    |it|::it_init(@mutable header, @mutable dense[..], 3u64, 0u32);
-    let base: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active[..], @bindings[..], 3u64);
-    assert_check(base.status == |it|::IT_OK && base.scope == 0u32);
-    assert_check(header.scope_edge_count == 0u64);
-
-    // Extending with `two` vs `empty` yields distinct scopes; revisiting `two` reuses `first`.
-    bindings[3u64] = two;
-    let first: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active[..], @bindings[..], 4u64);
-    bindings[3u64] = empty;
-    let second: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active[..], @bindings[..], 4u64);
-    assert_check(first.status == |it|::IT_OK && second.status == |it|::IT_OK);
-    assert_check(first.scope != second.scope);
-
-    bindings[3u64] = two;
-    let first_again: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active[..], @bindings[..], 4u64);
-    assert_check(first_again.status == |it|::IT_OK && first_again.scope == first.scope);
-
-    let back_to_base: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active[..], @bindings[..], 3u64);
-    assert_check(back_to_base.status == |it|::IT_OK && back_to_base.scope == base.scope);
-    assert_check(header.scope_edge_count == 2u64);
+    mutable slots: [|types|::Slot; 5];
+    mutable used: u64 = 0;
+    let a: [u32; 2] = [4, 7];
+    let b: [u32; 2] = [4, 9];
+    let first: u64 = |types|::request(@mutable slots[..], @mutable used, @a[..], 6);
+    let second: u64 = |types|::request(@mutable slots[..], @mutable used, @b[..], 6);
+    assert_check(first != 0 && second != 0 && first != second && used == 5);
+    assert_check(|types|::request(@mutable slots[..], @mutable used, @a[..], 6) == first);
+    assert_check(|types|::request(@mutable slots[..], @mutable used, @a[..], 8) == 0);
+    assert_check(|types|::request(@mutable slots[..], @mutable used, @b[..], 6) == second);
 }
 
-// Tests prefix vs dense scope_zero, generation mismatch rejection, scoped isolation, and clear_scoped.
-public machine test_prefix_dense_generation_and_clear_scoped()
+public machine test_repeated_endpoint_reuses_its_type_only_within_one_drive()
     satisfies InferredTypesTests::run
     crashes? Trap {
-    mutable header: |it|::InferredTypes;
-    mutable bindings: [|handles|::GenHandle; 1];
-    mutable scope_edges: [|it|::ScopeEdge; 1];
-    mutable active: [|it|::ActiveBinding; 1];
-    mutable dense: [|it|::ScopeZeroSlot; 2];
-    mutable prefix: [|it|::PrefixEntry; 1];
-    mutable scoped: [|it|::ScopedTypeEntry; 1];
-    let base_term: |handles|::GenHandle = |handles|::GenHandle { index: 5u32, generation: 1u32 };
-    let local_term_g1: |handles|::GenHandle = |handles|::GenHandle { index: 12u32, generation: 1u32 };
-    let local_term_stale: |handles|::GenHandle = |handles|::GenHandle { index: 12u32, generation: 2u32 };
-    let ty_a: |handles|::GenHandle = |handles|::GenHandle { index: 20u32, generation: 1u32 };
-    let ty_b: |handles|::GenHandle = |handles|::GenHandle { index: 21u32, generation: 1u32 };
-
-    // base_len = 10: index 5 goes to prefix_scope_zero, index 12 goes to dense scope_zero[2].
-    |it|::it_init(@mutable header, @mutable dense[..], 0u64, 10u32);
-    assert_check(|it|::it_insert(@mutable header, @mutable prefix[..], @mutable dense[..], @mutable scoped[..], 0u32, base_term, ty_a) == |it|::IT_OK);
-    assert_check(|it|::it_insert(@mutable header, @mutable prefix[..], @mutable dense[..], @mutable scoped[..], 0u32, local_term_g1, ty_b) == |it|::IT_OK);
-
-    let hit_base: |it|::TypeLookup = |it|::it_get(header, @prefix[..], @dense[..], @scoped[..], 0u32, base_term);
-    let hit_local: |it|::TypeLookup = |it|::it_get(header, @prefix[..], @dense[..], @scoped[..], 0u32, local_term_g1);
-    let miss_stale: |it|::TypeLookup = |it|::it_get(header, @prefix[..], @dense[..], @scoped[..], 0u32, local_term_stale);
-    assert_check(hit_base.found && |it|::handle_eq(hit_base.ty, ty_a));
-    assert_check(hit_local.found && |it|::handle_eq(hit_local.ty, ty_b));
-    // Negative twin: stale generation at the same dense slot must not hit!
-    assert_check(!miss_stale.found);
-
-    // Scoped entry is isolated from scope 0 and cleared by `it_clear_scoped`, while scope 0 survives.
-    bindings[0u64] = ty_a;
-    let sc1: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active[..], @bindings[..], 1u64);
-    assert_check(sc1.status == |it|::IT_OK && sc1.scope == 1u32);
-    assert_check(|it|::it_insert(@mutable header, @mutable prefix[..], @mutable dense[..], @mutable scoped[..], sc1.scope, base_term, ty_b) == |it|::IT_OK);
-    let hit_sc1: |it|::TypeLookup = |it|::it_get(header, @prefix[..], @dense[..], @scoped[..], sc1.scope, base_term);
-    assert_check(hit_sc1.found && |it|::handle_eq(hit_sc1.ty, ty_b));
-
-    |it|::it_clear_scoped(@mutable header);
-    assert_check(header.scope_edge_count == 0u64 && header.scoped_type_count == 0u64);
-    assert_check(!|it|::it_get(header, @prefix[..], @dense[..], @scoped[..], sc1.scope, base_term).found);
-    assert_check(|it|::it_get(header, @prefix[..], @dense[..], @scoped[..], 0u32, base_term).found);
-    assert_check(|it|::it_get(header, @prefix[..], @dense[..], @scoped[..], 0u32, local_term_g1).found);
-}
-
-machine fill_bindings(
-    bindings: @mutable [|handles|::GenHandle],
-    count: u64,
-    idx: u64
-)
-    requires count <= bindings.length && count <= 100000u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        true -> {
-            bindings[idx] = |handles|::GenHandle { index: (idx + 1u64) as u32, generation: 1u32 };
-            fill_bindings(bindings, count, idx + 1u64)
+    mutable slots: [|types|::Slot; 8];
+    mutable terms: [|tw|::TermNode; 32];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_ID, c0: 0, c1: 1, c2: 1, .. };
+    let direct: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..0]);
+    let shared: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
+    assert_check(direct.status == |tc|::TYPE_OK && shared.status == |tc|::TYPE_OK);
+    assert_check(shared.next_term_len < direct.next_term_len);
+    let size: u64 = shared.next_term_len as u64;
+    transition size <= 32 {
+        false -> {
+            crash Trap;
         },
-        _ -> {}
+        true -> {
+            let exact: |tc|::JudgmentResult = infer(@mutable terms[..size], @mutable slots[..]);
+            assert_check(exact.status == |tc|::TYPE_OK);
+            terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+            let wrong: |tc|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
+            assert_check(wrong.status == |tc|::TYPE_ERR_TYPE_MISMATCH);
+        }
     }
 }
 
-machine insert_prefix_range(
-    header: @mutable |it|::InferredTypes,
-    prefix: @mutable [|it|::PrefixEntry],
-    scope_zero: @mutable [|it|::ScopeZeroSlot],
-    scoped: @mutable [|it|::ScopedTypeEntry],
-    count: u32,
-    idx: u32
-)
-    requires idx <= count && count <= 100000u32
-    terminates by count - idx
-    crashes? Trap {
-    transition idx < count {
-        true -> {
-            let term: |handles|::GenHandle = |handles|::GenHandle { index: idx, generation: 1u32 };
-            let ty: |handles|::GenHandle = |handles|::GenHandle { index: idx + 1000u32, generation: 3u32 };
-            assert_check(|it|::it_insert(header, prefix, scope_zero, scoped, 0u32, term, ty) == |it|::IT_OK);
-            insert_prefix_range(header, prefix, scope_zero, scoped, count, idx + 1u32)
-        },
-        _ -> {}
-    }
-}
-
-machine insert_dense_range(
-    header: @mutable |it|::InferredTypes,
-    prefix: @mutable [|it|::PrefixEntry],
-    scope_zero: @mutable [|it|::ScopeZeroSlot],
-    scoped: @mutable [|it|::ScopedTypeEntry],
-    base_len: u32,
-    count: u32,
-    offset: u32
-)
-    requires offset <= count && base_len <= 100000u32 && count <= 100000u32
-    terminates by count - offset
-    crashes? Trap {
-    transition offset < count {
-        true -> {
-            let slot_idx: u32 = offset + 1u32;
-            let term: |handles|::GenHandle = |handles|::GenHandle { index: base_len + slot_idx, generation: 5u32 };
-            let ty: |handles|::GenHandle = |handles|::GenHandle { index: slot_idx + 2000u32, generation: 7u32 };
-            assert_check(|it|::it_insert(header, prefix, scope_zero, scoped, 0u32, term, ty) == |it|::IT_OK);
-            insert_dense_range(header, prefix, scope_zero, scoped, base_len, count, offset + 1u32)
-        },
-        _ -> {}
-    }
-}
-
-machine insert_scoped_range(
-    header: @mutable |it|::InferredTypes,
-    prefix: @mutable [|it|::PrefixEntry],
-    scope_zero: @mutable [|it|::ScopeZeroSlot],
-    scoped: @mutable [|it|::ScopedTypeEntry],
-    scope: u32,
-    count: u32,
-    idx: u32
-)
-    requires idx <= count && count <= 100000u32
-    terminates by count - idx
-    crashes? Trap {
-    transition idx < count {
-        true -> {
-            let term: |handles|::GenHandle = |handles|::GenHandle { index: idx + 500u32, generation: 2u32 };
-            let ty: |handles|::GenHandle = |handles|::GenHandle { index: idx + 3000u32, generation: 4u32 };
-            assert_check(|it|::it_insert(header, prefix, scope_zero, scoped, scope, term, ty) == |it|::IT_OK);
-            insert_scoped_range(header, prefix, scope_zero, scoped, scope, count, idx + 1u32)
-        },
-        _ -> {}
-    }
-}
-
-public machine test_inferred_types_exact_tables()
-    satisfies InferredTypesTests::run
-    crashes? Trap {
-    mutable header: |it|::InferredTypes;
-    mutable scope_edges: [|it|::ScopeEdge; 96];
-    mutable active_bindings: [|it|::ActiveBinding; 80];
-    mutable prefix_scope_zero: [|it|::PrefixEntry; 40];
-    mutable scope_zero: [|it|::ScopeZeroSlot; 80];
-    mutable scoped_types: [|it|::ScopedTypeEntry; 80];
-    mutable bindings: [|handles|::GenHandle; 80];
-
-    fill_bindings(@mutable bindings[..], 80u64, 0u64);
-    |it|::it_init(@mutable header, @mutable scope_zero[..], 2u64, 50u32);
-
-    // 78 binders beyond `initial_bindings = 2` exceed `IT_MAX_ACTIVE = 32` and `IT_MAX_SCOPES = 64`.
-    let deep: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active_bindings[..], @bindings[..], 80u64);
-    assert_check(deep.status == |it|::IT_OK && deep.scope == 78u32);
-    assert_check(header.scope_edge_count == 78u64 && header.active_len == 78u64);
-
-    // Re-querying the same 80 bindings reuses all 78 active entries without allocating new edges.
-    let deep_again: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active_bindings[..], @bindings[..], 80u64);
-    assert_check(deep_again.status == |it|::IT_OK && deep_again.scope == deep.scope);
-    assert_check(header.scope_edge_count == 78u64);
-
-    // Fail-closed negative twin: undersized active slice (32) fails on 78-binder extension.
-    mutable small_header: |it|::InferredTypes;
-    |it|::it_init(@mutable small_header, @mutable scope_zero[0u64..1u64], 2u64, 50u32);
-    let active_full: |it|::ScopeResult = |it|::it_scope(
-        @mutable small_header,
-        @mutable scope_edges[..],
-        @mutable active_bindings[0u64..32u64],
-        @bindings[..],
-        80u64
-    );
-    assert_check(active_full.status == |it|::IT_ERR_FULL);
-
-    // Fail-closed negative twin: exhausted `scope_edges` slice refuses a new edge.
-    bindings[79u64] = |handles|::GenHandle { index: 999u32, generation: 9u32 };
-    let edges_full: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[0u64..78u64], @mutable active_bindings[..], @bindings[..], 80u64);
-    assert_check(edges_full.status == |it|::IT_ERR_FULL);
-
-    // Re-init clean dense slots before testing prefix, dense scope_zero, and scoped tables.
-    |it|::it_init(@mutable header, @mutable scope_zero[..], 2u64, 50u32);
-    let deep2: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[..], @mutable active_bindings[..], @bindings[..], 80u64);
-    assert_check(deep2.status == |it|::IT_OK && deep2.scope == 78u32);
-
-    // 40 prefix entries (> IT_MAX_PREFIX_ZERO = 32), 80 dense entries (> IT_MAX_SCOPE_ZERO = 64),
-    // and 80 scoped entries (> IT_MAX_SCOPED_TYPES = 64).
-    insert_prefix_range(@mutable header, @mutable prefix_scope_zero[..], @mutable scope_zero[..], @mutable scoped_types[..], 40u32, 0u32);
-    insert_dense_range(@mutable header, @mutable prefix_scope_zero[..], @mutable scope_zero[..], @mutable scoped_types[..], 50u32, 80u32, 0u32);
-    insert_scoped_range(@mutable header, @mutable prefix_scope_zero[..], @mutable scope_zero[..], @mutable scoped_types[..], deep2.scope, 80u32, 0u32);
-    assert_check(header.prefix_count == 40u64 && header.scoped_type_count == 80u64);
-
-    let p39_term: |handles|::GenHandle = |handles|::GenHandle { index: 39u32, generation: 1u32 };
-    let p39_hit: |it|::TypeLookup = |it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, p39_term);
-    assert_check(p39_hit.found && p39_hit.ty.index == 1039u32);
-
-    let d80_term: |handles|::GenHandle = |handles|::GenHandle { index: 130u32, generation: 5u32 };
-    let d80_stale: |handles|::GenHandle = |handles|::GenHandle { index: 130u32, generation: 6u32 };
-    let d80_hit: |it|::TypeLookup = |it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, d80_term);
-    assert_check(d80_hit.found && d80_hit.ty.index == 2080u32);
-    assert_check(!|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, d80_stale).found);
-
-    let s79_term: |handles|::GenHandle = |handles|::GenHandle { index: 579u32, generation: 2u32 };
-    let s79_hit: |it|::TypeLookup = |it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], deep2.scope, s79_term);
-    assert_check(s79_hit.found && s79_hit.ty.index == 3079u32);
-
-    // Fail-closed negative twins: full prefix slice, OOB dense slot, and full scoped slice.
-    let first: |handles|::GenHandle = |handles|::GenHandle { index: 51, generation: 5 };
-    assert_check(|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..1], @scoped_types[..], 0, first).ty.index == 2001);
-    let prefix_first: |handles|::GenHandle = |handles|::GenHandle { index: 0, generation: 1 };
-    assert_check(|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0, prefix_first).found);
-    assert_check(!|it|::it_get(header, @prefix_scope_zero[..39], @scope_zero[..], @scoped_types[..], 0, prefix_first).found);
-    assert_check(|it|::it_insert(@mutable header, @mutable prefix_scope_zero[..39], @mutable scope_zero[..], @mutable scoped_types[..], 0, prefix_first, first) == |it|::IT_ERR_FULL);
-    assert_check(header.prefix_count == 40);
-    let p_extra: |handles|::GenHandle = |handles|::GenHandle { index: 45u32, generation: 1u32 };
-    assert_check(|it|::it_insert(
-        @mutable header,
-        @mutable prefix_scope_zero[0u64..40u64],
-        @mutable scope_zero[..],
-        @mutable scoped_types[..],
-        0u32,
-        p_extra,
-        p_extra
-    ) == |it|::IT_ERR_FULL);
-    let d_oob: |handles|::GenHandle = |handles|::GenHandle { index: 131u32, generation: 1u32 };
-    assert_check(|it|::it_insert(@mutable header, @mutable prefix_scope_zero[..], @mutable scope_zero[..], @mutable scoped_types[..], 0u32, d_oob, d_oob) == |it|::IT_ERR_FULL);
-    let s_extra: |handles|::GenHandle = |handles|::GenHandle { index: 900u32, generation: 2u32 };
-    assert_check(|it|::it_insert(
-        @mutable header,
-        @mutable prefix_scope_zero[..],
-        @mutable scope_zero[..],
-        @mutable scoped_types[0u64..80u64],
-        deep2.scope,
-        s_extra,
-        s_extra
-    ) == |it|::IT_ERR_FULL);
-
-    // Clearing scoped state invalidates scope 78 while retaining prefix & dense scope-zero entries.
-    |it|::it_clear_scoped(@mutable header);
-    assert_check(header.scope_edge_count == 0u64 && header.scoped_type_count == 0u64 && header.active_len == 0u64);
-    assert_check(!|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], deep2.scope, s79_term).found);
-    assert_check(|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, p39_term).found);
-    assert_check(|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, d80_term).found);
+machine infer(
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|types|::Slot]
+) -> |tc|::JudgmentResult {
+    mutable intern_slots: [|syntax|::Slot; 8];
+    mutable levels: [|lv|::LevelNode; 8];
+    let decls: [|tw|::SignatureEntry; 0] = [];
+    let empty: [u32; 0] = [];
+    mutable ctx: [u32; 8];
+    mutable frames: [|tc|::JudgmentFrame; 16];
+    mutable applications: [|delta|::Application; 8];
+    mutable visits: [|seq_eq|::PairVisit; 8];
+    mutable memo: [|rm|::RemapSlot; 8];
+    mutable work: [|tw|::RemapFrame; 8];
+    mutable args: [u32; 8];
+    mutable level_visits: [|lv|::LevelVisit; 8];
+    mutable params: [|lv|::NormalParameter; 8];
+    |tc|::drive_judgment(
+        @mutable intern_slots[..],
+        terms,
+        3,
+        @mutable levels[..],
+        0,
+        @decls[..],
+        @empty[..],
+        0,
+        |tc|::Judgment::Infer { term: 2 },
+        |tw|::budget_default(),
+        @mutable ctx[..],
+        slots,
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable memo[..],
+        @mutable work[..],
+        @mutable args[..],
+        128,
+        @mutable level_visits[..],
+        @mutable params[..]
+    )
 }

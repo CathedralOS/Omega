@@ -1,3 +1,4 @@
+use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 // Mathematical-kernel predicative dependent typing, sort inference,
 // strict-proposition proof irrelevance, and iterative typed conversion
@@ -98,6 +99,7 @@ public data SortCheckResult [copy] {
 }
 
 public data JudgmentFrame [copy] {
+    inference_key: u64;
     kind: u8;
     flag: u8;
     a: u32;
@@ -835,12 +837,11 @@ machine enter_heads_once(
                                         frame_top,
                                         JudgmentFrame {
                                             kind: FRAME_CONV_BINDER_COD,
-                                            flag: 0u8,
                                             a: left_node.c0,
                                             b: left_node.c1,
                                             c: right_node.c1,
                                             d: shared_type,
-                                            e: 0u32
+                                            ..
                                         },
                                         Judgment::Convert {
                                             left: left_node.c0,
@@ -858,12 +859,11 @@ machine enter_heads_once(
                                         frame_top,
                                         JudgmentFrame {
                                             kind: FRAME_CONV_BINDER_COD,
-                                            flag: 0u8,
                                             a: left_node.c0,
                                             b: left_node.c1,
                                             c: right_node.c1,
                                             d: shared_type,
-                                            e: 0u32
+                                            ..
                                         },
                                         Judgment::Convert {
                                             left: left_node.c0,
@@ -906,15 +906,7 @@ machine enter_heads_once(
                                                     push_frame_and_next(
                                                         frames,
                                                         frame_top,
-                                                        JudgmentFrame {
-                                                            kind: FRAME_CONV_SCOPE,
-                                                            flag: 0u8,
-                                                            a: ctx_len as u32,
-                                                            b: 0u32,
-                                                            c: 0u32,
-                                                            d: 0u32,
-                                                            e: 0u32
-                                                        },
+                                                        JudgmentFrame { kind: FRAME_CONV_SCOPE, a: ctx_len as u32, .. },
                                                         Judgment::Convert {
                                                             left: left_node.c1,
                                                             right: right_node.c1,
@@ -970,12 +962,11 @@ machine enter_heads_once(
                                                         frame_top,
                                                         JudgmentFrame {
                                                             kind: FRAME_CONV_PAIR_FIRST,
-                                                            flag: 0u8,
                                                             a: left_node.c1,
                                                             b: right_node.c1,
                                                             c: codomain_type,
                                                             d: left_node.c0,
-                                                            e: 0u32
+                                                            ..
                                                         },
                                                         Judgment::Convert {
                                                             left: left_node.c0,
@@ -1007,12 +998,11 @@ machine enter_heads_once(
                                         frame_top,
                                         JudgmentFrame {
                                             kind: FRAME_CONV_APP_FN_TY,
-                                            flag: 0u8,
                                             a: left_node.c0,
                                             b: right_node.c0,
                                             c: left_node.c1,
                                             d: right_node.c1,
-                                            e: 0u32
+                                            ..
                                         },
                                         Judgment::Infer { term: left_node.c0 },
                                         term_len,
@@ -1026,12 +1016,9 @@ machine enter_heads_once(
                                         frame_top,
                                         JudgmentFrame {
                                             kind: FRAME_CONV_PROJ_TY,
-                                            flag: 0u8,
                                             a: left_node.c0,
                                             b: right_node.c0,
-                                            c: 0u32,
-                                            d: 0u32,
-                                            e: 0u32
+                                            ..
                                         },
                                         Judgment::Infer { term: left_node.c0 },
                                         term_len,
@@ -1045,12 +1032,9 @@ machine enter_heads_once(
                                         frame_top,
                                         JudgmentFrame {
                                             kind: FRAME_CONV_PROJ_TY,
-                                            flag: 0u8,
                                             a: left_node.c0,
                                             b: right_node.c0,
-                                            c: 0u32,
-                                            d: 0u32,
-                                            e: 0u32
+                                            ..
                                         },
                                         Judgment::Infer { term: left_node.c0 },
                                         term_len,
@@ -1065,12 +1049,12 @@ machine enter_heads_once(
                                         frame_top,
                                         JudgmentFrame {
                                             kind: FRAME_CONV_ID_ENDPOINTS,
-                                            flag: 0u8,
                                             a: left_node.c0,
                                             b: left_node.c1,
                                             c: right_node.c1,
                                             d: left_node.c2,
-                                            e: right_node.c2
+                                            e: right_node.c2,
+                                            ..
                                         },
                                         Judgment::Convert {
                                             left: left_node.c0,
@@ -1321,15 +1305,7 @@ machine enter_heads_once(
                                                                             push_frame_and_next(
                                                                                 frames,
                                                                                 frame_top,
-                                                                                JudgmentFrame {
-                                                                                    kind: FRAME_CONV_SCOPE,
-                                                                                    flag: 0u8,
-                                                                                    a: ctx_len as u32,
-                                                                                    b: 0u32,
-                                                                                    c: 0u32,
-                                                                                    d: 0u32,
-                                                                                    e: 0u32
-                                                                                },
+                                                                                JudgmentFrame { kind: FRAME_CONV_SCOPE, a: ctx_len as u32, .. },
                                                                                 Judgment::Convert {
                                                                                     left: lambda_body,
                                                                                     right: applied_term.handle,
@@ -1458,12 +1434,11 @@ machine enter_heads_once(
                                                                                 frame_top,
                                                                                 JudgmentFrame {
                                                                                     kind: FRAME_CONV_PAIR_FIRST,
-                                                                                    flag: 0u8,
                                                                                     a: pair_second,
                                                                                     b: other_snd.handle,
                                                                                     c: codomain_type,
                                                                                     d: other_fst.handle,
-                                                                                    e: 0u32
+                                                                                    ..
                                                                                 },
                                                                                 Judgment::Convert {
                                                                                     left: pair_first,
@@ -1701,15 +1676,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_FORMATION_DOMAIN,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_FORMATION_DOMAIN, a: node.c0, b: node.c1, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1725,9 +1692,7 @@ machine step_op_once(
                                     flag: 1u8,
                                     a: node.c0,
                                     b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
+                                    ..
                                 },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
@@ -1739,15 +1704,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_LAYER,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: 0u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_LAYER, a: node.c0, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1758,15 +1715,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_LAYER,
-                                    flag: 1u8,
-                                    a: node.c0,
-                                    b: 0u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_LAYER, flag: 1u8, a: node.c0, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1777,15 +1726,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_LAMBDA_DOMAIN,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_LAMBDA_DOMAIN, a: node.c0, b: node.c1, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1796,15 +1737,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_PAIR_FIRST,
-                                    flag: 0u8,
-                                    a: node.c1,
-                                    b: 0u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_PAIR_FIRST, a: node.c1, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1815,15 +1748,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_APPLY_FN,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_APPLY_FN, a: node.c0, b: node.c1, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1834,15 +1759,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_PROJECTION,
-                                    flag: 1u8,
-                                    a: node.c0,
-                                    b: 0u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_PROJECTION, flag: 1u8, a: node.c0, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1853,15 +1770,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_PROJECTION,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: 0u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_PROJECTION, a: node.c0, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1872,15 +1781,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_ID_DOMAIN,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: node.c1,
-                                    c: node.c2,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_ID_DOMAIN, a: node.c0, b: node.c1, c: node.c2, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1891,15 +1792,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_ID_DOMAIN,
-                                    flag: 1u8,
-                                    a: node.c0,
-                                    b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_ID_DOMAIN, flag: 1u8, a: node.c0, b: node.c1, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1910,15 +1803,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_LAYER_DOMAIN,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_LAYER_DOMAIN, a: node.c0, b: node.c1, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -1934,9 +1819,7 @@ machine step_op_once(
                                     flag: 1u8,
                                     a: node.c0,
                                     b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
+                                    ..
                                 },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
@@ -2013,15 +1896,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_EMPTY_TARGET,
-                                    flag: 0u8,
-                                    a: node.c0,
-                                    b: node.c1,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_EMPTY_TARGET, a: node.c0, b: node.c1, .. },
                                 Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -2211,12 +2086,10 @@ machine step_op_once(
                                 frame_top,
                                 JudgmentFrame {
                                     kind: FRAME_CONV_SHARED_SORT,
-                                    flag: 0u8,
                                     a: left,
                                     b: right,
                                     c: shared_type,
-                                    d: 0u32,
-                                    e: 0u32
+                                    ..
                                 },
                                 Judgment::Infer { term: shared_type },
                                 term_len,
@@ -2346,8 +2219,7 @@ machine resume_inferred_once(
                                     a: domain_sort.sort_kind as u32,
                                     b: domain_sort.level,
                                     c: ctx_len as u32,
-                                    d: 0u32,
-                                    e: 0u32
+                                    ..
                                 },
                                 Judgment::Infer { term: frame.b },
                                 domain_sort.next_term_len,
@@ -2512,15 +2384,7 @@ machine resume_inferred_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_LAMBDA_BODY,
-                                    flag: 0u8,
-                                    a: frame.a,
-                                    b: ctx_len as u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_LAMBDA_BODY, a: frame.a, b: ctx_len as u32, .. },
                                 Judgment::Infer { term: frame.b },
                                 domain_sort.next_term_len,
                                 level_len,
@@ -2566,15 +2430,7 @@ machine resume_inferred_once(
             push_frame_and_next(
                 frames,
                 frame_top,
-                JudgmentFrame {
-                    kind: FRAME_PAIR_SECOND,
-                    flag: 0u8,
-                    a: value_state.term,
-                    b: 0u32,
-                    c: 0u32,
-                    d: 0u32,
-                    e: 0u32
-                },
+                JudgmentFrame { kind: FRAME_PAIR_SECOND, a: value_state.term, .. },
                 Judgment::Infer { term: frame.a },
                 term_len,
                 level_len,
@@ -2651,15 +2507,7 @@ machine resume_inferred_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_APPLY_ARG,
-                                    flag: 0u8,
-                                    a: frame.b,
-                                    b: codomain_type,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_APPLY_ARG, a: frame.b, b: codomain_type, .. },
                                 Judgment::Check { term: frame.b, expected: domain_type },
                                 whnf_result.next_len,
                                 level_len,
@@ -2833,8 +2681,7 @@ machine resume_inferred_once(
                                             a: frame.a,
                                             b: frame.c,
                                             c: domain_sort.level,
-                                            d: 0u32,
-                                            e: 0u32
+                                            ..
                                         },
                                         Judgment::Check { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
@@ -2846,15 +2693,7 @@ machine resume_inferred_once(
                                     push_frame_and_next(
                                         frames,
                                         frame_top,
-                                        JudgmentFrame {
-                                            kind: FRAME_REFL_VAL,
-                                            flag: 0u8,
-                                            a: frame.a,
-                                            b: frame.b,
-                                            c: 0u32,
-                                            d: 0u32,
-                                            e: 0u32
-                                        },
+                                        JudgmentFrame { kind: FRAME_REFL_VAL, a: frame.a, b: frame.b, .. },
                                         Judgment::Check { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
@@ -2869,15 +2708,7 @@ machine resume_inferred_once(
             push_frame_and_next(
                 frames,
                 frame_top,
-                JudgmentFrame {
-                    kind: FRAME_ID_RIGHT,
-                    flag: frame.flag,
-                    a: frame.c,
-                    b: 0u32,
-                    c: 0u32,
-                    d: 0u32,
-                    e: 0u32
-                },
+                JudgmentFrame { kind: FRAME_ID_RIGHT, flag: frame.flag, a: frame.c, .. },
                 Judgment::Check { term: frame.b, expected: frame.a },
                 term_len,
                 level_len,
@@ -2954,15 +2785,7 @@ machine resume_inferred_once(
                                     push_frame_and_next(
                                         frames,
                                         frame_top,
-                                        JudgmentFrame {
-                                            kind: FRAME_LAYER_INTRO,
-                                            flag: frame.flag,
-                                            a: frame.a,
-                                            b: 0u32,
-                                            c: 0u32,
-                                            d: 0u32,
-                                            e: 0u32
-                                        },
+                                        JudgmentFrame { kind: FRAME_LAYER_INTRO, flag: frame.flag, a: frame.a, .. },
                                         Judgment::Check { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
@@ -3041,15 +2864,7 @@ machine resume_inferred_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_RETURN_TYPE,
-                                    flag: 0u8,
-                                    a: frame.a,
-                                    b: 0u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_RETURN_TYPE, a: frame.a, .. },
                                 Judgment::Check { term: frame.b, expected: pushed_empty.handle },
                                 pushed_empty.next_len,
                                 level_len,
@@ -3279,12 +3094,9 @@ machine resume_inferred_once(
                                         frame_top,
                                         JudgmentFrame {
                                             kind: FRAME_CHECK_CONVERTED,
-                                            flag: 0u8,
                                             a: frame.a,
                                             b: value_state.term,
-                                            c: 0u32,
-                                            d: 0u32,
-                                            e: 0u32
+                                            ..
                                         },
                                         Judgment::Convert {
                                             left: value_state.term,
@@ -3462,15 +3274,7 @@ machine resume_conv_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame {
-                                    kind: FRAME_CONV_SCOPE,
-                                    flag: 0u8,
-                                    a: ctx_len as u32,
-                                    b: 0u32,
-                                    c: 0u32,
-                                    d: 0u32,
-                                    e: 0u32
-                                },
+                                JudgmentFrame { kind: FRAME_CONV_SCOPE, a: ctx_len as u32, .. },
                                 Judgment::Convert { left: frame.b, right: frame.c, shared_type: frame.d },
                                 term_len,
                                 level_len,
@@ -3545,12 +3349,10 @@ machine resume_conv_once(
                                 frame_top,
                                 JudgmentFrame {
                                     kind: FRAME_CONV_AND_THEN,
-                                    flag: 0u8,
                                     a: frame.a,
                                     b: frame.b,
                                     c: fn_type,
-                                    d: 0u32,
-                                    e: 0u32
+                                    ..
                                 },
                                 Judgment::Convert { left: frame.c, right: frame.d, shared_type: domain_type },
                                 whnf_result.next_len,
@@ -3629,12 +3431,10 @@ machine resume_conv_once(
                         frame_top,
                         JudgmentFrame {
                             kind: FRAME_CONV_AND_THEN,
-                            flag: 0u8,
                             a: frame.d,
                             b: frame.e,
                             c: frame.a,
-                            d: 0u32,
-                            e: 0u32
+                            ..
                         },
                         Judgment::Convert { left: frame.b, right: frame.c, shared_type: frame.a },
                         term_len,
@@ -3663,6 +3463,7 @@ public machine infer_sort(
     term: u32,
     budget: |terms_mod|::Budget,
     ctx: @mutable [u32],
+    type_slots: @mutable [|types|::Slot],
     frames: @mutable [JudgmentFrame],
     applications: @mutable [|delta|::Application],
     visits: @mutable [|seq_eq|::PairVisit],
@@ -3686,6 +3487,7 @@ public machine infer_sort(
         Judgment::Infer { term: term },
         budget,
         ctx,
+        type_slots,
         frames,
         applications,
         visits,
@@ -3736,6 +3538,7 @@ public machine drive_judgment(
     initial_operation: Judgment,
     budget: |terms_mod|::Budget,
     ctx: @mutable [u32],
+    type_slots: @mutable [|types|::Slot],
     frames: @mutable [JudgmentFrame],
     applications: @mutable [|delta|::Application],
     visits: @mutable [|seq_eq|::PairVisit],
@@ -3747,6 +3550,7 @@ public machine drive_judgment(
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> JudgmentResult {
     mutable intern_count: u64 = 0;
+    mutable type_count: u64 = 0;
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
         _ -> {
@@ -3762,6 +3566,8 @@ public machine drive_judgment(
                 ctx,
                 init_ctx.length,
                 level_arity,
+                type_slots,
+                @mutable type_count,
                 frames,
                 0u64,
                 Pending::Run { judgment: initial_operation },
@@ -3806,6 +3612,8 @@ public machine drive_judgment(
         ctx: @mutable [u32],
         ctx_len: u64,
         level_arity: u32,
+        type_slots: @mutable [|types|::Slot],
+        type_count: @mutable u64,
         frames: @mutable [JudgmentFrame],
         frame_top: u64,
         pending: Pending,
@@ -3834,36 +3642,75 @@ public machine drive_judgment(
                     false -> current_budget
                 };
                 let step: DriverStep = match pending {
-                    Pending::Run { judgment } ->
-                        step_op_once(
-                            intern_slots,
-                            intern_count,
-                            terms,
-                            term_len,
-                            levels,
-                            level_len,
-                            decls,
-                            ctx,
-                            ctx_len,
-                            level_arity,
-                            frames,
-                            frame_top,
-                            judgment,
-                            step_budget,
-                            applications,
-                            visits,
-                            remap_slots,
-                            remap_frames,
-                            reduction_args,
-                            remap_steps,
-                            level_visits,
-                            normal_params
-                        ),
+                    Pending::Run { judgment } -> {
+                        // The waiting continuation owns the request. Only a
+                        // successful return to this frame can publish a type.
+                        let key: u64 = match judgment {
+                            Judgment::Infer { term } -> |types|::request(type_slots, type_count, @ctx[..ctx_len], term),
+                            _ -> 0
+                        };
+                        match key > 0 && key <= type_slots.length && type_slots[key - 1].inferred {
+                            true ->
+                                step_value(
+                                    ValueState {
+                                        kind: VAL_INFERRED,
+                                        term: type_slots[key - 1].ty,
+                                        flag: false
+                                    },
+                                    term_len,
+                                    level_len,
+                                    ctx_len,
+                                    frame_top,
+                                    step_budget
+                                ),
+                            false -> {
+                                match frame_top > 0 {
+                                    true -> {
+                                        frames[frame_top - 1].inference_key = key;
+                                    },
+                                    false -> {}
+                                };
+                                step_op_once(
+                                    intern_slots,
+                                    intern_count,
+                                    terms,
+                                    term_len,
+                                    levels,
+                                    level_len,
+                                    decls,
+                                    ctx,
+                                    ctx_len,
+                                    level_arity,
+                                    frames,
+                                    frame_top,
+                                    judgment,
+                                    step_budget,
+                                    applications,
+                                    visits,
+                                    remap_slots,
+                                    remap_frames,
+                                    reduction_args,
+                                    remap_steps,
+                                    level_visits,
+                                    normal_params
+                                )
+                            }
+                        }
+                    },
                     Pending::Resume { value } ->
                         match frame_top > 0 {
                             false -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, step_budget),
                             true -> {
                                 let next_top: u64 = frame_top - 1;
+                                let key: u64 = frames[next_top].inference_key;
+                                match value.kind == VAL_INFERRED && key > 0 && key <= type_slots.length {
+                                    true -> {
+                                        type_slots[key - 1].ty = value.term;
+                                        type_slots[key - 1].inferred = true;
+                                    },
+                                    false -> {}
+                                };
+                                frames[next_top].inference_key = 0;
                                 let frame: JudgmentFrame = frames[next_top];
                                 match frame.kind <= FRAME_CHECK_ACTUAL || frame.kind >= FRAME_SCRUTINEE {
                                     true ->
@@ -3954,6 +3801,8 @@ public machine drive_judgment(
                                     ctx,
                                     step.next_ctx_len,
                                     level_arity,
+                                    type_slots,
+                                    type_count,
                                     frames,
                                     step.next_top,
                                     next,

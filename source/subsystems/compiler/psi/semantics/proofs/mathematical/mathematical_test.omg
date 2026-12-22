@@ -1,3 +1,4 @@
+use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use typing/delta_congruence.omg as delta;
@@ -1554,6 +1555,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     mutable applications: [|delta|::Application; 96];
     mutable visits: [|seq_eq|::PairVisit; 96];
+    mutable judgment_frames_types: [|types|::Slot; 128];
     mutable judgment_frames: [|tc|::JudgmentFrame; 48];
     // 1. Leaf refusal and universe/formation rules.
     mutable judgment_ctx: [u32; 24];
@@ -1577,6 +1579,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_z0.handle },
         |tw|::Budget { remaining_steps: 0 },
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1600,6 +1603,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_z0.handle },
         |tw|::Budget { remaining_steps: 1 },
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1625,6 +1629,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_dum.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1649,6 +1654,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_v0.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1673,6 +1679,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_pi_te.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1712,6 +1719,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_sg_ee.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1751,6 +1759,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_sg_te.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1791,6 +1800,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_sq_t.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1830,6 +1840,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_sq_e.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1854,6 +1865,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_bx_e.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1893,6 +1905,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_bx_t.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1917,6 +1930,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_id_e.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1942,6 +1956,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_id_lam.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -1981,6 +1996,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tc|::Judgment::Infer { term: r_bad_app.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2010,6 +2026,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2040,6 +2057,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2071,6 +2089,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2171,6 +2190,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2241,6 +2261,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2423,6 +2444,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     mutable signature_ctx: [u32; 8];
     mutable applications: [|delta|::Application; 96];
     mutable visits: [|seq_eq|::PairVisit; 96];
+    mutable signature_frames_types: [|types|::Slot; 128];
     mutable signature_frames: [|tc|::JudgmentFrame; 32];
     mutable checked_entries: [|tw|::SignatureEntry; 3];
     mutable block_members: [|rules|::Member; 0];
@@ -2450,6 +2472,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable signature_ctx[..],
+        @mutable signature_frames_types[..],
         @mutable signature_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2497,6 +2520,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable signature_ctx[..],
+        @mutable signature_frames_types[..],
         @mutable signature_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2529,6 +2553,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable signature_ctx[..],
+        @mutable signature_frames_types[..],
         @mutable signature_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2566,6 +2591,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable signature_ctx[..],
+        @mutable signature_frames_types[..],
         @mutable signature_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2603,6 +2629,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable signature_ctx[..],
+        @mutable signature_frames_types[..],
         @mutable signature_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2640,6 +2667,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable signature_ctx[..],
+        @mutable signature_frames_types[..],
         @mutable signature_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2678,6 +2706,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable signature_ctx[..],
+        @mutable signature_frames_types[..],
         @mutable signature_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -2866,6 +2895,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     // `terms_structurally_equal` rejects equal OOB, dummy, invalid sort payload, and mismatched constant universe levels.
     mutable applications: [|delta|::Application; 96];
     mutable visits: [|seq_eq|::PairVisit; 96];
+    mutable judgment_frames_types: [|types|::Slot; 128];
     mutable judgment_frames: [|tc|::JudgmentFrame; 48];
     require_true(!|seq_eq|::structurally_equal(
         @terms[..],
@@ -3026,6 +3056,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -3050,6 +3081,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         |tc|::Judgment::Convert { left: 99u32, right: 99u32, shared_type: r_two.handle },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -3078,6 +3110,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -3106,6 +3139,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -3134,6 +3168,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         },
         |tw|::budget_default(),
         @mutable judgment_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -4487,6 +4522,7 @@ public machine test_levels_unbounded_slices()
     terms[2] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: succ_fwd.handle, .. };
     let ctx: [u32; 0] = [];
     mutable scratch_ctx: [u32; 1];
+    mutable judgment_frames_types: [|types|::Slot; 128];
     mutable judgment_frames: [|tc|::JudgmentFrame; 4];
     mutable applications: [|delta|::Application; 4];
     mutable visits: [|seq_eq|::PairVisit; 4];
@@ -4506,6 +4542,7 @@ public machine test_levels_unbounded_slices()
         conversion,
         |tw|::budget_default(),
         @mutable scratch_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -4529,6 +4566,7 @@ public machine test_levels_unbounded_slices()
         conversion,
         |tw|::budget_default(),
         @mutable scratch_ctx[..],
+        @mutable judgment_frames_types[..],
         @mutable judgment_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -4984,6 +5022,7 @@ public machine test_unbounded_typing_and_conversion_slices()
 
     let empty_ctx: [u32; 0] = [];
     mutable big_ctx: [u32; 96];
+    mutable big_frames_types: [|types|::Slot; 128];
     mutable big_frames: [|tc|::JudgmentFrame; 96];
     fill_dirty_u32(@mutable big_ctx[..], 1234u32, 0u64);
 
@@ -5000,6 +5039,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         conversion,
         |tw|::Budget { remaining_steps: 2 },
         @mutable big_ctx[..],
+        @mutable big_frames_types[..],
         @mutable big_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -5023,6 +5063,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         conversion,
         |tw|::Budget { remaining_steps: 2 },
         @mutable big_ctx[..],
+        @mutable big_frames_types[..],
         @mutable big_frames[..],
         @mutable applications[..64],
         @mutable visits[..],
@@ -5046,6 +5087,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         |tc|::Judgment::Infer { term: rpi.handle },
         |tw|::Budget { remaining_steps: 4096u32 },
         @mutable big_ctx[..],
+        @mutable big_frames_types[..],
         @mutable big_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -5073,6 +5115,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         |tc|::Judgment::Infer { term: rpi.handle },
         |tw|::Budget { remaining_steps: 4096u32 },
         @mutable big_ctx[0u64..32u64],
+        @mutable big_frames_types[..],
         @mutable big_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -5096,6 +5139,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         |tc|::Judgment::Infer { term: rpi.handle },
         |tw|::Budget { remaining_steps: 4096u32 },
         @mutable big_ctx[..],
+        @mutable big_frames_types[..],
         @mutable big_frames[0u64..32u64],
         @mutable applications[..],
         @mutable visits[..],
@@ -5120,6 +5164,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         |tc|::Judgment::Infer { term: 0u32 },
         |tw|::Budget { remaining_steps: 64u32 },
         @mutable big_ctx[0u64..1u64],
+        @mutable big_frames_types[..],
         @mutable big_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -6162,6 +6207,7 @@ public machine test_neutral_constant_universes()
     ];
     let empty_ctx: [u32; 0] = [];
     mutable ctx: [u32; 8];
+    mutable frames_types: [|types|::Slot; 128];
     mutable frames: [|tc|::JudgmentFrame; 24];
     mutable applications: [|delta|::Application; 16];
     mutable visits: [|seq_eq|::PairVisit; 16];
@@ -6182,6 +6228,7 @@ public machine test_neutral_constant_universes()
         |tc|::Judgment::Convert { left: 2, right: 3, shared_type: 1 },
         |tw|::budget_default(),
         @mutable ctx[..],
+        @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -6205,6 +6252,7 @@ public machine test_neutral_constant_universes()
         |tc|::Judgment::Convert { left: 2, right: 4, shared_type: 1 },
         |tw|::budget_default(),
         @mutable ctx[..],
+        @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -6342,6 +6390,7 @@ public machine test_check_signature_through_universe_alias()
         }
     ];
     mutable ctx: [u32; 8];
+    mutable frames_types: [|types|::Slot; 128];
     mutable frames: [|tc|::JudgmentFrame; 24];
     mutable applications: [|delta|::Application; 48];
     mutable visits: [|seq_eq|::PairVisit; 48];
@@ -6375,6 +6424,7 @@ public machine test_check_signature_through_universe_alias()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable ctx[..],
+        @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -6405,6 +6455,7 @@ public machine test_check_signature_through_universe_alias()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable ctx[..],
+        @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -6516,6 +6567,7 @@ machine check_with_budget(
     let decls: [|tw|::SignatureEntry; 0] = [];
     let empty: [u32; 0] = [];
     mutable ctx: [u32; 16];
+    mutable frames_types: [|types|::Slot; 128];
     mutable frames: [|tc|::JudgmentFrame; 64];
     mutable apps: [|delta|::Application; 32];
     mutable visits: [|seq_eq|::PairVisit; 64];
@@ -6536,6 +6588,7 @@ machine check_with_budget(
         |tc|::Judgment::Check { term: term, expected: expected },
         budget,
         @mutable ctx[..],
+        @mutable frames_types[..],
         @mutable frames[..],
         @mutable apps[..],
         @mutable visits[..],
