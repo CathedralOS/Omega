@@ -3291,6 +3291,63 @@ machine retain_field_relation(
     }
 }
 
+// A built-in length on a fixed array has the same value at entry and
+// in the measure. Restrict this observation to a name and its fields:
+// folding a call or index could discard an obligation on the receiver.
+public machine fixed_length(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64
+) -> |pside|::ConstValue {
+    let unknown: |pside|::ConstValue = |pside|::ConstValue { .. };
+    transition {
+        slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= typed.member_fields.length ->
+            unknown,
+        typed.member_fields[slot] != 0 || typed.expr_types[slot] != |tside|::TYPE_U64 -> unknown,
+        _ ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let id: u64 = value.receiver.arena_index as u64;
+                    transition id > 0 && id <= slot && id <= typed.expr_types.length && place(tables, typed, value.receiver) {
+                        false -> unknown,
+                        true ->
+                            match |tside|::array_length(@typed.pool, |tside|::reference_carrier(@typed.pool, typed.expr_types[id - 1])) {
+                                |tside|::FixedArrayLength::Literal { value as length } ->
+                                    |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: length as u64, .. },
+                                _ -> unknown
+                            }
+                    }
+                },
+                _ -> unknown
+            }
+    }
+
+    machine place(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        handle: |rel|::PageHandle
+    ) -> bool8
+        terminates by handle.arena_index {
+        let id: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation == 0 || handle.generation != tables.text.sources[0].generation || id == 0 || id > tables.expressions.nodes.length || id > typed.member_fields.length ->
+                false,
+            _ -> {
+                transition tables.expressions.nodes[id - 1] {
+                    |exprs|::ExpressionNode::Name { .. } -> true,
+                    |exprs|::ExpressionNode::Member { value } -> {
+                        transition value.receiver.arena_index < handle.arena_index && typed.member_fields[id - 1] != 0 {
+                            true -> place(tables, typed, value.receiver),
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
 machine compare(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -3306,14 +3363,20 @@ machine compare(
     reversed: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    let receiver: u64 = match target in Target::Machine && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 {
+    let builtin: bool8 = comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0;
+    let bound: |pside|::ConstValue = match {
+        constant >= prepared.expr_const.length -> |pside|::ConstValue { .. },
+        builtin && target in Target::Machine && prepared.expr_const[constant].kind == |pside|::CONST_NONE -> fixed_length(tables, typed, constant),
+        _ -> prepared.expr_const[constant]
+    };
+    let receiver: u64 = match target in Target::Machine && builtin {
         true -> length_receiver(tables, typed, variable, true),
         false -> 0
     };
     transition {
         variable >= resolved.expr_syms.length || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || constant >= tables.expressions.nodes.length || constant >= prepared.expr_const.length ->
             false,
-        prepared.expr_const[constant].kind == |pside|::CONST_BOOL -> {
+        bound.kind == |pside|::CONST_BOOL -> {
             let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
             let is_ne: bool8 = operator in |exprs|::BinaryOperator::NotEqual;
             transition (is_eq || is_ne) && receiver == 0 && sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length
@@ -3321,28 +3384,28 @@ machine compare(
                 false -> false,
                 true -> {
                     let expected: bool8 = match is_eq {
-                        true -> prepared.expr_const[constant].bool_val,
-                        false -> !prepared.expr_const[constant].bool_val
+                        true -> bound.bool_val,
+                        false -> !bound.bool_val
                     };
                     retain_boolean(tables, resolved, typed, prepared, target, variable, expected, program)
                 }
             }
         },
-        sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && prepared.expr_const[constant].kind == |pside|::CONST_UINT && prepared.expr_const[constant].u64_val == 0 && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Binary ->
+        sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind == |pside|::CONST_UINT && bound.u64_val == 0 && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Binary ->
             retain_multiple(tables, resolved, typed, prepared, target, variable, program),
-        sufficient_case != 0 && !reversed && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::LessOrEqual && target in Target::Record && prepared.expr_const[constant].kind == |pside|::CONST_NONE ->
+        sufficient_case != 0 && !reversed && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::LessOrEqual && target in Target::Record && bound.kind == |pside|::CONST_NONE ->
             match target {
                 Target::Record { symbol, subject } ->
                     retain_field_relation(true, tables, resolved, typed, prepared, symbol, subject, variable, constant, sufficient_case, program),
                 _ -> false
             },
-        sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && target in Target::Record && prepared.expr_const[constant].kind != |pside|::CONST_UINT && prepared.expr_const[constant].kind != |pside|::CONST_INT ->
+        sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && target in Target::Record && bound.kind != |pside|::CONST_UINT && bound.kind != |pside|::CONST_INT ->
             match target {
                 Target::Record { symbol, subject } ->
                     retain_field_relation(false, tables, resolved, typed, prepared, symbol, subject, variable, constant, 0, program),
                 _ -> false
             },
-        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
+        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && bound.kind != |pside|::CONST_UINT ->
             result_field_identity(tables, resolved, typed, prepared, target, variable, constant, program) || retain_ensures_field_bound_param(
                 tables,
                 resolved,
@@ -3356,14 +3419,14 @@ machine compare(
             ),
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Binary && retain_result_binary(tables, resolved, typed, target, variable, constant, program) ->
             true,
-        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && prepared.expr_const[constant].kind == |pside|::CONST_NONE && retain_result_param_equality(tables, resolved, typed, target, variable, constant, program) ->
+        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind == |pside|::CONST_NONE && retain_result_param_equality(tables, resolved, typed, target, variable, constant, program) ->
             true,
-        prepared.expr_const[constant].kind != |pside|::CONST_UINT && prepared.expr_const[constant].kind != |pside|::CONST_INT ->
+        bound.kind != |pside|::CONST_UINT && bound.kind != |pside|::CONST_INT ->
             compare_float(source, tables, resolved, typed, prepared, target, receiver, sufficient_case, operator, variable, constant, reversed, program),
         _ -> {
-            let endpoint: i128 = match prepared.expr_const[constant].kind == |pside|::CONST_INT {
-                true -> prepared.expr_const[constant].i64_val as i128,
-                false -> prepared.expr_const[constant].u64_val as i128
+            let endpoint: i128 = match bound.kind == |pside|::CONST_INT {
+                true -> bound.i64_val as i128,
+                false -> bound.u64_val as i128
             };
             let equal: bool8 = operator in |exprs|::BinaryOperator::Equal;
             let not_equal: bool8 = operator in |exprs|::BinaryOperator::NotEqual;
@@ -3381,11 +3444,10 @@ machine compare(
                 false -> {
                     transition target {
                         Target::Record { symbol, subject } -> {
-                            let nonneg_const: bool8 = prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT
-                                && prepared.expr_const[constant].i64_val >= 0i64);
-                            let nonneg_ep: u64 = match prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64 {
-                                true -> prepared.expr_const[constant].i64_val as u64,
-                                false -> prepared.expr_const[constant].u64_val
+                            let nonneg_const: bool8 = bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64);
+                            let nonneg_ep: u64 = match bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 {
+                                true -> bound.i64_val as u64,
+                                false -> bound.u64_val
                             };
                             let var_ty: u32 = typed.expr_types[variable];
                             let unsigned_nonzero: bool8 = scalar_ne && nonneg_const && nonneg_ep == 0u64 && |tside|::type_kind(@typed.pool, var_ty) == |tside|::TY_KIND_INT
@@ -3427,10 +3489,10 @@ machine compare(
                                     |ir|::set_domain_bounds(program, symbol, bounds);
                                     range in |ir|::EntryRange::Bounded
                                 },
-                                !scalar_ne && symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && (prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64)) -> {
-                                    let nonneg_ep: u64 = match prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64 {
-                                        true -> prepared.expr_const[constant].i64_val as u64,
-                                        false -> prepared.expr_const[constant].u64_val
+                                !scalar_ne && symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && (bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64)) -> {
+                                    let nonneg_ep: u64 = match bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 {
+                                        true -> bound.i64_val as u64,
+                                        false -> bound.u64_val
                                     };
                                     mutable bound: |ir|::FieldBound = |ir|::FieldBound {
                                         owner: symbol,
@@ -3482,7 +3544,7 @@ machine compare(
                             };
                             transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && subject < resolved.expr_syms.length
                                     && subject < resolved.result_owner.length && subject < tables.expressions.nodes.length && (receiver == 0 || (!postcondition
-                                    && prepared.expr_const[constant].kind == |pside|::CONST_UINT)) && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Name {
+                                    && bound.kind == |pside|::CONST_UINT)) && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Name {
                                 true -> {
                                     let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
                                     let narrowed: bool8 = narrow(
@@ -3511,14 +3573,13 @@ machine compare(
                                             let retained: |ir|::ScalarGuarantee = match {
                                                 !(program.guarantees[machine_index] in |ir|::ScalarGuarantee::Pending) || scalar_ne || |tside|::type_data_a(@typed.pool, ty) != 0 ->
                                                     |ir|::ScalarGuarantee::Other,
-                                                constant >= tables.expressions.nodes.length || !(tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Integer) || constant >= typed.expr_types.length || typed.expr_types[constant] != ty || prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
+                                                constant >= tables.expressions.nodes.length || !(tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Integer) || constant >= typed.expr_types.length || typed.expr_types[constant] != ty || bound.kind != |pside|::CONST_UINT ->
                                                     |ir|::ScalarGuarantee::Other,
-                                                _ ->
-                                                    |ir|::ScalarGuarantee::Relation {
+                                                _ -> |ir|::ScalarGuarantee::Relation {
                                                         upper: upper,
                                                         equal: equal,
                                                         strict: strict,
-                                                        literal: prepared.expr_const[constant].u64_val
+                                                        literal: bound.u64_val
                                                     }
                                             };
                                             program.guarantees[machine_index] = retained;
@@ -3533,11 +3594,10 @@ machine compare(
                                     }
                                 },
                                 false -> {
-                                    let nonneg_const: bool8 = prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT
-                                        && prepared.expr_const[constant].i64_val >= 0i64);
-                                    let nonneg_ep: u64 = match prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64 {
-                                        true -> prepared.expr_const[constant].i64_val as u64,
-                                        false -> prepared.expr_const[constant].u64_val
+                                    let nonneg_const: bool8 = bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64);
+                                    let nonneg_ep: u64 = match bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 {
+                                        true -> bound.i64_val as u64,
+                                        false -> bound.u64_val
                                     };
                                     transition !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member)
                                             && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const
@@ -3575,8 +3635,8 @@ machine compare(
                                         },
                                         false -> {
                                             transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
-                                                    && machine_index < program.machines.length && prepared.expr_const[constant].kind == |pside|::CONST_UINT
-                                                    && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
+                                                    && machine_index < program.machines.length && bound.kind == |pside|::CONST_UINT && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member
+                                                    || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
                                                 false -> false,
                                                 true -> {
                                                     let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
@@ -3591,7 +3651,7 @@ machine compare(
                                                                 lower: lower,
                                                                 upper: upper,
                                                                 strict: strict,
-                                                                endpoint: prepared.expr_const[constant].u64_val,
+                                                                endpoint: bound.u64_val,
                                                                 ..
                                                             };
                                                             |data_bounds|::result_projection(
@@ -3616,7 +3676,7 @@ machine compare(
                                                         lower,
                                                         upper,
                                                         strict,
-                                                        prepared.expr_const[constant].u64_val,
+                                                        bound.u64_val,
                                                         program
                                                     );
                                                     match retained && machine_index < program.guarantees.length {

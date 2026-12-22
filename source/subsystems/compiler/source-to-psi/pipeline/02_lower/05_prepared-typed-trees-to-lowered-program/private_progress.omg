@@ -83,7 +83,7 @@ machine prepare(
         _ -> {
             let row: |ir|::MachineProgress = progress[n - 1];
             ranks[n - 1] = |graph|::RankInput {
-                witnessed: row.rank_local != 0,
+                witnessed: row.rank_count != 0,
                 open_contract: row.may_diverge && !row.derive_termination
             };
             prepare(progress, offsets, ranks, n - 1)

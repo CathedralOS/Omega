@@ -5697,7 +5697,7 @@ machine lower_instance(
                         false -> {}
                     };
                     program.impossible_return[mslot] = |record_storage|::uninhabited(@typed.pool, program, ret_ty);
-                    program.progress[mslot] = |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start);
+                    |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start, mslot);
                     match val_map.calls_open_callable {
                         true -> {
                             program.progress[mslot].derive_termination = false;

@@ -70,7 +70,7 @@ machine projected_distance(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     owner: u32,
-    progress: |ir|::MachineProgress,
+    progress: |ir|::RankingComponent,
     record_type: u32
 ) -> bool8 {
     let indexed: bool8 = |ir|::guard_index_ready(program);
@@ -87,7 +87,7 @@ machine projected_distance(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         owner: u32,
-        progress: |ir|::MachineProgress,
+        progress: |ir|::RankingComponent,
         first: u32,
         indexed: bool8,
         id: u64,
@@ -126,7 +126,7 @@ machine projected_distance(
 machine literal_distance_fits(
     facts: @|types|::LoweredTypes,
     local: |ir|::LoweredLocal,
-    progress: |ir|::MachineProgress
+    progress: |ir|::RankingComponent
 ) -> bool8 {
     let carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, local.type_id), false);
     let limit: i128 = progress.fixed_limit as i128;
@@ -145,13 +145,29 @@ machine literal_distance_fits(
     }
 }
 
+machine component(
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    index: u64
+) -> |ir|::RankingComponent
+    requires slot < |ir|::MAX_LOWERED_MACHINES {
+    let row: |ir|::MachineProgress = program.progress[slot];
+    let start: u64 = row.rank_start as u64;
+    let end: u64 = start + (row.rank_count as u64);
+    match index < row.rank_count as u64 && end <= program.rank_component_count as u64 && end <= program.rank_components.length && start +| index < program.rank_components.length {
+        true -> program.rank_components[start +| index],
+        false -> |ir|::RankingComponent { .. }
+    }
+}
+
 machine rank(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    slot: u64
+    slot: u64,
+    index: u64
 ) -> Rank
     requires slot < |ir|::MAX_LOWERED_MACHINES {
-    let prog: |ir|::MachineProgress = program.progress[slot];
+    let prog: |ir|::RankingComponent = component(program, slot, index);
     let id: u64 = prog.rank_local as u64;
     let owner: |ir|::LoweredMachine = program.machines[slot];
     let start: u64 = owner.param_start as u64;
@@ -763,10 +779,11 @@ machine rank_at_call(
     facts: @|types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     caller: u64,
-    block: u64
+    block: u64,
+    index: u64
 ) -> Rank
     requires caller < |ir|::MAX_LOWERED_MACHINES {
-    mutable source: Rank = rank(program, facts, caller);
+    mutable source: Rank = rank(program, facts, caller, index);
     let owner: |ir|::LoweredMachine = program.machines[caller];
     let start: u64 = owner.block_start as u64;
     let slot: u64 = block -| start;
@@ -786,6 +803,40 @@ machine rank_at_call(
         false -> {}
     };
     source
+}
+
+// A non-increasing prefix permits a strict step at the next component.
+// A strict prefix permits an arbitrary reset, but the suffix must still
+// bind well-defined ranks on both sides of the call.
+machine compare_ranks(
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checked|::CheckedProgramVerdict,
+    caller: u64,
+    callee: u64,
+    block: u64,
+    call: |ir|::LoweredInst,
+    index: u64,
+    count: u64,
+    prefix: Comparison
+) -> Comparison
+    requires caller < |ir|::MAX_LOWERED_MACHINES && callee < |ir|::MAX_LOWERED_MACHINES && index <= count
+    terminates by count - index {
+    transition {
+        count == 0 || count != program.progress[callee].rank_count as u64 || prefix in Comparison::Unknown -> Comparison::Unknown,
+        index == count -> prefix,
+        _ -> {
+            let source: Rank = rank_at_call(program, facts, workspace, caller, block, index);
+            let target: Rank = rank(program, facts, callee, index);
+            let order: Comparison = match {
+                source.local == 0 || target.local == 0 -> Comparison::Unknown,
+                prefix in Comparison::Decreasing -> prefix,
+                _ -> compare(@mutable workspace.calls, program, verdict, source, target, call)
+            };
+            compare_ranks(workspace, program, facts, verdict, caller, callee, block, call, index + 1, count, order)
+        }
+    }
 }
 
 public machine record(
@@ -819,10 +870,20 @@ public machine record(
                 true -> EDGE_STRICT,
                 false -> {
                     let order: Comparison = match tail {
-                        true -> {
-                            let source: Rank = rank_at_call(program, facts, workspace, caller_slot, owner - 1);
-                            compare(@mutable workspace.calls, program, verdict, source, rank(program, facts, callee_slot), program.insts[value - 1])
-                        },
+                        true ->
+                            compare_ranks(
+                                workspace,
+                                program,
+                                facts,
+                                verdict,
+                                caller_slot,
+                                callee_slot,
+                                owner - 1,
+                                program.insts[value - 1],
+                                0,
+                                program.progress[caller_slot].rank_count as u64,
+                                Comparison::NonIncreasing
+                            ),
                         false -> Comparison::Unknown
                     };
                     match order {
@@ -1558,6 +1619,26 @@ public machine check(
         }
     }
 
+    machine undefined_difference(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires slot < |ir|::MAX_LOWERED_MACHINES
+        terminates by remaining {
+        transition {
+            remaining == 0 || remaining > program.rank_components.length -> false,
+            _ -> {
+                let part: |ir|::RankingComponent = component(program, slot, remaining - 1);
+                transition (part.rank_upper_field_symbol != 0 || (part.fixed_limit != 0 && !part.bounded_distance)) && rank(program, facts, slot, remaining - 1).local == 0 {
+                    true -> true,
+                    false -> undefined_difference(program, facts, slot, remaining - 1)
+                }
+            }
+        }
+    }
+
     machine report_first_failure(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -1573,7 +1654,7 @@ public machine check(
             // An exact difference must be defined before it can
             // decrease. Distinguish a missing entry bound from a cycle
             // that simply preserves a valid measure.
-            cyclic_fail[index] && (program.progress[index].rank_upper_field_symbol != 0 || (program.progress[index].fixed_limit != 0 && !program.progress[index].bounded_distance)) && rank(program, facts, index).local == 0 ->
+            cyclic_fail[index] && undefined_difference(program, facts, index, program.progress[index].rank_count as u64) ->
                 |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, (index + 1u64) as u32, 0u32, 0u32, 0u32),
             cyclic_fail[index] -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1u64) as u32, 0u32, 0u32, 0u32),
             _ -> report_first_failure(program, facts, index + 1u64, count, cyclic_fail, verdict)
@@ -1688,7 +1769,11 @@ machine refine_inherited_scc_ranks(
         transition slot < count {
             false -> {},
             true -> {
-                out[slot] = rank(program, facts, slot);
+                // Scalar inheritance cannot stand in for a tuple.
+                out[slot] = match program.progress[slot].rank_count == 1 {
+                    true -> rank(program, facts, slot, 0),
+                    false -> Rank { .. }
+                };
                 seed_ranks(program, facts, slot + 1u64, count, out)
             }
         }
@@ -1754,8 +1839,9 @@ machine refine_inherited_scc_ranks(
                                         let dst_rank: Rank = ranks[callee_slot];
                                         // Forwarding the cursor alone drops the endpoint.
                                         match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_field_symbol == 0 && src_rank.fixed_limit == 0
-                                                && dst_rank.local == 0u32 && program.progress[callee_slot].rank_upper_field_symbol == 0 && program.progress[callee_slot].fixed_limit == 0
-                                                && graph.component[caller_slot] != 0u64 && graph.component[caller_slot] == graph.component[callee_slot] {
+                                                && dst_rank.local == 0u32 && program.progress[callee_slot].rank_count <= 1 && component(program, callee_slot, 0).rank_upper_field_symbol == 0
+                                                && component(program, callee_slot, 0).fixed_limit == 0 && graph.component[caller_slot] != 0u64
+                                                && graph.component[caller_slot] == graph.component[callee_slot] {
                                             false -> changed,
                                             true -> {
                                                 let call_inst: |ir|::LoweredInst = program.insts[last_slot];

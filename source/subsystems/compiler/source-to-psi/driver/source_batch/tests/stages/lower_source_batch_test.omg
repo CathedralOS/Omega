@@ -1572,6 +1572,23 @@ public machine test_decoded_bytes_from_distinct_pages()
     check(program.literal_count == 0 && program.inst_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_lexicographic_rank_calls()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let natural: @[u8] = "machine walk(n: u64, m: u64) terminates by (n, m) { transition { m > 0 -> walk(n, m - 1), n > 0 -> walk(n - 1, 7), _ -> {} } }";
+    check(|envelope|::parse_through_check_text(natural, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.rank_component_count == 2 && work.lowered.progress[0].rank_count == 2);
+    let cycle: @[u8] = "machine walk(n: u64, m: u64) terminates by (n, m) { transition { m > 0 -> walk(7, m - 1), _ -> {} } }";
+    check(|envelope|::parse_through_check_text(cycle, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    let plan: @[u8] = "data Plan { groups: [u8; 4]; tests: [u8; 8]; } machine walk(p: @Plan, i: u64, j: u64) requires i <= p.groups.length && j <= p.tests.length terminates by (p.groups.length - i, p.tests.length - j) { transition { i < p.groups.length -> walk(p, i + 1, j), j < p.tests.length -> walk(p, i, j + 1), _ -> {} } }";
+    let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(plan, @mutable work);
+    check(work.lowered.rank_component_count == 2 && work.lowered.progress[0].rank_count == 2);
+    check(work.lowered.rank_components[0].fixed_limit == 4 && work.lowered.rank_components[1].fixed_limit == 8);
+    check(result in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_lower_selected_rankings()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
@@ -1610,6 +1627,9 @@ public machine test_lower_selected_rankings()
     expect("machine signed(n: i32) terminates by n {}", 0, true);
     expect("machine bounded(n: bool8) terminates by n in 0..=1 {}", 0, true);
     expect("machine pair(n: u64, m: u64) terminates by (n, m) in n..=m {}", 0, true);
+    expect("machine triple(n: u64, m: u8, k: u32) terminates by (n, m, k) {}", 1, false);
+    expect("machine pair(n: u64, m: i32) terminates by (n, m) {}", 0, true);
+    expect("machine pair(n: u64, m: u8) terminates by (n, m | 1u8) {}", 0, true);
     expect("machine scalar(n: u64) terminates by n -> Slice::Length {}", 0, true);
     expect("machine pair(xs: @[u8], ys: @[u8]) terminates by (xs, ys) -> Slice::Length {}", 0, true);
     expect("machine arg(xs: @[u8]) terminates by xs -> Slice::Length(2u64) {}", 0, true);
