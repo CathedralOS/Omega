@@ -7,6 +7,7 @@
 // (64-bit non-zero little-endian). Decoder machines are total (no `crashes?`),
 // zero-allocation, and return zero counts and the original offset on any refusal.
 
+use codecs/proofs/crash_routes.omg as routes;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rules;
 use {psi_declaration_encoding}/wire.omg;
@@ -1535,95 +1536,6 @@ machine decode_call_result_tag(
     }
 }
 
-machine decode_crash_route_guards_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    guard_index: u64,
-    guard_count: u64
-) -> u8
-    requires guard_index <= guard_count
-    terminates by guard_count - guard_index {
-    match guard_index == guard_count {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let guard_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                guard_tag.status != |codec|::CODEC_OK -> guard_tag.status,
-                guard_tag.value == |tags|::CRASH_GUARD_TRUTH ->
-                    match guard_index == 0u64 && guard_count == 1u64 {
-                        true -> |codec|::CODEC_OK,
-                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
-                    },
-                guard_tag.value == |tags|::CRASH_GUARD_PREDICATE -> {
-                    let predicate_status: u8 = decode_proposition_stream(reader, bytes);
-                    match predicate_status != |codec|::CODEC_OK {
-                        true -> predicate_status,
-                        false -> decode_crash_route_guards_loop(reader, bytes, guard_index + 1u64, guard_count)
-                    }
-                },
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-machine decode_crash_route_buckets_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_buckets: u64,
-    has_previous: bool8,
-    previous_cause: u8
-) -> u8
-    terminates by remaining_buckets {
-    match remaining_buckets == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let raw_cause: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            match raw_cause.status != |codec|::CODEC_OK {
-                true -> raw_cause.status,
-                false -> {
-                    let cause_result: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(raw_cause.value);
-                    transition {
-                        cause_result.status != |codec|::CODEC_OK -> cause_result.status,
-                        has_previous && cause_result.value <= previous_cause -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        _ -> {
-                            let guard_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                            transition {
-                                guard_count.status != |codec|::CODEC_OK -> guard_count.status,
-                                guard_count.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                                _ -> {
-                                    let guards_status: u8 = decode_crash_route_guards_loop(reader, bytes, 0u64, guard_count.value);
-                                    match guards_status != |codec|::CODEC_OK {
-                                        true -> guards_status,
-                                        false -> decode_crash_route_buckets_loop(reader, bytes, remaining_buckets - 1u64, true, cause_result.value)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_crash_routes_list(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> |wire|::ReadU64Result {
-    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match count_result.status != |codec|::CODEC_OK {
-        true -> |wire|::ReadU64Result { status: count_result.status, value: 0u64 },
-        false -> {
-            let status: u8 = decode_crash_route_buckets_loop(reader, bytes, count_result.value, false, 0u8);
-            match status != |codec|::CODEC_OK {
-                true -> |wire|::ReadU64Result { status: status, value: 0u64 },
-                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: count_result.value }
-            }
-        }
-    }
-}
-
 machine decode_optional_crash_routes_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -1633,7 +1545,7 @@ machine decode_optional_crash_routes_list(
         flag_result.status != |codec|::CODEC_OK -> OptionalCountResult { status: flag_result.status, present: false, count: 0u64 },
         !flag_result.value -> OptionalCountResult { status: |codec|::CODEC_OK, present: false, count: 0u64 },
         _ -> {
-            let list_result: |wire|::ReadU64Result = decode_crash_routes_list(reader, bytes);
+            let list_result: |wire|::ReadU64Result = |routes|::read(reader, bytes);
             OptionalCountResult {
                 status: list_result.status,
                 present: list_result.status == |codec|::CODEC_OK,
@@ -3060,7 +2972,7 @@ machine decode_machine_contract_tail(
     // 26. crash_routes: CrashRoutes
     let routes_start: u64 = reader.offset;
     let crash_routes: |wire|::ReadU64Result = match content_claims.status == |codec|::CODEC_OK {
-        true -> decode_crash_routes_list(reader, bytes),
+        true -> |routes|::read(reader, bytes),
         false -> |wire|::ReadU64Result { status: content_claims.status, value: 0u64 }
     };
     // 27. erased_scalar_formals: List<Declaration>

@@ -1,0 +1,162 @@
+// CrashRouteBucket lists in callable, machine and operation contracts.
+// Retain the previous proposition in the original bytes. Every predicate
+// goes through the same postorder table reader as a contract clause.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {wire}/record_views.omg as views;
+use codecs/proofs/proposition_table.omg as propositions;
+
+public machine read(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU64Result {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+    match count.status == |codec|::CODEC_OK {
+        false -> count,
+        true -> {
+            let status: u8 = buckets(reader, bytes, count.value, 0);
+            match status == |codec|::CODEC_OK {
+                true -> count,
+                false -> |wire|::ReadU64Result { status: status, value: 0 }
+            }
+        }
+    }
+}
+
+machine buckets(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64,
+    previous: u8
+) -> u8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let cause: |wire|::ReadU8Result = read_bucket(reader, bytes);
+            transition {
+                cause.status != |codec|::CODEC_OK -> cause.status,
+                cause.value <= previous -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> buckets(reader, bytes, remaining - 1, cause.value)
+            }
+        }
+    }
+}
+
+public machine read_bucket(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU8Result {
+    let raw_cause: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match raw_cause.status != |codec|::CODEC_OK {
+        true -> raw_cause,
+        false -> {
+            let cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(raw_cause.value);
+            transition {
+                cause.status != |codec|::CODEC_OK -> cause,
+                _ -> {
+                    let guard_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                    transition {
+                        guard_count.status != |codec|::CODEC_OK -> |wire|::ReadU8Result { status: guard_count.status, value: 0u8 },
+                        guard_count.value == 0u64 -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u8 },
+                        _ -> {
+                            let guards_status: u8 = guards(reader, bytes, guard_count.value, |propositions|::Statement { .. });
+                            |wire|::ReadU8Result { status: guards_status, value: cause.value }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine guards(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64,
+    previous: |propositions|::Statement
+) -> u8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let guard: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                guard.status != |codec|::CODEC_OK -> guard.status,
+                guard.value == |tags|::CRASH_GUARD_TRUTH ->
+                    match remaining == 1 && previous.rows == 0 {
+                        true -> |codec|::CODEC_OK,
+                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
+                    },
+                guard.value == |tags|::CRASH_GUARD_PREDICATE -> {
+                    let predicate: |propositions|::Statement = |propositions|::read(reader, bytes);
+                    transition {
+                        predicate.status != |codec|::CODEC_OK -> predicate.status,
+                        previous.rows != 0 && !ordered(bytes, previous, predicate) -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                        _ -> guards(reader, bytes, remaining - 1, predicate)
+                    }
+                },
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+// The semantic record's Proposition order differs from its wire tags.
+// The table reader has already rejected unassigned tags.
+machine rank(
+    tag: u8
+) -> u8 {
+    match tag {
+        1 -> 0,
+        2 -> 1,
+        3 -> 2,
+        4 -> 3,
+        5 -> 4,
+        6 -> 5,
+        14 -> 6,
+        15 -> 7,
+        16 -> 8,
+        11 -> 9,
+        17 -> 10,
+        13 -> 11,
+        7 -> 12,
+        10 -> 13,
+        8 -> 14,
+        9 -> 15,
+        20 -> 16,
+        21 -> 17,
+        22 -> 18,
+        23 -> 19,
+        24 -> 20,
+        26 -> 21,
+        27 -> 22,
+        25 -> 23,
+        28 -> 24,
+        29 -> 25,
+        30 -> 26,
+        _ -> 255
+    }
+}
+
+machine ordered(
+    bytes: @[u8],
+    left: |propositions|::Statement,
+    right: |propositions|::Statement
+) -> bool8 {
+    match {
+        left.tag != right.tag -> rank(left.tag) < rank(right.tag),
+        left.start >= left.end || right.start >= right.end || left.end > bytes.length || right.end > bytes.length -> false,
+        left.tag == 3 -> {
+            mutable a: |wire|::WireReader = |wire|::WireReader { offset: left.start + 1 };
+            mutable b: |wire|::WireReader = |wire|::WireReader { offset: right.start + 1 };
+            let first: |wire|::ReadU64Result = |wire|::read_id(@mutable a, bytes);
+            let second: |wire|::ReadU64Result = |wire|::read_id(@mutable b, bytes);
+            first.status == |codec|::CODEC_OK && second.status == |codec|::CODEC_OK && first.value < second.value
+        },
+        // Compound propositions additionally require semantic operand
+        // ordering. Framing can reject repeated tables without rebuilding them.
+        _ -> !|views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: left.start, length: left.end - left.start }, @bytes[right.start..right.end])
+    }
+}

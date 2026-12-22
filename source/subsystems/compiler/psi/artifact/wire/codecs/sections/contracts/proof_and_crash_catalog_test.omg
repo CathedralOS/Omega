@@ -2,6 +2,7 @@
 // of `module_wire.rs` lines 218-232 (positive non-empty rows, empty fast paths,
 // exact offset framing, and negative rejections).
 
+use codecs/proofs/crash_routes.omg as routes;
 use codecs/sections/contracts/proof_and_crash_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -129,12 +130,7 @@ public machine test_empty_fast_paths_and_combined_empty_stream()
     let invariants: |catalog|::ScalarBlockInvariantsResult = |catalog|::decode_scalar_block_invariants(@bytes[0..6], 2u64, @mutable scratch[..]);
     require_true(invariants.status == |codec|::CODEC_OK && invariants.invariant_count == 0u64 && invariants.total_arrival_count == 0u64 && invariants.next_offset == 6u64);
 
-    let crashes: |catalog|::OperationCrashContractsResult = |catalog|::decode_operation_crash_contracts(
-        @bytes[0..6],
-        2u64,
-        @mutable crash_rows[0..0],
-        @mutable scratch[..]
-    );
+    let crashes: |catalog|::OperationCrashContractsResult = |catalog|::decode_operation_crash_contracts(@bytes[0..6], 2u64, @mutable crash_rows[0..0], true);
     require_true(crashes.status == |codec|::CODEC_OK && crashes.contract_count == 0u64 && crashes.next_offset == 6u64);
 
     let combined: |catalog|::ProofAndCrashCatalogsResult = |catalog|::decode_proof_and_crash_catalogs(@bytes[0..62], 2u64, @mutable scratch[..]);
@@ -447,7 +443,6 @@ public machine test_operation_crash_contracts_rows_and_rejections()
     let contract1_operation_index: u64 = contract1_operation_offset;
 
     mutable rows: [|catalog|::OperationCrashContractRow; 2];
-    mutable scratch: [|fields|::CanonicalStructuralSegment; 4];
     match total_length <= buffer.length && second_atom_id_index < buffer.length && bucket1_cause_offset < buffer.length && bucket0_guard_offset < buffer.length
             && contract1_operation_index < buffer.length {
         true -> {
@@ -455,7 +450,7 @@ public machine test_operation_crash_contracts_rows_and_rejections()
                 @buffer[0..total_length],
                 0u64,
                 @mutable rows[..],
-                @mutable scratch[..]
+                true
             );
             require_true(decoded.status == |codec|::CODEC_OK && decoded.contract_count == 2u64 && decoded.next_offset == total_length);
             require_true(rows[0].start_offset == contract0_start && rows[0].end_offset == contract0_end);
@@ -468,32 +463,34 @@ public machine test_operation_crash_contracts_rows_and_rejections()
                 @buffer[0..total_length],
                 0u64,
                 @mutable rows[0..1],
-                @mutable scratch[..]
+                true
             );
             require_true(too_small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && too_small.contract_count == 0u64 && too_small.next_offset == 0u64);
 
             // Duplicate consecutive predicate guard fails canonical order.
             buffer[second_atom_id_index] = 7u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            buffer[second_atom_id_index] = 6u8;
+            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[second_atom_id_index] = 8u8;
 
             // Duplicate bucket cause (Trap, Trap) fails canonical order; invalid cause (3) fails invalid tag.
             buffer[bucket1_cause_offset] = 1u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[bucket1_cause_offset] = 3u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], @mutable scratch[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[bucket1_cause_offset] = 2u8;
 
             // Invalid guard tag fails invalid tag.
             buffer[bucket0_guard_offset] = 2u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], @mutable scratch[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[bucket0_guard_offset] = 0u8;
 
             // Non-increasing (machine, operation) fails canonical order; zero operation ID fails zero identity.
             buffer[contract1_operation_index] = 10u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[contract1_operation_index] = 0u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], @mutable scratch[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
             buffer[contract1_operation_index] = 20u8;
         },
         false -> {
@@ -517,7 +514,7 @@ public machine test_operation_crash_contracts_rows_and_rejections()
                 @empty_published_buffer[0..empty_published_length],
                 0u64,
                 @mutable rows[..],
-                @mutable scratch[..]
+                true
             );
             require_true(empty_published_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && empty_published_result.contract_count == 0u64
                 && empty_published_result.next_offset == 0u64);
@@ -543,7 +540,7 @@ public machine test_operation_crash_contracts_rows_and_rejections()
     let truth_pair_length: u64 = truth_pair_writer.offset;
     match truth_pair_length <= truth_pair_buffer.length {
         true -> {
-            require_true(|catalog|::decode_operation_crash_contracts(@truth_pair_buffer[0..truth_pair_length], 0u64, @mutable rows[..], @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            require_true(|catalog|::decode_operation_crash_contracts(@truth_pair_buffer[0..truth_pair_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
         },
         false -> {
             crash Trap;
@@ -1112,4 +1109,46 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
             crash Trap;
         }
     };
+}
+
+public machine test_crash_predicate_order_uses_typed_atoms_and_root_constructors()
+    satisfies ProofAndCrashCatalogTests::run
+    crashes? Trap {
+    check(255, 256, |codec|::CODEC_OK);
+    check(256, 255, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check(0, 1, |codec|::CODEC_OK);
+    check(1, 0, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check(0, 0, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+    machine check(
+        first: u64,
+        second: u64,
+        expected: u8
+    )
+        crashes? Trap {
+        mutable bytes: [u8; 40];
+        mutable writer: |wire|::WireWriter = |wire|::writer_new();
+        require_true(|wire|::write_u32(@mutable writer, @mutable bytes[..], 1) == |codec|::CODEC_OK);
+        require_true(|wire|::write_u8(@mutable writer, @mutable bytes[..], 1) == |codec|::CODEC_OK);
+        require_true(|wire|::write_u32(@mutable writer, @mutable bytes[..], 2) == |codec|::CODEC_OK);
+        predicate(@mutable writer, @mutable bytes[..], first);
+        predicate(@mutable writer, @mutable bytes[..], second);
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+        let result: |wire|::ReadU64Result = |routes|::read(@mutable reader, @bytes[..]);
+        require_true(result.status == expected);
+        require_true(result.status != |codec|::CODEC_OK || (result.value == 1 && reader.offset == writer.offset));
+    }
+
+    machine predicate(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        atom: u64
+    )
+        crashes? Trap {
+        require_true(|wire|::write_u8(writer, bytes, 1) == |codec|::CODEC_OK);
+        match atom == 0 {
+            true -> write_truth_proposition(writer, bytes),
+            false -> write_atom_proposition(writer, bytes, atom)
+        }
+    }
 }

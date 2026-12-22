@@ -7,6 +7,7 @@
 // tags, booleans, UTF-8 text, postorder propositions, suspension loan coordinates,
 // and canonical ordering without heap allocation or crashes.
 
+use codecs/proofs/crash_routes.omg as routes;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -21,12 +22,6 @@ const DIGEST_BYTE_COUNT: u64 = 32u64;
 // StructuralAccess tags (`declaration-encoding/src/access/mode.rs`).
 const TAG_ACCESS_OWNED: u8 = 1u8;
 const TAG_ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
-
-// CrashCause and CrashRouteGuard tags (`declaration-encoding/src/crash_routes.rs`).
-const TAG_CRASH_CAUSE_TRAP: u8 = 1u8;
-const TAG_CRASH_CAUSE_ABORT: u8 = 2u8;
-const TAG_CRASH_GUARD_TRUTH: u8 = 0u8;
-const TAG_CRASH_GUARD_PREDICATE: u8 = 1u8;
 
 // Float meaning wire tags (`declaration-encoding/src/terms/float_meaning.rs`).
 const TAG_PROOF_VALUE_FLOAT_MEANING: u8 = 1u8;
@@ -271,11 +266,6 @@ data ReadLoanBackingResult [copy] {
 data ReadClosedConformanceRowResult [copy] {
     status: u8;
     row: ClosedConformanceApplicationRow;
-}
-
-data ReadCrashRoutesResult [copy] {
-    status: u8;
-    bucket_count: u64;
 }
 
 // ============================================================================
@@ -605,7 +595,7 @@ public machine decode_operation_crash_contracts(
     bytes: @[u8],
     offset: u64,
     out_rows: @mutable [OperationCrashContractRow],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment]
+    index_rows: bool8
 ) -> OperationCrashContractsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let contract_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -615,14 +605,14 @@ public machine decode_operation_crash_contracts(
                 contract_count: 0u64,
                 next_offset: offset
             },
-        contract_count.value > out_rows.length ->
+        index_rows && contract_count.value > out_rows.length ->
             OperationCrashContractsResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                 contract_count: 0u64,
                 next_offset: offset
             },
         _ -> {
-            let status: u8 = decode_operation_crash_contracts_rows_loop(@mutable reader, bytes, out_rows, scratch, 0u64, contract_count.value, 0u64, 0u64);
+            let status: u8 = decode_operation_crash_contracts_rows_loop(@mutable reader, bytes, out_rows, index_rows, 0u64, contract_count.value, 0u64, 0u64);
             match status != |codec|::CODEC_OK {
                 true -> OperationCrashContractsResult { status: status, contract_count: 0u64, next_offset: offset },
                 false -> OperationCrashContractsResult {
@@ -688,10 +678,12 @@ public machine index_proof_and_crash_catalogs(
                                                     transition {
                                                         invariant_result.status != |codec|::CODEC_OK -> failed_combined_result(invariant_result.status, offset),
                                                         _ -> {
-                                                            let crash_result: OperationCrashContractsResult = stream_operation_crash_contracts(
+                                                            mutable none: [OperationCrashContractRow; 0];
+                                                            let crash_result: OperationCrashContractsResult = decode_operation_crash_contracts(
                                                                 bytes,
                                                                 invariant_result.next_offset,
-                                                                scratch
+                                                                @mutable none[..],
+                                                                false
                                                             );
                                                             match crash_result.status != |codec|::CODEC_OK {
                                                                 true -> failed_combined_result(crash_result.status, offset),
@@ -4021,92 +4013,45 @@ machine decode_scalar_block_arrivals_loop(
 // Section 9: Operation crash contracts (`operation_crash_contract_wire.rs`)
 // ============================================================================
 
-machine stream_operation_crash_contracts(
-    bytes: @[u8],
-    offset: u64,
-    scratch: @mutable [|fields|::CanonicalStructuralSegment]
-) -> OperationCrashContractsResult {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let contract_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match contract_count.status != |codec|::CODEC_OK {
-        true -> OperationCrashContractsResult {
-                status: contract_count.status,
-                contract_count: 0u64,
-                next_offset: offset
-            },
-        false -> {
-            let status: u8 = stream_operation_crash_contracts_loop(@mutable reader, bytes, scratch, 0u64, contract_count.value, 0u64, 0u64);
-            match status != |codec|::CODEC_OK {
-                true -> OperationCrashContractsResult { status: status, contract_count: 0u64, next_offset: offset },
-                false -> OperationCrashContractsResult {
-                        status: |codec|::CODEC_OK,
-                        contract_count: contract_count.value,
-                        next_offset: reader.offset
-                    }
-            }
-        }
-    }
-}
-
-machine stream_operation_crash_contracts_loop(
+machine decode_operation_crash_contracts_rows_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    out_rows: @mutable [OperationCrashContractRow],
+    index_rows: bool8,
     contract_index: u64,
     contract_count: u64,
     previous_machine: u64,
     previous_operation: u64
 ) -> u8
-    requires contract_index <= contract_count
+    requires contract_index <= contract_count && (!index_rows || contract_count <= out_rows.length)
     terminates by contract_count - contract_index {
     match contract_index == contract_count {
         true -> |codec|::CODEC_OK,
         false -> {
             mutable row: OperationCrashContractRow;
-            let status: u8 = decode_operation_crash_contract_row(reader, bytes, @mutable row, scratch);
+            let status: u8 = decode_operation_crash_contract_row(reader, bytes, @mutable row);
             transition {
                 status != |codec|::CODEC_OK -> status,
                 contract_index > 0u64 && !pair_u64_strictly_greater(row.machine_id, row.operation_id, previous_machine, previous_operation) ->
                     |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ -> stream_operation_crash_contracts_loop(reader, bytes, scratch, contract_index + 1u64, contract_count, row.machine_id, row.operation_id)
-            }
-        }
-    }
-}
-
-machine decode_operation_crash_contracts_rows_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    out_rows: @mutable [OperationCrashContractRow],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    contract_index: u64,
-    contract_count: u64,
-    previous_machine: u64,
-    previous_operation: u64
-) -> u8
-    requires contract_index <= contract_count && contract_count <= out_rows.length
-    terminates by contract_count - contract_index {
-    match contract_index == contract_count {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let status: u8 = decode_operation_crash_contract_row(reader, bytes, @mutable out_rows[contract_index], scratch);
-            let current_machine: u64 = out_rows[contract_index].machine_id;
-            let current_operation: u64 = out_rows[contract_index].operation_id;
-            transition {
-                status != |codec|::CODEC_OK -> status,
-                contract_index > 0u64 && !pair_u64_strictly_greater(current_machine, current_operation, previous_machine, previous_operation) ->
-                    |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ ->
+                _ -> {
+                    match index_rows {
+                        true -> {
+                            out_rows[contract_index] = row;
+                        },
+                        false -> {}
+                    };
                     decode_operation_crash_contracts_rows_loop(
                         reader,
                         bytes,
                         out_rows,
-                        scratch,
+                        index_rows,
                         contract_index + 1u64,
                         contract_count,
-                        current_machine,
-                        current_operation
+                        row.machine_id,
+                        row.operation_id
                     )
+                }
             }
         }
     }
@@ -4115,8 +4060,7 @@ machine decode_operation_crash_contracts_rows_loop(
 machine decode_operation_crash_contract_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    row: @mutable OperationCrashContractRow,
-    scratch: @mutable [|fields|::CanonicalStructuralSegment]
+    row: @mutable OperationCrashContractRow
 ) -> u8 {
     let start_offset: u64 = reader.offset;
     let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -4128,11 +4072,12 @@ machine decode_operation_crash_contract_row(
         true -> operation_id.status,
         false -> {
             // `canonical_order.rs`: published_routes must be non-empty.
-            let published: ReadCrashRoutesResult = decode_crash_routes_list(reader, bytes, scratch, true);
-            match published.status != |codec|::CODEC_OK {
-                true -> published.status,
-                false -> {
-                    let continuations: ReadCrashRoutesResult = decode_crash_routes_list(reader, bytes, scratch, false);
+            let published: |wire|::ReadU64Result = |routes|::read(reader, bytes);
+            transition {
+                published.status != |codec|::CODEC_OK -> published.status,
+                published.value == 0 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> {
+                    let continuations: |wire|::ReadU64Result = |routes|::read(reader, bytes);
                     match continuations.status != |codec|::CODEC_OK {
                         true -> continuations.status,
                         false -> {
@@ -4140,174 +4085,13 @@ machine decode_operation_crash_contract_row(
                             row.end_offset = reader.offset;
                             row.machine_id = machine_id.value;
                             row.operation_id = operation_id.value;
-                            row.published_bucket_count = published.bucket_count;
-                            row.continuation_bucket_count = continuations.bucket_count;
+                            row.published_bucket_count = published.value;
+                            row.continuation_bucket_count = continuations.value;
                             |codec|::CODEC_OK
                         }
                     }
                 }
             }
         }
-    }
-}
-
-machine decode_crash_routes_list(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    require_non_empty: bool8
-) -> ReadCrashRoutesResult {
-    let bucket_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    transition {
-        bucket_count.status != |codec|::CODEC_OK -> ReadCrashRoutesResult { status: bucket_count.status, bucket_count: 0u64 },
-        require_non_empty && bucket_count.value == 0u64 -> ReadCrashRoutesResult {
-                status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                bucket_count: 0u64
-            },
-        _ -> {
-            let status: u8 = decode_crash_buckets_loop(reader, bytes, scratch, 0u64, bucket_count.value, 0u8);
-            match status != |codec|::CODEC_OK {
-                true -> ReadCrashRoutesResult { status: status, bucket_count: 0u64 },
-                false -> ReadCrashRoutesResult { status: |codec|::CODEC_OK, bucket_count: bucket_count.value }
-            }
-        }
-    }
-}
-
-machine decode_crash_buckets_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    bucket_index: u64,
-    bucket_count: u64,
-    previous_cause: u8
-) -> u8
-    requires bucket_index <= bucket_count
-    terminates by bucket_count - bucket_index {
-    match bucket_index == bucket_count {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let cause_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                cause_tag.status != |codec|::CODEC_OK -> cause_tag.status,
-                cause_tag.value != TAG_CRASH_CAUSE_TRAP && cause_tag.value != TAG_CRASH_CAUSE_ABORT -> |codec|::CODEC_ERR_INVALID_TAG,
-                bucket_index > 0u64 && cause_tag.value <= previous_cause -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ -> {
-                    let alternative_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                    transition {
-                        alternative_count.status != |codec|::CODEC_OK -> alternative_count.status,
-                        alternative_count.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        _ -> {
-                            let guards_status: u8 = decode_crash_route_guards_loop(reader, bytes, scratch, 0u64, alternative_count.value, false, 0u64, 0u64);
-                            match guards_status != |codec|::CODEC_OK {
-                                true -> guards_status,
-                                false -> decode_crash_buckets_loop(reader, bytes, scratch, bucket_index + 1u64, bucket_count, cause_tag.value)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_crash_route_guards_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    alternative_index: u64,
-    alternative_count: u64,
-    has_previous_predicate: bool8,
-    previous_predicate_start: u64,
-    previous_predicate_end: u64
-) -> u8
-    requires alternative_index <= alternative_count
-    terminates by alternative_count - alternative_index {
-    match alternative_index == alternative_count {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let guard_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                guard_tag.status != |codec|::CODEC_OK -> guard_tag.status,
-                guard_tag.value == TAG_CRASH_GUARD_TRUTH -> {
-                    transition {
-                        alternative_count != 1u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        _ -> decode_crash_route_guards_loop(reader, bytes, scratch, alternative_index + 1u64, alternative_count, false, 0u64, 0u64)
-                    }
-                },
-                guard_tag.value == TAG_CRASH_GUARD_PREDICATE -> {
-                    let predicate_start: u64 = reader.offset;
-                    let proposition_status: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
-                    let predicate_end: u64 = reader.offset;
-                    let duplicate_predicate: bool8 = has_previous_predicate && wire_slices_equal(
-                        bytes,
-                        previous_predicate_start,
-                        previous_predicate_end,
-                        predicate_start,
-                        predicate_end
-                    );
-                    transition {
-                        proposition_status != |codec|::CODEC_OK -> proposition_status,
-                        duplicate_predicate -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        _ ->
-                            decode_crash_route_guards_loop(
-                                reader,
-                                bytes,
-                                scratch,
-                                alternative_index + 1u64,
-                                alternative_count,
-                                true,
-                                predicate_start,
-                                predicate_end
-                            )
-                    }
-                },
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-machine wire_slices_equal(
-    bytes: @[u8],
-    left_start: u64,
-    left_end: u64,
-    right_start: u64,
-    right_end: u64
-) -> bool8 {
-    transition {
-        left_start > left_end || right_start > right_end -> false,
-        left_end > bytes.length || right_end > bytes.length -> false,
-        left_end - left_start != right_end - right_start -> false,
-        _ -> {
-            let byte_length: u64 = left_end - left_start;
-            match byte_length <= bytes.length - left_start && byte_length <= bytes.length - right_start {
-                true -> compare_wire_slice_bytes(bytes, left_start, right_start, 0u64, byte_length),
-                false -> false
-            }
-        }
-    }
-}
-
-machine compare_wire_slice_bytes(
-    bytes: @[u8],
-    left_start: u64,
-    right_start: u64,
-    byte_index: u64,
-    byte_length: u64
-) -> bool8
-    requires left_start <= bytes.length
-    requires right_start <= bytes.length
-    requires byte_length <= bytes.length - left_start
-    requires byte_length <= bytes.length - right_start
-    requires byte_index <= byte_length
-    terminates by byte_length - byte_index {
-    match byte_index == byte_length {
-        true -> true,
-        false ->
-            match bytes[left_start + byte_index] == bytes[right_start + byte_index] {
-                false -> false,
-                true -> compare_wire_slice_bytes(bytes, left_start, right_start, byte_index + 1u64, byte_length)
-            }
     }
 }
