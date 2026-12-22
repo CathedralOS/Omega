@@ -151,11 +151,8 @@ machine should_defer_record_projection(
     match read && !projected && !workspace.needs_value[slot] && record > 0 && record <= workspace.input.structural_types.length {
         false -> false,
         true ->
-            workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE || has_projected_scalar_field_use(
-                typed,
-                program,
-                slot
-            )
+            workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE || workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_LINEAR
+                || has_projected_scalar_field_use(typed, program, slot)
     }
 }
 

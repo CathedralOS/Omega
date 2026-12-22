@@ -108,6 +108,7 @@ public machine test_adapter_uses_its_own_declaration_page()
         @mutable facts[..],
         @selected[..]
     ) in |prepare|::ModuleResult::Complete);
+    check(prepared.expressions_empty);
     check(|adapters|::specialization(@prepared, adapter, test) != 0);
     let mixed: [|adapters|::Request; 1] = [|adapters|::Request { adapter: adapter, test: bindings[0].root_syms[0] }];
     check(|prepare|::prepare_with_adapters(
@@ -122,6 +123,7 @@ public machine test_adapter_uses_its_own_declaration_page()
         @mutable facts[..],
         @mixed[..]
     ) in |prepare|::ModuleResult::Refused);
+    check(!prepared.expressions_empty);
 }
 
 machine prepare_constant_pair(

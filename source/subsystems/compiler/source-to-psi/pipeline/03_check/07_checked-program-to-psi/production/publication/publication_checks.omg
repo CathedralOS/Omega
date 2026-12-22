@@ -12,38 +12,8 @@ use {stage07_publication_provider_supply}/validation.omg as stage07_provider_sup
 machine default_package_key(
 ) -> [u8; 32] {
     [
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8
+        11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8,
+        11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8
     ]
 }
 
@@ -187,6 +157,8 @@ machine all_boundaries_discharged(
             native < workspace.published_native_binding_count && native < workspace.published_native_bindings.length && workspace.published_native_bindings[native].boundary_id == index + 1 ->
                 walk(workspace, target, count, index + 1, body, native + 1),
             index < workspace.input.boundary_machines.length && |boundary_calls|::is_host_process_exit_primitive(workspace.input.boundary_machines[index]) ->
+                walk(workspace, target, count, index + 1, body, native),
+            index < workspace.input.boundary_machines.length && |boundary_calls|::is_core_resident_primitive(workspace.input.boundary_machines[index]) ->
                 walk(workspace, target, count, index + 1, body, native),
             _ -> false
         }

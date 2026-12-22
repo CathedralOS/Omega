@@ -168,6 +168,59 @@ public machine test_packed_imports_preserve_page_local_handles()
     check(!|packed|::read(@blocks[..], 2, @mutable page));
 }
 
+public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    let large: @[u8] = "use other.omg; data Large = u64; machine first() -> u64 { 1u64 + 2u64 * 3u64 } machine second() -> u64 { first() + 4u64 }";
+    let small: @[u8] = "data Small = u64;";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 0), file(1, 0, small.length)];
+    mutable blocks: [|batch|::ParsedSource; 1];
+    mutable reused: [|batch|::ParsedSource; 1];
+    mutable clean: |syntax|::ParsedText;
+    mutable page: |syntax|::ParsedText;
+    check(|batch|::parse_range(@files[..], small, 1, @mutable blocks[..]) in |batch|::BatchResult::Complete);
+    check(|packed|::read(@blocks[..], 0, @mutable clean));
+    fill(large, @mutable page);
+    check(|packed|::read(@blocks[..], 0, @mutable page));
+    check_small(@page, @clean);
+
+    // Parsing through the same dirty page gives the same packed file.
+    fill(large, @mutable page);
+    check(|batch|::parse_range_with_scratch(@files[..], small, 1, @mutable reused[..], @mutable page) in |batch|::BatchResult::Complete);
+    fill(large, @mutable page);
+    check(|packed|::read(@reused[..], 0, @mutable page));
+    check_small(@page, @clean);
+
+    // A refused read must not leave the earlier file live.
+    fill(large, @mutable page);
+    check(!|packed|::read(@blocks[..], 1, @mutable page));
+    check(page.tokens.token_len == 0 && page.roots.count == 0 && page.roots.import_count == 0);
+    check(page.roots.tables.text.count == 0 && page.roots.tables.expressions.count == 0);
+
+    machine fill(
+        source: @[u8],
+        page: @mutable |syntax|::ParsedText
+    )
+        crashes? Trap {
+        check(|syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete);
+        check(page.tokens.token_len > 0 && page.roots.count == 4 && page.roots.import_count == 1);
+        check(page.roots.tables.expressions.count > 1);
+    }
+
+    machine check_small(
+        page: @|syntax|::ParsedText,
+        clean: @|syntax|::ParsedText
+    )
+        crashes? Trap {
+        check(page.tokens.token_len == 0 && page.roots.count == 1 && page.roots.import_count == 0);
+        check(page.roots.items[0] in |parser|::Root::Data);
+        check(page.roots.tables.text.count == clean.roots.tables.text.count);
+        check(page.roots.tables.expressions.count == 0 && clean.roots.tables.expressions.count == 0);
+        check(page.roots.tables.expressions.path_count == clean.roots.tables.expressions.path_count);
+        check(page.roots.parameters.used == 0 && page.roots.tables.spellings.length == clean.roots.tables.spellings.length);
+    }
+}
+
 public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
     satisfies ParseSourceBatchTests::run
     crashes? Trap {

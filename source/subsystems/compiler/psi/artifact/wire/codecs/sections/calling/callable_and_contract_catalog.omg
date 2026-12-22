@@ -18,7 +18,7 @@ use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
 use verification/proofs/step_rules.omg as steps;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
 
-public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
+public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 12u16;
 
 public const PARAMETER_KIND_SCALAR: u8 = 0u8;
 public const PARAMETER_KIND_STRUCTURAL: u8 = 1u8;

@@ -968,6 +968,15 @@ fn linux_cli_entry_receives_kernel_argument_bytes() {
     let build_launcher = project
         .with_file_name("launcher_round_trip")
         .join("build_launcher");
+    let tools_dir = scratch.path().join("tools");
+    fs::create_dir(&tools_dir).unwrap();
+    let reader_name = if cfg!(windows) {
+        "reader.exe"
+    } else {
+        "reader"
+    };
+    fs::copy(&executable, tools_dir.join(reader_name)).unwrap();
+    let dir_map = format!("{}::/tools", tools_dir.display());
     let output = Command::new(omega_bin())
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .current_dir(build_launcher)
@@ -975,10 +984,9 @@ fn linux_cli_entry_receives_kernel_argument_bytes() {
             "build",
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/reader",
+            "--build-directories-readonly",
+            &dir_map,
         ])
-        .arg(&executable)
         .arg("--build-dir")
         .arg(scratch.path().join("launch"))
         .arg("build.omg")

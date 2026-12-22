@@ -1,0 +1,10 @@
+use {lib}/limits.omg;
+
+domain i64::Handle requires self != -1 access Issuers;
+
+data Frame [copy] {
+    case Empty;
+    case Directory(handle: i64 in Handle);
+}
+
+machine main() -> u8 { |limits|::test() }

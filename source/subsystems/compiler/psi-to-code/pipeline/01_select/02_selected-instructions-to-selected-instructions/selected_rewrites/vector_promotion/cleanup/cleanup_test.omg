@@ -1541,19 +1541,7 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
 public machine test_wired_cleanup_subpackage_entrypoints()
     satisfies CleanupTests::run
     crashes? Trap {
-    // 1. cleanup-passes: select condition evaluation (positive + unknown cond fail-closed).
-    require_true(|cl|::cleanup_eval_select_condition(0u32, 42u64, 42u64));
-    require_true(!|cl|::cleanup_eval_select_condition(0u32, 42u64, 43u64));
-    require_true(|cl|::cleanup_eval_select_condition(3u32, 18446744073709551615u64, 1u64));
-    require_true(!|cl|::cleanup_eval_select_condition(99u32, 1u64, 1u64));
-
-    // 2. external-coalescing: packed memory offset support (ARM64 alignment + x86_64 range).
-    require_true(|cl|::external_coalescing_offset_supported(true, 32u32, 16u32));
-    require_true(!|cl|::external_coalescing_offset_supported(true, 20u32, 16u32));
-    require_true(|cl|::external_coalescing_offset_supported(false, 20u32, 16u32));
-    require_true(!|cl|::external_coalescing_offset_supported(false, 2147483648u32, 16u32));
-
-    // 3. licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
+    // licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
     let hr: |lsa_licm|::Headroom = |cl|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
     require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 4u64);
     mutable q: |lsa_licm|::LoadHoistQuery;

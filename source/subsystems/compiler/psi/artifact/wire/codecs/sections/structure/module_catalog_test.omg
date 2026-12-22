@@ -1007,10 +1007,12 @@ public machine test_machine_operations_resolve_only_live_callables()
         sites.work.limit = 128;
         mutable keys: [|prefix|::IdentitySlot; 1];
         mutable goals: [|evidence|::GoalLink; 1];
+        mutable edges: [u64; 1];
         let result: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog_with_sites(
             bytes,
             38,
             @mutable machines[..],
+            @mutable edges[..],
             scope,
             formals,
             rows,
@@ -1025,7 +1027,26 @@ public machine test_machine_operations_resolve_only_live_callables()
                     |body|::CallableScope::Detached -> 0,
                     |body|::CallableScope::Module { contracts, descriptors } -> 1
                 };
-                require_true(machines[0].body.selected.limit == selected && machines[0].body.selected.words[0] == selected);
+                require_true(machines[0].body.selected.start == 0 && machines[0].body.selected.end == selected && edges[0] == selected);
+                match selected == 1 {
+                    true -> {
+                        let full: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog_with_sites(
+                            bytes,
+                            38,
+                            @mutable machines[..],
+                            @mutable edges[..0],
+                            scope,
+                            formals,
+                            rows,
+                            @keys[..0],
+                            @mutable sites,
+                            @mutable goals[..0]
+                        );
+                        require_true(full.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && full.machine_count == 0 && full.next == 38);
+                        require_true(machines[0].body.selected.end == 0);
+                    },
+                    false -> {}
+                };
             },
             false -> require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.machine_count == 0 && result.next == 38)
         }

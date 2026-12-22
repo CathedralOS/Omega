@@ -129,3 +129,30 @@ public machine boundary_access_is_entry_machine(
 ) -> bool8 {
     |opc|::is_entry_machine(module_has_entry, is_module_entry, is_callback_application, machine_id, sorted_private_helpers, routed_boundary)
 }
+
+public machine boundary_access_is_read_only_compiler_primitive_boundary(
+    execution_kind: u8,
+    sub_op: u8,
+    has_attachment: bool8
+) -> bool8
+    reaches none {
+    |bar|::is_read_only_compiler_primitive_boundary(execution_kind, sub_op, has_attachment)
+}
+
+public machine boundary_access_classify_borrowed_provider_permission_access(
+    execution_kind: u8,
+    sub_op: u8,
+    is_extent_or_backed_range_view: bool8,
+    view_param0_access: u8
+) -> u8
+    reaches none {
+    |opc|::classify_borrowed_provider_permission_access(execution_kind, sub_op, is_extent_or_backed_range_view, view_param0_access)
+}
+
+public machine boundary_access_is_sealed_borrow_view_permission_execution(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8
+    reaches none {
+    |opc|::is_sealed_borrow_view_permission_execution(execution_kind, sub_op)
+}

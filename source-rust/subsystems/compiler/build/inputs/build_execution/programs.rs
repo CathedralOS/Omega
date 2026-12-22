@@ -91,31 +91,10 @@ fn valid_logical_segments(tail: &str) -> bool {
 /// Program-launch settings for a root or child Build.
 #[derive(Clone, Debug, Default)]
 pub struct BuildProgramInvocation {
-    pub allow: bool, // Must be true before `pin_bindings` will admit CLI bindings.
+    pub allow: bool, // Explicit `--allow ProgramLaunch` ceiling or parent-delegated permission.
     pub worker: Option<PathBuf>, // Optional helper worker binary path for isolated launches.
-    /// Unpinned CLI bindings, resolved into `table` before the Build runs.
-    pub bindings: Vec<BuildProgramBinding>,
     /// Pinned launch table from an embedding host or parent Build.
     pub table: ProgramLaunchTable,
-}
-
-impl BuildProgramInvocation {
-    /// Captures and pins every pending CLI binding into `self.table`.
-    pub fn pin_bindings(&mut self) -> Result<(), String> {
-        if self.bindings.is_empty() {
-            return Ok(());
-        }
-        if !self.allow {
-            return Err(
-                "program bindings require the root `--allow ProgramLaunch` permission".into(),
-            );
-        }
-        for binding in std::mem::take(&mut self.bindings) {
-            let grant = ProgramGrant::capture_binding(&binding)?;
-            self.table.insert(grant)?;
-        }
-        Ok(())
-    }
 }
 
 /// Pinned executable permission mapped to a logical path.
@@ -152,16 +131,6 @@ impl ProgramGrant {
             meaning,
             files: None,
         })
-    }
-
-    pub fn capture_binding(binding: &BuildProgramBinding) -> Result<Self, String> {
-        Self::bind(
-            binding.logical_path.clone(),
-            &binding.executable,
-            binding.read.to_vecs(),
-            binding.write.to_vecs(),
-            binding.timeout,
-        )
     }
 
     pub fn logical_path(&self) -> &str {
@@ -484,52 +453,6 @@ impl ForwardedProgramFiles {
     }
 }
 
-/// Unpinned CLI input for one `--program <logical-path> <executable>` grant.
-#[derive(Clone, Debug)]
-pub struct BuildProgramBinding {
-    pub logical_path: String,
-    pub executable: PathBuf,
-    pub read: ProgramPathPool,
-    pub write: ProgramPathPool,
-    pub timeout: Option<Duration>,
-    pub artifact_store: Option<PathBuf>,
-}
-
-impl BuildProgramBinding {
-    pub fn new(logical_path: String, executable: PathBuf) -> Result<Self, String> {
-        validate_logical_program_path(&logical_path)?;
-        Ok(Self {
-            logical_path,
-            executable,
-            read: ProgramPathPool::new(),
-            write: ProgramPathPool::new(),
-            timeout: None,
-            artifact_store: None,
-        })
-    }
-
-    pub fn add_path(&mut self, value: &[u8], write: bool) -> Result<(), String> {
-        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
-            value, false,
-        ) {
-            return Err("program resource path must be a normalized relative path".into());
-        }
-        let paths = if write {
-            &mut self.write
-        } else {
-            &mut self.read
-        };
-        if paths.contains(value) {
-            return Err(format!(
-                "duplicate program resource `{}`",
-                String::from_utf8_lossy(value)
-            ));
-        }
-        paths.push(value);
-        Ok(())
-    }
-}
-
 fn canonicalize_grant_files(
     logical_path: &str,
     mut readable: Vec<Vec<u8>>,
@@ -622,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn program_path_pool_and_binding_preserve_order_and_reject_duplicates() {
+    fn program_path_pool_preserves_order_and_membership() {
         let mut pool = ProgramPathPool::new();
         assert!(pool.is_empty());
         assert_eq!(pool.len(), 0);
@@ -655,19 +578,5 @@ mod tests {
                 b"beta/out.bin".as_slice(),
             ])
         );
-
-        let mut binding =
-            BuildProgramBinding::new("/tools/packer".into(), PathBuf::from("./packer")).unwrap();
-        binding.add_path(b"inputs/a.bin", false).unwrap();
-        binding.add_path(b"inputs/b.bin", false).unwrap();
-        assert!(binding.add_path(b"inputs/a.bin", false).is_err());
-        binding.add_path(b"outputs/c.bin", true).unwrap();
-        assert!(binding.add_path(b"outputs/c.bin", true).is_err());
-        assert!(binding.add_path(b"../escape", false).is_err());
-        assert_eq!(
-            binding.read.to_vecs(),
-            vec![b"inputs/a.bin".to_vec(), b"inputs/b.bin".to_vec()]
-        );
-        assert_eq!(binding.write.to_vecs(), vec![b"outputs/c.bin".to_vec()]);
     }
 }

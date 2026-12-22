@@ -8,9 +8,9 @@ use {omega_record_storage}/writer.omg as rw;
 use {omega_source_text}/source_text.omg as st;
 
 // Hold a name for every machine in a full published module.
-public const PROV_MAX_MACHINES: u64 = 1024u64;
+public const PROV_MAX_MACHINES: u64 = 32768u64;
 public const PROV_MAX_CALLERS: u64 = PROV_MAX_MACHINES;
-public const PROV_MAX_STRINGS: u64 = 65536u64;
+public const PROV_MAX_STRINGS: u64 = PROV_MAX_MACHINES * 64u64;
 public const PROV_MAX_EDGES: u64 = 512u64;
 
 public data TextSpan [copy] {
@@ -81,7 +81,9 @@ public data SourceSpanLookup [copy] {
 
 public data ProvBfsScratch {
     queue: [u64; PROV_MAX_MACHINES];
-    visited: [u64; PROV_MAX_MACHINES];
+    queue_slot: [u64; PROV_MAX_MACHINES];
+    first_edge: [u64; PROV_MAX_MACHINES];
+    edge_end: [u64; PROV_MAX_MACHINES];
 }
 
 data BfsState [copy] {
@@ -694,7 +696,8 @@ public machine prov_for_root(
             match name_ok {
                 true -> {
                     scratch.queue[0] = entry;
-                    scratch.visited[0] = entry;
+                    remember(scratch, entry, 0);
+                    index_edges(scratch, edges, edges.length);
                     let providers_sorted: bool8 = providers_are_sorted(providers);
                     bfs(edges, providers, providers_sorted, scratch, out, 0u64, 1u64, 1u64)
                 },
@@ -798,6 +801,59 @@ public machine prov_for_root(
         }
     }
 
+    // Write the last occurrence in forward order and the first in reverse.
+    // Even interleaved owners retain their original edge order. The usual
+    // owner-grouped input visits each outgoing edge just once during BFS.
+    machine index_edges(
+        scratch: @mutable ProvBfsScratch,
+        edges: @[BehaviorEdge],
+        left: u64
+    )
+        requires left <= edges.length
+        terminates by left {
+        transition left == 0 {
+            true -> {},
+            false -> {
+                let forward: u64 = edges.length - left;
+                let last: u64 = edges[forward].
+
+                machine -% 1;
+
+                let first: u64 = edges[left - 1].
+
+                machine -% 1;
+
+                match last < scratch.edge_end.length {
+                    true -> {
+                        scratch.edge_end[last] = forward + 1;
+                    },
+                    false -> {}
+                };
+                match first < scratch.first_edge.length {
+                    true -> {
+                        scratch.first_edge[first] = left - 1;
+                    },
+                    false -> {}
+                };
+                index_edges(scratch, edges, left - 1)
+            }
+        }
+    }
+
+    machine remember(
+        scratch: @mutable ProvBfsScratch,
+        machine_id: u64,
+        position: u64
+    ) {
+        let slot: u64 = machine_id -% 1;
+        match slot < scratch.queue_slot.length {
+            true -> {
+                scratch.queue_slot[slot] = position;
+            },
+            false -> {}
+        }
+    }
+
     machine visited_contains(
         scratch: @ProvBfsScratch,
         visited_length: u64,
@@ -806,13 +862,20 @@ public machine prov_for_root(
     ) -> bool8
         requires visited_index <= visited_length && visited_length <= PROV_MAX_MACHINES
         terminates by visited_length - visited_index {
-        transition visited_index < visited_length {
-            true ->
-                match scratch.visited[visited_index] == target {
-                    true -> true,
-                    _ -> visited_contains(scratch, visited_length, target, visited_index + 1u64)
-                },
-            _ -> false
+        // The live queue validates the reverse index across scratch reuse.
+        // External IDs outside the dense directory can still use the queue.
+        let slot: u64 = target -% 1;
+        transition {
+            slot < scratch.queue_slot.length -> {
+                let position: u64 = scratch.queue_slot[slot];
+                match position < visited_length && position < scratch.queue.length {
+                    true -> scratch.queue[position] == target,
+                    false -> false
+                }
+            },
+            visited_index >= visited_length -> false,
+            scratch.queue[visited_index] == target -> true,
+            _ -> visited_contains(scratch, visited_length, target, visited_index + 1u64)
         }
     }
 
@@ -830,7 +893,7 @@ public machine prov_for_root(
             true ->
                 match queue_tail < PROV_MAX_MACHINES && visited_length < PROV_MAX_MACHINES {
                     true -> {
-                        scratch.visited[visited_length] = callee;
+                        remember(scratch, callee, queue_tail);
                         scratch.queue[queue_tail] = callee;
                         _ = prov_record_caller(out, callee, current);
                         BfsState {
@@ -1019,7 +1082,23 @@ public machine prov_for_root(
         transition queue_head < queue_tail {
             true -> {
                 let current: u64 = scratch.queue[queue_head];
-                let next_state: BfsState = scan_edges(edges, providers, providers_sorted, scratch, out, current, 0u64, queue_tail, visited_length);
+                let slot: u64 = current -% 1;
+                let next_state: BfsState = match slot < scratch.first_edge.length {
+                    false -> scan_edges(edges, providers, providers_sorted, scratch, out, current, 0u64, queue_tail, visited_length),
+                    true -> {
+                        let start: u64 = scratch.first_edge[slot];
+                        let end: u64 = scratch.edge_end[slot];
+                        // Owners with no edges may have stale bounds from a previous root.
+                        match start < end && end <= edges.length && edges[start].machine == current {
+                            true -> scan_edges(@edges[start..end], providers, providers_sorted, scratch, out, current, 0u64, queue_tail, visited_length),
+                            false -> BfsState {
+                                    ok: true,
+                                    queue_tail: queue_tail,
+                                    visited_length: visited_length
+                                }
+                        }
+                    }
+                };
                 let next_head: u64 = queue_head + 1u64;
                 match next_state.ok && next_head <= next_state.queue_tail {
                     true -> bfs(edges, providers, providers_sorted, scratch, out, next_head, next_state.queue_tail, next_state.visited_length),

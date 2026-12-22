@@ -1,3 +1,4 @@
+use {native_selected_instructions}/conditions.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/arithmetic.omg;
@@ -294,6 +295,37 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
     let status_cse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cse == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_CSEL);
+}
+
+machine rewrite_direct_load(
+    bufs: @mutable RewriteTestBufs,
+    reg_class: u8,
+    width: u8,
+    offset: u32
+) -> u32 {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: reg_class,
+        destination_vreg: 3u64,
+        source_left_vreg: 0u64,
+        memory_offset: offset,
+        memory_width_bytes: width,
+        memory_direct_offset_required: true,
+        ..
+    };
+    |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup())
+}
+
+public machine test_direct_load_uses_vector_unscaled_displacement_only_for_vector_memory(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_VEC128, 16u8, 12u32) == |selected_ir|::REWRITE_OK);
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_GPR64, 8u8, 12u32) == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_VEC128, 16u8, 260u32) == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
+    require_ok(rewrite_direct_load(bufs, |selected_ir|::SEL_REG_CLASS_VEC128, 16u8, 272u32) == |selected_ir|::REWRITE_OK);
 }
 
 public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
@@ -1579,6 +1611,231 @@ public machine test_compare_liveness_after_branch_folding(
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, dead) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 1 && bufs.selected_program.published_flag_units == 1);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_TEST_RI);
+}
+
+machine seed_comparison_diamond(
+    program: @mutable |selected_ir|::SelectedInstructionProgram
+) {
+    seed_selected_for_rewrite(program, |selected_ir|::SEL_ARCH_X86_64);
+    single_function(program, 1, 4);
+    program.blocks[0].instructions_len = 2;
+    program.blocks[1] = |selected_ir|::SelectedBlockEntry { block_id: 2, instructions_start: 2, instructions_len: 1, .. };
+    program.blocks[2] = |selected_ir|::SelectedBlockEntry { block_id: 3, instructions_start: 3, .. };
+    program.blocks[3] = |selected_ir|::SelectedBlockEntry { block_id: 4, instructions_start: 3, instructions_len: 1, .. };
+    program.instructions[0].immediate_value = 7;
+    program.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+        source_left_vreg: 1,
+        immediate_value: 7,
+        writes_flags: true,
+        ..
+    };
+    program.instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2,
+        immediate_value: 9,
+        ..
+    };
+    program.instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        reads_flags: true,
+        destination_vreg: 3,
+        ..
+    };
+    program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 3,
+        taken_target_block: 2,
+        fallthrough_target_block: 3,
+        ..
+    };
+    program.terminators[1] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 4,
+        ..
+    };
+    program.terminators[2] = program.terminators[1];
+    program.terminators[3] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3,
+        ..
+    };
+}
+
+public machine test_constant_flags_require_one_reaching_compare(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    let booleans: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD)
+    };
+    seed_comparison_diamond(@mutable bufs.selected_program);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[3].immediate_value == 1);
+    require_ok(!bufs.selected_program.instructions[3].reads_flags && bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
+
+    // An identical comparison at another site still means two reaching writers.
+    seed_comparison_diamond(@mutable bufs.selected_program);
+    bufs.selected_program.instructions[2] = bufs.selected_program.instructions[1];
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MAT_BOOL);
+
+    seed_comparison_diamond(@mutable bufs.selected_program);
+    bufs.selected_program.instructions[2].writes_flags = true;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MAT_BOOL);
+
+    seed_comparison_diamond(@mutable bufs.selected_program);
+    bufs.selected_program.instructions[1].opcode = |selected_ir|::SEL_OP_NOP;
+    bufs.selected_program.instructions[2].opcode = |selected_ir|::SEL_OP_CMP_RI;
+    bufs.selected_program.instructions[2].writes_flags = true;
+    bufs.selected_program.instructions[2].destination_vreg = 0;
+    bufs.selected_program.instructions[2].source_left_vreg = 1;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_MAT_BOOL);
+}
+
+public machine test_constant_flags_wait_for_late_predecessors(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // Reach the consumer through a short arm first. The long arm loops
+    // back to the consumer after the worklist has already visited it.
+    let booleans: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD)
+    };
+    seed_long_arm(@mutable bufs.selected_program);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[3].immediate_value == 1);
+
+    seed_long_arm(@mutable bufs.selected_program);
+    bufs.selected_program.instruction_count = 5;
+    bufs.selected_program.blocks[299].instructions_len = 1;
+    bufs.selected_program.instructions[4] = bufs.selected_program.instructions[1];
+    bufs.selected_program.instructions[4].immediate_value = 6;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MAT_BOOL);
+
+    seed_long_arm(@mutable bufs.selected_program);
+    bufs.selected_program.terminators[299].taken_target_block = 888;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+
+    machine seed_long_arm(
+        program: @mutable |selected_ir|::SelectedInstructionProgram
+    ) {
+        seed_comparison_diamond(program);
+        single_function(program, 1, 300);
+        program.terminators[2].taken_target_block = 5;
+        chain(program, 4);
+    }
+
+    machine chain(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        slot: u64
+    )
+        requires slot <= 300
+        terminates by 300 - slot {
+        transition slot < 300 {
+            false -> {},
+            true -> {
+                program.blocks[slot] = |selected_ir|::SelectedBlockEntry { block_id: slot + 1, instructions_start: 4, .. };
+                let successor: u64 = match slot == 299 {
+                    true -> 4,
+                    false -> slot + 2
+                };
+                program.terminators[slot] = |selected_ir|::SelectedTerminatorEntry {
+                    terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                    taken_target_block: successor,
+                    ..
+                };
+                chain(program, slot + 1)
+            }
+        }
+    }
+}
+
+public machine test_selected_condition_encodings_and_constant_folds(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // Expected results for u64::MAX against one distinguish signed order
+    // from unsigned order. Equal operands distinguish strict comparisons.
+    let unequal: [bool8; 10] = [
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false
+    ];
+    let equal: [bool8; 10] = [
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false
+    ];
+    let branch: [u64; 10] = [3, 2, 4, 5, 6, 7, 8, 10, 9, 11];
+    let auxiliary: [u8; 10] = [0, 5, 2, 1, 7, 6, 4, 3, 9, 8];
+    check(@unequal[..], @equal[..], @branch[..], @auxiliary[..], 0);
+    require_ok(|conditions|::from_boolean(10) == |conditions|::NONE);
+    require_ok(|conditions|::from_branch(1) == |conditions|::NONE && |conditions|::from_branch(12) == |conditions|::NONE);
+    require_ok(!|conditions|::evaluate(|conditions|::NONE, 1, 1));
+
+    // Exercise both consumer encodings at once with signed -1 < 1.
+    seed_comparison_diamond(@mutable bufs.selected_program);
+    bufs.selected_program.instructions[0].immediate_value = 18446744073709551615u64;
+    bufs.selected_program.instructions[1].immediate_value = 1;
+    bufs.selected_program.instructions[3].auxiliary_kind = 1;
+    bufs.selected_program.terminators[0].branch_condition_kind = 5;
+    let folds: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD) | |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD)
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, folds) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[0].taken_target_block == 2);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[3].immediate_value == 1);
+
+    machine check(
+        unequal: @[bool8],
+        equal: @[bool8],
+        branch: @[u64],
+        auxiliary: @[u8],
+        i: u64
+    )
+        crashes? Trap
+        requires unequal.length == 10 && equal.length == 10 && branch.length == 10 && auxiliary.length == 10 && i <= 10
+        terminates by 10 - i {
+        transition i < 10 {
+            false -> {},
+            true -> {
+                let code: u8 = i as u8;
+                let row: |conditions|::Encoding = |conditions|::encoding(code);
+                require_ok(row.branch == branch[i] && row.auxiliary == auxiliary[i]);
+                require_ok(|conditions|::from_branch(row.branch) == code && |conditions|::from_boolean(row.auxiliary) == code);
+                require_ok(|conditions|::encoding(row.inverse).inverse == code && |conditions|::encoding(row.swapped).swapped == code);
+                require_ok(|conditions|::evaluate(code, 18446744073709551615u64, 1) == unequal[i]);
+                require_ok(|conditions|::evaluate(code, 42, 42) == equal[i]);
+                require_ok(|conditions|::evaluate(row.inverse, 18446744073709551615u64, 1) != unequal[i]);
+                require_ok(|conditions|::evaluate(row.swapped, 1, 18446744073709551615u64) == unequal[i]);
+                check(unequal, equal, branch, auxiliary, i + 1)
+            }
+        }
+    }
 }
 
 public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
@@ -7981,4 +8238,146 @@ public machine test_variable_shift_uses_only_legal_immediate_counts(
             }
         }
     }
+}
+
+public machine test_word_expression_width_and_sign(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 7;
+    bufs.selected_program.blocks[0].instructions_len = 7;
+    bufs.selected_program.vreg_count = 8;
+    let first: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1,
+        source_left_vreg: 0,
+        word_extension: |arithmetic|::IntegerWordExtension { bits: 24, signed: true },
+        ..
+    };
+    bufs.selected_program.instructions[0] = first;
+    bufs.selected_program.instructions[1] = first;
+    bufs.selected_program.instructions[1].destination_vreg = 2;
+    bufs.selected_program.instructions[1].word_extension.bits = 25;
+    bufs.selected_program.instructions[2] = first;
+    bufs.selected_program.instructions[2].destination_vreg = 3;
+    bufs.selected_program.instructions[2].word_extension.signed = false;
+    bufs.selected_program.instructions[3] = first;
+    bufs.selected_program.instructions[3].destination_vreg = 4;
+    bufs.selected_program.instructions[3].source_right_vreg = 6;
+    bufs.selected_program.instructions[4] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5,
+        source_left_vreg: 1,
+        source_right_vreg: 4,
+        ..
+    };
+    bufs.selected_program.instructions[5] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6,
+        source_left_vreg: 2,
+        source_right_vreg: 3,
+        ..
+    };
+    bufs.selected_program.instructions[6] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7,
+        source_left_vreg: 5,
+        source_right_vreg: 6,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 7,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 6);
+    require_ok(bufs.selected_program.instructions[1].word_extension.bits == 25 && !bufs.selected_program.instructions[2].word_extension.signed);
+    let op: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[3];
+    require_ok(op.opcode == |selected_ir|::SEL_OP_MUL_RR && op.source_left_vreg == 1 && op.source_right_vreg == 1);
+}
+
+machine fill_redefinitions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    i: u64,
+    end: u64
+)
+    requires i <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by end - i {
+    transition i < end {
+        false -> {},
+        true -> {
+            let odd: bool8 = (i & 1) == 1;
+            program.instructions[i] = |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_MUL_RR,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: match odd {
+                    true -> 3,
+                    false -> 2
+                },
+                source_left_vreg: match odd {
+                    true -> 2,
+                    false -> 3
+                },
+                source_right_vreg: 4,
+                ..
+            };
+            fill_redefinitions(program, i + 1, end)
+        }
+    }
+}
+
+public machine test_expression_reuse_past_register_count(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    // Repeated definitions use only three registers. The next expression
+    // must still be available to the following commuted addition.
+    let n: u64 = |selected_ir|::MAX_SELECTED_VREGS + 1;
+    require_ok(n + 3 <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS);
+    bufs.selected_program.instruction_count = n + 3;
+    bufs.selected_program.blocks[0].instructions_len = n + 3;
+    bufs.selected_program.vreg_count = 8;
+    fill_redefinitions(@mutable bufs.selected_program, 0, n);
+    bufs.selected_program.instructions[n] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5,
+        source_left_vreg: 0,
+        source_right_vreg: 1,
+        ..
+    };
+    bufs.selected_program.instructions[n + 1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6,
+        source_left_vreg: 1,
+        source_right_vreg: 0,
+        ..
+    };
+    bufs.selected_program.instructions[n + 2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7,
+        source_left_vreg: 5,
+        source_right_vreg: 6,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 7,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 2);
+    let product: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1];
+    require_ok(product.opcode == |selected_ir|::SEL_OP_MUL_RR && product.source_left_vreg == 5 && product.source_right_vreg == 5);
 }

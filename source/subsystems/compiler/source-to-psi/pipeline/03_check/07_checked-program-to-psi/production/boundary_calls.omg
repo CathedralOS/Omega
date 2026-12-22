@@ -228,6 +228,66 @@ machine bound_nonwaiting_provider(
     }
 }
 
+public const CORE_RESIDENT_NONE: u8 = 0u8;
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+
+public machine core_resident_operation(
+    bindings: @|primitives|::Primitives,
+    symbol: u32
+) -> u8 {
+    let kind: u8 = |primitives|::run_kind(bindings, symbol);
+    transition {
+        kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE -> CORE_RESIDENT_BORROW_SLICE,
+        kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT -> CORE_RESIDENT_BORROW_SLICE_MUT,
+        kind == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED -> CORE_RESIDENT_ADOPT_ZEROED,
+        kind == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN -> CORE_RESIDENT_RETIRE_PLAIN,
+        _ -> CORE_RESIDENT_NONE
+    }
+}
+
+public machine is_core_resident_primitive(
+    boundary: |codec|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let op: u8 = boundary.source.execution.operation;
+    boundary.source.execution.tag == |execution|::CORE_RESIDENT && (op == CORE_RESIDENT_BORROW_SLICE || op == CORE_RESIDENT_BORROW_SLICE_MUT || op == CORE_RESIDENT_ADOPT_ZEROED
+        || op == CORE_RESIDENT_RETIRE_PLAIN) && !boundary.has_owning_service && boundary.owning_service == 0
+}
+
+machine append_application_suffix(
+    input: @mutable |codec|::CanonicalPublishInput,
+    application: u32
+) -> bool8 {
+    let sep: u64 = |codec|::push_name_bytes(input, "#");
+    transition sep < input.name_len {
+        false -> false,
+        true -> {
+            mutable digits: [u8; 10];
+            let start: u64 = fill_digits(application as u64, @mutable digits[..], 10);
+            let pushed: u64 = |codec|::push_name_bytes(input, @digits[start..10]);
+            pushed < input.name_len
+        }
+    }
+
+    machine fill_digits(
+        value: u64,
+        digits: @mutable [u8],
+        cursor: u64
+    ) -> u64
+        requires digits.length == 10 && cursor > 0 && cursor <= 10
+        ensures result < 10
+        terminates by cursor {
+        let next: u64 = cursor - 1;
+        digits[next] = (48 + (value % 10)) as u8;
+        transition value >= 10 && next > 0 {
+            true -> fill_digits(value / 10, digits, next),
+            false -> next
+        }
+    }
+}
+
 // Only a closed, nonwaiting signature can use a plain trait declaration.
 // An invocation carrying designated operands also needs selection custody.
 machine owner_of(
@@ -243,18 +303,24 @@ machine owner_of(
     let id: u64 = row.symbol as u64;
     let service: u32 = |primitives|::owner(@resolved.primitives, row.symbol);
     let primitive: bool8 = service != 0;
+    let core_resident: bool8 = core_resident_operation(@resolved.primitives, row.symbol) != 0u8;
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
-        row.receiver != 0 && (primitive || applied || row.member_arguments != 0) -> 0,
-        primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
-        !primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
-        !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
-        (resolved.lifetime_count[id - 1] != 0 && !independent_result(typed, shape, input)) -> 0,
+        row.receiver != 0 && (primitive || core_resident || applied || row.member_arguments != 0) -> 0,
+        (primitive || core_resident) && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
+        !primitive && !core_resident && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
+        !core_resident && !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
+        !core_resident && (resolved.lifetime_count[id - 1] != 0 && !independent_result(typed, shape, input)) -> 0,
         typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
         typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
+        core_resident ->
+            match typed.boundary_owner[id - 1] == 0 && declaration_scope(resolved, resolved.symbol_parent[id - 1]) {
+                true -> row.symbol,
+                false -> 0
+            },
         _ -> {
             let owner: u32 = typed.boundary_owner[id - 1];
             let index: u64 = (owner as u64) -| 1;
@@ -654,26 +720,33 @@ machine declare(
 ) -> u64 {
     let member: u32 = row.symbol;
     let primitive: bool8 = member != 0 && owner != 0 && owner == |primitives|::owner(@resolved.primitives, member);
-    let terminal: bool8 = owner != 0 && owner == resolved.primitives.process_exit.service;
+    let core_op: u8 = core_resident_operation(@resolved.primitives, member);
+    let core_resident: bool8 = core_op != 0u8 && member != 0 && owner == member;
+    let direct_machine: bool8 = primitive || core_resident;
+    let terminal: bool8 = !core_resident && owner != 0 && owner == resolved.primitives.process_exit.service;
     let op: u8 = match {
+        core_resident -> |execution|::CORE_RESIDENT,
         primitive && member == resolved.primitives.read_byte.primitive -> |execution|::ALPHA_CONSOLE_READ_BYTE,
         primitive && member == resolved.primitives.write_byte.primitive -> |execution|::ALPHA_CONSOLE_WRITE_BYTE,
         _ -> |execution|::PROVIDER
     };
     let at: u64 = input.boundary_machine_count;
-    let svc: u64 = service(resolved, owner, row.receiver, catalog, input);
+    let svc: u64 = match core_resident {
+        true -> 0,
+        false -> service(resolved, owner, row.receiver, catalog, input)
+    };
     let first: u64 = input.boundary_service_id_count;
     let requirement: u64 = |ir|::requirement_id(program, member);
     transition {
         !|codec|::has_room(input, at, input.boundary_machines.length) || !|codec|::has_room(input, at, catalog.applications.length) -> 0,
-        svc == 0 || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
-        !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
+        (!core_resident && svc == 0) || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
+        !core_resident && !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
         primitive && input.boundary_service_id_count == first && input.boundary_service_id_count >= input.boundary_service_ids.length -> {
             input.exhausted = true;
             0
         },
         _ -> {
-            match primitive && input.boundary_service_id_count == first {
+            match primitive && input.boundary_service_id_count == first && first < input.boundary_service_ids.length {
                 true -> {
                     input.boundary_service_ids[first] = svc;
                     input.boundary_service_id_count = first + 1;
@@ -687,20 +760,25 @@ machine declare(
             };
             let prefix: @[u8] = "root::";
             let root: |storage|::Name = match {
-                primitive -> |storage|::push_declaration_path(resolved, member, input),
+                direct_machine -> |storage|::push_declaration_path(resolved, member, input),
                 row.member_arguments == |types|::TYPE_NONE -> |storage|::push_declaration_path(resolved, owner, input),
                 _ -> |storage|::push_name(resolved, owner, prefix, input)
             };
             let package: [u8; 32] = |storage|::declaration_key(root, catalog.package_key);
-            let leaf: |storage|::Name = match primitive {
+            let leaf: |storage|::Name = match direct_machine {
                 true -> root,
                 false -> |storage|::push_name(resolved, member, "::", input)
             };
+            let core_suffix_ok: bool8 = match core_resident && row.member_arguments != |types|::TYPE_NONE && root.len != 0 {
+                true -> append_application_suffix(input, application),
+                false -> true
+            };
             let name: u64 = match {
+                !core_suffix_ok -> |codec|::CANONICAL_MAX_NAMES,
                 primitive && (count != 1 || start >= input.boundary_service_ids.length || input.boundary_service_ids[start] != svc) ->
                     |codec|::CANONICAL_MAX_NAMES,
                 root.len == 0 || leaf.len == 0 -> |codec|::CANONICAL_MAX_NAMES,
-                primitive -> root.start,
+                direct_machine -> root.start,
                 root.product_path -> |identities|::encode_requirement(input, root.start, leaf.start, @package, order, scalars, structural),
                 row.member_arguments == |types|::TYPE_NONE -> root.start,
                 owner != resolved.selection_protocol -> |codec|::CANONICAL_MAX_NAMES,
@@ -711,7 +789,7 @@ machine declare(
                 true -> {
                     input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
                         source: |codec|::PublishedBoundarySource {
-                            execution: |execution|::Execution { tag: op, .. },
+                            execution: |execution|::Execution { tag: op, operation: core_op, .. },
                             package_key: package,
                             may_block: may_block,
                             ..
@@ -720,12 +798,12 @@ machine declare(
                         name_start: name,
                         name_len: input.name_len -| name,
                         owner_start: root.start,
-                        owner_len: match root.product_path && !primitive {
+                        owner_len: match root.product_path && !direct_machine {
                             true -> name -| root.start,
                             false -> root.len
                         },
                         role: |calling|::BOUNDARY_ROLE_CALLABLE,
-                        kind: match primitive {
+                        kind: match direct_machine {
                             true -> |calling|::BOUNDARY_REQUIREMENT_MACHINE,
                             false -> |calling|::BOUNDARY_REQUIREMENT_TRAIT
                         },
@@ -734,8 +812,8 @@ machine declare(
                             false -> |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
                         },
                         unconditional_termination: terminal,
-                        has_owning_service: !primitive,
-                        owning_service: match primitive {
+                        has_owning_service: !direct_machine,
+                        owning_service: match direct_machine {
                             true -> 0,
                             false -> svc
                         },

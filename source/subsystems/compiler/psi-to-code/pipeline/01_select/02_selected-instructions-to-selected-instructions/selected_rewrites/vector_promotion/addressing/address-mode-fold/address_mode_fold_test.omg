@@ -36,13 +36,13 @@ public machine test_isa_offsets_frame_bounds_and_indexed_rules()
     satisfies AddressModeFoldTests::run
     crashes? Trap {
     // AArch64 scaled & unscaled offset admission vs x86-64 & Wasm.
-    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32760u32, 8u32, false));
-    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32768u32, 8u32, false));
-    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 12u32, 8u32, false));
-    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 12u32, 8u32, true));
-    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 260u32, 8u32, true));
-    require_true(|amf|::offset_admitted(|amf|::ARCH_X86_64, |amf|::I32_MAX_U32, 8u32, false));
-    require_true(!|amf|::offset_admitted(|amf|::ARCH_WASM, 8u32, 8u32, false));
+    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32760u32, 8u32, |amf|::OffsetUse::Scaled));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32768u32, 8u32, |amf|::OffsetUse::Scaled));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 12u32, 8u32, |amf|::OffsetUse::Scaled));
+    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 12u32, 8u32, |amf|::OffsetUse::Vector));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 260u32, 8u32, |amf|::OffsetUse::Vector));
+    require_true(|amf|::offset_admitted(|amf|::ARCH_X86_64, |amf|::I32_MAX_U32, 8u32, |amf|::OffsetUse::Scaled));
+    require_true(!|amf|::offset_admitted(|amf|::ARCH_WASM, 8u32, 8u32, |amf|::OffsetUse::Scaled));
 
     // Frame range and Store64 alignment guards.
     require_true(|amf|::in_frame_range(|amf|::ARCH_AARCH64, true, 64u32, 56u32, 8u32));
@@ -1073,7 +1073,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
 public machine test_wired_all_address_mode_fold_entrypoints()
     satisfies AddressModeFoldTests::run
     crashes? Trap {
-    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 16u32, 8u32, false));
+    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 16u32, 8u32, |amf|::OffsetUse::Scaled));
 
     let no_rows: [|cb|::Instruction; 0] = [];
     let no_facts: [|cb|::RegisterFacts; 0] = [];

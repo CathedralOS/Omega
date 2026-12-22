@@ -56,10 +56,10 @@ Run `omega build build.omg` on the candidate. Use `omega packages audit` to insp
 pub(super) fn usage(kind: &PackageCommandKind) -> &'static str {
     match kind {
         PackageCommandKind::Install => {
-            "usage: omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--dangerously-accept-all]\n       omega packages install --resume [--project <dir>] [--offline]\n       omega packages install --discard-review [--project <dir>] [--offline]\n       omega packages install --help\n--allow Network raises the root Build network ceiling.\n--allow ProgramLaunch --program <logical-path> <executable> binds a program for this invocation, including --resume. Its optional --program-read, --program-write and --program-timeout limits follow the binding.\n--offline disables package source network acquisition for this invocation.\n--package selects a Git workspace member by its declared name.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand."
+            "usage: omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--dangerously-accept-all]\n       omega packages install --resume [--project <dir>] [--offline]\n       omega packages install --discard-review [--project <dir>] [--offline]\n       omega packages install --help\n--allow Network raises the root Build network ceiling.\n--allow ProgramLaunch raises the root Build program-launch ceiling for mapped Build directories, including --resume.\n--offline disables package source network acquisition for this invocation.\n--package selects a Git workspace member by its declared name.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand."
         }
         PackageCommandKind::Update => {
-            "usage: omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--dangerously-accept-all]\n       omega packages update --resume [--project <dir>] [--offline]\n       omega packages update --discard-review [--project <dir>] [--offline]\n       omega packages update --help\n--allow Network raises the root Build network ceiling.\n--allow ProgramLaunch --program <logical-path> <executable> binds a program for this invocation, including --resume. Its optional --program-read, --program-write and --program-timeout limits follow the binding.\n--offline disables package source network acquisition for this invocation.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand."
+            "usage: omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--dangerously-accept-all]\n       omega packages update --resume [--project <dir>] [--offline]\n       omega packages update --discard-review [--project <dir>] [--offline]\n       omega packages update --help\n--allow Network raises the root Build network ceiling.\n--allow ProgramLaunch raises the root Build program-launch ceiling for mapped Build directories, including --resume.\n--offline disables package source network acquisition for this invocation.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand."
         }
     }
 }
@@ -80,6 +80,7 @@ pub(super) fn parse_arguments(
     let mut help = false;
     let mut offline = false;
     let mut build_inputs = Vec::new();
+    let mut build_directories = Default::default();
     let mut grants = super::build_grants::Arguments::default();
     while let Some(argument) = arguments.next_argument() {
         if grants.take(&argument, arguments)? {
@@ -94,6 +95,9 @@ pub(super) fn parse_arguments(
             "--resume" => super::set_flag(&mut resume, &argument)?,
             "--discard-review" => super::set_flag(&mut discard_review, &argument)?,
             "--dangerously-accept-all" => super::set_flag(&mut accept_all, &argument)?,
+            "--build-directories-readonly" | "--build-directories-readwrite" => {
+                super::parse_directory(arguments, &argument, &mut build_directories)?;
+            }
             "--build-input" | "--optional-build-input" => {
                 build_inputs.push(parse_build_input(arguments, &argument)?);
             }
@@ -200,6 +204,7 @@ pub(super) fn parse_arguments(
             targets,
             offline,
             build_inputs,
+            build_directories,
         },
         accept_all,
     )))

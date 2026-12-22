@@ -6,7 +6,11 @@ use super::super::{
     transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::runtime_address::{
+    Written, footprint_at_origin,
+};
 use crate::instruction_selection::selection::extent_copy;
 use register_model::RegisterConstraintKey;
 use selected_instructions::VirtualRegisterId;
@@ -242,6 +246,169 @@ pub(crate) fn whole_home(
             .zero_bytes
             .ok_or(SelectedInstructionError::custody())?,
         &[pointer, count, cursor],
+        row_provenance,
+    )
+}
+
+/// Zeroes a projected `CopyEnd` destination directly in place, recording the exact
+/// `Written::Structural` memory-access provenance (including any runtime indices)
+/// without staging through a temporary stack home.
+pub(crate) fn zero_copy_end(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    destination: super::super::byte_copy::CopyEnd<'_>,
+    byte_size: u32,
+) -> Result<(), SelectedInstructionError> {
+    if byte_size == 0 {
+        return Ok(());
+    }
+    let origin = invocation_memory_origin(row);
+    let row_provenance = provenance(row);
+    let max_width = vector_zero_max_width(builder);
+    let inline_max_width = if max_width >= 16 && byte_size <= INLINE_HOME_MAX_BYTES {
+        Some(max_width)
+    } else if byte_size <= extent_copy::INLINE_MAX_BYTES {
+        Some(8)
+    } else {
+        None
+    };
+    if let Some(chunk_max_width) = inline_max_width {
+        let mut chunks = [(0u32, 0u8); 20];
+        let mut chunk_count = 0usize;
+        for chunk in extent_copy::chunks_with_max(byte_size, chunk_max_width) {
+            chunks[chunk_count] = chunk;
+            chunk_count += 1;
+        }
+        let chunks = &chunks[..chunk_count];
+        let (mut needs_vec256, mut needs_vec128, mut needs_gpr) = (false, false, false);
+        for &(_, width) in chunks {
+            match width {
+                32 => needs_vec256 = true,
+                16 => needs_vec128 = true,
+                _ => needs_gpr = true,
+            }
+        }
+        let zero_vec256 = if needs_vec256 {
+            let (mat_zero_key, store_256_key) =
+                vector256_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
+            let reg = vector_zero_register(builder, mat_zero_key, 256)?;
+            builder.emit(
+                SelectedInstructionKind::PackedMaterializeZero256,
+                mat_zero_key,
+                &[reg],
+                row_provenance.clone(),
+            )?;
+            Some((reg, store_256_key))
+        } else {
+            None
+        };
+        let zero_vec128 = if needs_vec128 {
+            let (mat_zero_key, store_128_key) =
+                vector128_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
+            let reg = vector_zero_register(builder, mat_zero_key, 128)?;
+            builder.emit(
+                SelectedInstructionKind::PackedMaterializeZero,
+                mat_zero_key,
+                &[reg],
+                row_provenance.clone(),
+            )?;
+            Some((reg, store_128_key))
+        } else {
+            None
+        };
+        let zero_gpr = if needs_gpr {
+            let reg = transport_register(builder, destination.place, 0)?;
+            builder.emit_materialize_i64(IntegerValue::Unsigned(0), reg, row_provenance.clone())?;
+            Some(reg)
+        } else {
+            None
+        };
+        for &(cursor, width) in chunks {
+            let offset = destination
+                .byte_offset
+                .checked_add(cursor)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let (ptr, displacement) = super::super::memory_pointer(
+                builder,
+                row,
+                destination.place,
+                destination.pointer,
+                offset,
+                u32::from(width),
+            )?;
+            footprint_at_origin(
+                builder,
+                origin,
+                destination.place,
+                offset,
+                u32::from(width),
+                destination.elements,
+                Written::Structural,
+            )?;
+            if width == 32 {
+                let (reg, store_256_key) =
+                    zero_vec256.ok_or_else(SelectedInstructionError::custody)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore256 {
+                        byte_offset: displacement,
+                    },
+                    store_256_key,
+                    &[ptr, reg],
+                    row_provenance.clone(),
+                )?;
+            } else if width == 16 {
+                let (reg, store_128_key) =
+                    zero_vec128.ok_or_else(SelectedInstructionError::custody)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore128 {
+                        byte_offset: displacement,
+                    },
+                    store_128_key,
+                    &[ptr, reg],
+                    row_provenance.clone(),
+                )?;
+            } else {
+                let reg = zero_gpr.ok_or_else(SelectedInstructionError::custody)?;
+                builder.emit_store(displacement, width, ptr, reg, row_provenance.clone())?;
+            }
+        }
+        return Ok(());
+    }
+    let destination_pointer = if destination.byte_offset == 0 {
+        destination.pointer
+    } else {
+        let displaced = transport_register(builder, destination.place, destination.byte_offset)?;
+        builder.emit_address_offset(
+            destination.byte_offset,
+            destination.pointer,
+            displaced,
+            row_provenance.clone(),
+        )?;
+        displaced
+    };
+    let count = transport_register(builder, destination.place, 0)?;
+    builder.emit_materialize_i64(
+        IntegerValue::Unsigned(u128::from(byte_size)),
+        count,
+        row_provenance.clone(),
+    )?;
+    let cursor = super::super::byte_field_store::scratch(builder, 2)?;
+    footprint_at_origin(
+        builder,
+        origin,
+        destination.place,
+        destination.byte_offset,
+        byte_size,
+        destination.elements,
+        Written::Structural,
+    )?;
+    builder.emit(
+        SelectedInstructionKind::ZeroBytes,
+        builder
+            .constraints
+            .zero_bytes
+            .ok_or(SelectedInstructionError::custody())?,
+        &[destination_pointer, count, cursor],
         row_provenance,
     )
 }

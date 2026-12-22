@@ -1,0 +1,2194 @@
+// Local checker for `ProofRule::IntegerMathRemainderZero`: proves
+// `dividend % d == 0` (or `0 == dividend % d`) in unbounded mathematical `Int`
+// from equality-substitution premises and factor-divisibility premises
+// (including divisor refinement `d_prem % d == 0`), supporting `address` as
+// well as fixed-width integer carriers.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_order/math_remainder_zero.rs`.
+
+public const MAXIMUM_REMAINDER_NODES: u64 = 256u64;
+public const MAXIMUM_REMAINDER_DEPTH: u64 = 32u64;
+public const MAX_MONOMIAL_FACTORS: u64 = 8u64;
+public const MAX_POLY_MONOMIALS: u64 = 32u64;
+public const MAX_PREMISES: u64 = 32u64;
+const MAX_EQ_STACK: u64 = 64u64;
+const MAX_EQ_STEPS: u64 = 128u64;
+const MAX_EXPAND_FRAMES: u64 = 48u64;
+const MAX_EXPAND_LOOP_STEPS: u64 = 2048u64;
+const I64_MIN_128: i128 = -9223372036854775808i128;
+const I64_MAX_128: i128 = 9223372036854775807i128;
+
+const BIN_OP_ADD: u8 = 0u8;
+const BIN_OP_SUB: u8 = 1u8;
+const BIN_OP_MUL: u8 = 2u8;
+
+public data MathTermKind [copy] {
+    case IntegerLiteral;
+    case MathValue;
+    case Embed;
+    case Add;
+    case Subtract;
+    case Multiply;
+    case ShiftLeft;
+    case Quotient;
+    case Remainder;
+}
+
+public data MathTermNode [copy] {
+    kind: MathTermKind;
+    carrier_id: u32;
+    value_id: u32;
+    literal_value: i64;
+    left_index: u32;
+    right_index: u32;
+}
+
+public data ScalarTermKind [copy] {
+    case Value;
+    case IntegerLiteral;
+    case IntegerWiden;
+    case IntegerExactCast;
+    case ExactIntegerAdd;
+    case ExactIntegerSubtract;
+    case ExactIntegerMultiply;
+    case ExactIntegerRemainder;
+    case Other;
+}
+
+public data ScalarTermNode [copy] {
+    kind: ScalarTermKind;
+    carrier_id: u32;
+    source_carrier_id: u32;
+    value_id: u32;
+    literal_value: i64;
+    left_index: u32;
+    right_index: u32;
+    is_integer_carrier: bool8;
+    can_widen: bool8;
+    can_exact_cast: bool8;
+}
+
+public data MathPropKind [copy] {
+    case IntegerMathEqual;
+    case ScalarEqual;
+    case Other;
+}
+
+public data MathProp [copy] {
+    kind: MathPropKind;
+    left_index: u32;
+    right_index: u32;
+}
+
+public data MathRemainderVerdict [copy] {
+    case Valid;
+    case ConclusionMismatch;
+    case DivisorMismatch;
+    case PolynomialMismatch;
+    case DivisibilityMismatch;
+}
+
+public data RemainderZeroGoal [copy] {
+    valid: bool8;
+    dividend_index: u32;
+    divisor_index: u32;
+    zero_on_left: bool8;
+}
+
+public data DivisibilityPremiseMatch [copy] {
+    matched: bool8;
+    carrier_id: u32;
+    value_id: u32;
+    premise_divisor: i64;
+}
+
+public data ResolvedDivisor [copy] {
+    found: bool8;
+    divisor_value: i64;
+    has_premise_slot: bool8;
+    premise_slot: u64;
+}
+
+data CheckedInt64 [copy] {
+    ok: bool8;
+    value: i64;
+}
+
+data VariableKey [copy] {
+    carrier_id: u32;
+    value_id: u32;
+}
+
+data MathMonomial [copy] {
+    len: u64;
+    factors: [VariableKey; 8];
+}
+
+data MonomialMergeResult [copy] {
+    ok: bool8;
+    monomial: MathMonomial;
+}
+
+data MathPolynomial [copy] {
+    ok: bool8;
+    len: u64;
+    monomials: [MathMonomial; 32];
+    coeffs: [i64; 32];
+}
+
+data DivisibleTable {
+    len: u64;
+    keys: [VariableKey; 32];
+}
+
+data EqStepResult [copy] {
+    ok: bool8;
+    next_top: u64;
+}
+
+data ExpandFrameKind [copy] {
+    case EvalMath;
+    case EvalScalar;
+    case BinaryRight;
+    case BinaryFinish;
+    case VarScan;
+    case VarTry;
+}
+
+data ExpandFrame [copy] {
+    kind: ExpandFrameKind;
+    term_index: u32;
+    carrier_id: u32;
+    value_id: u32;
+    binary_op: u8;
+    right_is_scalar: bool8;
+    premise_slot: u64;
+    depth: u64;
+}
+
+data ExpanderScratch {
+    frames: [ExpandFrame; 48];
+    frame_polys: [MathPolynomial; 48];
+    active: [bool8; 32];
+    nodes_visited: u64;
+}
+
+data PremiseVarMatch [copy] {
+    found: bool8;
+    slot: u64;
+    other_index: u32;
+    other_is_scalar: bool8;
+}
+
+data ExpandStepOutcome [copy] {
+    done: bool8;
+    delivering: bool8;
+    frame_len: u64;
+    delivered_poly: MathPolynomial;
+}
+
+machine checked_from_i128(
+    wide_value: i128
+) -> CheckedInt64 {
+    transition wide_value < I64_MIN_128 || wide_value > I64_MAX_128 {
+        true -> CheckedInt64 { ok: false, value: 0i64 },
+        false -> CheckedInt64 { ok: true, value: wide_value as i64 }
+    }
+}
+
+machine checked_add_i64(
+    left: i64,
+    right: i64
+) -> CheckedInt64 {
+    checked_from_i128((left as i128) + (right as i128))
+}
+
+machine checked_neg_i64(
+    operand: i64
+) -> CheckedInt64 {
+    checked_from_i128(0i128 - (operand as i128))
+}
+
+machine checked_mul_i64(
+    left: i64,
+    right: i64
+) -> CheckedInt64 {
+    checked_from_i128((left as i128) * (right as i128))
+}
+
+machine int64_divisible_by(
+    dividend: i64,
+    divisor: i64
+) -> bool8 {
+    transition divisor == 0i64 {
+        true -> false,
+        false -> ((dividend as i128) % (divisor as i128)) == 0i128
+    }
+}
+
+machine variable_key_eq(
+    left: VariableKey,
+    right: VariableKey
+) -> bool8 {
+    left.carrier_id == right.carrier_id && left.value_id == right.value_id
+}
+
+machine variable_key_cmp(
+    left: VariableKey,
+    right: VariableKey
+) -> i8 {
+    transition {
+        left.carrier_id < right.carrier_id -> -1i8,
+        left.carrier_id > right.carrier_id -> 1i8,
+        left.value_id < right.value_id -> -1i8,
+        left.value_id > right.value_id -> 1i8,
+        _ -> 0i8
+    }
+}
+
+machine empty_monomial(
+) -> MathMonomial {
+    zero_value::<MathMonomial>()
+}
+
+machine single_var_monomial(
+    key: VariableKey
+) -> MathMonomial {
+    mutable monomial: MathMonomial = empty_monomial();
+    monomial.len = 1u64;
+    monomial.factors[0u64] = key;
+    monomial
+}
+
+machine invalid_polynomial(
+) -> MathPolynomial {
+    zero_value::<MathPolynomial>()
+}
+
+machine zero_polynomial(
+) -> MathPolynomial {
+    mutable poly: MathPolynomial = zero_value::<MathPolynomial>();
+    poly.ok = true;
+    poly
+}
+
+machine constant_polynomial(
+    value: i64
+) -> MathPolynomial {
+    transition value == 0i64 {
+        true -> zero_polynomial(),
+        false -> {
+            mutable poly: MathPolynomial = zero_polynomial();
+            poly.len = 1u64;
+            poly.monomials[0u64] = empty_monomial();
+            poly.coeffs[0u64] = value;
+            poly
+        }
+    }
+}
+
+machine variable_polynomial(
+    carrier_id: u32,
+    value_id: u32
+) -> MathPolynomial {
+    mutable poly: MathPolynomial = zero_polynomial();
+    poly.len = 1u64;
+    poly.monomials[0u64] = single_var_monomial(VariableKey { carrier_id: carrier_id, value_id: value_id });
+    poly.coeffs[0u64] = 1i64;
+    poly
+}
+
+machine monomial_cmp(
+    left: MathMonomial,
+    right: MathMonomial
+) -> i8 {
+    let left_len: u64 = match left.len <= MAX_MONOMIAL_FACTORS {
+        true -> left.len,
+        false -> MAX_MONOMIAL_FACTORS
+    };
+    let right_len: u64 = match right.len <= MAX_MONOMIAL_FACTORS {
+        true -> right.len,
+        false -> MAX_MONOMIAL_FACTORS
+    };
+    let shared_len: u64 = match left_len < right_len {
+        true -> left_len,
+        false -> right_len
+    };
+    scan(left, right, shared_len, left_len, right_len, 0u64)
+
+    machine scan(
+        left: MathMonomial,
+        right: MathMonomial,
+        shared_len: u64,
+        left_len: u64,
+        right_len: u64,
+        factor_index: u64
+    ) -> i8
+        requires shared_len <= MAX_MONOMIAL_FACTORS && factor_index <= shared_len
+        terminates by shared_len - factor_index {
+        transition factor_index == shared_len {
+            true -> {
+                transition {
+                    left_len < right_len -> -1i8,
+                    left_len > right_len -> 1i8,
+                    _ -> 0i8
+                }
+            },
+            false -> {
+                let cmp: i8 = variable_key_cmp(left.factors[factor_index], right.factors[factor_index]);
+                transition cmp != 0i8 {
+                    true -> cmp,
+                    false -> scan(left, right, shared_len, left_len, right_len, factor_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine monomial_eq(
+    left: MathMonomial,
+    right: MathMonomial
+) -> bool8 {
+    left.len <= MAX_MONOMIAL_FACTORS && right.len <= MAX_MONOMIAL_FACTORS && left.len == right.len && monomial_cmp(left, right) == 0i8
+}
+
+machine monomial_insert_sorted(
+    base: MathMonomial,
+    key: VariableKey
+) -> MonomialMergeResult {
+    let limit: u64 = base.len;
+    transition limit >= MAX_MONOMIAL_FACTORS {
+        true -> MonomialMergeResult { ok: false, monomial: empty_monomial() },
+        false -> {
+            let insert_pos: u64 = find_insert_pos(base, limit, key, 0u64);
+            mutable updated: MathMonomial = base;
+            shift_factors_right(@mutable updated.factors[..], limit, insert_pos);
+            updated.factors[insert_pos] = key;
+            updated.len = limit + 1u64;
+            MonomialMergeResult { ok: true, monomial: updated }
+        }
+    }
+
+    machine find_insert_pos(
+        monomial: MathMonomial,
+        limit: u64,
+        key: VariableKey,
+        index: u64
+    ) -> u64
+        requires limit < MAX_MONOMIAL_FACTORS && index <= limit
+        ensures result <= limit
+        terminates by limit - index {
+        transition index == limit {
+            true -> index,
+            false ->
+                match variable_key_cmp(key, monomial.factors[index]) < 0i8 {
+                    true -> index,
+                    false -> find_insert_pos(monomial, limit, key, index + 1u64)
+                }
+        }
+    }
+
+    machine shift_factors_right(
+        factors: @mutable [VariableKey],
+        cursor: u64,
+        target: u64
+    )
+        requires cursor < factors.length && target <= cursor
+        terminates by cursor - target {
+        transition cursor == target {
+            true -> {},
+            false -> {
+                factors[cursor] = factors[cursor - 1u64];
+                shift_factors_right(factors, cursor - 1u64, target)
+            }
+        }
+    }
+}
+
+machine monomial_merge_sorted(
+    left: MathMonomial,
+    right: MathMonomial
+) -> MonomialMergeResult {
+    let left_len: u64 = left.len;
+    let right_len: u64 = right.len;
+    transition left_len > MAX_MONOMIAL_FACTORS || right_len > MAX_MONOMIAL_FACTORS || left_len + right_len > MAX_MONOMIAL_FACTORS {
+        true -> MonomialMergeResult { ok: false, monomial: empty_monomial() },
+        false -> merge_loop(left, right, right_len, 0u64)
+    }
+
+    machine merge_loop(
+        acc: MathMonomial,
+        right: MathMonomial,
+        right_len: u64,
+        index: u64
+    ) -> MonomialMergeResult
+        requires right_len <= MAX_MONOMIAL_FACTORS && index <= right_len
+        terminates by right_len - index {
+        transition index == right_len {
+            true -> MonomialMergeResult { ok: true, monomial: acc },
+            false -> {
+                let inserted: MonomialMergeResult = monomial_insert_sorted(acc, right.factors[index]);
+                transition inserted.ok {
+                    true -> merge_loop(inserted.monomial, right, right_len, index + 1u64),
+                    false -> MonomialMergeResult { ok: false, monomial: empty_monomial() }
+                }
+            }
+        }
+    }
+}
+
+machine poly_add_term(
+    poly: @mutable MathPolynomial,
+    monomial: MathMonomial,
+    coeff: i64
+) -> bool8 {
+    let limit: u64 = poly.len;
+    transition {
+        !poly.ok -> false,
+        coeff == 0i64 -> true,
+        limit > MAX_POLY_MONOMIALS -> false,
+        _ -> find_or_append(poly, limit, monomial, coeff, 0u64)
+    }
+
+    machine find_or_append(
+        poly: @mutable MathPolynomial,
+        limit: u64,
+        monomial: MathMonomial,
+        coeff: i64,
+        term_index: u64
+    ) -> bool8
+        requires limit <= MAX_POLY_MONOMIALS && term_index <= limit
+        terminates by limit - term_index {
+        transition term_index == limit {
+            true ->
+                match limit >= MAX_POLY_MONOMIALS {
+                    true -> false,
+                    false -> {
+                        poly.monomials[limit] = monomial;
+                        poly.coeffs[limit] = coeff;
+                        poly.len = limit + 1u64;
+                        true
+                    }
+                },
+            false ->
+                match monomial_eq(poly.monomials[term_index], monomial) {
+                    true -> {
+                        let summed: CheckedInt64 = checked_add_i64(poly.coeffs[term_index], coeff);
+                        transition summed.ok {
+                            true -> {
+                                poly.coeffs[term_index] = summed.value;
+                                true
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> find_or_append(poly, limit, monomial, coeff, term_index + 1u64)
+                }
+        }
+    }
+}
+
+machine poly_compact_and_sort(
+    poly: @mutable MathPolynomial
+) {
+    let limit: u64 = poly.len;
+    transition limit <= MAX_POLY_MONOMIALS {
+        false -> {
+            poly.ok = false;
+        },
+        true -> {
+            let compacted_len: u64 = compact(poly, limit, 0u64, 0u64);
+            poly.len = compacted_len;
+            transition compacted_len >= 2u64 && compacted_len <= MAX_POLY_MONOMIALS {
+                true -> {
+                    sort_terms(poly, compacted_len, 1u64);
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine compact(
+        poly: @mutable MathPolynomial,
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires limit <= MAX_POLY_MONOMIALS && read_index <= limit && write_index <= read_index
+        ensures result <= limit
+        terminates by limit - read_index {
+        transition read_index == limit || read_index >= MAX_POLY_MONOMIALS || write_index >= MAX_POLY_MONOMIALS {
+            true -> write_index,
+            false ->
+                match poly.coeffs[read_index] == 0i64 {
+                    true -> compact(poly, limit, read_index + 1u64, write_index),
+                    false -> {
+                        poly.monomials[write_index] = poly.monomials[read_index];
+                        poly.coeffs[write_index] = poly.coeffs[read_index];
+                        compact(poly, limit, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine insert_term(
+        poly: @mutable MathPolynomial,
+        cursor: u64,
+        monomial: MathMonomial,
+        coeff: i64
+    )
+        requires cursor < MAX_POLY_MONOMIALS
+        terminates by cursor {
+        transition cursor == 0u64 {
+            true -> {
+                poly.monomials[0u64] = monomial;
+                poly.coeffs[0u64] = coeff;
+            },
+            false -> {
+                let prev_index: u64 = cursor - 1u64;
+                transition monomial_cmp(monomial, poly.monomials[prev_index]) < 0i8 {
+                    true -> {
+                        poly.monomials[cursor] = poly.monomials[prev_index];
+                        poly.coeffs[cursor] = poly.coeffs[prev_index];
+                        insert_term(poly, prev_index, monomial, coeff)
+                    },
+                    false -> {
+                        poly.monomials[cursor] = monomial;
+                        poly.coeffs[cursor] = coeff;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_terms(
+        poly: @mutable MathPolynomial,
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= MAX_POLY_MONOMIALS && cursor <= limit
+        terminates by limit - cursor {
+        transition cursor == limit {
+            true -> {},
+            false -> {
+                let monomial: MathMonomial = poly.monomials[cursor];
+                let coeff: i64 = poly.coeffs[cursor];
+                insert_term(poly, cursor, monomial, coeff);
+                sort_terms(poly, limit, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine combine_polynomials(
+    left: @MathPolynomial,
+    right: @MathPolynomial,
+    subtract: bool8
+) -> MathPolynomial {
+    let left_len: u64 = left.len;
+    let right_len: u64 = right.len;
+    transition !left.ok || !right.ok || left_len > MAX_POLY_MONOMIALS || right_len > MAX_POLY_MONOMIALS {
+        true -> invalid_polynomial(),
+        false -> {
+            mutable result_poly: MathPolynomial = zero_polynomial();
+            let left_ok: bool8 = copy_terms(@mutable result_poly, left, left_len, false, 0u64);
+            let right_ok: bool8 = match left_ok {
+                true -> copy_terms(@mutable result_poly, right, right_len, subtract, 0u64),
+                false -> false
+            };
+            transition right_ok {
+                true -> {
+                    poly_compact_and_sort(@mutable result_poly);
+                    result_poly
+                },
+                false -> invalid_polynomial()
+            }
+        }
+    }
+
+    machine copy_terms(
+        dest: @mutable MathPolynomial,
+        source: @MathPolynomial,
+        source_len: u64,
+        negate: bool8,
+        term_index: u64
+    ) -> bool8
+        requires source_len <= MAX_POLY_MONOMIALS && term_index <= source_len
+        terminates by source_len - term_index {
+        transition term_index == source_len {
+            true -> true,
+            false -> {
+                let raw_coeff: i64 = source.coeffs[term_index];
+                let adjusted: CheckedInt64 = match negate {
+                    true -> checked_neg_i64(raw_coeff),
+                    false -> CheckedInt64 { ok: true, value: raw_coeff }
+                };
+                transition !adjusted.ok {
+                    true -> false,
+                    false ->
+                        match poly_add_term(dest, source.monomials[term_index], adjusted.value) {
+                            true -> copy_terms(dest, source, source_len, negate, term_index + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine multiply_polynomials(
+    left: @MathPolynomial,
+    right: @MathPolynomial
+) -> MathPolynomial {
+    let left_len: u64 = left.len;
+    let right_len: u64 = right.len;
+    transition !left.ok || !right.ok || left_len > MAX_POLY_MONOMIALS || right_len > MAX_POLY_MONOMIALS {
+        true -> invalid_polynomial(),
+        false -> {
+            mutable product_poly: MathPolynomial = zero_polynomial();
+            let ok: bool8 = outer_loop(@mutable product_poly, left, left_len, right, right_len, 0u64);
+            transition ok {
+                true -> {
+                    poly_compact_and_sort(@mutable product_poly);
+                    product_poly
+                },
+                false -> invalid_polynomial()
+            }
+        }
+    }
+
+    machine inner_loop(
+        dest: @mutable MathPolynomial,
+        left_monomial: MathMonomial,
+        left_coeff: i64,
+        right: @MathPolynomial,
+        right_len: u64,
+        right_index: u64
+    ) -> bool8
+        requires right_len <= MAX_POLY_MONOMIALS && right_index <= right_len
+        terminates by right_len - right_index {
+        transition right_index == right_len {
+            true -> true,
+            false -> {
+                let prod_coeff: CheckedInt64 = checked_mul_i64(left_coeff, right.coeffs[right_index]);
+                transition !prod_coeff.ok {
+                    true -> false,
+                    false ->
+                        match prod_coeff.value == 0i64 {
+                            true -> inner_loop(dest, left_monomial, left_coeff, right, right_len, right_index + 1u64),
+                            false -> {
+                                let merged: MonomialMergeResult = monomial_merge_sorted(left_monomial, right.monomials[right_index]);
+                                transition merged.ok && poly_add_term(dest, merged.monomial, prod_coeff.value) {
+                                    true -> inner_loop(dest, left_monomial, left_coeff, right, right_len, right_index + 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine outer_loop(
+        dest: @mutable MathPolynomial,
+        left: @MathPolynomial,
+        left_len: u64,
+        right: @MathPolynomial,
+        right_len: u64,
+        left_index: u64
+    ) -> bool8
+        requires left_len <= MAX_POLY_MONOMIALS && right_len <= MAX_POLY_MONOMIALS && left_index <= left_len
+        terminates by left_len - left_index {
+        transition left_index == left_len {
+            true -> true,
+            false ->
+                match inner_loop(dest, left.monomials[left_index], left.coeffs[left_index], right, right_len, 0u64) {
+                    true -> outer_loop(dest, left, left_len, right, right_len, left_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+public machine is_zero_math_term(
+    math_terms: @[MathTermNode],
+    term_index: u32
+) -> bool8 {
+    let slot: u64 = term_index as u64;
+    transition slot >= math_terms.length {
+        true -> false,
+        false -> {
+            let node: MathTermNode = math_terms[slot];
+            match node.kind {
+                MathTermKind::IntegerLiteral -> node.literal_value == 0i64,
+                MathTermKind::MathValue -> false,
+                MathTermKind::Embed -> false,
+                MathTermKind::Add -> false,
+                MathTermKind::Subtract -> false,
+                MathTermKind::Multiply -> false,
+                MathTermKind::ShiftLeft -> false,
+                MathTermKind::Quotient -> false,
+                MathTermKind::Remainder -> false
+            }
+        }
+    }
+}
+
+machine scalar_term_literal(
+    scalar_terms: @[ScalarTermNode],
+    term_index: u32
+) -> CheckedInt64 {
+    let slot: u64 = term_index as u64;
+    transition slot >= scalar_terms.length {
+        true -> CheckedInt64 { ok: false, value: 0i64 },
+        false -> {
+            let node: ScalarTermNode = scalar_terms[slot];
+            match node.kind {
+                ScalarTermKind::IntegerLiteral -> CheckedInt64 { ok: true, value: node.literal_value },
+                ScalarTermKind::Value -> CheckedInt64 { ok: false, value: 0i64 },
+                ScalarTermKind::IntegerWiden -> CheckedInt64 { ok: false, value: 0i64 },
+                ScalarTermKind::IntegerExactCast -> CheckedInt64 { ok: false, value: 0i64 },
+                ScalarTermKind::ExactIntegerAdd -> CheckedInt64 { ok: false, value: 0i64 },
+                ScalarTermKind::ExactIntegerSubtract -> CheckedInt64 { ok: false, value: 0i64 },
+                ScalarTermKind::ExactIntegerMultiply -> CheckedInt64 { ok: false, value: 0i64 },
+                ScalarTermKind::ExactIntegerRemainder -> CheckedInt64 { ok: false, value: 0i64 },
+                ScalarTermKind::Other -> CheckedInt64 { ok: false, value: 0i64 }
+            }
+        }
+    }
+}
+
+machine scalar_is_zero(
+    scalar_terms: @[ScalarTermNode],
+    term_index: u32
+) -> bool8 {
+    let lit: CheckedInt64 = scalar_term_literal(scalar_terms, term_index);
+    lit.ok && lit.value == 0i64
+}
+
+machine closed_math_int(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    term_index: u32
+) -> CheckedInt64 {
+    let slot: u64 = term_index as u64;
+    transition slot >= math_terms.length {
+        true -> CheckedInt64 { ok: false, value: 0i64 },
+        false -> {
+            let node: MathTermNode = math_terms[slot];
+            match node.kind {
+                MathTermKind::IntegerLiteral -> CheckedInt64 { ok: true, value: node.literal_value },
+                MathTermKind::Embed -> scalar_term_literal(scalar_terms, node.left_index),
+                MathTermKind::MathValue -> CheckedInt64 { ok: false, value: 0i64 },
+                MathTermKind::Add -> CheckedInt64 { ok: false, value: 0i64 },
+                MathTermKind::Subtract -> CheckedInt64 { ok: false, value: 0i64 },
+                MathTermKind::Multiply -> CheckedInt64 { ok: false, value: 0i64 },
+                MathTermKind::ShiftLeft -> CheckedInt64 { ok: false, value: 0i64 },
+                MathTermKind::Quotient -> CheckedInt64 { ok: false, value: 0i64 },
+                MathTermKind::Remainder -> CheckedInt64 { ok: false, value: 0i64 }
+            }
+        }
+    }
+}
+
+machine math_term_kind_tag(
+    kind: MathTermKind
+) -> u8 {
+    match kind {
+        MathTermKind::IntegerLiteral -> 0u8,
+        MathTermKind::MathValue -> 1u8,
+        MathTermKind::Embed -> 2u8,
+        MathTermKind::Add -> 3u8,
+        MathTermKind::Subtract -> 4u8,
+        MathTermKind::Multiply -> 5u8,
+        MathTermKind::ShiftLeft -> 6u8,
+        MathTermKind::Quotient -> 7u8,
+        MathTermKind::Remainder -> 8u8
+    }
+}
+
+machine scalar_term_kind_tag(
+    kind: ScalarTermKind
+) -> u8 {
+    match kind {
+        ScalarTermKind::Value -> 0u8,
+        ScalarTermKind::IntegerLiteral -> 1u8,
+        ScalarTermKind::IntegerWiden -> 2u8,
+        ScalarTermKind::IntegerExactCast -> 3u8,
+        ScalarTermKind::ExactIntegerAdd -> 4u8,
+        ScalarTermKind::ExactIntegerSubtract -> 5u8,
+        ScalarTermKind::ExactIntegerMultiply -> 6u8,
+        ScalarTermKind::ExactIntegerRemainder -> 7u8,
+        ScalarTermKind::Other -> 8u8
+    }
+}
+
+machine push_eq_one(
+    stack_left: @mutable [u32],
+    stack_right: @mutable [u32],
+    stack_is_scalar: @mutable [bool8],
+    top: u64,
+    left_index: u32,
+    right_index: u32,
+    is_scalar: bool8
+) -> EqStepResult
+    requires stack_left.length == MAX_EQ_STACK && stack_right.length == MAX_EQ_STACK && stack_is_scalar.length == MAX_EQ_STACK {
+    transition top >= MAX_EQ_STACK {
+        true -> EqStepResult { ok: false, next_top: 0u64 },
+        false -> {
+            stack_left[top] = left_index;
+            stack_right[top] = right_index;
+            stack_is_scalar[top] = is_scalar;
+            EqStepResult { ok: true, next_top: top + 1u64 }
+        }
+    }
+}
+
+machine push_eq_two(
+    stack_left: @mutable [u32],
+    stack_right: @mutable [u32],
+    stack_is_scalar: @mutable [bool8],
+    top: u64,
+    first_left: u32,
+    first_right: u32,
+    second_left: u32,
+    second_right: u32,
+    is_scalar: bool8
+) -> EqStepResult
+    requires stack_left.length == MAX_EQ_STACK && stack_right.length == MAX_EQ_STACK && stack_is_scalar.length == MAX_EQ_STACK {
+    transition top > MAX_EQ_STACK - 2u64 {
+        true -> EqStepResult { ok: false, next_top: 0u64 },
+        false -> {
+            stack_left[top] = first_left;
+            stack_right[top] = first_right;
+            stack_is_scalar[top] = is_scalar;
+            stack_left[top + 1u64] = second_left;
+            stack_right[top + 1u64] = second_right;
+            stack_is_scalar[top + 1u64] = is_scalar;
+            EqStepResult { ok: true, next_top: top + 2u64 }
+        }
+    }
+}
+
+machine step_scalar_eq(
+    scalar_terms: @[ScalarTermNode],
+    stack_left: @mutable [u32],
+    stack_right: @mutable [u32],
+    stack_is_scalar: @mutable [bool8],
+    top: u64,
+    left_index: u32,
+    right_index: u32
+) -> EqStepResult
+    requires stack_left.length == MAX_EQ_STACK && stack_right.length == MAX_EQ_STACK && stack_is_scalar.length == MAX_EQ_STACK {
+    let left_slot: u64 = left_index as u64;
+    let right_slot: u64 = right_index as u64;
+    transition left_slot >= scalar_terms.length || right_slot >= scalar_terms.length {
+        true -> EqStepResult { ok: false, next_top: 0u64 },
+        false -> {
+            let left: ScalarTermNode = scalar_terms[left_slot];
+            let right: ScalarTermNode = scalar_terms[right_slot];
+            transition scalar_term_kind_tag(left.kind) != scalar_term_kind_tag(right.kind) {
+                true -> EqStepResult { ok: false, next_top: 0u64 },
+                false -> compare_scalar_nodes(left, right, stack_left, stack_right, stack_is_scalar, top)
+            }
+        }
+    }
+
+    machine compare_scalar_nodes(
+        left: ScalarTermNode,
+        right: ScalarTermNode,
+        stack_left: @mutable [u32],
+        stack_right: @mutable [u32],
+        stack_is_scalar: @mutable [bool8],
+        top: u64
+    ) -> EqStepResult
+        requires stack_left.length == MAX_EQ_STACK && stack_right.length == MAX_EQ_STACK && stack_is_scalar.length == MAX_EQ_STACK {
+        match left.kind {
+            ScalarTermKind::Value ->
+                EqStepResult {
+                    ok: left.is_integer_carrier == right.is_integer_carrier && left.carrier_id == right.carrier_id && left.value_id == right.value_id,
+                    next_top: top
+                },
+            ScalarTermKind::IntegerLiteral ->
+                EqStepResult {
+                    ok: left.carrier_id == right.carrier_id && left.literal_value == right.literal_value,
+                    next_top: top
+                },
+            ScalarTermKind::IntegerWiden ->
+                match left.carrier_id == right.carrier_id && left.source_carrier_id == right.source_carrier_id && left.can_widen == right.can_widen {
+                    true -> push_eq_one(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, true),
+                    false -> EqStepResult { ok: false, next_top: 0u64 }
+                },
+            ScalarTermKind::IntegerExactCast ->
+                match left.carrier_id == right.carrier_id && left.source_carrier_id == right.source_carrier_id && left.can_exact_cast == right.can_exact_cast
+                        && left.can_widen == right.can_widen {
+                    true -> push_eq_one(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, true),
+                    false -> EqStepResult { ok: false, next_top: 0u64 }
+                },
+            ScalarTermKind::ExactIntegerAdd ->
+                match left.carrier_id == right.carrier_id {
+                    true ->
+                        push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, true),
+                    false -> EqStepResult { ok: false, next_top: 0u64 }
+                },
+            ScalarTermKind::ExactIntegerSubtract ->
+                match left.carrier_id == right.carrier_id {
+                    true ->
+                        push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, true),
+                    false -> EqStepResult { ok: false, next_top: 0u64 }
+                },
+            ScalarTermKind::ExactIntegerMultiply ->
+                match left.carrier_id == right.carrier_id {
+                    true ->
+                        push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, true),
+                    false -> EqStepResult { ok: false, next_top: 0u64 }
+                },
+            ScalarTermKind::ExactIntegerRemainder ->
+                match left.carrier_id == right.carrier_id {
+                    true ->
+                        push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, true),
+                    false -> EqStepResult { ok: false, next_top: 0u64 }
+                },
+            ScalarTermKind::Other -> EqStepResult { ok: false, next_top: 0u64 }
+        }
+    }
+}
+
+machine step_math_eq(
+    math_terms: @[MathTermNode],
+    stack_left: @mutable [u32],
+    stack_right: @mutable [u32],
+    stack_is_scalar: @mutable [bool8],
+    top: u64,
+    left_index: u32,
+    right_index: u32
+) -> EqStepResult
+    requires stack_left.length == MAX_EQ_STACK && stack_right.length == MAX_EQ_STACK && stack_is_scalar.length == MAX_EQ_STACK {
+    let left_slot: u64 = left_index as u64;
+    let right_slot: u64 = right_index as u64;
+    transition left_slot >= math_terms.length || right_slot >= math_terms.length {
+        true -> EqStepResult { ok: false, next_top: 0u64 },
+        false -> {
+            let left: MathTermNode = math_terms[left_slot];
+            let right: MathTermNode = math_terms[right_slot];
+            transition math_term_kind_tag(left.kind) != math_term_kind_tag(right.kind) {
+                true -> EqStepResult { ok: false, next_top: 0u64 },
+                false -> compare_math_nodes(left, right, stack_left, stack_right, stack_is_scalar, top)
+            }
+        }
+    }
+
+    machine compare_math_nodes(
+        left: MathTermNode,
+        right: MathTermNode,
+        stack_left: @mutable [u32],
+        stack_right: @mutable [u32],
+        stack_is_scalar: @mutable [bool8],
+        top: u64
+    ) -> EqStepResult
+        requires stack_left.length == MAX_EQ_STACK && stack_right.length == MAX_EQ_STACK && stack_is_scalar.length == MAX_EQ_STACK {
+        match left.kind {
+            MathTermKind::IntegerLiteral -> EqStepResult { ok: left.literal_value == right.literal_value, next_top: top },
+            MathTermKind::MathValue -> EqStepResult {
+                    ok: left.carrier_id == right.carrier_id && left.value_id == right.value_id,
+                    next_top: top
+                },
+            MathTermKind::Embed -> push_eq_one(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, true),
+            MathTermKind::Add ->
+                push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, false),
+            MathTermKind::Subtract ->
+                push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, false),
+            MathTermKind::Multiply ->
+                push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, false),
+            MathTermKind::ShiftLeft ->
+                push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, false),
+            MathTermKind::Quotient ->
+                push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, false),
+            MathTermKind::Remainder ->
+                push_eq_two(stack_left, stack_right, stack_is_scalar, top, left.left_index, right.left_index, left.right_index, right.right_index, false)
+        }
+    }
+}
+
+machine math_terms_equal(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    left_index: u32,
+    right_index: u32
+) -> bool8 {
+    mutable stack_left: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable stack_right: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable stack_is_scalar: [bool8; 64] = zero_value::<[bool8; 64]>();
+    stack_left[0u64] = left_index;
+    stack_right[0u64] = right_index;
+    stack_is_scalar[0u64] = false;
+    terms_equal_loop(math_terms, scalar_terms, @mutable stack_left[..], @mutable stack_right[..], @mutable stack_is_scalar[..], 1u64, MAX_EQ_STEPS)
+
+    machine terms_equal_loop(
+        math_terms: @[MathTermNode],
+        scalar_terms: @[ScalarTermNode],
+        stack_left: @mutable [u32],
+        stack_right: @mutable [u32],
+        stack_is_scalar: @mutable [bool8],
+        top: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires stack_left.length == MAX_EQ_STACK && stack_right.length == MAX_EQ_STACK && stack_is_scalar.length == MAX_EQ_STACK
+        requires top <= MAX_EQ_STACK
+        terminates by remaining_steps {
+        transition {
+            top == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let next_top: u64 = top - 1u64;
+                let pair_left: u32 = stack_left[next_top];
+                let pair_right: u32 = stack_right[next_top];
+                let pair_is_scalar: bool8 = stack_is_scalar[next_top];
+                let step: EqStepResult = match pair_is_scalar {
+                    true -> step_scalar_eq(scalar_terms, stack_left, stack_right, stack_is_scalar, next_top, pair_left, pair_right),
+                    false -> step_math_eq(math_terms, stack_left, stack_right, stack_is_scalar, next_top, pair_left, pair_right)
+                };
+                transition !step.ok || step.next_top > MAX_EQ_STACK {
+                    true -> false,
+                    false -> terms_equal_loop(math_terms, scalar_terms, stack_left, stack_right, stack_is_scalar, step.next_top, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine extract_remainder_zero_goal(
+    math_terms: @[MathTermNode],
+    conclusion: MathProp
+) -> RemainderZeroGoal {
+    match conclusion.kind {
+        MathPropKind::IntegerMathEqual -> {
+            let right_zero: bool8 = is_zero_math_term(math_terms, conclusion.right_index);
+            let left_zero: bool8 = is_zero_math_term(math_terms, conclusion.left_index);
+            transition {
+                right_zero -> extract_rem_node(math_terms, conclusion.left_index, false),
+                left_zero -> extract_rem_node(math_terms, conclusion.right_index, true),
+                _ -> RemainderZeroGoal {
+                        valid: false,
+                        dividend_index: 0u32,
+                        divisor_index: 0u32,
+                        zero_on_left: false
+                    }
+            }
+        },
+        MathPropKind::ScalarEqual -> RemainderZeroGoal {
+                valid: false,
+                dividend_index: 0u32,
+                divisor_index: 0u32,
+                zero_on_left: false
+            },
+        MathPropKind::Other -> RemainderZeroGoal {
+                valid: false,
+                dividend_index: 0u32,
+                divisor_index: 0u32,
+                zero_on_left: false
+            }
+    }
+
+    machine extract_rem_node(
+        math_terms: @[MathTermNode],
+        rem_index: u32,
+        zero_on_left: bool8
+    ) -> RemainderZeroGoal {
+        let slot: u64 = rem_index as u64;
+        transition slot >= math_terms.length {
+            true -> RemainderZeroGoal {
+                    valid: false,
+                    dividend_index: 0u32,
+                    divisor_index: 0u32,
+                    zero_on_left: false
+                },
+            false -> {
+                let node: MathTermNode = math_terms[slot];
+                match node.kind {
+                    MathTermKind::Remainder ->
+                        RemainderZeroGoal {
+                            valid: true,
+                            dividend_index: node.left_index,
+                            divisor_index: node.right_index,
+                            zero_on_left: zero_on_left
+                        },
+                    MathTermKind::IntegerLiteral -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        },
+                    MathTermKind::MathValue -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        },
+                    MathTermKind::Embed -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        },
+                    MathTermKind::Add -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        },
+                    MathTermKind::Subtract -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        },
+                    MathTermKind::Multiply -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        },
+                    MathTermKind::ShiftLeft -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        },
+                    MathTermKind::Quotient -> RemainderZeroGoal {
+                            valid: false,
+                            dividend_index: 0u32,
+                            divisor_index: 0u32,
+                            zero_on_left: false
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine no_divisibility_match(
+) -> DivisibilityPremiseMatch {
+    DivisibilityPremiseMatch {
+        matched: false,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        premise_divisor: 0i64
+    }
+}
+
+public machine match_divisibility_premise(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premise: MathProp
+) -> DivisibilityPremiseMatch {
+    match premise.kind {
+        MathPropKind::IntegerMathEqual -> match_math_divisibility(math_terms, scalar_terms, premise),
+        MathPropKind::ScalarEqual -> match_scalar_divisibility(scalar_terms, premise),
+        MathPropKind::Other -> no_divisibility_match()
+    }
+
+    machine match_math_divisibility(
+        math_terms: @[MathTermNode],
+        scalar_terms: @[ScalarTermNode],
+        premise: MathProp
+    ) -> DivisibilityPremiseMatch {
+        let goal: RemainderZeroGoal = extract_remainder_zero_goal(math_terms, premise);
+        transition !goal.valid {
+            true -> no_divisibility_match(),
+            false -> {
+                let dividend_slot: u64 = goal.dividend_index as u64;
+                transition dividend_slot >= math_terms.length {
+                    true -> no_divisibility_match(),
+                    false -> {
+                        let dividend: MathTermNode = math_terms[dividend_slot];
+                        let divisor_val: CheckedInt64 = closed_math_int(math_terms, scalar_terms, goal.divisor_index);
+                        transition !divisor_val.ok || divisor_val.value == 0i64 {
+                            true -> no_divisibility_match(),
+                            false ->
+                                match dividend.kind {
+                                    MathTermKind::MathValue ->
+                                        DivisibilityPremiseMatch {
+                                            matched: true,
+                                            carrier_id: dividend.carrier_id,
+                                            value_id: dividend.value_id,
+                                            premise_divisor: divisor_val.value
+                                        },
+                                    MathTermKind::IntegerLiteral -> no_divisibility_match(),
+                                    MathTermKind::Embed -> no_divisibility_match(),
+                                    MathTermKind::Add -> no_divisibility_match(),
+                                    MathTermKind::Subtract -> no_divisibility_match(),
+                                    MathTermKind::Multiply -> no_divisibility_match(),
+                                    MathTermKind::ShiftLeft -> no_divisibility_match(),
+                                    MathTermKind::Quotient -> no_divisibility_match(),
+                                    MathTermKind::Remainder -> no_divisibility_match()
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_scalar_divisibility(
+        scalar_terms: @[ScalarTermNode],
+        premise: MathProp
+    ) -> DivisibilityPremiseMatch {
+        let right_zero: bool8 = scalar_is_zero(scalar_terms, premise.right_index);
+        let left_zero: bool8 = scalar_is_zero(scalar_terms, premise.left_index);
+        let rem_index: u32 = match right_zero {
+            true -> premise.left_index,
+            false -> premise.right_index
+        };
+        let rem_slot: u64 = rem_index as u64;
+        transition (!right_zero && !left_zero) || rem_slot >= scalar_terms.length {
+            true -> no_divisibility_match(),
+            false -> {
+                let rem_node: ScalarTermNode = scalar_terms[rem_slot];
+                match rem_node.kind {
+                    ScalarTermKind::ExactIntegerRemainder -> match_scalar_rem_parts(scalar_terms, rem_node),
+                    ScalarTermKind::Value -> no_divisibility_match(),
+                    ScalarTermKind::IntegerLiteral -> no_divisibility_match(),
+                    ScalarTermKind::IntegerWiden -> no_divisibility_match(),
+                    ScalarTermKind::IntegerExactCast -> no_divisibility_match(),
+                    ScalarTermKind::ExactIntegerAdd -> no_divisibility_match(),
+                    ScalarTermKind::ExactIntegerSubtract -> no_divisibility_match(),
+                    ScalarTermKind::ExactIntegerMultiply -> no_divisibility_match(),
+                    ScalarTermKind::Other -> no_divisibility_match()
+                }
+            }
+        }
+    }
+
+    machine match_scalar_rem_parts(
+        scalar_terms: @[ScalarTermNode],
+        rem_node: ScalarTermNode
+    ) -> DivisibilityPremiseMatch {
+        let dividend_slot: u64 = rem_node.left_index as u64;
+        let divisor_lit: CheckedInt64 = scalar_term_literal(scalar_terms, rem_node.right_index);
+        transition dividend_slot >= scalar_terms.length || !divisor_lit.ok || divisor_lit.value == 0i64 {
+            true -> no_divisibility_match(),
+            false -> {
+                let dividend: ScalarTermNode = scalar_terms[dividend_slot];
+                match dividend.kind {
+                    ScalarTermKind::Value ->
+                        match dividend.is_integer_carrier && dividend.carrier_id == rem_node.carrier_id {
+                            true ->
+                                DivisibilityPremiseMatch {
+                                    matched: true,
+                                    carrier_id: dividend.carrier_id,
+                                    value_id: dividend.value_id,
+                                    premise_divisor: divisor_lit.value
+                                },
+                            false -> no_divisibility_match()
+                        },
+                    ScalarTermKind::IntegerLiteral -> no_divisibility_match(),
+                    ScalarTermKind::IntegerWiden -> no_divisibility_match(),
+                    ScalarTermKind::IntegerExactCast -> no_divisibility_match(),
+                    ScalarTermKind::ExactIntegerAdd -> no_divisibility_match(),
+                    ScalarTermKind::ExactIntegerSubtract -> no_divisibility_match(),
+                    ScalarTermKind::ExactIntegerMultiply -> no_divisibility_match(),
+                    ScalarTermKind::ExactIntegerRemainder -> no_divisibility_match(),
+                    ScalarTermKind::Other -> no_divisibility_match()
+                }
+            }
+        }
+    }
+}
+
+machine no_resolved_divisor(
+) -> ResolvedDivisor {
+    ResolvedDivisor {
+        found: false,
+        divisor_value: 0i64,
+        has_premise_slot: false,
+        premise_slot: 0u64
+    }
+}
+
+machine scalar_matches_var(
+    scalar_terms: @[ScalarTermNode],
+    term_index: u32,
+    carrier_id: u32,
+    value_id: u32
+) -> bool8 {
+    let slot: u64 = term_index as u64;
+    transition slot >= scalar_terms.length {
+        true -> false,
+        false -> {
+            let node: ScalarTermNode = scalar_terms[slot];
+            match node.kind {
+                ScalarTermKind::Value -> node.is_integer_carrier && node.carrier_id == carrier_id && node.value_id == value_id,
+                ScalarTermKind::IntegerLiteral -> false,
+                ScalarTermKind::IntegerWiden -> false,
+                ScalarTermKind::IntegerExactCast -> false,
+                ScalarTermKind::ExactIntegerAdd -> false,
+                ScalarTermKind::ExactIntegerSubtract -> false,
+                ScalarTermKind::ExactIntegerMultiply -> false,
+                ScalarTermKind::ExactIntegerRemainder -> false,
+                ScalarTermKind::Other -> false
+            }
+        }
+    }
+}
+
+machine math_matches_var(
+    math_terms: @[MathTermNode],
+    term_index: u32,
+    carrier_id: u32,
+    value_id: u32
+) -> bool8 {
+    let slot: u64 = term_index as u64;
+    transition slot >= math_terms.length {
+        true -> false,
+        false -> {
+            let node: MathTermNode = math_terms[slot];
+            match node.kind {
+                MathTermKind::MathValue -> node.carrier_id == carrier_id && node.value_id == value_id,
+                MathTermKind::IntegerLiteral -> false,
+                MathTermKind::Embed -> false,
+                MathTermKind::Add -> false,
+                MathTermKind::Subtract -> false,
+                MathTermKind::Multiply -> false,
+                MathTermKind::ShiftLeft -> false,
+                MathTermKind::Quotient -> false,
+                MathTermKind::Remainder -> false
+            }
+        }
+    }
+}
+
+public machine resolve_divisor_from_premises(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    divisor_index: u32,
+    premises: @[MathProp]
+) -> ResolvedDivisor {
+    let direct: CheckedInt64 = closed_math_int(math_terms, scalar_terms, divisor_index);
+    transition direct.ok {
+        true ->
+            match direct.value != 0i64 {
+                true -> ResolvedDivisor {
+                        found: true,
+                        divisor_value: direct.value,
+                        has_premise_slot: false,
+                        premise_slot: 0u64
+                    },
+                false -> no_resolved_divisor()
+            },
+        false -> scan_premises(math_terms, scalar_terms, divisor_index, premises, 0u64)
+    }
+
+    machine try_math_eq_divisor(
+        math_terms: @[MathTermNode],
+        scalar_terms: @[ScalarTermNode],
+        divisor_index: u32,
+        premise: MathProp,
+        slot: u64
+    ) -> ResolvedDivisor {
+        let left_match: bool8 = math_terms_equal(math_terms, scalar_terms, premise.left_index, divisor_index);
+        let right_match: bool8 = math_terms_equal(math_terms, scalar_terms, premise.right_index, divisor_index);
+        let candidate_index: u32 = match left_match {
+            true -> premise.right_index,
+            false -> premise.left_index
+        };
+        transition !left_match && !right_match {
+            true -> no_resolved_divisor(),
+            false -> {
+                let resolved: CheckedInt64 = closed_math_int(math_terms, scalar_terms, candidate_index);
+                transition resolved.ok && resolved.value != 0i64 {
+                    true -> ResolvedDivisor {
+                            found: true,
+                            divisor_value: resolved.value,
+                            has_premise_slot: true,
+                            premise_slot: slot
+                        },
+                    false -> no_resolved_divisor()
+                }
+            }
+        }
+    }
+
+    machine try_scalar_eq_divisor(
+        math_terms: @[MathTermNode],
+        scalar_terms: @[ScalarTermNode],
+        divisor_index: u32,
+        premise: MathProp,
+        slot: u64
+    ) -> ResolvedDivisor {
+        let div_slot: u64 = divisor_index as u64;
+        transition div_slot >= math_terms.length {
+            true -> no_resolved_divisor(),
+            false -> {
+                let div_node: MathTermNode = math_terms[div_slot];
+                match div_node.kind {
+                    MathTermKind::MathValue -> {
+                        let left_match: bool8 = scalar_matches_var(scalar_terms, premise.left_index, div_node.carrier_id, div_node.value_id);
+                        let right_match: bool8 = scalar_matches_var(scalar_terms, premise.right_index, div_node.carrier_id, div_node.value_id);
+                        let candidate_index: u32 = match left_match {
+                            true -> premise.right_index,
+                            false -> premise.left_index
+                        };
+                        transition !left_match && !right_match {
+                            true -> no_resolved_divisor(),
+                            false -> {
+                                let resolved: CheckedInt64 = scalar_term_literal(scalar_terms, candidate_index);
+                                transition resolved.ok && resolved.value != 0i64 {
+                                    true -> ResolvedDivisor {
+                                            found: true,
+                                            divisor_value: resolved.value,
+                                            has_premise_slot: true,
+                                            premise_slot: slot
+                                        },
+                                    false -> no_resolved_divisor()
+                                }
+                            }
+                        }
+                    },
+                    MathTermKind::IntegerLiteral -> no_resolved_divisor(),
+                    MathTermKind::Embed -> no_resolved_divisor(),
+                    MathTermKind::Add -> no_resolved_divisor(),
+                    MathTermKind::Subtract -> no_resolved_divisor(),
+                    MathTermKind::Multiply -> no_resolved_divisor(),
+                    MathTermKind::ShiftLeft -> no_resolved_divisor(),
+                    MathTermKind::Quotient -> no_resolved_divisor(),
+                    MathTermKind::Remainder -> no_resolved_divisor()
+                }
+            }
+        }
+    }
+
+    machine scan_premises(
+        math_terms: @[MathTermNode],
+        scalar_terms: @[ScalarTermNode],
+        divisor_index: u32,
+        premises: @[MathProp],
+        slot: u64
+    ) -> ResolvedDivisor
+        requires slot <= premises.length
+        terminates by premises.length - slot {
+        transition slot == premises.length {
+            true -> no_resolved_divisor(),
+            false -> {
+                let premise: MathProp = premises[slot];
+                let hit: ResolvedDivisor = match premise.kind {
+                    MathPropKind::IntegerMathEqual -> try_math_eq_divisor(math_terms, scalar_terms, divisor_index, premise, slot),
+                    MathPropKind::ScalarEqual -> try_scalar_eq_divisor(math_terms, scalar_terms, divisor_index, premise, slot),
+                    MathPropKind::Other -> no_resolved_divisor()
+                };
+                transition hit.found {
+                    true -> hit,
+                    false -> scan_premises(math_terms, scalar_terms, divisor_index, premises, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine scalar_node_has_integer_carrier(
+    scalar_terms: @[ScalarTermNode],
+    term_index: u32,
+    expected_carrier: u32
+) -> bool8 {
+    let slot: u64 = term_index as u64;
+    transition slot >= scalar_terms.length {
+        true -> false,
+        false -> {
+            let node: ScalarTermNode = scalar_terms[slot];
+            match node.kind {
+                ScalarTermKind::Value -> node.is_integer_carrier && node.carrier_id == expected_carrier,
+                ScalarTermKind::IntegerLiteral -> node.carrier_id == expected_carrier,
+                ScalarTermKind::IntegerWiden -> node.carrier_id == expected_carrier,
+                ScalarTermKind::IntegerExactCast -> node.carrier_id == expected_carrier,
+                ScalarTermKind::ExactIntegerAdd -> node.carrier_id == expected_carrier,
+                ScalarTermKind::ExactIntegerSubtract -> node.carrier_id == expected_carrier,
+                ScalarTermKind::ExactIntegerMultiply -> node.carrier_id == expected_carrier,
+                ScalarTermKind::ExactIntegerRemainder -> node.carrier_id == expected_carrier,
+                ScalarTermKind::Other -> false
+            }
+        }
+    }
+}
+
+machine eval_math_frame(
+    term_index: u32,
+    depth: u64
+) -> ExpandFrame {
+    ExpandFrame {
+        kind: ExpandFrameKind::EvalMath,
+        term_index: term_index,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        binary_op: 0u8,
+        right_is_scalar: false,
+        premise_slot: 0u64,
+        depth: depth
+    }
+}
+
+machine eval_scalar_frame(
+    term_index: u32,
+    depth: u64
+) -> ExpandFrame {
+    ExpandFrame {
+        kind: ExpandFrameKind::EvalScalar,
+        term_index: term_index,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        binary_op: 0u8,
+        right_is_scalar: false,
+        premise_slot: 0u64,
+        depth: depth
+    }
+}
+
+machine var_scan_frame(
+    carrier_id: u32,
+    value_id: u32,
+    premise_slot: u64,
+    depth: u64
+) -> ExpandFrame {
+    ExpandFrame {
+        kind: ExpandFrameKind::VarScan,
+        term_index: 0u32,
+        carrier_id: carrier_id,
+        value_id: value_id,
+        binary_op: 0u8,
+        right_is_scalar: false,
+        premise_slot: premise_slot,
+        depth: depth
+    }
+}
+
+machine binary_right_frame(
+    binary_op: u8,
+    right_is_scalar: bool8,
+    right_index: u32,
+    depth: u64
+) -> ExpandFrame {
+    ExpandFrame {
+        kind: ExpandFrameKind::BinaryRight,
+        term_index: right_index,
+        carrier_id: 0u32,
+        value_id: 0u32,
+        binary_op: binary_op,
+        right_is_scalar: right_is_scalar,
+        premise_slot: 0u64,
+        depth: depth
+    }
+}
+
+machine outcome_deliver(
+    poly: MathPolynomial,
+    frame_len: u64
+) -> ExpandStepOutcome {
+    ExpandStepOutcome {
+        done: false,
+        delivering: true,
+        frame_len: frame_len,
+        delivered_poly: poly
+    }
+}
+
+machine outcome_continue(
+    frame_len: u64
+) -> ExpandStepOutcome {
+    ExpandStepOutcome {
+        done: false,
+        delivering: false,
+        frame_len: frame_len,
+        delivered_poly: invalid_polynomial()
+    }
+}
+
+machine outcome_done(
+    poly: MathPolynomial
+) -> ExpandStepOutcome {
+    ExpandStepOutcome {
+        done: true,
+        delivering: true,
+        frame_len: 0u64,
+        delivered_poly: poly
+    }
+}
+
+machine push_binary_eval(
+    scratch: @mutable ExpanderScratch,
+    top: u64,
+    binary_op: u8,
+    is_scalar: bool8,
+    left_index: u32,
+    right_index: u32,
+    child_depth: u64
+) -> ExpandStepOutcome
+    requires top < MAX_EXPAND_FRAMES {
+    transition top + 1u64 >= MAX_EXPAND_FRAMES {
+        true -> outcome_deliver(invalid_polynomial(), top),
+        false -> {
+            scratch.frames[top] = binary_right_frame(binary_op, is_scalar, right_index, child_depth);
+            scratch.frames[top + 1u64] = match is_scalar {
+                true -> eval_scalar_frame(left_index, child_depth),
+                false -> eval_math_frame(left_index, child_depth)
+            };
+            outcome_continue(top + 2u64)
+        }
+    }
+}
+
+machine find_matching_premise(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    active: @[bool8],
+    carrier_id: u32,
+    value_id: u32,
+    slot: u64
+) -> PremiseVarMatch
+    requires premises.length <= MAX_PREMISES && active.length == MAX_PREMISES && slot <= premises.length
+    terminates by premises.length - slot {
+    transition slot >= premises.length || slot >= active.length {
+        true -> PremiseVarMatch {
+                found: false,
+                slot: 0u64,
+                other_index: 0u32,
+                other_is_scalar: false
+            },
+        false ->
+            match active[slot] {
+                true -> find_matching_premise(math_terms, scalar_terms, premises, active, carrier_id, value_id, slot + 1u64),
+                false -> {
+                    let premise: MathProp = premises[slot];
+                    match premise.kind {
+                        MathPropKind::IntegerMathEqual -> {
+                            let left_is_var: bool8 = math_matches_var(math_terms, premise.left_index, carrier_id, value_id);
+                            let right_is_var: bool8 = math_matches_var(math_terms, premise.right_index, carrier_id, value_id);
+                            transition left_is_var == right_is_var {
+                                true -> find_matching_premise(math_terms, scalar_terms, premises, active, carrier_id, value_id, slot + 1u64),
+                                false ->
+                                    PremiseVarMatch {
+                                        found: true,
+                                        slot: slot,
+                                        other_index: match left_is_var {
+                                            true -> premise.right_index,
+                                            false -> premise.left_index
+                                        },
+                                        other_is_scalar: false
+                                    }
+                            }
+                        },
+                        MathPropKind::ScalarEqual -> {
+                            let left_is_var: bool8 = scalar_matches_var(scalar_terms, premise.left_index, carrier_id, value_id);
+                            let right_is_var: bool8 = scalar_matches_var(scalar_terms, premise.right_index, carrier_id, value_id);
+                            transition left_is_var == right_is_var {
+                                true -> find_matching_premise(math_terms, scalar_terms, premises, active, carrier_id, value_id, slot + 1u64),
+                                false ->
+                                    PremiseVarMatch {
+                                        found: true,
+                                        slot: slot,
+                                        other_index: match left_is_var {
+                                            true -> premise.right_index,
+                                            false -> premise.left_index
+                                        },
+                                        other_is_scalar: true
+                                    }
+                            }
+                        },
+                        MathPropKind::Other -> find_matching_premise(math_terms, scalar_terms, premises, active, carrier_id, value_id, slot + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine step_eval_math(
+    math_terms: @[MathTermNode],
+    scratch: @mutable ExpanderScratch,
+    top: u64,
+    frame: ExpandFrame
+) -> ExpandStepOutcome
+    requires top < MAX_EXPAND_FRAMES {
+    let slot: u64 = frame.term_index as u64;
+    transition frame.depth > MAXIMUM_REMAINDER_DEPTH || scratch.nodes_visited >= MAXIMUM_REMAINDER_NODES || slot >= math_terms.length {
+        true -> outcome_deliver(invalid_polynomial(), top),
+        false -> {
+            scratch.nodes_visited = scratch.nodes_visited + 1u64;
+            let node: MathTermNode = math_terms[slot];
+            let child_depth: u64 = frame.depth + 1u64;
+            match node.kind {
+                MathTermKind::IntegerLiteral -> outcome_deliver(constant_polynomial(node.literal_value), top),
+                MathTermKind::MathValue -> {
+                    scratch.frames[top] = var_scan_frame(node.carrier_id, node.value_id, 0u64, frame.depth);
+                    outcome_continue(top + 1u64)
+                },
+                MathTermKind::Embed -> {
+                    scratch.frames[top] = eval_scalar_frame(node.left_index, child_depth);
+                    outcome_continue(top + 1u64)
+                },
+                MathTermKind::Add -> push_binary_eval(scratch, top, BIN_OP_ADD, false, node.left_index, node.right_index, child_depth),
+                MathTermKind::Subtract -> push_binary_eval(scratch, top, BIN_OP_SUB, false, node.left_index, node.right_index, child_depth),
+                MathTermKind::Multiply -> push_binary_eval(scratch, top, BIN_OP_MUL, false, node.left_index, node.right_index, child_depth),
+                MathTermKind::ShiftLeft -> outcome_deliver(invalid_polynomial(), top),
+                MathTermKind::Quotient -> outcome_deliver(invalid_polynomial(), top),
+                MathTermKind::Remainder -> outcome_deliver(invalid_polynomial(), top)
+            }
+        }
+    }
+}
+
+machine step_eval_scalar(
+    scalar_terms: @[ScalarTermNode],
+    scratch: @mutable ExpanderScratch,
+    top: u64,
+    frame: ExpandFrame
+) -> ExpandStepOutcome
+    requires top < MAX_EXPAND_FRAMES {
+    let slot: u64 = frame.term_index as u64;
+    transition frame.depth > MAXIMUM_REMAINDER_DEPTH || scratch.nodes_visited >= MAXIMUM_REMAINDER_NODES || slot >= scalar_terms.length {
+        true -> outcome_deliver(invalid_polynomial(), top),
+        false -> {
+            scratch.nodes_visited = scratch.nodes_visited + 1u64;
+            let node: ScalarTermNode = scalar_terms[slot];
+            let child_depth: u64 = frame.depth + 1u64;
+            match node.kind {
+                ScalarTermKind::Value ->
+                    match node.is_integer_carrier {
+                        true -> {
+                            scratch.frames[top] = var_scan_frame(node.carrier_id, node.value_id, 0u64, frame.depth);
+                            outcome_continue(top + 1u64)
+                        },
+                        false -> outcome_deliver(invalid_polynomial(), top)
+                    },
+                ScalarTermKind::IntegerLiteral -> outcome_deliver(constant_polynomial(node.literal_value), top),
+                ScalarTermKind::IntegerWiden -> {
+                    let valid_widen: bool8 = node.source_carrier_id != node.carrier_id && node.can_widen && scalar_node_has_integer_carrier(
+                        scalar_terms,
+                        node.left_index,
+                        node.source_carrier_id
+                    );
+                    transition valid_widen {
+                        true -> {
+                            scratch.frames[top] = eval_scalar_frame(node.left_index, child_depth);
+                            outcome_continue(top + 1u64)
+                        },
+                        false -> outcome_deliver(invalid_polynomial(), top)
+                    }
+                },
+                ScalarTermKind::IntegerExactCast -> {
+                    let valid_cast: bool8 = node.source_carrier_id != node.carrier_id && node.can_exact_cast && !node.can_widen && scalar_node_has_integer_carrier(
+                        scalar_terms,
+                        node.left_index,
+                        node.source_carrier_id
+                    );
+                    transition valid_cast {
+                        true -> {
+                            scratch.frames[top] = eval_scalar_frame(node.left_index, child_depth);
+                            outcome_continue(top + 1u64)
+                        },
+                        false -> outcome_deliver(invalid_polynomial(), top)
+                    }
+                },
+                ScalarTermKind::ExactIntegerAdd -> {
+                    let carriers_ok: bool8 = scalar_node_has_integer_carrier(scalar_terms, node.left_index, node.carrier_id) && scalar_node_has_integer_carrier(
+                        scalar_terms,
+                        node.right_index,
+                        node.carrier_id
+                    );
+                    transition carriers_ok {
+                        true -> push_binary_eval(scratch, top, BIN_OP_ADD, true, node.left_index, node.right_index, child_depth),
+                        false -> outcome_deliver(invalid_polynomial(), top)
+                    }
+                },
+                ScalarTermKind::ExactIntegerSubtract -> {
+                    let carriers_ok: bool8 = scalar_node_has_integer_carrier(scalar_terms, node.left_index, node.carrier_id) && scalar_node_has_integer_carrier(
+                        scalar_terms,
+                        node.right_index,
+                        node.carrier_id
+                    );
+                    transition carriers_ok {
+                        true -> push_binary_eval(scratch, top, BIN_OP_SUB, true, node.left_index, node.right_index, child_depth),
+                        false -> outcome_deliver(invalid_polynomial(), top)
+                    }
+                },
+                ScalarTermKind::ExactIntegerMultiply -> {
+                    let carriers_ok: bool8 = scalar_node_has_integer_carrier(scalar_terms, node.left_index, node.carrier_id) && scalar_node_has_integer_carrier(
+                        scalar_terms,
+                        node.right_index,
+                        node.carrier_id
+                    );
+                    transition carriers_ok {
+                        true -> push_binary_eval(scratch, top, BIN_OP_MUL, true, node.left_index, node.right_index, child_depth),
+                        false -> outcome_deliver(invalid_polynomial(), top)
+                    }
+                },
+                ScalarTermKind::ExactIntegerRemainder -> outcome_deliver(invalid_polynomial(), top),
+                ScalarTermKind::Other -> outcome_deliver(invalid_polynomial(), top)
+            }
+        }
+    }
+}
+
+machine step_var_scan(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    scratch: @mutable ExpanderScratch,
+    top: u64,
+    frame: ExpandFrame
+) -> ExpandStepOutcome
+    requires premises.length <= MAX_PREMISES && top < MAX_EXPAND_FRAMES {
+    transition frame.premise_slot > premises.length || frame.depth > MAXIMUM_REMAINDER_DEPTH {
+        true -> outcome_deliver(variable_polynomial(frame.carrier_id, frame.value_id), top),
+        false -> {
+            let hit: PremiseVarMatch = find_matching_premise(
+                math_terms,
+                scalar_terms,
+                premises,
+                @scratch.active[..],
+                frame.carrier_id,
+                frame.value_id,
+                frame.premise_slot
+            );
+            transition !hit.found {
+                true -> outcome_deliver(variable_polynomial(frame.carrier_id, frame.value_id), top),
+                false ->
+                    match hit.slot >= MAX_PREMISES || top + 1u64 >= MAX_EXPAND_FRAMES {
+                        true -> outcome_deliver(invalid_polynomial(), top),
+                        false -> {
+                            let child_depth: u64 = frame.depth + 1u64;
+                            scratch.active[hit.slot] = true;
+                            scratch.frames[top] = ExpandFrame {
+                                kind: ExpandFrameKind::VarTry,
+                                term_index: 0u32,
+                                carrier_id: frame.carrier_id,
+                                value_id: frame.value_id,
+                                binary_op: 0u8,
+                                right_is_scalar: false,
+                                premise_slot: hit.slot,
+                                depth: frame.depth
+                            };
+                            scratch.frames[top + 1u64] = match hit.other_is_scalar {
+                                true -> eval_scalar_frame(hit.other_index, child_depth),
+                                false -> eval_math_frame(hit.other_index, child_depth)
+                            };
+                            outcome_continue(top + 2u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine apply_binary_op(
+    left: @MathPolynomial,
+    right: @MathPolynomial,
+    binary_op: u8
+) -> MathPolynomial {
+    match binary_op {
+        0u8 -> combine_polynomials(left, right, false),
+        1u8 -> combine_polynomials(left, right, true),
+        2u8 -> multiply_polynomials(left, right),
+        _ -> invalid_polynomial()
+    }
+}
+
+machine step_deliver(
+    scratch: @mutable ExpanderScratch,
+    top: u64,
+    frame: ExpandFrame,
+    delivered_poly: MathPolynomial
+) -> ExpandStepOutcome
+    requires top < MAX_EXPAND_FRAMES {
+    match frame.kind {
+        ExpandFrameKind::BinaryRight ->
+            match !delivered_poly.ok || top + 1u64 >= MAX_EXPAND_FRAMES {
+                true -> outcome_deliver(invalid_polynomial(), top),
+                false -> {
+                    scratch.frame_polys[top] = delivered_poly;
+                    scratch.frames[top] = ExpandFrame {
+                        kind: ExpandFrameKind::BinaryFinish,
+                        term_index: 0u32,
+                        carrier_id: 0u32,
+                        value_id: 0u32,
+                        binary_op: frame.binary_op,
+                        right_is_scalar: false,
+                        premise_slot: 0u64,
+                        depth: frame.depth
+                    };
+                    scratch.frames[top + 1u64] = match frame.right_is_scalar {
+                        true -> eval_scalar_frame(frame.term_index, frame.depth),
+                        false -> eval_math_frame(frame.term_index, frame.depth)
+                    };
+                    outcome_continue(top + 2u64)
+                }
+            },
+        ExpandFrameKind::BinaryFinish ->
+            match !delivered_poly.ok {
+                true -> outcome_deliver(invalid_polynomial(), top),
+                false -> {
+                    let combined: MathPolynomial = apply_binary_op(@scratch.frame_polys[top], @delivered_poly, frame.binary_op);
+                    outcome_deliver(combined, top)
+                }
+            },
+        ExpandFrameKind::VarTry -> {
+            match frame.premise_slot < MAX_PREMISES {
+                true -> {
+                    scratch.active[frame.premise_slot] = false;
+                },
+                false -> {}
+            };
+            transition delivered_poly.ok {
+                true -> outcome_deliver(delivered_poly, top),
+                false ->
+                    match frame.premise_slot >= MAX_PREMISES {
+                        true -> outcome_deliver(invalid_polynomial(), top),
+                        false -> {
+                            scratch.frames[top] = var_scan_frame(frame.carrier_id, frame.value_id, frame.premise_slot + 1u64, frame.depth);
+                            outcome_continue(top + 1u64)
+                        }
+                    }
+            }
+        },
+        ExpandFrameKind::EvalMath -> outcome_done(invalid_polynomial()),
+        ExpandFrameKind::EvalScalar -> outcome_done(invalid_polynomial()),
+        ExpandFrameKind::VarScan -> outcome_done(invalid_polynomial())
+    }
+}
+
+machine expand_step(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    scratch: @mutable ExpanderScratch,
+    delivering: bool8,
+    delivered_poly: MathPolynomial,
+    frame_len: u64
+) -> ExpandStepOutcome
+    requires premises.length <= MAX_PREMISES && frame_len <= MAX_EXPAND_FRAMES {
+    transition frame_len == 0u64 {
+        true ->
+            match delivering {
+                true -> outcome_done(delivered_poly),
+                false -> outcome_done(invalid_polynomial())
+            },
+        false -> {
+            let top: u64 = frame_len - 1u64;
+            let frame: ExpandFrame = scratch.frames[top];
+            transition delivering {
+                true -> step_deliver(scratch, top, frame, delivered_poly),
+                false ->
+                    match frame.kind {
+                        ExpandFrameKind::EvalMath -> step_eval_math(math_terms, scratch, top, frame),
+                        ExpandFrameKind::EvalScalar -> step_eval_scalar(scalar_terms, scratch, top, frame),
+                        ExpandFrameKind::VarScan -> step_var_scan(math_terms, scalar_terms, premises, scratch, top, frame),
+                        ExpandFrameKind::BinaryRight -> outcome_done(invalid_polynomial()),
+                        ExpandFrameKind::BinaryFinish -> outcome_done(invalid_polynomial()),
+                        ExpandFrameKind::VarTry -> outcome_done(invalid_polynomial())
+                    }
+            }
+        }
+    }
+}
+
+machine expand_dividend_polynomial(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    dividend_index: u32
+) -> MathPolynomial
+    requires premises.length <= MAX_PREMISES {
+    mutable scratch: ExpanderScratch = zero_value::<ExpanderScratch>();
+    scratch.frames[0u64] = eval_math_frame(dividend_index, 0u64);
+    expand_loop(math_terms, scalar_terms, premises, @mutable scratch, false, invalid_polynomial(), 1u64, MAX_EXPAND_LOOP_STEPS)
+
+    machine expand_loop(
+        math_terms: @[MathTermNode],
+        scalar_terms: @[ScalarTermNode],
+        premises: @[MathProp],
+        scratch: @mutable ExpanderScratch,
+        delivering: bool8,
+        delivered_poly: MathPolynomial,
+        frame_len: u64,
+        remaining_steps: u64
+    ) -> MathPolynomial
+        requires premises.length <= MAX_PREMISES && frame_len <= MAX_EXPAND_FRAMES
+        terminates by remaining_steps {
+        transition remaining_steps == 0u64 {
+            true -> invalid_polynomial(),
+            false -> {
+                let step: ExpandStepOutcome = expand_step(math_terms, scalar_terms, premises, scratch, delivering, delivered_poly, frame_len);
+                transition step.done || step.frame_len > MAX_EXPAND_FRAMES {
+                    true -> step.delivered_poly,
+                    false ->
+                        expand_loop(math_terms, scalar_terms, premises, scratch, step.delivering, step.delivered_poly, step.frame_len, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine divisible_table_contains(
+    table: @DivisibleTable,
+    table_len: u64,
+    key: VariableKey
+) -> bool8
+    requires table_len <= MAX_PREMISES {
+    scan(table, table_len, key, 0u64)
+
+    machine scan(
+        table: @DivisibleTable,
+        limit: u64,
+        key: VariableKey,
+        index: u64
+    ) -> bool8
+        requires limit <= MAX_PREMISES && index <= limit
+        terminates by limit - index {
+        transition index == limit {
+            true -> false,
+            false ->
+                match variable_key_eq(table.keys[index], key) {
+                    true -> true,
+                    false -> scan(table, limit, key, index + 1u64)
+                }
+        }
+    }
+}
+
+machine collect_divisible_variables(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    goal_divisor: i64,
+    table: @mutable DivisibleTable,
+    table_len: u64,
+    slot: u64
+) -> u64
+    requires premises.length <= MAX_PREMISES && slot <= premises.length && table_len <= MAX_PREMISES
+    ensures result <= MAX_PREMISES
+    terminates by premises.length - slot {
+    transition slot == premises.length {
+        true -> table_len,
+        false -> {
+            let hit: DivisibilityPremiseMatch = match_divisibility_premise(math_terms, scalar_terms, premises[slot]);
+            let key: VariableKey = VariableKey { carrier_id: hit.carrier_id, value_id: hit.value_id };
+            let refines_goal: bool8 = hit.matched && int64_divisible_by(hit.premise_divisor, goal_divisor) && !divisible_table_contains(table, table_len, key);
+            let next_len: u64 = match refines_goal && table_len < MAX_PREMISES {
+                true -> {
+                    table.keys[table_len] = key;
+                    table_len + 1u64
+                },
+                false -> table_len
+            };
+            collect_divisible_variables(math_terms, scalar_terms, premises, goal_divisor, table, next_len, slot + 1u64)
+        }
+    }
+}
+
+machine monomial_has_divisible_factor(
+    monomial: MathMonomial,
+    table: @DivisibleTable,
+    table_len: u64
+) -> bool8
+    requires table_len <= MAX_PREMISES {
+    let limit: u64 = match monomial.len <= MAX_MONOMIAL_FACTORS {
+        true -> monomial.len,
+        false -> MAX_MONOMIAL_FACTORS
+    };
+    scan_factors(monomial, limit, table, table_len, 0u64)
+
+    machine scan_factors(
+        monomial: MathMonomial,
+        limit: u64,
+        table: @DivisibleTable,
+        table_len: u64,
+        factor_index: u64
+    ) -> bool8
+        requires limit <= MAX_MONOMIAL_FACTORS && table_len <= MAX_PREMISES && factor_index <= limit
+        terminates by limit - factor_index {
+        transition factor_index == limit {
+            true -> false,
+            false ->
+                match divisible_table_contains(table, table_len, monomial.factors[factor_index]) {
+                    true -> true,
+                    false -> scan_factors(monomial, limit, table, table_len, factor_index + 1u64)
+                }
+        }
+    }
+}
+
+machine check_polynomial_divisibility(
+    poly: @MathPolynomial,
+    poly_len: u64,
+    goal_divisor: i64,
+    table: @DivisibleTable,
+    table_len: u64,
+    term_index: u64
+) -> bool8
+    requires poly_len <= MAX_POLY_MONOMIALS && table_len <= MAX_PREMISES && term_index <= poly_len
+    terminates by poly_len - term_index {
+    transition term_index == poly_len {
+        true -> true,
+        false -> {
+            let term_covered: bool8 = int64_divisible_by(poly.coeffs[term_index], goal_divisor) || monomial_has_divisible_factor(
+                poly.monomials[term_index],
+                table,
+                table_len
+            );
+            transition term_covered {
+                true -> check_polynomial_divisibility(poly, poly_len, goal_divisor, table, table_len, term_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `math_remainder_zero.rs::check` 1:1.
+public machine check_math_remainder_zero(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    conclusion: MathProp,
+    premises: @[MathProp]
+) -> MathRemainderVerdict {
+    let goal: RemainderZeroGoal = extract_remainder_zero_goal(math_terms, conclusion);
+    transition !goal.valid {
+        true -> MathRemainderVerdict::ConclusionMismatch,
+        false -> {
+            let resolved_divisor: ResolvedDivisor = resolve_divisor_from_premises(math_terms, scalar_terms, goal.divisor_index, premises);
+            transition !resolved_divisor.found {
+                true -> MathRemainderVerdict::DivisorMismatch,
+                false ->
+                    match premises.length > MAX_PREMISES {
+                        true -> MathRemainderVerdict::PolynomialMismatch,
+                        false -> {
+                            mutable divisible: DivisibleTable = zero_value::<DivisibleTable>();
+                            let divisible_len: u64 = collect_divisible_variables(
+                                math_terms,
+                                scalar_terms,
+                                premises,
+                                resolved_divisor.divisor_value,
+                                @mutable divisible,
+                                0u64,
+                                0u64
+                            );
+                            divisible.len = divisible_len;
+                            let expanded: MathPolynomial = expand_dividend_polynomial(math_terms, scalar_terms, premises, goal.dividend_index);
+                            let expanded_len: u64 = expanded.len;
+                            transition !expanded.ok || expanded_len > MAX_POLY_MONOMIALS || divisible_len > MAX_PREMISES {
+                                true -> MathRemainderVerdict::PolynomialMismatch,
+                                false ->
+                                    match check_polynomial_divisibility(
+                                            @expanded,
+                                            expanded_len,
+                                            resolved_divisor.divisor_value,
+                                            @divisible,
+                                            divisible_len,
+                                            0u64
+                                        ) {
+                                        true -> MathRemainderVerdict::Valid,
+                                        false -> MathRemainderVerdict::DivisibilityMismatch
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

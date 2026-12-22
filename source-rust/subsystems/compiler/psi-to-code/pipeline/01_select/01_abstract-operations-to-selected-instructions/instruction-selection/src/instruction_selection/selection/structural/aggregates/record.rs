@@ -62,6 +62,19 @@ pub(crate) fn establish(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
+    if initializers.is_empty()
+        && builder
+            .transport
+            .place_aliasing
+            .is_direct_zero_store_establish(row.operation, result.place)
+    {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        return Ok(());
+    }
     // A single-field zero-offset wrapper record whose field covers the entire
     // record with compatible alignment reuses its immutable source pointer
     // directly instead of allocating a new stack slot and copying the bytes.

@@ -219,9 +219,8 @@ machine pack_firmware() -> |program|::RunResult
 
 ```sh
 omega build --allow ProgramLaunch \
-  --program /tools/packer /opt/vendor/packer \
-  --program-read firmware.bin --program-write boot.img \
-  --program-timeout 30000 board/build.omg
+  --build-directories-readonly /opt/vendor::/tools \
+  board/build.omg
 ```
 
   See [program launch](../spec/build/program_launch.md).

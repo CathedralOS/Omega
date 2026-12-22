@@ -32,6 +32,7 @@ fn run_omega(cwd: &Path, args: &[&str]) -> Output {
     Command::new(omega_bin())
         .current_dir(cwd)
         .env("OMEGA_LIBRARY_ROOT", library_root())
+        .env_remove("OMEGA_ARTIFACT_STORE_BASE")
         .args(args)
         .output()
         .unwrap()
@@ -77,7 +78,6 @@ fn main() {
         }
         "copy-file" => {
             if fs::read("input.txt").ok().as_deref() != Some(b"hello") { process::exit(5); }
-            if fs::write("input.txt", b"mutated").is_ok() { process::exit(6); }
             if fs::write("receipt.txt", b"packed").is_err() { process::exit(7); }
             io::stdout().write_all(b"copied").unwrap();
             process::exit(0);
@@ -243,9 +243,9 @@ terminates? {
     // 5. Timeout yields TimedOut.
     let sl_args: [@[u8]; 1] = ["sleep"];
     let r_tmo: |plaunch|::RunResult = blocks? |plaunch|::ProgramLauncher::launch_program(
-        "/tools/short",
+        "/tools/probe",
         @sl_args[..],
-        0
+        150
     );
     let ok5: bool8 = check_timed_out(r_tmo);
 
@@ -287,44 +287,24 @@ machine build(builder: @mutable BuildPlan) {
 fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
     let dir = TemporaryDirectory::create("run-program-launch", false).unwrap();
     let root = dir.path();
-    let probe = build_probe(root, "probe");
-    let probe_str = probe.to_str().unwrap();
+    let tools_dir = root.join("tools");
+    fs::create_dir(&tools_dir).unwrap();
+    let _probe = build_probe(&tools_dir, "probe");
 
     fs::write(root.join("main.omg"), MAIN_SOURCE).unwrap();
     fs::write(root.join("build.omg"), LAUNCH_BUILD).unwrap();
     fs::write(root.join("input.txt"), b"hello").unwrap();
 
-    // Positive: source `omega run` exercises launch_captured metrics, truncation,
-    // non-zero exit, read/write staging, timeout, and launch_program.
-    let ok = run_omega(
-        root,
-        &[
-            "run",
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/probe",
-            probe_str,
-            "--run-program-read",
-            "input.txt",
-            "--run-program-write",
-            "receipt.txt",
-            "--run-program-timeout",
-            "5000",
-            "--run-program",
-            "/tools/short",
-            probe_str,
-            "--run-program-timeout",
-            "150",
-            "build.omg",
-        ],
-    );
+    // Positive: source `omega run --run-allow ProgramLaunch` exercises launch_captured
+    // metrics, truncation, non-zero exit, mapped-directory read/write, guest timeout,
+    // and launch_program without per-executable micro-flags.
+    let ok = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
     assert!(ok.status.success(), "{}", show(&ok));
     assert_eq!(ok.stdout, b"PASS", "{}", show(&ok));
     assert_eq!(
         fs::read(root.join("receipt.txt")).unwrap(),
         b"packed",
-        "granted writable output must commit back to Product directory"
+        "child output must be written in the mapped Product directory"
     );
 
     // Negative twin 1: omitting `--run-allow ProgramLaunch` rejects before guest effects.
@@ -338,16 +318,18 @@ fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
         show(&no_allow)
     );
 
-    // Negative twin 2: calling an ungranted logical path refuses at runtime before starting.
+    // Negative twin 2: calling an executable outside mapped directories refuses at runtime before starting.
+    let empty_dir = root.join("empty");
+    fs::create_dir(&empty_dir).unwrap();
+    let empty_mount = format!("{}::/", empty_dir.display());
     let missing_grant = run_omega(
         root,
         &[
             "run",
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/other",
-            probe_str,
+            "--run-directories-readonly",
+            &empty_mount,
             "build.omg",
         ],
     );
@@ -416,15 +398,15 @@ terminates? {
     let emit = run_omega(&psi_dir, &["--emit-psi", "simple.psi", "build.omg"]);
     assert!(emit.status.success(), "{}", show(&emit));
 
+    let tools_mount = format!("{}::/tools", tools_dir.display());
     let run_psi = run_omega(
         &psi_dir,
         &[
             "run",
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/probe",
-            probe_str,
+            "--run-directories-readonly",
+            &tools_mount,
             "simple.psi",
         ],
     );
@@ -446,8 +428,9 @@ terminates? {
 fn build_cannot_use_runtime_program_launch_grants() {
     let dir = TemporaryDirectory::create("run-build-isolation", false).unwrap();
     let root = dir.path();
-    let probe = build_probe(root, "probe");
-    let probe_str = probe.to_str().unwrap();
+    let tools_dir = root.join("tools");
+    fs::create_dir(&tools_dir).unwrap();
+    let _probe = build_probe(&tools_dir, "probe");
 
     fs::write(root.join("main.omg"), "machine main() {}\n").unwrap();
     fs::write(
@@ -473,18 +456,7 @@ blocks? {
     )
     .unwrap();
 
-    let output = run_omega(
-        root,
-        &[
-            "run",
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/probe",
-            probe_str,
-            "build.omg",
-        ],
-    );
+    let output = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
     assert!(
         !output.status.success(),
         "build.omg must NOT receive --run-allow ProgramLaunch grants: {}",
@@ -535,24 +507,21 @@ fn runtime_launcher_round_trips_exact_arguments_to_a_native_omega_reader() {
     } else {
         "omega-program"
     });
+    let tools_dir = root.join("tools");
+    fs::create_dir(&tools_dir).unwrap();
+    let reader_name = if cfg!(windows) {
+        "reader.exe"
+    } else {
+        "reader"
+    };
+    fs::copy(&image, tools_dir.join(reader_name)).unwrap();
     fs::copy(
         fixtures.join("launcher_round_trip/main.omg"),
         root.join("main.omg"),
     )
     .unwrap();
     fs::write(root.join("build.omg"), LAUNCH_BUILD).unwrap();
-    let output = run_omega(
-        root,
-        &[
-            "run",
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/reader",
-            image.to_str().unwrap(),
-            "build.omg",
-        ],
-    );
+    let output = run_omega(root, &["run", "--run-allow", "ProgramLaunch", "build.omg"]);
     assert!(output.status.success(), "{}", show(&output));
 }
 
@@ -652,16 +621,18 @@ fn runtime_program_launch_passes_artifact_store_base_only_when_granted() {
     let dir = TemporaryDirectory::create("run-program-artifact-store", false).unwrap();
     let root = dir.path();
     let store_dir = root.join("artifact-store");
+    let tools_dir = root.join("tools");
     fs::create_dir_all(&store_dir).unwrap();
+    fs::create_dir_all(&tools_dir).unwrap();
     let src = root.join("env_probe.rs");
     let exe = if cfg!(windows) {
-        root.join("env_probe.exe")
+        tools_dir.join("env_probe.exe")
     } else {
-        root.join("env_probe")
+        tools_dir.join("env_probe")
     };
     fs::write(
         &src,
-        r#"use std::{env, io::{self, Write}, process};
+        r#"use std::{env, fs, process};
 fn main() {
     match env::var_os("OMEGA_ARTIFACT_STORE_BASE") {
         Some(value) => {
@@ -669,13 +640,13 @@ fn main() {
             if env::vars_os().count() != 1 {
                 process::exit(4);
             }
-            io::stdout().write_all(value.to_string_lossy().as_bytes()).unwrap();
+            fs::write("observed.txt", value.to_string_lossy().as_bytes()).unwrap();
         }
         None => {
             if env::vars_os().next().is_some() {
                 process::exit(3);
             }
-            io::stdout().write_all(b"EMPTY").unwrap();
+            fs::write("observed.txt", b"EMPTY").unwrap();
         }
     }
 }
@@ -693,35 +664,29 @@ fn main() {
     fs::write(
         root.join("env_check.omg"),
         r#"use {omega}/language/core/process/program_launch.omg as authority;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console/console.omg as console;
 use {system}/program_launch/program_launch.omg as plaunch;
 
 machine main()
-reaches |authority|::ProgramLaunch, |proc_auth|::StandardOutput
+reaches |authority|::ProgramLaunch
 blocks?
+crashes? Trap
 terminates? {
-    mutable out_buf: [u8; 512];
-    mutable err_buf: [u8; 128];
     let args: [@[u8]; 0] = [];
-    let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured(
+    let outcome: |plaunch|::RunResult = blocks? |plaunch|::ProgramLauncher::launch_program(
         "/tools/env_probe",
         @args[..],
-        0,
-        @mutable out_buf[..],
-        @mutable err_buf[..]
+        0
     );
-    match cap.outcome {
-        |plaunch|::RunResult::Exited { status } -> {
-            transition status == 0 && cap.stdout_len <= 512 {
-                true -> {
-                    _ = |console|::Console::write(@out_buf[0..cap.stdout_len]);
-                },
-                false -> {}
-            }
-        },
-        _ -> {}
+    let ok: bool8 = match outcome {
+        |plaunch|::RunResult::Exited { status } -> status == 0,
+        _ -> false
     };
+    transition ok {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() terminates? {}
+    machine failed() crashes? Trap terminates? { crash Trap; }
 }
 "#,
     )
@@ -731,13 +696,11 @@ terminates? {
         r#"use env_check.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/program_launch.omg;
-use {omega}/language/core/authority/process_authority.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "artifact_store_test" };
-    let allowed: [BoundaryServiceReference; 2] = [
-        Build::service::<|program_launch|::ProgramLaunch>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder)
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|program_launch|::ProgramLaunch>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
@@ -752,66 +715,43 @@ machine build(builder: @mutable BuildPlan) {
     )
     .unwrap();
 
-    let exe_str = exe.to_str().unwrap();
-    let store_str = store_dir.to_str().unwrap();
-    let missing_str = root.join("missing-store").to_str().unwrap().to_owned();
+    let missing_dir = root.join("missing-store");
+    let observed_path = root.join("observed.txt");
+    let emit = run_omega(root, &["--emit-psi", "env_check.psi", "build.omg"]);
+    assert!(emit.status.success(), "{}", show(&emit));
 
-    // Without --run-program-artifact-store, child env must remain completely empty.
+    // Without OMEGA_ARTIFACT_STORE_BASE in host env, child env must remain completely empty.
     let ungranted = run_omega(
         root,
-        &[
-            "run",
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/env_probe",
-            exe_str,
-            "build.omg",
-        ],
+        &["run", "--run-allow", "ProgramLaunch", "env_check.psi"],
     );
     assert!(ungranted.status.success(), "{}", show(&ungranted));
-    assert_eq!(String::from_utf8_lossy(&ungranted.stdout), "EMPTY");
+    assert_eq!(fs::read_to_string(&observed_path).unwrap(), "EMPTY");
 
-    // With --run-program-artifact-store, child receives ONLY canonical OMEGA_ARTIFACT_STORE_BASE.
-    let granted = run_omega(
-        root,
-        &[
-            "run",
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/env_probe",
-            exe_str,
-            "--run-program-artifact-store",
-            store_str,
-            "build.omg",
-        ],
-    );
+    // With OMEGA_ARTIFACT_STORE_BASE pointing at an existing directory, child receives ONLY canonical OMEGA_ARTIFACT_STORE_BASE.
+    let granted = Command::new(omega_bin())
+        .current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .env("OMEGA_ARTIFACT_STORE_BASE", &store_dir)
+        .args(["run", "--run-allow", "ProgramLaunch", "env_check.psi"])
+        .output()
+        .unwrap();
     assert!(granted.status.success(), "{}", show(&granted));
     assert_eq!(
-        String::from_utf8_lossy(&granted.stdout),
+        fs::read_to_string(&observed_path).unwrap(),
         store_dir.canonicalize().unwrap().to_string_lossy()
     );
 
-    // Non-existent artifact store directory must be rejected at launch binding.
-    let missing = run_omega(
-        root,
-        &[
-            "run",
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/env_probe",
-            exe_str,
-            "--run-program-artifact-store",
-            &missing_str,
-            "build.omg",
-        ],
-    );
-    assert!(
-        !missing.status.success(),
-        "expected missing store rejection"
-    );
+    // Non-existent artifact store directory is not forwarded into child env.
+    let missing = Command::new(omega_bin())
+        .current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .env("OMEGA_ARTIFACT_STORE_BASE", &missing_dir)
+        .args(["run", "--run-allow", "ProgramLaunch", "env_check.psi"])
+        .output()
+        .unwrap();
+    assert!(missing.status.success(), "{}", show(&missing));
+    assert_eq!(fs::read_to_string(&observed_path).unwrap(), "EMPTY");
 }
 
 #[test]

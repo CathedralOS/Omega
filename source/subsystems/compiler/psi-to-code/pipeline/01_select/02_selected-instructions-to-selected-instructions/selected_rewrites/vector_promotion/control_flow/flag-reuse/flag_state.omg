@@ -4,20 +4,8 @@
 // and condition helpers from
 // `source-rust/.../src/selected_rewrites/vector_promotion/flag_reuse.rs`.
 
+use {native_selected_instructions}/conditions.omg;
 public const EMPTY_IDX: u64 = 18446744073709551615u64;
-
-// SelectI64Condition tags
-public const COND_NONE: u8 = 255u8;
-public const COND_EQ: u8 = 0u8;
-public const COND_NE: u8 = 1u8;
-public const COND_ULT: u8 = 2u8;
-public const COND_ILT: u8 = 3u8;
-public const COND_UGE: u8 = 4u8;
-public const COND_IGE: u8 = 5u8;
-public const COND_ULE: u8 = 6u8;
-public const COND_ILE: u8 = 7u8;
-public const COND_UGT: u8 = 8u8;
-public const COND_IGT: u8 = 9u8;
 
 public const CONST_NONE: u8 = 255u8;
 
@@ -50,24 +38,6 @@ public const LCMP_PAIR: u8 = 1u8;
 public const LCMP_IMM: u8 = 2u8;
 public const LCMP_ZERO: u8 = 3u8;
 
-public machine cond_invert(
-    cond: u8
-) -> u8 {
-    transition cond {
-        0u8 -> COND_NE,
-        1u8 -> COND_EQ,
-        2u8 -> COND_UGE,
-        3u8 -> COND_IGE,
-        4u8 -> COND_ULT,
-        5u8 -> COND_ILT,
-        6u8 -> COND_UGT,
-        7u8 -> COND_IGT,
-        8u8 -> COND_ULE,
-        9u8 -> COND_ILE,
-        _ -> COND_NONE
-    }
-}
-
 public data InstRec [copy] {
     imm_val: u64;
     op0: u64;
@@ -92,7 +62,7 @@ public machine inst_empty(
 ) -> InstRec {
     InstRec {
         kind: INST_OTHER,
-        cond: COND_NONE,
+        cond: |conditions|::NONE,
         imm_val: 0u64,
         op_count: 0u8,
         op0: 0u64,
@@ -128,7 +98,7 @@ public machine term_other(
 ) -> TermRec {
     TermRec {
         kind: TERM_OTHER,
-        cond: COND_NONE,
+        cond: |conditions|::NONE,
         reads_nzcv: reads_nzcv,
         writes_nzcv: false,
         succ_reads_nzcv: false,

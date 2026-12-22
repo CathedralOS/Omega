@@ -6,7 +6,7 @@
 // - `node_ops.omg` — structural proof node equality and slice-backed graph comparison
 // - `proof_evidence_test.omg` — package tests
 
-public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
+public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 12u16;
 
 public machine proof_system_marker_valid(
     raw: u16
@@ -65,6 +65,7 @@ public const RULE_INT_CORRELATED_FORBIDDEN_ROOTS: u8 = 31u8;
 public const RULE_INT_POW2_ORDER: u8 = 32u8;
 public const RULE_IEEE_FLOAT_ORDER_CHAIN: u8 = 33u8;
 public const RULE_FLOAT_MEANING_NORM: u8 = 34u8;
+public const RULE_INT_MATH_REMAINDER_ZERO: u8 = 35u8;
 
 public const NO_CHILD: u64 = 18446744073709551615u64;
 

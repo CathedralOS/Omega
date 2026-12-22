@@ -1,6 +1,6 @@
+use {native_selected_instructions}/conditions.omg;
 use flag_state.omg as fs;
 use flag_reuse.omg as fr;
-use flag_reuse_entrypoints.omg as ep;
 
 public data TestBufs {
     insts: [|fs|::InstRec; 16];
@@ -82,7 +82,7 @@ machine make_cmp_pair(
 ) -> |fs|::InstRec {
     |fs|::InstRec {
         kind: |fs|::INST_CMP_PAIR,
-        cond: |fs|::COND_NONE,
+        cond: |conditions|::NONE,
         imm_val: 0u64,
         op_count: 2u8,
         op0: lhs,
@@ -106,7 +106,7 @@ machine make_cmp_zero(
 ) -> |fs|::InstRec {
     |fs|::InstRec {
         kind: |fs|::INST_CMP_ZERO,
-        cond: |fs|::COND_NONE,
+        cond: |conditions|::NONE,
         imm_val: 0u64,
         op_count: 1u8,
         op0: v,
@@ -131,7 +131,7 @@ machine make_cmp_imm(
 ) -> |fs|::InstRec {
     |fs|::InstRec {
         kind: |fs|::INST_CMP_IMM,
-        cond: |fs|::COND_NONE,
+        cond: |conditions|::NONE,
         imm_val: imm,
         op_count: 1u8,
         op0: v,
@@ -181,7 +181,7 @@ machine make_mat_i64(
 ) -> |fs|::InstRec {
     |fs|::InstRec {
         kind: |fs|::INST_MAT_I64,
-        cond: |fs|::COND_NONE,
+        cond: |conditions|::NONE,
         imm_val: val,
         op_count: 1u8,
         op0: dst,
@@ -240,11 +240,11 @@ public machine test_fold_cset_compare_select_and_dce(
     // 4: cmp v2, #0
     // 5: csel v6, v3, v4, EQ  -> ULT
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
-    bufs.insts[1u64] = make_mat_bool(2u64, |fs|::COND_UGE);
+    bufs.insts[1u64] = make_mat_bool(2u64, |conditions|::UGE);
     bufs.insts[2u64] = make_cmp_zero(2u64);
-    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |conditions|::NE);
     bufs.insts[4u64] = make_cmp_zero(2u64);
-    bufs.insts[5u64] = make_select(3u64, 4u64, 6u64, |fs|::COND_EQ);
+    bufs.insts[5u64] = make_select(3u64, 4u64, 6u64, |conditions|::EQ);
 
     // v2 is used twice (by inst 2 and inst 4); v5 and v6 are live outputs.
     bufs.use_counts[2u64] = 2u64;
@@ -255,6 +255,7 @@ public machine test_fold_cset_compare_select_and_dce(
         @mutable bufs.insts[..],
         6u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -266,8 +267,58 @@ public machine test_fold_cset_compare_select_and_dce(
     // Surviving: cmp(0), csel UGE(1), csel ULT(2); both cmp_zero AND dead cset v2 deleted!
     require_true(res.kept_len == 3u64);
     require_true(bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
-    require_true(bufs.insts[1u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[1u64].cond == |fs|::COND_UGE);
-    require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |fs|::COND_ULT);
+    require_true(bufs.insts[1u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[1u64].cond == |conditions|::UGE);
+    require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |conditions|::ULT);
+}
+
+public machine test_flag_reuse_through_copy_and_duplicate_compare(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap {
+    _ = reset_bufs(bufs);
+    bufs.insts[0] = make_cmp_pair(0, 1);
+    bufs.insts[1] = make_mat_bool(2, |conditions|::UGE);
+    bufs.insts[2] = |fs|::InstRec {
+        kind: |fs|::INST_COPY_I64,
+        cond: |conditions|::NONE,
+        op_count: 2,
+        op0: 2,
+        op0_access: |fs|::ACCESS_USE,
+        op1: 7,
+        op1_access: |fs|::ACCESS_DEF,
+        unprotected: true,
+        ..
+    };
+    bufs.insts[3] = make_cmp_zero(7);
+    bufs.insts[4] = make_select(3, 4, 5, |conditions|::NE);
+    bufs.insts[5] = make_select(3, 4, 6, |conditions|::EQ);
+    bufs.insts[6] = make_cmp_pair(0, 1);
+    bufs.use_counts[0] = 2;
+    bufs.use_counts[1] = 2;
+    bufs.use_counts[2] = 1;
+    bufs.use_counts[7] = 1;
+    bufs.use_counts[3] = 2;
+    bufs.use_counts[4] = 2;
+    bufs.use_counts[5] = 1;
+    bufs.use_counts[6] = 1;
+    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        7,
+        |fs|::term_other(true),
+        false,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed && res.kept_len == 3);
+    require_true(bufs.insts[0].kind == |fs|::INST_CMP_PAIR);
+    require_true(bufs.insts[1].kind == |fs|::INST_SELECT_I64 && bufs.insts[1].cond == |conditions|::UGE);
+    require_true(bufs.insts[2].kind == |fs|::INST_SELECT_I64 && bufs.insts[2].cond == |conditions|::ULT);
+    require_true(bufs.use_counts[2] == 0 && bufs.use_counts[7] == 0);
 }
 
 public machine test_fold_boolean_select_to_branch_terminator(
@@ -285,7 +336,7 @@ public machine test_fold_boolean_select_to_branch_terminator(
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
     bufs.insts[1u64] = make_mat_i64(2u64, 1u64);
     bufs.insts[2u64] = make_mat_i64(3u64, 0u64);
-    bufs.insts[3u64] = make_select(2u64, 3u64, 4u64, |fs|::COND_ILT);
+    bufs.insts[3u64] = make_select(2u64, 3u64, 4u64, |conditions|::ILT);
     bufs.insts[4u64] = make_cmp_imm(4u64, 1u64);
 
     bufs.use_counts[2u64] = 1u64;
@@ -294,7 +345,7 @@ public machine test_fold_boolean_select_to_branch_terminator(
 
     let term: |fs|::TermRec = |fs|::TermRec {
         kind: |fs|::TERM_CBR_ZERO,
-        cond: |fs|::COND_EQ,
+        cond: |conditions|::EQ,
         reads_nzcv: true,
         writes_nzcv: false,
         succ_reads_nzcv: false,
@@ -308,6 +359,7 @@ public machine test_fold_boolean_select_to_branch_terminator(
         @mutable bufs.insts[..],
         5u64,
         term,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -318,7 +370,7 @@ public machine test_fold_boolean_select_to_branch_terminator(
     require_true(res.changed);
     // Only cmp(0) survives; mov #1, mov #0, csel v4, and cmp v4,#1 all eliminated!
     require_true(res.kept_len == 1u64 && bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
-    require_true(res.term.kind == |fs|::TERM_CBR_COND && res.term.cond == |fs|::COND_ILT);
+    require_true(res.term.kind == |fs|::TERM_CBR_COND && res.term.cond == |conditions|::ILT);
 }
 
 public machine test_elide_duplicate_compare_and_invalidate_on_def(
@@ -334,7 +386,7 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
     // 4: cmp v0, v1          -> must stay (terminator reads NZCV)!
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
     bufs.insts[1u64] = make_cmp_pair(0u64, 1u64);
-    bufs.insts[2u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_EQ);
+    bufs.insts[2u64] = make_select(3u64, 4u64, 5u64, |conditions|::EQ);
     bufs.insts[3u64] = make_mat_i64(0u64, 7u64);
     bufs.insts[4u64] = make_cmp_pair(0u64, 1u64);
 
@@ -346,6 +398,7 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
         @mutable bufs.insts[..],
         5u64,
         |fs|::term_other(true),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -377,7 +430,7 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
     // Copy with ACCESS_USE_DEF on op0 and ACCESS_DEF on op1 (two writes): must stay!
     bufs.insts[3u64] = |fs|::InstRec {
         kind: |fs|::INST_COPY_I64,
-        cond: |fs|::COND_NONE,
+        cond: |conditions|::NONE,
         imm_val: 0u64,
         op_count: 2u8,
         op0: 4u64,
@@ -400,6 +453,7 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(true),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -417,13 +471,14 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
     bufs.insts[1u64] = make_mat_bool(2u64, 99u8);
     bufs.insts[2u64] = make_cmp_zero(2u64);
-    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |conditions|::NE);
     bufs.use_counts[2u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
     let res2: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -438,6 +493,7 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
         @mutable bufs.insts[..],
         20u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -456,15 +512,15 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
     // 1. Cross-block successor reading NZCV blocks Case 1 CompareI64Zero deletion.
     _ = reset_bufs(bufs);
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
-    bufs.insts[1u64] = make_mat_bool(2u64, |fs|::COND_UGE);
+    bufs.insts[1u64] = make_mat_bool(2u64, |conditions|::UGE);
     bufs.insts[2u64] = make_cmp_zero(2u64);
-    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |conditions|::NE);
     bufs.use_counts[2u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
 
     let succ_live_term: |fs|::TermRec = |fs|::TermRec {
         kind: |fs|::TERM_OTHER,
-        cond: |fs|::COND_NONE,
+        cond: |conditions|::NONE,
         reads_nzcv: false,
         writes_nzcv: false,
         succ_reads_nzcv: true,
@@ -477,6 +533,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         4u64,
         succ_live_term,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -485,12 +542,12 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.delete_flags[..]
     );
     require_true(!r_blocked.changed && r_blocked.kept_len == 4u64);
-    require_true(bufs.insts[2u64].kind == |fs|::INST_CMP_ZERO && bufs.insts[3u64].cond == |fs|::COND_NE);
+    require_true(bufs.insts[2u64].kind == |fs|::INST_CMP_ZERO && bufs.insts[3u64].cond == |conditions|::NE);
 
     // Terminator that writes NZCV kills successor dependency, allowing Case 1 fold.
     let term_clobbers_nzcv: |fs|::TermRec = |fs|::TermRec {
         kind: |fs|::TERM_OTHER,
-        cond: |fs|::COND_NONE,
+        cond: |conditions|::NONE,
         reads_nzcv: false,
         writes_nzcv: true,
         succ_reads_nzcv: true,
@@ -503,6 +560,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         4u64,
         term_clobbers_nzcv,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -511,7 +569,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.delete_flags[..]
     );
     require_true(r_term_writes.changed && r_term_writes.kept_len == 2u64);
-    require_true(bufs.insts[1u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[1u64].cond == |fs|::COND_UGE);
+    require_true(bufs.insts[1u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[1u64].cond == |conditions|::UGE);
 
     // 2. Trailing dead-compare cleanup: duplicate compare triggers pass; surviving compare
     //    is kept when succ_reads_nzcv=true and deleted when flags are dead at exit.
@@ -524,6 +582,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         2u64,
         succ_live_term,
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -542,6 +601,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         2u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -556,9 +616,9 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
     //    out-of-range spill vreg fails closed (returns false).
     _ = reset_bufs(bufs);
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
-    bufs.insts[1u64] = make_mat_bool(2u64, |fs|::COND_UGE);
+    bufs.insts[1u64] = make_mat_bool(2u64, |conditions|::UGE);
     bufs.insts[2u64] = make_cmp_zero(2u64);
-    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |conditions|::NE);
     bufs.use_counts[2u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
     let spill_refs: [u64; 1] = [2u64];
@@ -570,6 +630,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],
@@ -580,7 +641,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
     // cmp_zero deleted and csel rewritten, but cset v2 MUST stay because v2 has a spill ref!
     require_true(r_spill_kept.changed && r_spill_kept.kept_len == 3u64);
     require_true(bufs.insts[1u64].kind == |fs|::INST_MAT_BOOL && bufs.insts[1u64].op0 == 2u64);
-    require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |fs|::COND_UGE);
+    require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |conditions|::UGE);
 }
 
 // Mirrors Rust `#19184`: settled blocks skip flag-reuse folding, while the
@@ -592,13 +653,13 @@ public machine test_flag_reuse_settlement_guard(
     crashes? Trap {
     _ = reset_bufs(bufs);
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
-    bufs.insts[1u64] = make_mat_bool(2u64, |fs|::COND_EQ);
+    bufs.insts[1u64] = make_mat_bool(2u64, |conditions|::EQ);
     bufs.insts[2u64] = make_cmp_zero(2u64);
-    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |conditions|::NE);
     bufs.use_counts[2u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
 
-    let neg: |fr|::FoldResult = |fr|::fold_block_flag_reuse_guarded(
+    let neg: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
@@ -612,7 +673,7 @@ public machine test_flag_reuse_settlement_guard(
     );
     require_true(!neg.changed && neg.kept_len == 4u64);
 
-    let pos: |fr|::FoldResult = |fr|::fold_block_flag_reuse_guarded(
+    let pos: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
@@ -627,19 +688,20 @@ public machine test_flag_reuse_settlement_guard(
     require_true(pos.changed && pos.kept_len == 2u64);
 }
 
-public machine test_flag_reuse_entrypoints_wiring(
+public machine test_flag_reuse_condition_inverse_and_empty_block(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
     crashes? Trap {
-    require_true(|ep|::flag_reuse_cond_invert(|fs|::COND_EQ) == |fs|::COND_NE);
-    let empty_cmp: |fs|::LiveCompare = |ep|::flag_reuse_live_cmp_none();
+    require_true(|conditions|::encoding(|conditions|::EQ).inverse == |conditions|::NE);
+    let empty_cmp: |fs|::LiveCompare = |fs|::live_cmp_none();
     require_true(empty_cmp.kind == |fs|::LCMP_NONE);
 
-    let res: |fr|::FoldResult = |ep|::flag_reuse_fold_block(
+    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         0u64,
         |fs|::term_other(false),
+        false,
         @bufs.is_multi_def[..],
         @mutable bufs.use_counts[..],
         @mutable bufs.const_01[..],

@@ -6,6 +6,7 @@ use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
@@ -19,6 +20,17 @@ public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
 public const PRODUCT_PAGE_CAPACITY: u64 = 2432u64;
 public const MAX_PAGE_CAPACITY: u64 = |sources|::SRC_MAX_FILES;
 
+// Work pages shared by every batch over one set of slabs. A single file or
+// saved snapshot occupies each at a time. No result survives here: parsing
+// and unpacking replace the previous file before a stage reads its rows.
+public data Scratch {
+    parsed: |syntax|::ParsedText;
+    types: |typing|::TypedPage;
+    facts: |preparation|::PreparedPage;
+    saved_types: |typing|::TypedPage;
+    saved_facts: |preparation|::PreparedPage;
+}
+
 // Stage code borrows only these tables. The owner keeps the backing
 // storage live until the final consumer returns.
 public data PageSlabs<'pages> {
@@ -26,6 +38,8 @@ public data PageSlabs<'pages> {
     additional_bindings: @'pages mutable [|resolver|::ResolvedPage];
     typed_pages: @'pages mutable [|typing|::TypedPage];
     prepared_pages: @'pages mutable [|preparation|::PreparedPage];
+    // Exactly one element. An empty table makes the stages refuse.
+    scratch: @'pages mutable [Scratch];
 }
 
 public data ProjectSlabs<'pages> {
@@ -50,7 +64,8 @@ public machine borrow_pages<'pages>(
             additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.additional),
             additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.additional_bindings),
             typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.typed_pages),
-            prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.prepared_pages)
+            prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.prepared_pages),
+            scratch: |pages|::as_mut_slice::<Scratch>(@mutable storage.scratch)
         }
     };
 }
@@ -71,19 +86,22 @@ public machine borrow_project<'pages>(
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.root.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.root.typed_pages),
-                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.root.prepared_pages)
+                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.root.prepared_pages),
+                scratch: |pages|::as_mut_slice::<Scratch>(@mutable storage.root.scratch)
             },
             child: PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.child.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.child.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.child.typed_pages),
-                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.child.prepared_pages)
+                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.child.prepared_pages),
+                scratch: |pages|::as_mut_slice::<Scratch>(@mutable storage.child.scratch)
             },
             query: PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.query.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.query.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.query.typed_pages),
-                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.query.prepared_pages)
+                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.query.prepared_pages),
+                scratch: |pages|::as_mut_slice::<Scratch>(@mutable storage.query.scratch)
             }
         }
     };
@@ -94,6 +112,7 @@ public data PageStorage [linear] {
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>;
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>;
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>;
+    scratch: |pages|::PageBuffer<Scratch>;
 }
 
 public data Allocation {
@@ -118,11 +137,18 @@ public machine release(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let { additional, additional_bindings, typed_pages, prepared_pages } = move slabs;
+    let {
+        additional,
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        scratch
+    } = move slabs;
     release_parsed(move additional);
     release_resolved(move additional_bindings);
     release_typed(move typed_pages);
     release_prepared(move prepared_pages);
+    release_scratch(move scratch);
 }
 
 public machine release_project(
@@ -212,12 +238,35 @@ machine allocate_with_prepared(
             Allocation::Failed
         },
         PreparedAllocation::Ready { storage as prepared_pages } ->
+            allocate_with_scratch(move additional, move additional_bindings, move typed_pages, move prepared_pages)
+    }
+}
+
+machine allocate_with_scratch(
+    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_scratch() {
+        ScratchAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            release_typed(move typed_pages);
+            release_prepared(move prepared_pages);
+            Allocation::Failed
+        },
+        ScratchAllocation::Ready { storage as scratch } ->
             Allocation::Ready {
                 slabs: PageStorage {
                     additional: move additional,
                     additional_bindings: move additional_bindings,
                     typed_pages: move typed_pages,
-                    prepared_pages: move prepared_pages
+                    prepared_pages: move prepared_pages,
+                    scratch: move scratch
                 }
             }
     }
@@ -393,6 +442,33 @@ machine allocate_prepared(
     transition |pages|::allocate_zeroed::<|preparation|::PreparedPage>(needed) {
         |pages|::ZeroedAllocation::Failed -> PreparedAllocation::Failed,
         |pages|::ZeroedAllocation::Ready { storage } -> PreparedAllocation::Ready { storage: move storage }
+    }
+}
+
+// --- Scratch slab -----------------------------------------------------------
+
+data ScratchAllocation {
+    case Ready(storage: |pages|::PageBuffer<Scratch>);
+    case Failed;
+}
+
+machine release_scratch(
+    storage: |pages|::PageBuffer<Scratch>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |pages|::release_plain::<Scratch>(move storage);
+}
+
+machine allocate_scratch(
+) -> ScratchAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |pages|::allocate_zeroed::<Scratch>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> ScratchAllocation::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> ScratchAllocation::Ready { storage: move storage }
     }
 }
 

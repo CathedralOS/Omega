@@ -189,3 +189,47 @@ public machine check_placed_accessor(
         }
     }
 }
+
+// Mirrors `storage/plain_affine/walk/operations.rs` erased component field check:
+// `StructuralFieldType::Erased` fields are skipped during reverse cleanup and
+// component resolution; other erased field types or unknown tags fail closed.
+public const ERASED_FIELD_TYPE_SCALAR: u8 = 0u8;
+public const ERASED_FIELD_TYPE_STRUCTURAL: u8 = 1u8;
+public const ERASED_FIELD_TYPE_ERASED: u8 = 2u8;
+
+public const ERASED_DISP_PROCESS: u8 = 0u8;
+public const ERASED_DISP_SKIP: u8 = 1u8;
+public const ERASED_DISP_UNSUPPORTED: u8 = 2u8;
+
+public machine classify_erased_component_disposition(
+    is_erased_relevance: bool8,
+    field_type_kind: u8
+) -> u8
+    reaches none {
+    match field_type_kind {
+        0u8 ->
+            match is_erased_relevance {
+                true -> ERASED_DISP_UNSUPPORTED,
+                false -> ERASED_DISP_PROCESS
+            },
+        1u8 ->
+            match is_erased_relevance {
+                true -> ERASED_DISP_UNSUPPORTED,
+                false -> ERASED_DISP_PROCESS
+            },
+        2u8 ->
+            match is_erased_relevance {
+                true -> ERASED_DISP_SKIP,
+                false -> ERASED_DISP_UNSUPPORTED
+            },
+        _ -> ERASED_DISP_UNSUPPORTED
+    }
+}
+
+public machine erased_component_field_is_skipped(
+    is_erased_relevance: bool8,
+    field_type_kind: u8
+) -> bool8
+    reaches none {
+    classify_erased_component_disposition(is_erased_relevance, field_type_kind) == ERASED_DISP_SKIP
+}

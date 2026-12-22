@@ -688,8 +688,11 @@ machine audit_all_machines(
                     operation_count: total_operations
                 },
             false -> {
-                let machine_row: |scalar_inspection|::MachineSummary = program.machines[machine_index];
-                let cfg_status: u32 = audit_machine_cfg(@program.blocks, @machine_row.body);
+                let machine_row: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(program, machine_index);
+                let cfg_status: u32 = match machine_row.body.ok {
+                    true -> audit_machine_cfg(@program.blocks, @machine_row.body),
+                    false -> |control_graph|::ERR_MISSING_ENTRY
+                };
                 transition cfg_status != |control_graph|::ERR_OK {
                     true -> BodyAudit::Refused {
                             reason: |refusals|::VerifyRefusal::ControlGraphInvalid { code: cfg_status, machine_id: machine_row.id }

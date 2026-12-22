@@ -250,7 +250,7 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
         }
     }
     machine ordinary(floor: i32) {
-        transition self.check_value(source, owner, state, before, expression, expected) {
+        transition self.check_owned_value(source, owner, state, before, expression, expected, 0) {
             1 -> backing(floor)
             _ -> 0
         }

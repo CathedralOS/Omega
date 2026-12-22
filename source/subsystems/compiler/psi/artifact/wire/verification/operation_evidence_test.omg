@@ -81,7 +81,8 @@ machine seal_parts(
     require_true(|bytes|::write_bytes(data, start + 21, "\x01\0\0\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(data, start + 30, "\x01\0\0\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_u64(data, start + 39, 3).ok);
-    require_true(|bytes|::write_bytes(data, start + 47, "\x0b\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_u16(data, start + 47, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_bytes(data, start + 49, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
 }
 
 // Two seals on machine 1, with distinct obligations. Each has a Truth
@@ -97,13 +98,13 @@ machine companion(
     require_true(|bytes|::write_bytes(
         data,
         108,
-        "\x9d\x12\xee\x02\x1c\x99\x1f\xe0\x1b\xe6\xb2\xa2\x1d\xeb\x83\xd1\x07\x17\x85\xd2\x8b\x86\x3e\x92\xdd\x68\x22\x8a\x79\xd1\xed\x07"
+        "\x52\x77\x80\x4c\xe3\x5d\x7d\xe6\x87\xd5\x1b\xae\x0c\x37\x4d\x42\x7e\xbe\x47\x76\x9f\xb3\x5f\xb2\x36\x61\xfd\x32\x75\x83\x81\xc1"
     ).ok);
     seal_parts(data, 140, 4);
     require_true(|bytes|::write_bytes(
         data,
         200,
-        "\xd6\xc4\x45\x35\x09\xb8\xd1\xb5\xf1\x10\x37\x81\x69\xce\xd5\x9f\xa8\xb9\xb5\x5b\xf2\xfc\xbf\xc5\x81\xec\x87\xdc\x46\x66\xc1\x7e"
+        "\x71\x51\x2b\x89\x8b\xce\xfa\x41\x88\x1b\x79\xe9\x62\x47\xd5\x61\xb3\xe3\x50\x8c\x32\x1d\x2d\xb9\x2c\x2d\x27\x7f\xd1\x01\x98\x34"
     ).ok);
 }
 
@@ -301,12 +302,14 @@ public machine test_every_seal_binds_parts_and_all_digest_bytes()
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     require_true(intact(@data [..], 2));
-    data [231] = 0;
+    let last: u8 = data [231];
+    let first: u8 = data [108];
+    data [231] = last ^ 1;
     require_true(invalid(@data [..]));
-    data [231] = 0x7e;
-    data [108] = 0;
+    data [231] = last;
+    data [108] = first ^ 1;
     require_true(invalid(@data [..]));
-    data [108] = 0x9d;
+    data [108] = first;
     require_true(intact(@data [..], 2));
     data [148] = 5;
     require_true(invalid(@data [..]));
@@ -326,7 +329,9 @@ public machine test_proof_rule_count_excludes_fixed_premises()
     crashes? Trap {
     mutable data: [u8; 43];
     // Two rows. Transport with no equalities still takes its premise.
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, "\x01\0\0\0\0\0\0\0\x0b\0\x02\0\0\0").ok);
+    require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u32(@mutable data [..], 10, 2).ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x02\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 21, "\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0").ok);
     require_true(envelope_consumed(@data [..35]));
@@ -391,7 +396,9 @@ public machine test_proof_scope_is_local_to_each_branch()
     satisfies OperationEvidenceTests::run
     crashes? Trap {
     mutable data: [u8; 70];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, "\x01\0\0\0\0\0\0\0\x0b\0\x04\0\0\0").ok);
+    require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+    require_true(|bytes|::write_u32(@mutable data [..], 10, 4).ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x04\x04\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 42, "\x08\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
@@ -466,7 +473,7 @@ public machine test_relation_proofs_preserve_entire_value_id()
     crashes? Trap {
     mutable data: [u8; 106];
     data [0] = 1;
-    data [8] = 11;
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
     data [10] = 1;
     data [14] = 2;
     data [15] = 1;
@@ -492,7 +499,7 @@ public machine test_order_rules_check_middle_strictness_and_carrier()
     crashes? Trap {
     mutable data: [u8; 158];
     data [0] = 1;
-    data [8] = 11;
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
     data [10] = 3;
     data [14] = 4;
     data [62] = 4;
@@ -526,7 +533,7 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
     crashes? Trap {
     mutable data: [u8; 156];
     data [0] = 1;
-    data [8] = 11;
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
     data [10] = 2;
     data [14] = 4;
     // The fixed and mathematical Value rows put the ID on opposite
@@ -573,7 +580,7 @@ public machine test_math_literal_weakening_preserves_both_words()
     // Neither math literal alone names its carrier.
     mutable data: [u8; 132];
     data [0] = 1;
-    data [8] = 11;
+    require_true(|bytes|::write_u16(@mutable data [..], 8, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
     data [10] = 2;
     data [14] = 4;
     data [23] = 1;
@@ -672,10 +679,12 @@ public machine test_implication_body_requires_the_complete_child()
     require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..64]).ok);
     data [44] = 1;
     require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 89, "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_u16(@mutable data [..], 105, |contracts|::PROOF_SYSTEM_MARKER_CURRENT).ok);
     require_true(|bytes|::write_bytes(
         @mutable data [..],
-        89,
-        "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0b\0\x02\0\0\0\x02\0\x01\0\0\0\x01\x09\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0\0\0\0\0"
+        107,
+        "\x02\0\0\0\x02\0\x01\0\0\0\x01\x09\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0\0\0\0\0"
     ).ok);
     reseal_first(@mutable data [..]);
     require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..148]));

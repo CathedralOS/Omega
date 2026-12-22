@@ -224,12 +224,9 @@ mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing
 mkdir -p build/bench-out/bins
 target/release/omega run --psi-work-budget 100000000 \
   --run-directories-readonly tools/bench/workloads::/workloads \
+  --run-directories-readonly target/release::/tools \
   --run-directories-readwrite build/bench-out::/out \
   --run-allow ProgramLaunch \
-  --run-program /tools/omega target/release/omega \
-  --run-program-read workloads \
-  --run-program-read out/generated \
-  --run-program-timeout 180000 \
   tools/bench/build.omg -- run --mode build --runs 3 --out /out/suite_build.tsv < /dev/null
 
 # 2. Payoff: runtime/v1 (build the 5 kernels, copy Rust comparator to build/bench-out/bins/rust_lexer)
@@ -241,26 +238,8 @@ target/release/omega run --psi-work-budget 100000000 \
   --run-directories-readonly tools/bench/workloads::/workloads \
   --run-directories-readonly tools/bench/runtime::/tools/bench/runtime \
   --run-directories-readonly source/subsystems/source::/source/subsystems/source \
+  --run-directories-readonly target/release::/tools \
   --run-directories-readwrite build/bench-out::/out \
   --run-allow ProgramLaunch \
-  --run-program /tools/omega target/release/omega \
-  --run-program-read workloads \
-  --run-program-read tools/bench/runtime \
-  --run-program-read source/subsystems/source \
-  --run-program-timeout 300000 \
-  --run-program /tools/rust_lexer build/bench-out/bins/rust_lexer \
-  --run-program-read workloads \
-  --run-program-timeout 120000 \
-  --run-program /kernels/omega_lexer build/bench-out/bins/bench_runtime_omega_lexer \
-  --run-program-read workloads \
-  --run-program-timeout 120000 \
-  --run-program /kernels/numerical build/bench-out/bins/bench_runtime_numerical \
-  --run-program-timeout 120000 \
-  --run-program /kernels/aggregate_memory build/bench-out/bins/bench_runtime_aggregate_memory \
-  --run-program-timeout 120000 \
-  --run-program /kernels/call_heavy build/bench-out/bins/bench_runtime_call_heavy \
-  --run-program-timeout 120000 \
-  --run-program /kernels/simd build/bench-out/bins/bench_runtime_simd \
-  --run-program-timeout 120000 \
   tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv < /dev/null
 ```

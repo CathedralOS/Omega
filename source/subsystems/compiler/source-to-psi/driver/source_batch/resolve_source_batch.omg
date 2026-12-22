@@ -1195,7 +1195,8 @@ public machine resolve_imported_with_entry(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult {
-    resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, false, "")
+    mutable scratch: |syntax|::ParsedText;
+    resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, false, "", @mutable scratch)
 }
 
 // A Build description reads declarations without demanding executable
@@ -1213,7 +1214,8 @@ public machine resolve_imported_headers(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult {
-    resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, "")
+    mutable scratch: |syntax|::ParsedText;
+    resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, "", @mutable scratch)
 }
 
 // Demand is based on an indexed symbol of the Product entry. Names from
@@ -1232,9 +1234,11 @@ public machine resolve_imported_member_headers(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult {
+    mutable scratch: |syntax|::ParsedText;
     transition name.length == 0 {
         true -> ModuleResult::InvalidPage { index: 0 },
-        false -> resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, name)
+        false ->
+            resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, name, @mutable scratch)
     }
 }
 
@@ -1261,7 +1265,9 @@ machine member_owner_symbol(
     }
 }
 
-machine resolve_imports(
+// Callers that keep a syntax page between batches enter here. An empty owner
+// name selects every declaration. The page's previous contents do not matter.
+public machine resolve_imports(
     entry: @[u8],
     entry_file: |custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -1273,7 +1279,8 @@ machine resolve_imports(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     headers_only: bool8,
-    owner_name: @[u8]
+    owner_name: @[u8],
+    scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     let count: u64 = |packed|::length(additional);
     transition count <= bindings.length {
@@ -1291,7 +1298,8 @@ machine resolve_imports(
                 @mutable bindings[..count],
                 resolved,
                 headers_only,
-                owner_name
+                owner_name,
+                scratch
             )
     }
 }
@@ -1308,7 +1316,8 @@ machine resolve_exact(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     headers_only: bool8,
-    owner_name: @[u8]
+    owner_name: @[u8],
+    scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     let entry_id: u64 = entry_file.source_id.index;
     |stage02_resolve|::init_side_table(resolved);
@@ -1340,10 +1349,9 @@ machine resolve_exact(
                         && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT;
                     // Each read replaces the live syntax prefixes and their counts.
                     // Only the resolved bindings survive the next file.
-                    mutable scratch: |syntax|::ParsedText;
                     let configured: ModuleResult = match product_entry && entry_file.has_package_identity && !|provenance|::package_key_is_valid(entry_file.package_identity) {
                         true -> ModuleResult::InvalidPage { index: 0 },
-                        false -> register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, @mutable scratch, product_entry, 0)
+                        false -> register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, scratch, product_entry, 0)
                     };
                     transition configured in ModuleResult::Complete {
                         false -> configured,
@@ -1364,7 +1372,7 @@ machine resolve_exact(
                                 entry_binding,
                                 bindings,
                                 resolved,
-                                @mutable scratch,
+                                scratch,
                                 true,
                                 headers_only,
                                 0
@@ -1390,14 +1398,14 @@ machine resolve_exact(
                                                 entry_binding,
                                                 bindings,
                                                 resolved,
-                                                @mutable scratch,
+                                                scratch,
                                                 false,
                                                 headers_only,
                                                 0
                                             );
                                             transition result in ModuleResult::Complete && resolved.outstanding_bodies > 0 {
                                                 false -> result,
-                                                true -> complete_deferred_bodies(bytes, additional, bindings, resolved)
+                                                true -> complete_deferred_bodies(bytes, additional, bindings, resolved, scratch)
                                             }
                                         }
                                     }
@@ -1867,15 +1875,15 @@ public machine complete_deferred_bodies(
     bytes: @[u8],
     pages: @[|batch|::ParsedSource],
     bindings: @mutable [ResolvedPage],
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     let count: u64 = |packed|::length(pages);
     transition {
         count > bindings.length -> ModuleResult::Capacity,
         resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
         _ -> {
-            mutable scratch: |syntax|::ParsedText;
-            let completed: ModuleResult = complete_bodies(bytes, pages, @mutable bindings[..count], resolved, @mutable scratch, |rside|::MAX_SYMBOLS);
+            let completed: ModuleResult = complete_bodies(bytes, pages, @mutable bindings[..count], resolved, scratch, |rside|::MAX_SYMBOLS);
             unload_binding(resolved);
             completed
         }

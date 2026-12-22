@@ -15,6 +15,7 @@ public const RULE_REMAINDER_WITHIN_DIVIDEND: u64 = 2u64;
 public const RULE_QUOTIENT_AT_MOST_DIVIDEND: u64 = 3u64;
 public const RULE_BITWISE_WITHIN_PREFIX: u64 = 4u64;
 public const RULE_MULTIPLE_REMAINDER: u64 = 5u64;
+public const RULE_INT_MATH_REMAINDER_ZERO: u64 = 6u64;
 
 public const DEF_ORIENT_MISMATCH: u64 = 0u64;
 public const DEF_ORIENT_LEFT_VALUE: u64 = 1u64;
@@ -148,5 +149,35 @@ public machine check_correlated_ledger_boundaries(
                 }
             }
         }
+    }
+}
+
+// 1:1 with `integer_bound_rules.rs`: `IntegerMathRemainderZero` is dispatched
+// directly by `math_remainder_zero::check` and is never a cited or exact-definition
+// integer bound rule. Unknown rule tags fail closed (`false`).
+public machine is_cited_integer_bound_rule(
+    rule_kind: u64
+) -> bool8 {
+    match rule_kind {
+        1u64 -> true,
+        2u64 -> true,
+        3u64 -> true,
+        4u64 -> true,
+        5u64 -> true,
+        6u64 -> false,
+        _ -> false
+    }
+}
+
+// Distinguishes direct mathematical-integer remainder-zero proofs from
+// affine multiple-remainder proofs. Fails closed (`0u64`) when neither applies.
+public machine classify_remainder_zero_rule(
+    is_math_remainder_zero: bool8,
+    is_multiple_remainder: bool8
+) -> u64 {
+    transition {
+        is_math_remainder_zero -> RULE_INT_MATH_REMAINDER_ZERO,
+        is_multiple_remainder -> RULE_MULTIPLE_REMAINDER,
+        _ -> 0u64
     }
 }

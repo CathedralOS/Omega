@@ -568,6 +568,7 @@ fn named_file_capture_needs_only_the_entry_and_inspection_needs_the_package_buil
         details: false,
         offline: true,
         build_inputs: Some(only_main),
+        build_directories: Default::default(),
     })
     .unwrap();
     let prepared = inspection.prepare(None).unwrap();

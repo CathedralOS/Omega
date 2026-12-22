@@ -366,12 +366,7 @@ public machine test_wired_build_flags_and_refusal_twins()
         has_psi_work_budget: true,
         psi_work_budget: 5000u64,
         build_dir_mapping_count: 1,
-        grants: |pb|::BuildGrantState {
-            allow_network: true,
-            allow_program_launch: true,
-            program_count: 1,
-            has_program_timeout: true
-        },
+        grants: |pb|::BuildGrantState { allow_network: true, allow_program_launch: true },
         bootstrap_assumptions_arg_index: 8,
         interrupt_delivery_assumptions_arg_index: 10,
         ..
@@ -383,7 +378,7 @@ public machine test_wired_build_flags_and_refusal_twins()
             assert_true(request.validator_mask == 5u8 && request.every_validator && request.profile_arg_index == 4);
             assert_true(request.tests && !request.compare_tests);
             assert_true(request.has_psi_work_budget && request.psi_work_budget == 5000u64);
-            assert_true(request.build_dir_mapping_count == 1 && request.grants.allow_network && request.grants.program_count == 1);
+            assert_true(request.build_dir_mapping_count == 1 && request.grants.allow_network && request.grants.allow_program_launch);
             assert_true(request.bootstrap_assumptions_arg_index == 8 && request.interrupt_delivery_assumptions_arg_index == 10);
         },
         _ -> assert_true(false)
@@ -408,17 +403,6 @@ public machine test_wired_build_flags_and_refusal_twins()
     no_tests.psi_work_budget = 100u64;
     match |pb|::finish_build_arguments(@no_tests) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::WorkBudgetRequiresTests),
-        _ -> assert_true(false)
-    };
-
-    // Negative twin: --program without --allow ProgramLaunch.
-    mutable bad_grants: |pb|::BuildOptions = |pb|::BuildOptions {
-        root_arg_index: 2,
-        grants: |pb|::BuildGrantState { program_count: 1, .. },
-        ..
-    };
-    match |pb|::finish_build_arguments(@bad_grants) {
-        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::InvalidGrantCombination),
         _ -> assert_true(false)
     };
 

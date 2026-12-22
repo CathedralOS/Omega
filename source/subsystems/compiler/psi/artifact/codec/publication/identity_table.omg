@@ -33,8 +33,16 @@ machine intern_identity(
     transition text.length == 0 || bucket >= scratch.identity_heads.length {
         true -> 0,
         false -> {
+            // Only links in this publication's live prefix can name a head.
+            // Reusing an old slot for a different bucket leaves a stale
+            // head behind. Reusing it for the same bucket rewrites the head.
             let head: u64 = scratch.identity_heads[bucket] as u64;
-            find_or_append(scratch, text, bucket, head)
+            let slot: u64 = head -% 1;
+            transition {
+                slot >= scratch.identity_count || slot >= scratch.identity_links.length || scratch.identity_links[slot].bucket as u64 != bucket ->
+                    append_new(scratch, text, bucket, 0),
+                _ -> find_or_append(scratch, text, bucket, head as u32, head)
+            }
         }
     }
 
@@ -42,11 +50,12 @@ machine intern_identity(
         scratch: @mutable |canon|::CanonicalPublishScratch,
         text: @[u8],
         bucket: u64,
+        first: u32,
         id: u64
     ) -> u32
         terminates by id {
         transition {
-            id == 0 -> append_new(scratch, text, bucket),
+            id == 0 -> append_new(scratch, text, bucket, first),
             id > scratch.identity_count || id > |canon|::CANONICAL_MAX_IDENTITIES -> 0,
             _ -> {
                 let slot: |prefix|::IdentitySlot = scratch.identity_slots[id - 1];
@@ -54,7 +63,7 @@ machine intern_identity(
                 transition {
                     slot.start >= slot.end || slot.end > |canon|::CANONICAL_MAX_ID_TEXT || previous >= id -> 0,
                     |publication_lists|::bytes_equal(@scratch.identity_text[slot.start..slot.end], text, 0) -> id as u32,
-                    _ -> find_or_append(scratch, text, bucket, previous)
+                    _ -> find_or_append(scratch, text, bucket, first, previous)
                 }
             }
         }
@@ -63,7 +72,8 @@ machine intern_identity(
     machine append_new(
         scratch: @mutable |canon|::CanonicalPublishScratch,
         text: @[u8],
-        bucket: u64
+        bucket: u64,
+        previous: u32
     ) -> u32 {
         let count: u64 = scratch.identity_count;
         let text_len: u64 = scratch.identity_text_len;
@@ -73,7 +83,8 @@ machine intern_identity(
                 |publication_lists|::copy_bytes(@mutable scratch.identity_text[..], text_len, text, 0u64);
                 scratch.identity_slots[count] = |prefix|::IdentitySlot { start: text_len, end: text_len + text.length };
                 scratch.identity_links[count] = |canon|::IdentityLink {
-                    previous: scratch.identity_heads[bucket],
+                    bucket: bucket as u32,
+                    previous: previous,
                     declared_type: false
                 };
                 scratch.identity_heads[bucket] = (count + 1) as u32;

@@ -44,6 +44,15 @@ public const RULE_FLOAT_MEANING_NORMALIZATION: u8 = 35u8;
 public const RULE_FLOAT_INTEGER_CONVERSION: u8 = 36u8;
 public const RULE_INTEGER_FLOAT_EXACT: u8 = 37u8;
 public const RULE_STRUCTURAL_CASE_EXHAUSTION: u8 = 38u8;
+public const RULE_INT_MATH_REMAINDER_ZERO: u8 = 39u8;
+
+public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 12u16;
+
+public machine proof_system_marker_is_current(
+    marker: u16
+) -> bool8 {
+    marker == PROOF_SYSTEM_MARKER_CURRENT
+}
 
 public const FOUNDATION_CONSTRUCTIVE: u8 = 0u8;
 public const FOUNDATION_CONSTRUCTIVE_DECIDABLE: u8 = 1u8;
@@ -74,8 +83,9 @@ public machine accepted_rule_foundation(
         22u8 -> FOUNDATION_CONSTRUCTIVE,
         23u8 -> FOUNDATION_CONSTRUCTIVE,
         38u8 -> FOUNDATION_CONSTRUCTIVE,
+        39u8 -> FOUNDATION_CONSTRUCTIVE_DECIDABLE,
         _ ->
-            match rule <= 38u8 {
+            match rule <= 37u8 {
                 true -> FOUNDATION_CONSTRUCTIVE_DECIDABLE,
                 _ -> FOUNDATION_CLASSICAL
             }

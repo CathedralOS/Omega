@@ -278,16 +278,10 @@ public machine verify_machine_access_and_semantics(
     placement_slot_count: u64,
     placement_reach_mask: u64,
     lifecycle_op: u8,
-    lifecycle_run_owner: bool8,
-    lifecycle_has_singleton: bool8,
-    lifecycle_singleton: u32,
     lifecycle_granted: u32,
-    lifecycle_has_vacant: bool8,
-    lifecycle_vacant: u32,
-    lifecycle_has_resident: bool8,
-    lifecycle_resident: u32,
     lifecycle_storage_carrier: u32,
-    lifecycle_owner_carrier: u32,
+    lifecycle_has_region_field: bool8,
+    lifecycle_region_carrier: u32,
     lifecycle_domains: @[|access_lifecycles|::DomainDeclRow],
     referent_types: @[|referent_semantics|::StructuralTypeRow],
     referent_fields: @[|referent_semantics|::StructuralFieldRow],
@@ -335,16 +329,10 @@ public machine verify_machine_access_and_semantics(
                                         false -> {
                                             let lifecycle_ok: bool8 = |access_lifecycles|::validate_storage_roles(
                                                 lifecycle_op,
-                                                lifecycle_run_owner,
-                                                lifecycle_has_singleton,
-                                                lifecycle_singleton,
                                                 lifecycle_granted,
-                                                lifecycle_has_vacant,
-                                                lifecycle_vacant,
-                                                lifecycle_has_resident,
-                                                lifecycle_resident,
                                                 lifecycle_storage_carrier,
-                                                lifecycle_owner_carrier,
+                                                lifecycle_has_region_field,
+                                                lifecycle_region_carrier,
                                                 lifecycle_domains
                                             );
                                             transition !lifecycle_ok {

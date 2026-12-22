@@ -225,3 +225,89 @@ public machine reference_preserves_ancestor_qualifications(
         }
     }
 }
+
+// Mirrors `domain_preservation::content_scalar_path` and `visit_field_dependency`
+// (`51d150b4db`, `24a933b061`): non-leaf steps must be represented structural fields,
+// while the leaf step may be a represented scalar OR `StructuralFieldType::Erased { scalar: Some(..) }`.
+public const CONTENT_FIELD_SCALAR: u8 = 0u8;
+public const CONTENT_FIELD_STRUCTURAL: u8 = 1u8;
+public const CONTENT_FIELD_ERASED: u8 = 2u8;
+
+public data ContentPathStepField [copy] {
+    field_id: u64;
+    is_erased_relevance: bool8;
+    field_type_kind: u8;
+    has_scalar_type: bool8;
+    scalar_type_id: u32;
+}
+
+public data ContentScalarPathOutcome [copy] {
+    valid: bool8;
+    leaf_scalar_type_id: u32;
+}
+
+machine extract_leaf_content_scalar(
+    step: ContentPathStepField
+) -> ContentScalarPathOutcome
+    reaches none {
+    match step.field_type_kind {
+        0u8 ->
+            match !step.is_erased_relevance && step.has_scalar_type && step.scalar_type_id != 0u32 {
+                true -> ContentScalarPathOutcome { valid: true, leaf_scalar_type_id: step.scalar_type_id },
+                false -> ContentScalarPathOutcome { valid: false, leaf_scalar_type_id: 0u32 }
+            },
+        2u8 ->
+            match step.has_scalar_type && step.scalar_type_id != 0u32 {
+                true -> ContentScalarPathOutcome { valid: true, leaf_scalar_type_id: step.scalar_type_id },
+                false -> ContentScalarPathOutcome { valid: false, leaf_scalar_type_id: 0u32 }
+            },
+        _ -> ContentScalarPathOutcome { valid: false, leaf_scalar_type_id: 0u32 }
+    }
+}
+
+machine validate_content_scalar_path_loop(
+    steps: @[ContentPathStepField],
+    step_index: u64
+) -> ContentScalarPathOutcome
+    requires step_index < steps.length
+    reaches none
+    terminates by steps.length - step_index {
+    let step: ContentPathStepField = steps[step_index];
+    match step_index + 1u64 == steps.length {
+        true -> extract_leaf_content_scalar(step),
+        false ->
+            match !step.is_erased_relevance && step.field_type_kind == CONTENT_FIELD_STRUCTURAL {
+                true -> validate_content_scalar_path_loop(steps, step_index + 1u64),
+                false -> ContentScalarPathOutcome { valid: false, leaf_scalar_type_id: 0u32 }
+            }
+    }
+}
+
+public machine validate_content_scalar_path(
+    steps: @[ContentPathStepField]
+) -> ContentScalarPathOutcome
+    reaches none {
+    match steps.length == 0u64 {
+        true -> ContentScalarPathOutcome { valid: false, leaf_scalar_type_id: 0u32 },
+        false -> validate_content_scalar_path_loop(steps, 0u64)
+    }
+}
+
+// Mirrors `visit_field_dependency`: validates root agreement, storage path existence
+// (via `observed_contract_field_declaration`), and canonical primitive read scalar match.
+public machine validate_field_dependency_read(
+    root_place: u64,
+    subject_place: u64,
+    has_storage_path: bool8,
+    steps: @[ContentPathStepField],
+    expected_scalar_type_id: u32
+) -> bool8
+    reaches none {
+    match root_place == subject_place && has_storage_path && expected_scalar_type_id != 0u32 {
+        false -> false,
+        true -> {
+            let outcome: ContentScalarPathOutcome = validate_content_scalar_path(steps);
+            outcome.valid && outcome.leaf_scalar_type_id == expected_scalar_type_id
+        }
+    }
+}

@@ -362,3 +362,111 @@ public machine classify_provider_argument_origin_check(
         }
     }
 }
+
+// Mirrors `operation_permissions.rs` (`9c5499220b`, `33530268d7`, `5dac112bc0`,
+// `aeb5fc202f`, `3921e43d68`): borrowed-provider access classification for
+// `CoreResident` (16 ops), `CoreResidentPinnedFieldMut`, `CoreEach` (25 ops),
+// and `AccessView` (`Extent` / `BackedRange` / `backing_range_region_field`).
+public const OP_PERM_EXEC_OTHER: u8 = 0u8;
+public const OP_PERM_EXEC_ACCESS_VIEW: u8 = 1u8;
+public const OP_PERM_EXEC_OWNED_ACTIVATION: u8 = 2u8;
+public const OP_PERM_EXEC_CORE_RESIDENT: u8 = 3u8;
+public const OP_PERM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 4u8;
+public const OP_PERM_EXEC_CORE_EACH: u8 = 5u8;
+
+public const OP_PERM_BORROW_NONE: u8 = 0u8;
+public const OP_PERM_BORROW_SHARED: u8 = 1u8;
+public const OP_PERM_BORROW_MUTABLE: u8 = 2u8;
+
+machine core_resident_op_perm_access(
+    sub_op: u8
+) -> u8
+    reaches none {
+    match sub_op {
+        4u8 -> OP_PERM_BORROW_SHARED,
+        7u8 -> OP_PERM_BORROW_SHARED,
+        10u8 -> OP_PERM_BORROW_SHARED,
+        5u8 -> OP_PERM_BORROW_MUTABLE,
+        6u8 -> OP_PERM_BORROW_MUTABLE,
+        11u8 -> OP_PERM_BORROW_MUTABLE,
+        0u8 -> OP_PERM_BORROW_NONE,
+        1u8 -> OP_PERM_BORROW_NONE,
+        2u8 -> OP_PERM_BORROW_NONE,
+        3u8 -> OP_PERM_BORROW_NONE,
+        8u8 -> OP_PERM_BORROW_NONE,
+        9u8 -> OP_PERM_BORROW_NONE,
+        12u8 -> OP_PERM_BORROW_NONE,
+        13u8 -> OP_PERM_BORROW_NONE,
+        14u8 -> OP_PERM_BORROW_NONE,
+        15u8 -> OP_PERM_BORROW_NONE,
+        _ -> OP_PERM_BORROW_NONE
+    }
+}
+
+machine core_each_op_perm_access(
+    sub_op: u8
+) -> u8
+    reaches none {
+    match sub_op {
+        14u8 -> OP_PERM_BORROW_SHARED,
+        23u8 -> OP_PERM_BORROW_SHARED,
+        15u8 -> OP_PERM_BORROW_MUTABLE,
+        24u8 -> OP_PERM_BORROW_MUTABLE,
+        0u8 -> OP_PERM_BORROW_NONE,
+        1u8 -> OP_PERM_BORROW_NONE,
+        2u8 -> OP_PERM_BORROW_NONE,
+        3u8 -> OP_PERM_BORROW_NONE,
+        4u8 -> OP_PERM_BORROW_NONE,
+        5u8 -> OP_PERM_BORROW_NONE,
+        6u8 -> OP_PERM_BORROW_NONE,
+        7u8 -> OP_PERM_BORROW_NONE,
+        8u8 -> OP_PERM_BORROW_NONE,
+        9u8 -> OP_PERM_BORROW_NONE,
+        10u8 -> OP_PERM_BORROW_NONE,
+        11u8 -> OP_PERM_BORROW_NONE,
+        12u8 -> OP_PERM_BORROW_NONE,
+        13u8 -> OP_PERM_BORROW_NONE,
+        16u8 -> OP_PERM_BORROW_NONE,
+        17u8 -> OP_PERM_BORROW_NONE,
+        18u8 -> OP_PERM_BORROW_NONE,
+        19u8 -> OP_PERM_BORROW_NONE,
+        20u8 -> OP_PERM_BORROW_NONE,
+        21u8 -> OP_PERM_BORROW_NONE,
+        22u8 -> OP_PERM_BORROW_NONE,
+        _ -> OP_PERM_BORROW_NONE
+    }
+}
+
+public machine classify_borrowed_provider_permission_access(
+    execution_kind: u8,
+    sub_op: u8,
+    is_extent_or_backed_range_view: bool8,
+    view_param0_access: u8
+) -> u8
+    reaches none {
+    match execution_kind {
+        1u8 ->
+            match is_extent_or_backed_range_view && (view_param0_access == OP_PERM_BORROW_SHARED || view_param0_access == OP_PERM_BORROW_MUTABLE) {
+                true -> view_param0_access,
+                false -> OP_PERM_BORROW_NONE
+            },
+        3u8 -> core_resident_op_perm_access(sub_op),
+        4u8 -> OP_PERM_BORROW_MUTABLE,
+        5u8 -> core_each_op_perm_access(sub_op),
+        _ -> OP_PERM_BORROW_NONE
+    }
+}
+
+public machine is_sealed_borrow_view_permission_execution(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8
+    reaches none {
+    match execution_kind {
+        2u8 -> sub_op == 10u8 || sub_op == 11u8,
+        3u8 -> sub_op == 4u8 || sub_op == 5u8 || sub_op == 7u8 || sub_op == 10u8 || sub_op == 11u8,
+        4u8 -> true,
+        5u8 -> sub_op == 14u8 || sub_op == 15u8 || sub_op == 23u8 || sub_op == 24u8,
+        _ -> false
+    }
+}

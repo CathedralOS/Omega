@@ -11,18 +11,13 @@ use {address_mode_fold}/common_base.omg as addr_cb;
 use {address_mode_fold}/x86_memory_alu_fold.omg as addr_x86;
 use {block_promotion}/block_promotion.omg as bp;
 use {block_state}/block_state.omg as bs;
-use {cleanup}/cleanup.omg as cl_ep;
 use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as enc_spec;
-use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
 use {if_convert}/if_convert.omg as if_conv;
 use {packed_inst_promotion}/packed_inst_promotion.omg as packed_prom;
 use {pair_memory_and_cleanup}/pair_memory.omg as pair_cl;
 use {scalar_float_promotion}/scalar_float_promotion.omg as fp_prom;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as sc_imm;
 use {selected_address_cse}/same_block_cse.omg as addr_cse;
-use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
-use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
-use {selected_flag_reuse}/flag_state.omg as flag_st;
 use {selected_pair_memory}/pair_model.omg as pair_mod;
 use {selected_strength_reduce}/analysis/mul_div_model.omg as sr_mod;
 use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
@@ -66,21 +61,21 @@ public machine test_addressing()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     // Target addressing predicates.
-    require_true(|vp|::external_offset_supported(|vp|::ARCH_X86_64, 2147483647u64));
-    require_true(!|vp|::external_offset_supported(|vp|::ARCH_X86_64, 2147483648u64));
-    require_true(|vp|::external_offset_supported(|vp|::ARCH_AARCH64, 255u64));
-    require_true(!|vp|::external_offset_supported(|vp|::ARCH_AARCH64, 257u64));
-    require_true(|vp|::external_offset_supported(|vp|::ARCH_AARCH64, 32760u64));
-    require_true(!|vp|::external_offset_supported(|vp|::ARCH_AARCH64, 32768u64));
-    require_true(!|vp|::external_offset_supported(|vp|::ARCH_WASM32, 0u64));
+    require_true(|addr_mode|::offset_admitted(|addr_mode|::ARCH_X86_64, 2147483647u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_X86_64, 2147483648u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 255u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 257u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 32760u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 32768u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_WASM, 0u32, 8u32, |addr_mode|::OffsetUse::Packed));
 
-    require_true(|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 16u32 * 4095u32, 16u32));
-    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 16u32 * 4096u32, 16u32));
-    require_true(|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 252u32, 16u32));
-    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 260u32, 16u32));
+    require_true(|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 16u32 * 4095u32, 16u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 16u32 * 4096u32, 16u32, |addr_mode|::OffsetUse::Packed));
+    require_true(|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 252u32, 16u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 260u32, 16u32, |addr_mode|::OffsetUse::Packed));
     // Negative twin: zero-width memory access fails closed on all targets.
-    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 0u32, 0u32));
-    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 0u32, 0u32));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_AARCH64, 0u32, 0u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_X86_64, 0u32, 0u32, |addr_mode|::OffsetUse::Packed));
 }
 
 public machine test_edge_copy()
@@ -786,14 +781,14 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
 public machine test_scalar_addressing_and_vector_rewrites()
     satisfies VectorPromotionTests::run
     crashes? Trap {
-    // 1. block-promotion: inline scalar codec specialization (positive + invalid width fail-closed).
+    // block-promotion: inline scalar codec specialization (positive + invalid width fail-closed).
     require_true(|bp|::classify_encoded_scalar_load_ext(260u64) == |bp|::ENCODED_EXT_SEXT_I32);
     require_true(|bp|::classify_encoded_scalar_load_ext(2u64) == |bp|::ENCODED_EXT_ZEXT_U16);
     require_true(|bp|::classify_encoded_scalar_load_ext(8u64) == |bp|::ENCODED_EXT_COPY_I64);
     require_true(!|bp|::is_specializable_inline_codec(3u64));
     require_true(|bp|::classify_encoded_scalar_load_ext(3u64) == |bp|::ENCODED_EXT_NONE);
 
-    // 2. block-state: saturating u32 addition & symbolic byte equality.
+    // block-state: saturating u32 addition & symbolic byte equality.
     require_true(|bs|::sat_add_u32(100u32, 25u32) == 125u32);
     require_true(|bs|::sat_add_u32(4294967290u32, 100u32) == 4294967295u32);
     let b1: |bs|::SymByte = |bs|::sym_const(7u8);
@@ -802,11 +797,7 @@ public machine test_scalar_addressing_and_vector_rewrites()
     require_true(|bs|::sym_byte_eq(b1, b2));
     require_true(!|bs|::sym_byte_eq(b1, b3));
 
-    // 3. external coalescing alignment check.
-    require_true(|cl_ep|::external_coalescing_offset_supported(true, 16u32, 16u32));
-    require_true(!|cl_ep|::external_coalescing_offset_supported(true, 12u32, 16u32));
-
-    // 4. slot-analysis: candidate slot check & edge register escape check.
+    // slot-analysis: candidate slot check & edge register escape check.
     require_true(|sa|::is_candidate_local_slot(|sa|::SLOT_STRUCTURAL, 32u64));
     require_true(|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 16u64));
     require_true(!|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 8u64));
@@ -814,72 +805,58 @@ public machine test_scalar_addressing_and_vector_rewrites()
     require_true(|sa|::edge_register_escapes(2u32, false));
     require_true(!|sa|::edge_register_escapes(2u32, true));
 
-    // 5. addressing/address-cse
+    // addressing/address-cse
     let key: |addr_cse|::PureKey = |addr_cse|::PureKey { base: 1u64, kind: 1u8, byte_offset: 16u32, .. };
     let other: |addr_cse|::PureKey = |addr_cse|::PureKey { base: 1u64, kind: 1u8, byte_offset: 24u32, .. };
     require_true(|addr_cse|::key_eq(key, key));
     require_true(!|addr_cse|::key_eq(key, other));
 
-    // 6. addressing/address-fold-and-state (arch=0 AArch64: scale=8 aligned <= 4095*8)
-    require_true(|addr_fold|::admitted_offset(16u32, 8u32, 0u8));
-    require_true(!|addr_fold|::admitted_offset(12u32, 8u32, 0u8));
+    // addressing/address-mode-fold
+    require_true(|addr_mode|::offset_admitted(0u8, 16u32, 8u32, |addr_mode|::OffsetUse::Scaled));
+    require_true(!|addr_mode|::offset_admitted(99u8, 16u32, 8u32, |addr_mode|::OffsetUse::Scaled));
 
-    // 7. addressing/address-mode-fold (ARCH_AARCH64=1 or 0; scale=8: check unscaled 255 vs aligned)
-    require_true(|addr_mode|::offset_admitted(0u8, 16u32, 8u32, false));
-    require_true(!|addr_mode|::offset_admitted(99u8, 16u32, 8u32, false));
-
-    // 8. addressing/pair-memory
+    // addressing/pair-memory
     require_true(|pair_mod|::select_u16(true, 10u16, 20u16) == 10u16);
     require_true(|pair_mod|::select_u16(false, 10u16, 20u16) == 20u16);
 
-    // 9. addressing/pair-memory-and-cleanup
+    // addressing/pair-memory-and-cleanup
     require_true(|pair_cl|::is_pair_candidate_kind(1u8));
     require_true(!|pair_cl|::is_pair_candidate_kind(0u8));
 
-    // 10. control_flow/ccmp
-    require_true(|ccmp_mod|::cond_invert(0u8) != 0u8);
-
-    // 11. control_flow/flag-ccmp-addr-cse
-    require_true(|flag_ccmp|::invert_condition(0u8) == 1u8);
-    require_true(|flag_ccmp|::invert_condition(1u8) == 0u8);
-
-    // 12. control_flow/flag-reuse
-    require_true(|flag_st|::cond_invert(0u8) != 0u8);
-
-    // 13. control_flow/if-convert
+    // control_flow/if-convert
     require_true(|if_conv|::invert_select_condition(0u8) != 0u8);
 
-    // 14. scalar/encoded-scalar-specialization
+    // scalar/encoded-scalar-specialization
     let settled_flags: [bool8; 2] = [false, true];
     require_true(|enc_spec|::can_specialize_encoded_scalar_block(true, @settled_flags[..], 0u32, true));
     require_true(!|enc_spec|::can_specialize_encoded_scalar_block(true, @settled_flags[..], 1u32, true));
     require_true(!|enc_spec|::can_specialize_encoded_scalar_block(false, @settled_flags[..], 0u32, false));
 
-    // 15. scalar/scalar-float-promotion
+    // scalar/scalar-float-promotion
     require_true(|fp_prom|::is_supported_binary(0u8) || |fp_prom|::is_supported_binary(1u8));
     require_true(!|fp_prom|::is_supported_binary(255u8));
 
-    // 16. scalar/scalar-immediates
+    // scalar/scalar-immediates
     require_true(|sc_imm|::is_power_of_two_u64(16u64));
     require_true(!|sc_imm|::is_power_of_two_u64(0u64));
     require_true(!|sc_imm|::is_power_of_two_u64(12u64));
 
-    // 17. scalar/strength-reduce
+    // scalar/strength-reduce
     require_true(|sr_mod|::wrap_add_u64(10u64, 5u64) == 15u64);
     require_true(|sr_mod|::wrap_add_u64(18446744073709551615u64, 1u64) == 0u64);
 
-    // 18. scalar/strength-reduce-and-cleanup (3 = (1<<1)+1 valid; 13 has popcount 3 -> None)
+    // scalar/strength-reduce-and-cleanup (3 = (1<<1)+1 valid; 13 has popcount 3 -> None)
     require_true(|sr_cl|::decompose_mul_constant(3u64, 3u8, 3u8).kind != 0u8);
     require_true(|sr_cl|::decompose_mul_constant(13u64, 3u8, 3u8).kind == 0u8);
 
-    // 19. vectors/packed-inst-promotion
+    // vectors/packed-inst-promotion
     require_true(|packed_prom|::classify_memory_access_update(0u64, false) != |packed_prom|::classify_memory_access_update(1u64, false));
 
-    // 20. vectors/vec256-promotion
+    // vectors/vec256-promotion
     require_true(|vec256|::splat_lane_mask(1u8) == 255u64);
     require_true(|vec256|::splat_lane_mask(2u8) == 65535u64);
 
-    // 22. addressing/address-mode-fold/{common_base, x86_memory_alu_fold} (settled-block fail-closed guard)
+    // addressing/address-mode-fold/{common_base, x86_memory_alu_fold} (settled-block fail-closed guard)
     let cb_rows: [|addr_cb|::Instruction; 0] = [];
     let cb_facts: [|addr_cb|::RegisterFacts; 0] = [];
     mutable cb_offsets: [|addr_cb|::IndexOffset; 1];
@@ -937,7 +914,7 @@ public machine test_scalar_addressing_and_vector_rewrites()
     );
     require_true(!x86_short.ok);
 
-    // 23. scalar/strength-reduce/{conditional_select, divisibility}
+    // scalar/strength-reduce/{conditional_select, divisibility}
     let true_arm: |sr_cs|::SelectArm = |sr_cs|::SelectArm {
         value: 1u32,
         kind: |sr_cs|::ARM_PLAIN,
@@ -1008,10 +985,10 @@ public machine test_scalar_addressing_and_vector_rewrites()
 public machine test_offsets()
     satisfies VectorPromotionTests::run
     crashes? Trap {
-    require_true(|vp|::external_offset_supported(|vp|::ARCH_X86_64, 64u64));
-    require_true(!|vp|::external_offset_supported(99u32, 64u64));
-    require_true(|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 16u32));
-    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 16u32, 0u32));
+    require_true(|addr_mode|::offset_admitted(|addr_mode|::ARCH_X86_64, 64u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(99u8, 64u32, 8u32, |addr_mode|::OffsetUse::Packed));
+    require_true(|addr_mode|::offset_admitted(|addr_mode|::ARCH_X86_64, 16u32, 16u32, |addr_mode|::OffsetUse::Packed));
+    require_true(!|addr_mode|::offset_admitted(|addr_mode|::ARCH_X86_64, 16u32, 0u32, |addr_mode|::OffsetUse::Packed));
 }
 
 public machine test_movemask_fusion_beyond_64_instructions_and_registers()

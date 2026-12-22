@@ -36,8 +36,11 @@ public data PrefixResult {
     case ResourceLimit;
 }
 
+// Default workspace for callers that materialize the entire module. The
+// decoder uses the slices supplied by its caller as the actual limits.
+public const PROGRAM_ROWS: u64 = 32768u64;
 // The reader also admits artifacts produced outside the local publisher.
-public const MAX_DECODE_IDENTITIES: u64 = 16384u64;
+public const MAX_DECODE_IDENTITIES: u64 = PROGRAM_ROWS * 16u64;
 
 public data IdentitySlot [copy] {
     start: u64;

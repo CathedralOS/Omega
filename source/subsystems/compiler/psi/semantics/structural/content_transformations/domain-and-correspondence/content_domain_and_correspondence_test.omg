@@ -170,3 +170,55 @@ public machine test_wired_all_content_domain_and_correspondence_entrypoints()
     let valid_lit: [u64; 2] = [49u64, 48u64];
     assert_true(|entrypoints|::content_domain_natural_literal_valid(@valid_lit[..], 2u64));
 }
+
+public machine test_erased_leaf_content_scalar_path_and_dependency()
+    satisfies ContentDomainAndCorrespondenceTests::run
+    crashes? Trap {
+    let erased_leaf_path: [|dp|::ContentPathStepField; 2] = [
+        |dp|::ContentPathStepField {
+            field_id: 1u64,
+            is_erased_relevance: false,
+            field_type_kind: |dp|::CONTENT_FIELD_STRUCTURAL,
+            has_scalar_type: false,
+            scalar_type_id: 0u32
+        },
+        |dp|::ContentPathStepField {
+            field_id: 2u64,
+            is_erased_relevance: true,
+            field_type_kind: |dp|::CONTENT_FIELD_ERASED,
+            has_scalar_type: true,
+            scalar_type_id: 64u32
+        }
+    ];
+    let ok_path: |dp|::ContentScalarPathOutcome = |entrypoints|::content_domain_validate_content_scalar_path(@erased_leaf_path[..]);
+    assert_true(ok_path.valid && ok_path.leaf_scalar_type_id == 64u32);
+    assert_true(|entrypoints|::content_domain_validate_field_dependency_read(7u64, 7u64, true, @erased_leaf_path[..], 64u32));
+
+    // Negative twins: mismatched root, missing storage path, mismatched scalar type.
+    assert_true(!|entrypoints|::content_domain_validate_field_dependency_read(8u64, 7u64, true, @erased_leaf_path[..], 64u32));
+    assert_true(!|entrypoints|::content_domain_validate_field_dependency_read(7u64, 7u64, false, @erased_leaf_path[..], 64u32));
+    assert_true(!|entrypoints|::content_domain_validate_field_dependency_read(7u64, 7u64, true, @erased_leaf_path[..], 32u32));
+
+    // Negative twin: erased intermediate step is rejected even if leaf is valid.
+    let erased_mid_path: [|dp|::ContentPathStepField; 2] = [
+        |dp|::ContentPathStepField {
+            field_id: 1u64,
+            is_erased_relevance: true,
+            field_type_kind: |dp|::CONTENT_FIELD_ERASED,
+            has_scalar_type: false,
+            scalar_type_id: 0u32
+        },
+        |dp|::ContentPathStepField {
+            field_id: 2u64,
+            is_erased_relevance: false,
+            field_type_kind: |dp|::CONTENT_FIELD_SCALAR,
+            has_scalar_type: true,
+            scalar_type_id: 64u32
+        }
+    ];
+    assert_true(!|entrypoints|::content_domain_validate_content_scalar_path(@erased_mid_path[..]).valid);
+
+    // Negative twin: erased leaf without scalar (`Erased { scalar: None }`) fails closed.
+    let erased_no_scalar: [|dp|::ContentPathStepField; 1] = [|dp|::ContentPathStepField { field_id: 3u64, is_erased_relevance: true, field_type_kind: |dp|::CONTENT_FIELD_ERASED, has_scalar_type: false, scalar_type_id: 0u32 }];
+    assert_true(!|entrypoints|::content_domain_validate_content_scalar_path(@erased_no_scalar[..]).valid);
+}

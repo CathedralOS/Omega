@@ -151,3 +151,79 @@ public machine test_resident_reference_plan()
     check_plan(owner, @fields[..], result, shared, roles, @domains[..], @plans[..1u64], |references|::RESIDENT_STATUS_PLAN_NOT_UNIQUE, 0u64);
     check_plan(owner, @fields[..], result, shared, roles, @domains[..], @duplicates[..], |references|::RESIDENT_STATUS_PLAN_NOT_UNIQUE, 0u64);
 }
+
+public machine test_backed_range_region_field_and_custody()
+    satisfies PsiSemanticsResidentReferencesTests::run
+    crashes? Trap {
+    let backed_fields: [|references|::BackingRangeFieldSpec; 3] = [
+        |references|::BackingRangeFieldSpec {
+            field_identity: 10u64,
+            is_scalar: true,
+            is_structural: false,
+            child_type_id: 0u64,
+            child_owns_linear_claim: false,
+            child_is_zero_byte_record: false
+        },
+        |references|::BackingRangeFieldSpec {
+            field_identity: 11u64,
+            is_scalar: true,
+            is_structural: false,
+            child_type_id: 0u64,
+            child_owns_linear_claim: false,
+            child_is_zero_byte_record: false
+        },
+        |references|::BackingRangeFieldSpec {
+            field_identity: 12u64,
+            is_scalar: false,
+            is_structural: true,
+            child_type_id: 500u64,
+            child_owns_linear_claim: true,
+            child_is_zero_byte_record: true
+        }
+    ];
+    let region_field: |references|::BackingRangeRegionField = |references|::backing_range_region_field(
+        true,
+        |references|::MULTIPLICITY_LINEAR,
+        false,
+        @backed_fields[..]
+    );
+    require_true(region_field.found && region_field.region_field_identity == 12u64 && region_field.region_structural_type == 500u64);
+
+    // Negative twins: direct linear owner, non-linear carrier, two linear region fields, non-zero-byte child all fail closed.
+    require_true(!|references|::backing_range_region_field(true, |references|::MULTIPLICITY_LINEAR, true, @backed_fields[..]).found);
+    require_true(!|references|::backing_range_region_field(true, |references|::MULTIPLICITY_AFFINE, false, @backed_fields[..]).found);
+    let duplicate_regions: [|references|::BackingRangeFieldSpec; 2] = [backed_fields[2u64], backed_fields[2u64]];
+    require_true(!|references|::backing_range_region_field(true, |references|::MULTIPLICITY_LINEAR, false, @duplicate_regions[..]).found);
+    let nonzero_child: [|references|::BackingRangeFieldSpec; 1] = [|references|::BackingRangeFieldSpec { field_identity: 12u64, is_scalar: false, is_structural: true, child_type_id: 500u64, child_owns_linear_claim: true, child_is_zero_byte_record: false }];
+    require_true(!|references|::backing_range_region_field(true, |references|::MULTIPLICITY_LINEAR, false, @nonzero_child[..]).found);
+
+    // Granted domain check on projected `region` field vs root `Extent`.
+    let root_quals: [u64; 1] = [77u64];
+    let proj_quals: [|references|::ProjectedFieldDomainRow; 1] = [|references|::ProjectedFieldDomainRow { path_len: 1u64, first_field_identity: 12u64, domain: 88u64 }];
+    require_true(|references|::backing_has_granted_domain(region_field, 88u64, @root_quals[..], @proj_quals[..]));
+    require_true(!|references|::backing_has_granted_domain(region_field, 77u64, @root_quals[..], @proj_quals[..]));
+    let no_region: |references|::BackingRangeRegionField = |references|::BackingRangeRegionField {
+        found: false,
+        region_field_identity: 0u64,
+        region_structural_type: 0u64
+    };
+    require_true(|references|::backing_has_granted_domain(no_region, 77u64, @root_quals[..], @proj_quals[..]));
+    require_true(!|references|::backing_has_granted_domain(no_region, 88u64, @root_quals[..], @proj_quals[..]));
+
+    // BackedRange owner without direct `owns_linear_claim` passes `validate_resident_owner_fields_with_custody` when region holds custody.
+    let backed_owner: |references|::ResidentOwner = |references|::ResidentOwner { id: 9u64, is_record: true, owns_linear_claim: false };
+    let geometry_fields: [|references|::ResidentFieldSpec; 2] = [
+        |references|::ResidentFieldSpec {
+            field_id: 1u64,
+            is_erased: false,
+            scalar_kind: |references|::FIELD_SCALAR_ADDRESS
+        },
+        |references|::ResidentFieldSpec {
+            field_id: 2u64,
+            is_erased: false,
+            scalar_kind: |references|::FIELD_SCALAR_UNSIGNED_64
+        }
+    ];
+    require_true(|references|::validate_resident_owner_fields(backed_owner, 1u64, 2u64, @geometry_fields[..]) == |references|::RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS);
+    require_true(|references|::validate_resident_owner_fields_with_custody(backed_owner, region_field.found, 1u64, 2u64, @geometry_fields[..]) == |references|::RESIDENT_STATUS_OK);
+}

@@ -1,0 +1,3 @@
+public domain [u16; 4]::Component requires self[3] == 0;
+
+public machine test() -> u8 { 42 }

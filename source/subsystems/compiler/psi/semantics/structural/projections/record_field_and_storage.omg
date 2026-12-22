@@ -245,3 +245,83 @@ public machine stored_descriptor_paths(
         }
     }
 }
+
+// Mirrors `record_field::observed_contract_field_declaration` vs `observed_field_declaration`.
+public const FIELD_TYPE_SCALAR: u8 = 0u8;
+public const FIELD_TYPE_STRUCTURAL: u8 = 1u8;
+public const FIELD_TYPE_ERASED: u8 = 2u8;
+
+public data ContractFieldDeclaration [copy] {
+    field_id: u64;
+    is_erased_relevance: bool8;
+    field_type_kind: u8;
+    has_scalar_type: bool8;
+    scalar_type_id: u32;
+    structural_type_id: u64;
+}
+
+public data ContractFieldLookup [copy] {
+    found: bool8;
+    field: ContractFieldDeclaration;
+}
+
+machine empty_contract_field(
+) -> ContractFieldDeclaration
+    reaches none {
+    ContractFieldDeclaration {
+        field_id: 0u64,
+        is_erased_relevance: false,
+        field_type_kind: 0u8,
+        has_scalar_type: false,
+        scalar_type_id: 0u32,
+        structural_type_id: 0u64
+    }
+}
+
+machine find_contract_field_loop(
+    fields: @[ContractFieldDeclaration],
+    target_field_id: u64,
+    allow_erased: bool8,
+    field_index: u64
+) -> ContractFieldLookup
+    requires field_index <= fields.length
+    reaches none
+    terminates by fields.length - field_index {
+    match field_index == fields.length {
+        true -> ContractFieldLookup { found: false, field: empty_contract_field() },
+        false -> {
+            let candidate: ContractFieldDeclaration = fields[field_index];
+            let relevance_ok: bool8 = allow_erased || !candidate.is_erased_relevance;
+            match candidate.field_id == target_field_id && relevance_ok {
+                true -> ContractFieldLookup { found: true, field: candidate },
+                false -> find_contract_field_loop(fields, target_field_id, allow_erased, field_index + 1u64)
+            }
+        }
+    }
+}
+
+// Resolves a field declaration for contract/predicate inspection, including erased fields.
+public machine observed_contract_field_declaration(
+    container_is_record_or_case: bool8,
+    fields: @[ContractFieldDeclaration],
+    target_field_id: u64
+) -> ContractFieldLookup
+    reaches none {
+    match container_is_record_or_case && target_field_id != 0u64 {
+        false -> ContractFieldLookup { found: false, field: empty_contract_field() },
+        true -> find_contract_field_loop(fields, target_field_id, true, 0u64)
+    }
+}
+
+// Resolves a represented (non-erased) field declaration by ID (`live_field_by_id`).
+public machine observed_live_field_declaration(
+    container_is_record_or_case: bool8,
+    fields: @[ContractFieldDeclaration],
+    target_field_id: u64
+) -> ContractFieldLookup
+    reaches none {
+    match container_is_record_or_case && target_field_id != 0u64 {
+        false -> ContractFieldLookup { found: false, field: empty_contract_field() },
+        true -> find_contract_field_loop(fields, target_field_id, false, 0u64)
+    }
+}

@@ -18,6 +18,7 @@ public machine field_layout(
             fields(locals, out, 0);
             out.domains = locals.domains;
             out.field_count = locals.total;
+            out.place_count = locals.count;
             true
         }
     }

@@ -28,6 +28,16 @@ machine reads(
     inst.reads_flags || inst.opcode == |ir|::SEL_OP_MAT_BOOL || inst.opcode == |ir|::SEL_OP_CSEL
 }
 
+// A call destroys the condition-code unit even when its implicit
+// clobber was not materialized as an explicit flag destination.
+public machine
+    clobbers(inst: |ir|::SelectedInstructionEntry)
+    -> bool8 {
+    let op: u8 = inst.opcode;
+    inst.writes_flags || op == |ir|::SEL_OP_CMP_RR || op == |ir|::SEL_OP_CMP_RI || op == |ir|::SEL_OP_CMP_ZERO || op == |ir|::SEL_OP_TEST_RR || op == |ir|::SEL_OP_TEST_RI
+        || op == |ir|::SEL_OP_CALL_DIRECT || op == |ir|::SEL_OP_CALL_EXTERNAL
+}
+
 public machine scalar_compare(
     inst: |ir|::SelectedInstructionEntry
 ) -> bool8 {

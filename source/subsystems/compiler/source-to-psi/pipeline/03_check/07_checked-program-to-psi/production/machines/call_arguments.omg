@@ -129,11 +129,12 @@ machine scalar_argument(
     }
 }
 
-machine owned_argument(
+public machine owned_argument(
     record: |codec|::PublishedStructuralTypeSpec,
     moved: bool8
 ) -> bool8 {
     transition {
+        record.multiplicity == |tags|::MULTIPLICITY_LINEAR -> moved,
         record.owns_linear_claim || !record.descriptor_cleanup -> false,
         record.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> !moved,
         record.multiplicity == |tags|::MULTIPLICITY_AFFINE -> moved,

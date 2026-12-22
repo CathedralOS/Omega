@@ -590,7 +590,8 @@ machine settle(
                         _ -> {
                             let moved: |codec|::PublishedStructArg = input.struct_args[at];
                             match moved.seg_count == 0 {
-                                true -> moved.access == |tags|::ACCESS_OWNED && param.multiplicity == |tags|::MULTIPLICITY_AFFINE,
+                                true ->
+                                    moved.access == |tags|::ACCESS_OWNED && (param.multiplicity == |tags|::MULTIPLICITY_AFFINE || param.multiplicity == |tags|::MULTIPLICITY_LINEAR),
                                 false -> complement(input, param, moved)
                             }
                         }

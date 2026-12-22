@@ -171,7 +171,7 @@ public machine leaf_arity(
     }
 }
 
-public const MAX_CALL_SITES: u64 = 1024;
+public const MAX_CALL_SITES: u64 = |names|::PROGRAM_ROWS;
 
 // A sealed operation is selected by the target, independently of the
 // host's import table. Preserve this choice through graph and body decoding.
@@ -442,6 +442,7 @@ public machine crash_cause_count(
 // Field types in declaration order retain the exact storage codec through
 // scalar admission. Places and operation results use separate namespaces.
 public data FieldLayout [copy] {
+    place_count: u64;
     domains: |local_records|::Domains;
     parameters: |inputs|::Formals;
     first: [u16; |sets|::CAPACITY];
@@ -549,7 +550,7 @@ public data ScalarBlock [copy] {
     exit: ScalarExit;
 }
 
-public const MAX_BLOCKS: u64 = 1024;
+public const MAX_BLOCKS: u64 = |names|::PROGRAM_ROWS;
 public const MAX_BLOCKS_PER_MACHINE: u64 = 512;
 public const MAX_BLOCK_PARAMS: u64 = 1024;
 

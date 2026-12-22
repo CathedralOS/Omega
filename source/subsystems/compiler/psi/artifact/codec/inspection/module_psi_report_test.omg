@@ -791,7 +791,8 @@ machine build_evidence_section(
             require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 56u64, 101u64).ok);
             require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64u64, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
             require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 77u64, 3u64).ok);
-            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 85u64, "\x0b\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+            require_ok(|bytes|::write_u16(@mutable bufs.evidence_buf[..], 85u64, |callable_contract|::PROOF_SYSTEM_MARKER_CURRENT).ok);
+            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 87u64, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
             |de|::dde_init(@mutable bufs.enc, "psi-obligation-evidence-fingerprint\0");
             |de|::dde_bytes(@mutable bufs.enc, @bufs.evidence_buf[48u64..98u64]);
             let digest: [u8; 32] = |de|::dde_finish(@bufs.enc);

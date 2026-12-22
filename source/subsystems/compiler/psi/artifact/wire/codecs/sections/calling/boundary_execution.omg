@@ -16,11 +16,14 @@ public const STATIC_INTERRUPT_ARRIVAL_FRAME: u8 = 17u8;
 public const ALPHA_CONSOLE_READ_BYTE: u8 = 19u8;
 public const ALPHA_CONSOLE_WRITE_BYTE: u8 = 20u8;
 public const CORE_RESIDENT: u8 = 21u8;
+public const CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 22u8;
+public const CORE_EACH: u8 = 23u8;
 
 public data Execution [copy] {
     tag: u8;
     operation: u8;
     id: u64;
+    secondary_id: u64;
 }
 
 public data ReadResult [copy] {
@@ -33,13 +36,13 @@ machine valid_tag(
 ) -> bool8 {
     tag == PROVIDER || tag == ACCESS_VIEW || (tag >= STATIC_INTERRUPT_INSTALL && tag <= STATIC_INTERRUPT_FINISH_COMPLETION) || tag == HOSTED_PRIMITIVE
         || tag == NUMERIC_PRIMITIVE || tag == LAYOUT_TARGET_FACTS || tag == OWNED_ACTIVATION || tag == STATIC_INTERRUPT_ARRIVAL_FRAME || tag == ALPHA_CONSOLE_READ_BYTE
-        || tag == ALPHA_CONSOLE_WRITE_BYTE || tag == CORE_RESIDENT
+        || tag == ALPHA_CONSOLE_WRITE_BYTE || tag == CORE_RESIDENT || tag == CORE_RESIDENT_PINNED_FIELD_MUT || tag == CORE_EACH
 }
 
 machine has_operation(
     tag: u8
 ) -> bool8 {
-    tag == HOSTED_PRIMITIVE || tag == OWNED_ACTIVATION || tag == CORE_RESIDENT
+    tag == HOSTED_PRIMITIVE || tag == OWNED_ACTIVATION || tag == CORE_RESIDENT || tag == CORE_EACH
 }
 
 machine valid_operation(
@@ -48,7 +51,8 @@ machine valid_operation(
 ) -> bool8 {
     transition {
         tag == OWNED_ACTIVATION -> operation == 0 || (operation >= 2 && operation <= 13),
-        tag == CORE_RESIDENT -> operation == 10 || operation == 11 || operation == 12 || operation == 14,
+        tag == CORE_RESIDENT -> operation <= 15u8,
+        tag == CORE_EACH -> operation <= 24u8,
         _ -> operation == 0
     }
 }
@@ -74,9 +78,23 @@ public machine read(
                         true -> |wire|::read_id(reader, bytes),
                         false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 }
                     };
-                    ReadResult {
-                        status: id.status,
-                        value: Execution { tag: tag.value, operation: operation.value, id: id.value }
+                    transition {
+                        id.status != |codec|::CODEC_OK -> ReadResult { status: id.status, .. },
+                        _ -> {
+                            let secondary_id: |wire|::ReadU64Result = match has_secondary_identity(tag.value) {
+                                true -> |wire|::read_id(reader, bytes),
+                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 }
+                            };
+                            ReadResult {
+                                status: secondary_id.status,
+                                value: Execution {
+                                    tag: tag.value,
+                                    operation: operation.value,
+                                    id: id.value,
+                                    secondary_id: secondary_id.value
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -87,7 +105,13 @@ public machine read(
 machine has_identity(
     tag: u8
 ) -> bool8 {
-    tag == HOSTED_PRIMITIVE
+    tag == HOSTED_PRIMITIVE || tag == CORE_RESIDENT_PINNED_FIELD_MUT
+}
+
+machine has_secondary_identity(
+    tag: u8
+) -> bool8 {
+    tag == CORE_RESIDENT_PINNED_FIELD_MUT
 }
 
 // Validate the whole payload before emitting the tag. No variant may
@@ -101,15 +125,21 @@ public machine write(
         !valid_tag(value.tag) || !valid_operation(value.tag, value.operation) -> |codec|::CODEC_ERR_INVALID_TAG,
         has_identity(value.tag) && value.id == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_identity(value.tag) && value.id != 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        has_secondary_identity(value.tag) && value.secondary_id == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_secondary_identity(value.tag) && value.secondary_id != 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let status: u8 = |wire|::write_u8(writer, bytes, value.tag);
             let operation: u8 = match status == |codec|::CODEC_OK && has_operation(value.tag) {
                 true -> |wire|::write_u8(writer, bytes, value.operation),
                 false -> status
             };
-            match operation == |codec|::CODEC_OK && has_identity(value.tag) {
+            let first_id: u8 = match operation == |codec|::CODEC_OK && has_identity(value.tag) {
                 true -> |wire|::write_id(writer, bytes, value.id),
                 false -> operation
+            };
+            match first_id == |codec|::CODEC_OK && has_secondary_identity(value.tag) {
+                true -> |wire|::write_id(writer, bytes, value.secondary_id),
+                false -> first_id
             }
         }
     }

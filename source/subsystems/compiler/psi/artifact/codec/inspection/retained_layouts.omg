@@ -1,0 +1,453 @@
+// A checked body uses machine-local indices. Retain only the populated
+// prefixes, and restore those same indices when checking a call or lowering
+// one machine. A scalar-only program has no places, fields or domains.
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/layout/native_record_places.omg as homes;
+use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/machines/record_results.omg as returns;
+use {psi_artifact_wire}/codecs/machines/result_choices.omg as choices;
+use {psi_artifact_wire}/codecs/layout/record_write_frames.omg as frames;
+use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as crash_routes;
+use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
+
+// Mirror the checked body, replacing only its three variable-length tables.
+// Exhaustive constructors make changes to either representation visible here.
+public data Body [copy] {
+    semantic_declaration: u32;
+    contract: [u8; 32];
+    has_services: bool8;
+    origins: |inputs|::Origins;
+    record_result: |inputs|::RecordResult;
+    layout: Span;
+    ok: bool8;
+    tail_count: u64;
+    crash_exit_count: u64;
+    call_obligation_count: u64;
+    reference_obligation_count: u64;
+    has_indirect_call: bool8;
+    has_opaque_local_write: bool8;
+    has_guarded_call: bool8;
+    has_trapping_integer: bool8;
+    has_safety_obligations: bool8;
+    has_data_obligations: bool8;
+    has_runtime_arrival: bool8;
+    // None is the conservative ceiling. Only Some([]) proves an empty frame.
+    has_empty_write_frame: bool8;
+    frame: |frames|::Frame;
+    cyclic: bool8;
+    termination_guaranteed: bool8;
+    declared_must_crash: bool8;
+    crash_mask: u8;
+    routes: |crash_routes|::RoutePredicates;
+    next_offset: u64;
+    parameter_count: u64;
+    operation_count: u64;
+    argument_end: u64;
+    entry_block: u64;
+    first_block: u64;
+    block_count: u64;
+    site_count: u64;
+    result: |scalar|::ScalarValue;
+    requirements: Clauses;
+    first_call_obligation: u64;
+    last_call_obligation: u64;
+    // The normal clause is an obligation even when no operation needs a seal.
+    result_bound: Result;
+}
+
+public data Result [copy] {
+    // Resolve field contents and the scalar result binder on the same
+    // return edge. A relational bound alone cannot forward an expression.
+    exit_conditions: Clauses;
+    fields: |returns|::Span;
+    choices: |choices|::Span;
+    // Equality also constrains the expression returned on each normal path.
+    expression: |conditions|::Term;
+    present: bool8;
+    count: u64;
+    range: |ranges|::ScalarInterval;
+}
+
+public machine compact_body(
+    body: @|scalar|::ScalarBodyResult,
+    layout: Span,
+    requirements: Clauses,
+    exits: Clauses
+) -> Body {
+    Body {
+        semantic_declaration: body.semantic_declaration,
+        contract: body.contract,
+        has_services: body.has_services,
+        origins: body.origins,
+        record_result: body.record_result,
+        layout: layout,
+        ok: body.ok,
+        tail_count: body.tail_count,
+        crash_exit_count: body.crash_exit_count,
+        call_obligation_count: body.call_obligation_count,
+        reference_obligation_count: body.reference_obligation_count,
+        has_indirect_call: body.has_indirect_call,
+        has_opaque_local_write: body.has_opaque_local_write,
+        has_guarded_call: body.has_guarded_call,
+        has_trapping_integer: body.has_trapping_integer,
+        has_safety_obligations: body.has_safety_obligations,
+        has_data_obligations: body.has_data_obligations,
+        has_runtime_arrival: body.has_runtime_arrival,
+        has_empty_write_frame: body.has_empty_write_frame,
+        frame: body.frame,
+        cyclic: body.cyclic,
+        termination_guaranteed: body.termination_guaranteed,
+        declared_must_crash: body.declared_must_crash,
+        crash_mask: body.crash_mask,
+        routes: body.routes,
+        next_offset: body.next_offset,
+        parameter_count: body.parameter_count,
+        operation_count: body.operation_count,
+        argument_end: body.argument_end,
+        entry_block: body.entry_block,
+        first_block: body.first_block,
+        block_count: body.block_count,
+        site_count: body.site_count,
+        result: body.result,
+        requirements: requirements,
+        first_call_obligation: body.first_call_obligation,
+        last_call_obligation: body.last_call_obligation,
+        result_bound: Result {
+            exit_conditions: exits,
+            fields: body.result_bound.fields,
+            choices: body.result_bound.choices,
+            expression: body.result_bound.expression,
+            present: body.result_bound.present,
+            count: body.result_bound.count,
+            range: body.result_bound.range
+        }
+    }
+}
+
+public machine expand_body(
+    body: @Body,
+    layout: |scalar|::FieldLayout,
+    requirements: |conditions|::Conditions,
+    exits: |conditions|::Conditions
+) -> |scalar|::ScalarBodyResult {
+    |scalar|::ScalarBodyResult {
+        semantic_declaration: body.semantic_declaration,
+        contract: body.contract,
+        has_services: body.has_services,
+        origins: body.origins,
+        record_result: body.record_result,
+        layout: layout,
+        ok: body.ok,
+        tail_count: body.tail_count,
+        crash_exit_count: body.crash_exit_count,
+        call_obligation_count: body.call_obligation_count,
+        reference_obligation_count: body.reference_obligation_count,
+        has_indirect_call: body.has_indirect_call,
+        has_opaque_local_write: body.has_opaque_local_write,
+        has_guarded_call: body.has_guarded_call,
+        has_trapping_integer: body.has_trapping_integer,
+        has_safety_obligations: body.has_safety_obligations,
+        has_data_obligations: body.has_data_obligations,
+        has_runtime_arrival: body.has_runtime_arrival,
+        has_empty_write_frame: body.has_empty_write_frame,
+        frame: body.frame,
+        cyclic: body.cyclic,
+        termination_guaranteed: body.termination_guaranteed,
+        declared_must_crash: body.declared_must_crash,
+        crash_mask: body.crash_mask,
+        routes: body.routes,
+        next_offset: body.next_offset,
+        parameter_count: body.parameter_count,
+        operation_count: body.operation_count,
+        argument_end: body.argument_end,
+        entry_block: body.entry_block,
+        first_block: body.first_block,
+        block_count: body.block_count,
+        site_count: body.site_count,
+        result: body.result,
+        requirements: requirements,
+        first_call_obligation: body.first_call_obligation,
+        last_call_obligation: body.last_call_obligation,
+        result_bound: |scalar|::ResultBound {
+            exit_conditions: exits,
+            fields: body.result_bound.fields,
+            choices: body.result_bound.choices,
+            expression: body.result_bound.expression,
+            present: body.result_bound.present,
+            count: body.result_bound.count,
+            range: body.result_bound.range
+        }
+    }
+}
+
+public data Clauses [copy] {
+    first: u64;
+    count: u64;
+}
+
+public data Span [copy] {
+    parameters: |inputs|::Formals;
+    byte_views: |sets|::PlaceSet;
+    first_place: u64;
+    place_count: u64;
+    first_field: u64;
+    field_count: u64;
+    first_domain: u64;
+    domain_count: u64;
+}
+
+data Place [copy] {
+    first: u16;
+    element: |scalar|::ScalarType;
+    frame: bool8;
+}
+
+data Field [copy] {
+    ty: |scalar|::ScalarType;
+    key: |homes|::FieldKey;
+    source: u16;
+}
+
+// Preserve the previous aggregate storage for 1,024 maximal record layouts.
+// Owners share each pool independently, including empty ranges.
+public data Tables {
+    place_count: u64;
+    places: [Place; 262144];
+    field_count: u64;
+    fields: [Field; 327680];
+    domain_count: u64;
+    domains: [|homes|::Domain; 65536];
+    clause_count: u64;
+    clauses: [|conditions|::Comparison; 65536];
+}
+
+public machine reset(
+    tables: @mutable Tables
+) {
+    tables.place_count = 0;
+    tables.field_count = 0;
+    tables.domain_count = 0;
+    tables.clause_count = 0;
+}
+
+public machine retain(
+    tables: @mutable Tables,
+    layout: @|scalar|::FieldLayout,
+    span: @mutable Span
+) -> bool8 {
+    transition {
+        layout.place_count > layout.first.length || tables.place_count > tables.places.length || layout.place_count > tables.places.length - tables.place_count ->
+            false,
+        layout.field_count > layout.fields.length || tables.field_count > tables.fields.length || layout.field_count > tables.fields.length - tables.field_count ->
+            false,
+        layout.domains.count > layout.domains.rows.length || tables.domain_count > tables.domains.length || layout.domains.count > tables.domains.length - tables.domain_count ->
+            false,
+        _ -> {
+            span.parameters = layout.parameters;
+            span.byte_views = layout.byte_views;
+            span.first_place = tables.place_count;
+            span.place_count = layout.place_count;
+            store_places(@mutable tables.places[tables.place_count..tables.place_count + layout.place_count], layout, layout.place_count);
+            tables.place_count = tables.place_count + layout.place_count;
+            span.first_field = tables.field_count;
+            span.field_count = layout.field_count;
+            store_fields(@mutable tables.fields[tables.field_count..tables.field_count + layout.field_count], layout, layout.field_count);
+            tables.field_count = tables.field_count + layout.field_count;
+            span.first_domain = tables.domain_count;
+            span.domain_count = layout.domains.count;
+            store_domains(@mutable tables.domains[tables.domain_count..tables.domain_count + layout.domains.count], layout, layout.domains.count);
+            tables.domain_count = tables.domain_count + layout.domains.count;
+            true
+        }
+    }
+}
+
+public machine restore(
+    tables: @Tables,
+    span: @Span,
+    layout: @mutable |scalar|::FieldLayout
+) -> bool8 {
+    transition {
+        tables.place_count > tables.places.length || span.first_place > tables.place_count || span.place_count > tables.place_count - span.first_place || span.place_count > layout.first.length ->
+            false,
+        tables.field_count > tables.fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length ->
+            false,
+        tables.domain_count > tables.domains.length || span.first_domain > tables.domain_count || span.domain_count > tables.domain_count - span.first_domain || span.domain_count > layout.domains.rows.length ->
+            false,
+        _ -> {
+            layout.parameters = span.parameters;
+            layout.byte_views = span.byte_views;
+            layout.place_count = span.place_count;
+            load_places(@tables.places[span.first_place..span.first_place + span.place_count], layout, span.place_count);
+            layout.field_count = span.field_count;
+            load_fields(@tables.fields[span.first_field..span.first_field + span.field_count], layout, span.field_count);
+            layout.domains.count = span.domain_count;
+            load_domains(@tables.domains[span.first_domain..span.first_domain + span.domain_count], layout, span.domain_count);
+            true
+        }
+    }
+}
+
+machine store_places(
+    rows: @mutable [Place],
+    layout: @|scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.first.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            rows[i].first = layout.first[i];
+            rows[i].element = layout.array_elements[i];
+            rows[i].frame = layout.frame_required[i];
+            store_places(rows, layout, i)
+        }
+    }
+}
+
+machine load_places(
+    rows: @[Place],
+    layout: @mutable |scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.first.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            layout.first[i] = rows[i].first;
+            layout.array_elements[i] = rows[i].element;
+            layout.frame_required[i] = rows[i].frame;
+            load_places(rows, layout, i)
+        }
+    }
+}
+
+machine store_fields(
+    rows: @mutable [Field],
+    layout: @|scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.fields.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            rows[i].ty = layout.fields[i];
+            rows[i].key = layout.field_keys[i];
+            rows[i].source = layout.element_sources[i];
+            store_fields(rows, layout, i)
+        }
+    }
+}
+
+machine load_fields(
+    rows: @[Field],
+    layout: @mutable |scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.fields.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            layout.fields[i] = rows[i].ty;
+            layout.field_keys[i] = rows[i].key;
+            layout.element_sources[i] = rows[i].source;
+            load_fields(rows, layout, i)
+        }
+    }
+}
+
+machine store_domains(
+    rows: @mutable [|homes|::Domain],
+    layout: @|scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.domains.rows.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            rows[i] = layout.domains.rows[i];
+            store_domains(rows, layout, i)
+        }
+    }
+}
+
+machine load_domains(
+    rows: @[|homes|::Domain],
+    layout: @mutable |scalar|::FieldLayout,
+    left: u64
+)
+    requires left <= rows.length && left <= layout.domains.rows.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            let i: u64 = left - 1;
+            layout.domains.rows[i] = rows[i];
+            load_domains(rows, layout, i)
+        }
+    }
+}
+
+public machine retain_clauses(
+    tables: @mutable Tables,
+    input: @|conditions|::Conditions,
+    span: @mutable Clauses
+) -> bool8 {
+    let first: u64 = tables.clause_count;
+    let count: u64 = input.count;
+    transition {
+        count > input.rows.length || first > tables.clauses.length || count > tables.clauses.length - first -> false,
+        _ -> {
+            copy_clauses(@input.rows[..count], @mutable tables.clauses[first..first + count], count);
+            span.first = first;
+            span.count = count;
+            tables.clause_count = first + count;
+            true
+        }
+    }
+}
+
+public machine restore_clauses(
+    tables: @Tables,
+    span: Clauses,
+    output: @mutable |conditions|::Conditions
+) -> bool8 {
+    let first: u64 = span.first;
+    let count: u64 = span.count;
+    transition {
+        count > output.rows.length || tables.clause_count > tables.clauses.length || first > tables.clause_count || count > tables.clause_count - first -> false,
+        _ -> {
+            copy_clauses(@tables.clauses[first..first + count], @mutable output.rows[..count], count);
+            output.count = count;
+            true
+        }
+    }
+}
+
+machine copy_clauses(
+    source: @[|conditions|::Comparison],
+    destination: @mutable [|conditions|::Comparison],
+    left: u64
+)
+    requires left <= source.length && left <= destination.length
+    terminates by left {
+    transition left == 0 {
+        true -> {},
+        false -> {
+            destination[left - 1] = source[left - 1];
+            copy_clauses(source, destination, left - 1)
+        }
+    }
+}

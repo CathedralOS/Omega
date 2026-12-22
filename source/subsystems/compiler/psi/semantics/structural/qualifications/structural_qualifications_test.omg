@@ -1037,3 +1037,53 @@ public machine test_collect_borrowed_block_params_heapsort_large()
     assert_true(count_dup_blk == 62u64);
     assert_true(out_places[0u64] == 20u64 && out_places[61u64] == 630u64);
 }
+
+public machine test_referent_cast_denial_and_core_memory_permissions()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap {
+    // aeb5fc202f: absent membership on Referent subject with excluded routes denies establishment (no ICE).
+    assert_true(|sqe|::sq_cast_requires_denied_establishment(|mv|::MEMBERSHIP_ABSENT, |mv|::SUBJ_REFERENT, true, true));
+    assert_true(!|sqe|::sq_cast_requires_denied_establishment(|mv|::MEMBERSHIP_ABSENT, |mv|::SUBJ_WHOLE, true, true));
+    assert_true(|sqe|::sq_cast_requires_denied_establishment(|mv|::MEMBERSHIP_FALSE, |mv|::SUBJ_WHOLE, true, true));
+    assert_true(!|sqe|::sq_cast_requires_denied_establishment(|mv|::MEMBERSHIP_TRUE, |mv|::SUBJ_REFERENT, true, true));
+    assert_true(!|sqe|::sq_cast_requires_denied_establishment(|mv|::MEMBERSHIP_ABSENT, |mv|::SUBJ_REFERENT, true, false));
+    // Unknown tags fail closed as denied.
+    assert_true(|sqe|::sq_cast_requires_denied_establishment(9u8, |mv|::SUBJ_WHOLE, false, false));
+
+    // AccessView accepts Extent, BackedRange, and any backing_range_region_field carrier.
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_ACCESS_VIEW, 0u8, |op|::BACKING_IDENT_EXTENT, false, |op|::BORROW_ACCESS_SHARED) == |op|::BORROW_ACCESS_SHARED);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_ACCESS_VIEW, 0u8, |op|::BACKING_IDENT_BACKED_RANGE, false, |op|::BORROW_ACCESS_MUTABLE) == |op|::BORROW_ACCESS_MUTABLE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_ACCESS_VIEW, 0u8, |op|::BACKING_IDENT_OTHER, true, |op|::BORROW_ACCESS_SHARED) == |op|::BORROW_ACCESS_SHARED);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_ACCESS_VIEW, 0u8, |op|::BACKING_IDENT_OTHER, false, |op|::BORROW_ACCESS_SHARED) == |op|::BORROW_ACCESS_NONE);
+
+    // CoreResident (all 16 ops): shared borrows (4, 7, 10), mutable borrows (5, 6, 11), non-borrows (0..3, 8..9, 12..15), unknown (16).
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_SHARED, 0u8, false, 0u8) == |op|::BORROW_ACCESS_SHARED);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_PINNED_AS_REF, 0u8, false, 0u8) == |op|::BORROW_ACCESS_SHARED);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_SLICE, 0u8, false, 0u8) == |op|::BORROW_ACCESS_SHARED);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_MUT, 0u8, false, 0u8) == |op|::BORROW_ACCESS_MUTABLE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_PINNED_MUT, 0u8, false, 0u8) == |op|::BORROW_ACCESS_MUTABLE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_SLICE_MUT, 0u8, false, 0u8) == |op|::BORROW_ACCESS_MUTABLE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_ADOPT_ZEROED, 0u8, false, 0u8) == |op|::BORROW_ACCESS_NONE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_RELOCATE, 0u8, false, 0u8) == |op|::BORROW_ACCESS_NONE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT, 16u8, 0u8, false, 0u8) == |op|::BORROW_ACCESS_NONE);
+
+    // CoreResidentPinnedFieldMut grants MutableBorrow and is a sealed borrowed-view execution.
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8, 0u8, false, 0u8) == |op|::BORROW_ACCESS_MUTABLE);
+    assert_true(|sqe|::sq_is_sealed_borrowed_view_execution(|op|::EXEC_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8));
+
+    // CoreEach (all 25 ops): BorrowOne(14)/SparseBorrowOne(23) -> Shared; BorrowOneMut(15)/SparseBorrowOneMut(24) -> Mutable; others & unknown -> None.
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_BORROW_ONE, 0u8, false, 0u8) == |op|::BORROW_ACCESS_SHARED);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_SPARSE_BORROW_ONE, 0u8, false, 0u8) == |op|::BORROW_ACCESS_SHARED);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_BORROW_ONE_MUT, 0u8, false, 0u8) == |op|::BORROW_ACCESS_MUTABLE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_SPARSE_BORROW_ONE_MUT, 0u8, false, 0u8) == |op|::BORROW_ACCESS_MUTABLE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_SPLIT, 0u8, false, 0u8) == |op|::BORROW_ACCESS_NONE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_SPARSE_SPLIT_ONE, 0u8, false, 0u8) == |op|::BORROW_ACCESS_NONE);
+    assert_true(|sqe|::sq_borrowed_provider_access(|op|::EXEC_CORE_EACH, 25u8, 0u8, false, 0u8) == |op|::BORROW_ACCESS_NONE);
+
+    // Sealed borrowed-view predicate checks.
+    assert_true(|sqe|::sq_is_sealed_borrowed_view_execution(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_SLICE));
+    assert_true(|sqe|::sq_is_sealed_borrowed_view_execution(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_SLICE_MUT));
+    assert_true(!|sqe|::sq_is_sealed_borrowed_view_execution(|op|::EXEC_CORE_RESIDENT, |op|::CORE_RESIDENT_BORROW_PINNED_MUT));
+    assert_true(|sqe|::sq_is_sealed_borrowed_view_execution(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
+    assert_true(!|sqe|::sq_is_sealed_borrowed_view_execution(|op|::EXEC_CORE_EACH, |op|::CORE_EACH_MERGE));
+}

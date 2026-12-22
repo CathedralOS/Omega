@@ -203,8 +203,9 @@ public data SemanticModuleResult [copy] {
 public const MAX_STRUCTURAL_TYPES: u64 = 768;
 // Every scalar machine owns at least one row of the reader's shared block
 // table, so a larger directory needs a larger scalar MAX_BLOCKS as well.
-public const MACHINE_WORDS: u64 = 16;
-public const MAX_MACHINES: u64 = MACHINE_WORDS * 64u64;
+public const MAX_MACHINES: u64 = |prefix|::PROGRAM_ROWS;
+// Each SelectMachine consumes one operation and has exactly one operand.
+public const MAX_OPERATIONS: u64 = 49152;
 public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 
 public data ModuleCatalogTables {
@@ -250,6 +251,7 @@ public data ModuleCatalogTables {
     declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
     declaration_contracts: [|callable_contract|::MachineContractSummary; MAX_MACHINES];
     machines: [MachineEntryRow; MAX_MACHINES];
+    descriptor_edges: [u64; MAX_OPERATIONS];
     target_layout_applications: [|layouts|::TargetLayoutApplicationRow; 512];
     native_layouts: [|layouts|::NativeLayoutRecordRow; MAX_STRUCTURAL_TYPES];
 }
@@ -430,6 +432,8 @@ machine decode_machines_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     out_machines: @mutable [MachineEntryRow],
+    edges: @mutable [u64],
+    first_edge: u64,
     machine_index: u64,
     machine_count: u64,
     has_previous: bool8,
@@ -453,6 +457,8 @@ machine decode_machines_loop(
                 reader,
                 bytes,
                 @mutable out_machines[machine_index].body,
+                edges,
+                first_edge,
                 scope,
                 formals,
                 descriptors,
@@ -489,10 +495,13 @@ machine decode_machines_loop(
                                 _ -> {
                                     out_machines[machine_index].start = start_offset;
                                     out_machines[machine_index].end = end_offset;
+                                    let next_edge: u64 = out_machines[machine_index].body.selected.end;
                                     decode_machines_loop(
                                         reader,
                                         bytes,
                                         out_machines,
+                                        edges,
+                                        next_edge,
                                         machine_index + 1u64,
                                         machine_count,
                                         true,
@@ -529,10 +538,12 @@ public machine decode_machines_catalog(
     mutable goals: [|evidence|::GoalLink; 1];
     mutable formals: [|callable_contract|::CallableContractRow; 1];
     mutable descriptors: [|callable_contract|::MachineDescriptorRow; 1];
+    mutable edges: [u64; 1];
     decode_machines_catalog_with_sites(
         bytes,
         offset,
         out_machines,
+        @mutable edges[..0],
         |machine_body|::CallableScope::Detached,
         @formals[..0],
         @descriptors[..0],
@@ -546,6 +557,7 @@ public machine decode_machines_catalog_with_sites(
     bytes: @[u8],
     offset: u64,
     out_machines: @mutable [MachineEntryRow],
+    edges: @mutable [u64],
     scope: |machine_body|::CallableScope,
     formals: @[|callable_contract|::CallableContractRow],
     descriptors: @[|callable_contract|::MachineDescriptorRow],
@@ -572,6 +584,8 @@ public machine decode_machines_catalog_with_sites(
                 @mutable reader,
                 bytes,
                 out_machines,
+                edges,
+                0u64,
                 0u64,
                 count_result.value,
                 false,
@@ -626,6 +640,7 @@ machine decode_module_tail_stages(
                 bytes,
                 machines_offset,
                 @mutable tables.machines[..],
+                @mutable tables.descriptor_edges[..],
                 |machine_body|::CallableScope::Module {
                     contracts: counts.callable_contract_count,
                     descriptors: counts.callable_descriptor_count

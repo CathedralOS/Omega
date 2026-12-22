@@ -1190,38 +1190,41 @@ public machine load_retained<'source, 'catalog>(
 public machine scan_pages<'stage, 'library>(
     origin: Origin<'stage, 'library>,
     workspace: @mutable Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    slabs: @mutable |page_slabs|::PageSlabs,
     index: u64,
     end: u64
 ) -> bool8
     requires index <= end {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
-    scan_pages_loop(origin, workspace, additional, index, end)
+    transition slabs.scratch.length == 0 {
+        true -> false,
+        false -> scan_pages_loop(origin, workspace, additional, @mutable slabs.scratch[0].parsed, index, end)
+    }
 }
 
 machine scan_pages_loop<'stage, 'library>(
     origin: Origin<'stage, 'library>,
     workspace: @mutable Workspace,
     additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     index: u64,
     end: u64
 ) -> bool8
     requires index <= end
     terminates by end - index {
-    mutable restored: |batch|::ParsedSource;
     transition {
         index == end -> true,
-        index == 0 || index >= end || index >= workspace.files.length || !|packed|::read(additional, index - 1, @mutable restored.parsed) -> false,
+        index == 0 || index >= end || index >= workspace.files.length || !|packed|::read(additional, index - 1, restored) -> false,
         _ -> {
             let body: |custody|::TextSpan = workspace.files[index].source;
             let start: u64 = body.start;
             transition {
                 start > workspace.pool.length || body.len > workspace.pool.length - start -> false,
-                !page_imports(@workspace.pool[start..start + body.len], @restored.parsed, index, (index + 1) as u32, origin, @workspace.packages, @mutable workspace.requests, 0) ->
+                !page_imports(@workspace.pool[start..start + body.len], restored, index, (index + 1) as u32, origin, @workspace.packages, @mutable workspace.requests, 0) ->
                     false,
-                !workspace.captured.product && !workspace.child && workspace.successor_name.len == 0 && !scan_literals(@workspace.pool[start..start + body.len], @restored.parsed, (index + 1) as u32, @mutable workspace.successors.reservations, 0) ->
+                !workspace.captured.product && !workspace.child && workspace.successor_name.len == 0 && !scan_literals(@workspace.pool[start..start + body.len], restored, (index + 1) as u32, @mutable workspace.successors.reservations, 0) ->
                     false,
-                _ -> scan_pages_loop(origin, workspace, additional, index + 1, end)
+                _ -> scan_pages_loop(origin, workspace, additional, restored, index + 1, end)
             }
         }
     }
@@ -1514,7 +1517,15 @@ public machine parse_supplied(
             transition parsed {
                 |batch|::BatchResult::Complete { .. } -> {
                     mutable imports: |authored|::EntryImports;
-                    let status: u8 = match collect(workspace, @slabs.additional[..], @mutable imports, used, first, end) {
+                    let status: u8 = match slabs.scratch.length != 0 && collect(
+                            workspace,
+                            @slabs.additional[..],
+                            @mutable slabs.scratch[0].parsed,
+                            @mutable imports,
+                            used,
+                            first,
+                            end
+                        ) {
                         true -> |prelude|::extend_supplied(@imports, first, @mutable workspace.files[..], @mutable workspace.pool[..], selection, prepared),
                         false -> |prelude|::PRELUDE_INVALID_SOURCE
                     };
@@ -1545,6 +1556,7 @@ public machine parse_supplied(
     machine collect(
         workspace: @Workspace,
         additional: @[|batch|::ParsedSource],
+        restored: @mutable |syntax|::ParsedText,
         imports: @mutable |authored|::EntryImports,
         limit: u64,
         id: u64,
@@ -1552,19 +1564,17 @@ public machine parse_supplied(
     ) -> bool8
         requires id <= end
         terminates by end - id {
-        mutable restored: |batch|::ParsedSource;
         transition {
             id == end -> true,
-            id == 0 || id >= workspace.files.length || !|packed|::read(additional, id - 1, @mutable restored.parsed) -> false,
+            id == 0 || id >= workspace.files.length || !|packed|::read(additional, id - 1, restored) -> false,
             _ -> {
                 let file: |custody|::SourceFile = workspace.files[id];
                 let start: u64 = file.source.start;
                 let size: u64 = file.source.len;
                 transition {
                     limit > workspace.pool.length || start > limit || size > limit - start -> false,
-                    !page_imports(@workspace.pool[start..start + size], @restored.parsed, id, (id + 1) as u32, Origin::Build, @workspace.packages, imports, 0) ->
-                        false,
-                    _ -> collect(workspace, additional, imports, limit, id + 1, end)
+                    !page_imports(@workspace.pool[start..start + size], restored, id, (id + 1) as u32, Origin::Build, @workspace.packages, imports, 0) -> false,
+                    _ -> collect(workspace, additional, restored, imports, limit, id + 1, end)
                 }
             }
         }
@@ -1586,8 +1596,15 @@ public machine parse_range(
             |batch|::BatchResult::InvalidSource,
         first == end -> |batch|::BatchResult::Complete { count: 0 },
         end > 1 && |packed|::blocks_for(end - 1) > additional.length -> |batch|::BatchResult::PageCapacity,
+        slabs.scratch.length == 0 -> |batch|::BatchResult::PageCapacity,
         _ -> {
-            let result: |batch|::BatchResult = |batch|::parse_range(@workspace.files[..end], @workspace.pool[..used], first, additional);
+            let result: |batch|::BatchResult = |batch|::parse_range_with_scratch(
+                @workspace.files[..end],
+                @workspace.pool[..used],
+                first,
+                additional,
+                @mutable slabs.scratch[0].parsed
+            );
             transition result {
                 |batch|::BatchResult::Complete { count } ->
                     match count == end - 1 {
@@ -1811,21 +1828,9 @@ public machine resolve_selected(
             |resolver|::ModuleResult::InvalidPage { index: 1 },
         declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || (inputs.prepared.roots.deferred_bodies in |sources|::DeferredBodies::Imported) || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
-        declarations_only ->
-            |resolver|::resolve_imported_headers(
-                @inputs.pool[..length],
-                inputs.files[0],
-                roots,
-                @inputs.pool[..used],
-                |packed|::prefix(additional, count),
-                inputs.prepared.roots,
-                @inputs.prepared.imports[..import_count],
-                @mutable inputs.entry_binding,
-                additional_bindings,
-                resolved
-            ),
+        slabs.scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
         _ ->
-            |resolver|::resolve_imported_with_entry(
+            |resolver|::resolve_imports(
                 @inputs.pool[..length],
                 inputs.files[0],
                 roots,
@@ -1835,7 +1840,10 @@ public machine resolve_selected(
                 @inputs.prepared.imports[..import_count],
                 @mutable inputs.entry_binding,
                 additional_bindings,
-                resolved
+                resolved,
+                declarations_only,
+                "",
+                @mutable slabs.scratch[0].parsed
             )
     }
 }
@@ -1852,7 +1860,15 @@ public machine complete_deferred_bodies(
     transition {
         used > inputs.pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             |resolver|::ModuleResult::Capacity,
-        _ -> |resolver|::complete_deferred_bodies(@inputs.pool[..used], |packed|::prefix(additional, count), additional_bindings, resolved)
+        slabs.scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
+        _ ->
+            |resolver|::complete_deferred_bodies(
+                @inputs.pool[..used],
+                |packed|::prefix(additional, count),
+                additional_bindings,
+                resolved,
+                @mutable slabs.scratch[0].parsed
+            )
     }
 }
 
@@ -1883,29 +1899,52 @@ public machine type_selected(
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             |typing|::ModuleResult::Capacity,
-        declarations_only ->
-            |typing|::type_imported_headers(
-                @inputs.pool[..length],
-                roots,
-                @inputs.entry_binding,
-                @inputs.pool[..used],
-                |packed|::prefix(additional, count),
-                @additional_bindings[..count],
-                resolved,
-                typed,
-                typed_pages
-            ),
+        slabs.scratch.length == 0 -> |typing|::ModuleResult::Capacity,
         _ ->
-            |typing|::type_with_entry(
-                @inputs.pool[..length],
+            type_pages(
                 roots,
-                @inputs.entry_binding,
-                @inputs.pool[..used],
+                inputs,
                 |packed|::prefix(additional, count),
                 @additional_bindings[..count],
                 resolved,
                 typed,
-                typed_pages
+                typed_pages,
+                declarations_only,
+                @mutable slabs.scratch[0]
+            )
+    }
+}
+
+// Takes the whole scratch element so its pages can be borrowed separately.
+machine type_pages(
+    roots: @|parser|::ParsedRootItems,
+    inputs: @Workspace,
+    additional: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolver|::ResolvedPage],
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    typed_pages: @mutable [|typing|::TypedPage],
+    declarations_only: bool8,
+    scratch: @mutable |page_slabs|::Scratch
+) -> |typing|::ModuleResult {
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    transition length > used || used > inputs.pool.length {
+        true -> |typing|::ModuleResult::Capacity,
+        false ->
+            |typing|::type_imports(
+                @inputs.pool[..length],
+                roots,
+                @inputs.entry_binding,
+                @inputs.pool[..used],
+                additional,
+                additional_bindings,
+                resolved,
+                typed,
+                typed_pages,
+                declarations_only,
+                @mutable scratch.parsed,
+                @mutable scratch.types
             )
     }
 }

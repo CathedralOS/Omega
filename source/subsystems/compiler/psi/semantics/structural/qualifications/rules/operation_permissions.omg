@@ -939,3 +939,181 @@ public machine retain_unexposed_candidates(
 ) -> u64 {
     retain_unexposed_candidates_checked(candidates, exposed, exposed_count, out).count
 }
+
+// Mirrors `operation_permissions.rs` (`9c5499220b`, `33530268d7`, `5dac112bc0`, `aeb5fc202f`, `3921e43d68`):
+// `is_extent_access_view_boundary`, `borrowed_provider_access`, and sealed borrowed-view execution checks
+// for `AccessView` (`Extent` / `BackedRange` / `backing_range_region_field`),
+// `CoreResident` (16 ops `0..=15`), `CoreResidentPinnedFieldMut`, and `CoreEach` (25 ops `0..=24`).
+public const EXEC_OTHER: u8 = 0u8;
+public const EXEC_ACCESS_VIEW: u8 = 1u8;
+public const EXEC_OWNED_ACTIVATION: u8 = 2u8;
+public const EXEC_CORE_RESIDENT: u8 = 3u8;
+public const EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 4u8;
+public const EXEC_CORE_EACH: u8 = 5u8;
+
+public const ACT_LEASE_GET: u8 = 10u8;
+public const ACT_LEASE_GET_MUTABLE: u8 = 11u8;
+
+public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
+public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_RELOCATE: u8 = 15u8;
+
+public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_EMPTY: u8 = 6u8;
+public const CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_SPLIT: u8 = 10u8;
+public const CORE_EACH_MERGE: u8 = 11u8;
+public const CORE_EACH_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public const BORROW_ACCESS_NONE: u8 = 0u8;
+public const BORROW_ACCESS_SHARED: u8 = 1u8;
+public const BORROW_ACCESS_MUTABLE: u8 = 2u8;
+
+public const BACKING_IDENT_OTHER: u8 = 0u8;
+public const BACKING_IDENT_EXTENT: u8 = 1u8;
+public const BACKING_IDENT_BACKED_RANGE: u8 = 2u8;
+
+// Mirrors `Permissions::is_extent_access_view_boundary` (`aeb5fc202f`):
+// accepts `toolchain::Extent`, `toolchain::BackedRange`, or any carrier recognized
+// by `backing_range_region_field`.
+public machine extent_access_view_boundary_access(
+    execution_kind: u8,
+    backing_ident_kind: u8,
+    has_backing_range_region_field: bool8,
+    param0_access: u8
+) -> u8
+    reaches none {
+    let is_valid_access: bool8 = param0_access == BORROW_ACCESS_SHARED || param0_access == BORROW_ACCESS_MUTABLE;
+    let is_backing_carrier: bool8 = backing_ident_kind == BACKING_IDENT_EXTENT || backing_ident_kind == BACKING_IDENT_BACKED_RANGE || has_backing_range_region_field;
+    match execution_kind == EXEC_ACCESS_VIEW && is_backing_carrier && is_valid_access {
+        true -> param0_access,
+        false -> BORROW_ACCESS_NONE
+    }
+}
+
+machine core_resident_borrowed_provider_access(
+    sub_op: u8
+) -> u8
+    reaches none {
+    match sub_op {
+        4u8 -> BORROW_ACCESS_SHARED,
+        7u8 -> BORROW_ACCESS_SHARED,
+        10u8 -> BORROW_ACCESS_SHARED,
+        5u8 -> BORROW_ACCESS_MUTABLE,
+        6u8 -> BORROW_ACCESS_MUTABLE,
+        11u8 -> BORROW_ACCESS_MUTABLE,
+        0u8 -> BORROW_ACCESS_NONE,
+        1u8 -> BORROW_ACCESS_NONE,
+        2u8 -> BORROW_ACCESS_NONE,
+        3u8 -> BORROW_ACCESS_NONE,
+        8u8 -> BORROW_ACCESS_NONE,
+        9u8 -> BORROW_ACCESS_NONE,
+        12u8 -> BORROW_ACCESS_NONE,
+        13u8 -> BORROW_ACCESS_NONE,
+        14u8 -> BORROW_ACCESS_NONE,
+        15u8 -> BORROW_ACCESS_NONE,
+        _ -> BORROW_ACCESS_NONE
+    }
+}
+
+machine core_each_borrowed_provider_access(
+    sub_op: u8
+) -> u8
+    reaches none {
+    match sub_op {
+        14u8 -> BORROW_ACCESS_SHARED,
+        23u8 -> BORROW_ACCESS_SHARED,
+        15u8 -> BORROW_ACCESS_MUTABLE,
+        24u8 -> BORROW_ACCESS_MUTABLE,
+        0u8 -> BORROW_ACCESS_NONE,
+        1u8 -> BORROW_ACCESS_NONE,
+        2u8 -> BORROW_ACCESS_NONE,
+        3u8 -> BORROW_ACCESS_NONE,
+        4u8 -> BORROW_ACCESS_NONE,
+        5u8 -> BORROW_ACCESS_NONE,
+        6u8 -> BORROW_ACCESS_NONE,
+        7u8 -> BORROW_ACCESS_NONE,
+        8u8 -> BORROW_ACCESS_NONE,
+        9u8 -> BORROW_ACCESS_NONE,
+        10u8 -> BORROW_ACCESS_NONE,
+        11u8 -> BORROW_ACCESS_NONE,
+        12u8 -> BORROW_ACCESS_NONE,
+        13u8 -> BORROW_ACCESS_NONE,
+        16u8 -> BORROW_ACCESS_NONE,
+        17u8 -> BORROW_ACCESS_NONE,
+        18u8 -> BORROW_ACCESS_NONE,
+        19u8 -> BORROW_ACCESS_NONE,
+        20u8 -> BORROW_ACCESS_NONE,
+        21u8 -> BORROW_ACCESS_NONE,
+        22u8 -> BORROW_ACCESS_NONE,
+        _ -> BORROW_ACCESS_NONE
+    }
+}
+
+// Mirrors `Permissions::borrowed_provider_access` (`operation_permissions.rs` lines 1227-1309).
+public machine borrowed_provider_access(
+    execution_kind: u8,
+    sub_op: u8,
+    backing_ident_kind: u8,
+    has_backing_range_region_field: bool8,
+    view_param0_access: u8
+) -> u8
+    reaches none {
+    match execution_kind {
+        1u8 -> extent_access_view_boundary_access(execution_kind, backing_ident_kind, has_backing_range_region_field, view_param0_access),
+        3u8 -> core_resident_borrowed_provider_access(sub_op),
+        4u8 -> BORROW_ACCESS_MUTABLE,
+        5u8 -> core_each_borrowed_provider_access(sub_op),
+        _ -> BORROW_ACCESS_NONE
+    }
+}
+
+// Mirrors sealed borrowed-view boundary execution predicate in `operation_permissions.rs` (~line 3109).
+public machine is_sealed_borrowed_view_execution(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8
+    reaches none {
+    match execution_kind {
+        2u8 -> sub_op == ACT_LEASE_GET || sub_op == ACT_LEASE_GET_MUTABLE,
+        3u8 ->
+            sub_op == CORE_RESIDENT_BORROW_SHARED || sub_op == CORE_RESIDENT_BORROW_MUT || sub_op == CORE_RESIDENT_PINNED_AS_REF || sub_op == CORE_RESIDENT_BORROW_SLICE
+                || sub_op == CORE_RESIDENT_BORROW_SLICE_MUT,
+        4u8 -> true,
+        5u8 ->
+            sub_op == CORE_EACH_BORROW_ONE || sub_op == CORE_EACH_BORROW_ONE_MUT || sub_op == CORE_EACH_SPARSE_BORROW_ONE || sub_op == CORE_EACH_SPARSE_BORROW_ONE_MUT,
+        _ -> false
+    }
+}

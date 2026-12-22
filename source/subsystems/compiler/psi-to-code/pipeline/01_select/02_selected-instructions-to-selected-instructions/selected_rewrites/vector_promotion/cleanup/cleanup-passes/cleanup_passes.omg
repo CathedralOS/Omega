@@ -1,17 +1,6 @@
 // 1:1 Omega port of the core predicates and reachability/bit-width analyses
 // from `selected_rewrites/vector_promotion/cleanup_passes.rs`.
 
-public const COND_EQUAL: u32 = 0u32;
-public const COND_NOT_EQUAL: u32 = 1u32;
-public const COND_U64_LT: u32 = 2u32;
-public const COND_I64_LT: u32 = 3u32;
-public const COND_U64_GE: u32 = 4u32;
-public const COND_I64_GE: u32 = 5u32;
-public const COND_U64_LE: u32 = 6u32;
-public const COND_I64_LE: u32 = 7u32;
-public const COND_U64_GT: u32 = 8u32;
-public const COND_I64_GT: u32 = 9u32;
-
 public const EXT_SIGN_I8: u32 = 1u32;
 public const EXT_SIGN_I16: u32 = 2u32;
 public const EXT_SIGN_I32: u32 = 3u32;
@@ -24,29 +13,6 @@ public const EXT_EXTRACT_ZERO_SHIFT: u32 = 9u32;
 
 public const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 public const ALL_BITS_U64: u64 = 18446744073709551615u64;
-
-// Mirrors `cleanup_passes.rs::eval_select_condition`.
-public machine eval_select_condition(
-    cond: u32,
-    lhs: u64,
-    rhs: u64
-) -> bool8 {
-    let sl: u64 = lhs ^ SIGN_BIT_U64;
-    let sr: u64 = rhs ^ SIGN_BIT_U64;
-    match cond {
-        0u32 -> lhs == rhs,
-        1u32 -> lhs != rhs,
-        2u32 -> lhs < rhs,
-        3u32 -> sl < sr,
-        4u32 -> lhs >= rhs,
-        5u32 -> sl >= sr,
-        6u32 -> lhs <= rhs,
-        7u32 -> sl <= sr,
-        8u32 -> lhs > rhs,
-        9u32 -> sl > sr,
-        _ -> false
-    }
-}
 
 // Mirrors `split_x86_tbl_u8x16::bytes_already_valid`:
 // true iff every byte in `word` is `< 16 || >= 128`.

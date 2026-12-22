@@ -752,18 +752,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
 
     // Duplicate of existing 12-segment path is a no-op even when slices are full.
     let dup_path: [u64; 12] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        105u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 105u64
     ];
     |raae|::raa_decomposition_protect_slice(
         @mutable decomp_kind,
@@ -778,34 +767,10 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
 
     // Conservation & delegated cleanup over 14-segment descendant (> MAX_PATH_SEGMENTS = 8).
     let descendant14: [u64; 14] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        119u64,
-        777u64,
-        888u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 119u64, 777u64, 888u64
     ];
     let sibling12: [u64; 12] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        999u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 999u64
     ];
     assert_true(|raae|::raa_compare_path_slice(@dup_path[..], @sibling12[..]) < 0i8);
     assert_true(|raae|::raa_path_starts_with_slice(@descendant14[..], @descendant14[0u64..12u64]));
@@ -1242,4 +1207,18 @@ public machine test_resident_contents_unbounded_slices()
             }
         }
     }
+}
+
+public machine test_erased_component_disposition()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap {
+    assert_true(|raae|::raa_classify_erased_component_disposition(false, |acc|::ERASED_FIELD_TYPE_SCALAR) == |acc|::ERASED_DISP_PROCESS);
+    assert_true(|raae|::raa_classify_erased_component_disposition(false, |acc|::ERASED_FIELD_TYPE_STRUCTURAL) == |acc|::ERASED_DISP_PROCESS);
+    assert_true(|raae|::raa_classify_erased_component_disposition(true, |acc|::ERASED_FIELD_TYPE_ERASED) == |acc|::ERASED_DISP_SKIP);
+    assert_true(|acc|::erased_component_field_is_skipped(true, |acc|::ERASED_FIELD_TYPE_ERASED));
+    assert_true(!|acc|::erased_component_field_is_skipped(true, |acc|::ERASED_FIELD_TYPE_STRUCTURAL));
+    assert_true(|raae|::raa_classify_erased_component_disposition(true, |acc|::ERASED_FIELD_TYPE_SCALAR) == |acc|::ERASED_DISP_UNSUPPORTED);
+    assert_true(|raae|::raa_classify_erased_component_disposition(true, |acc|::ERASED_FIELD_TYPE_STRUCTURAL) == |acc|::ERASED_DISP_UNSUPPORTED);
+    assert_true(|raae|::raa_classify_erased_component_disposition(false, |acc|::ERASED_FIELD_TYPE_ERASED) == |acc|::ERASED_DISP_UNSUPPORTED);
+    assert_true(|raae|::raa_classify_erased_component_disposition(true, 7u8) == |acc|::ERASED_DISP_UNSUPPORTED);
 }

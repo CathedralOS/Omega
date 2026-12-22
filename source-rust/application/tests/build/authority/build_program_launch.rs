@@ -349,7 +349,6 @@ machine build(builder: @mutable BuildPlan) blocks? {
             programs: BuildProgramInvocation {
                 allow: true,
                 worker: Some(omega_bin()),
-                bindings: Vec::new(),
                 table,
             },
             ..Default::default()
@@ -441,7 +440,6 @@ fn ungranted_literal_and_computed_paths_fail_at_call_preserve_writes_and_skip_un
                 programs: BuildProgramInvocation {
                     allow: true,
                     worker: Some(omega_bin()),
-                    bindings: Vec::new(),
                     table,
                 },
                 ..Default::default()
@@ -564,8 +562,8 @@ fn staged_subset_delegation_remapped_child_ungranted_sibling_grandchild_and_unre
     }
     fs::write(parent.join("input.txt"), b"hello").unwrap();
 
-    let packer = build_tool(root, "packer");
-    let shader = build_tool(root, "shader");
+    let _packer = build_tool(&tools_dir, "packer");
+    let _shader = build_tool(&tools_dir, "shader");
 
     // 1. Benign staged `omega build` beside an unreadable/corrupt omega.lock must succeed.
     let benign = root.join("benign");
@@ -588,13 +586,13 @@ fn staged_subset_delegation_remapped_child_ungranted_sibling_grandchild_and_unre
     assert!(benign_out.status.success(), "{}", show(&benign_out));
 
     // 2. Delegated subset + directory remap `/tools` -> `/sdk` without any omega.lock!
-    // Parent holds `/tools/packer` and `/tools/shader`, delegates ONLY `["/tools/packer"]`
-    // remapped `/tools -> /sdk` to `textures`.
+    // Parent holds `/tools/packer` and `/tools/shader` via mapped `/tools`, delegates ONLY
+    // `["/tools/packer"]` remapped `/tools -> /sdk` to `textures`.
     fs::write(
         textures.join("build.omg"),
         r#"use {omega}/build/program.omg;
 machine build(builder: @mutable BuildPlan) blocks? {
-    let args: [@[u8]; 1] = ["copy-file"];
+    let args: [@[u8]; 4] = ["args", "", "two words", "last"];
     let result: |program|::RunResult = blocks? |program|::launch_program("/sdk/packer", @args[..]);
     transition result {
         |program|::RunResult::Exited { status } -> check(builder, status),
@@ -624,23 +622,11 @@ machine build(builder: @mutable BuildPlan) suspends? {
     );
     let child: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../textures" }, opts);
     suspends? Build::prepare_dependency(builder, child);
-    let needed: RequiredOutput = Build::require_artifact(builder, "receipt.txt");
-    let receipt_file: BuildPath = Build::output_path(builder, "receipt.txt");
-    let result: OutputCompletion = Build::complete_artifact(builder, needed, receipt_file);
-    transition result {
-        OutputCompletion::Sealed { receipt } -> installed(builder),
-        OutputCompletion::Retry { obligation, file } -> failed(builder, obligation)
-    }
-    machine installed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "parent" }; }
-    machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        Build::fail_artifact(builder, obligation, "missing delegated output");
-    }
+    builder.product = BuildProduct::Package { name: "parent" };
 }"#,
     )
     .unwrap();
 
-    let packer_str = packer.to_str().unwrap();
-    let shader_str = shader.to_str().unwrap();
     let dir_map = format!("{}::/tools", tools_dir.display());
     let staged_ok = run_omega(
         &parent,
@@ -656,30 +642,11 @@ machine build(builder: @mutable BuildPlan) suspends? {
             &dir_map,
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/packer",
-            packer_str,
-            "--program-read",
-            "input.txt",
-            "--program-write",
-            "receipt.txt",
-            "--program",
-            "/tools/shader",
-            shader_str,
             "build.omg",
         ],
     );
     assert!(staged_ok.status.success(), "{}", show(&staged_ok));
     assert!(!parent.join("omega.lock").exists());
-    let stdout = String::from_utf8_lossy(&staged_ok.stdout);
-    let published = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("published completed build outputs to "))
-        .unwrap_or_else(|| panic!("expected published outputs: {}", show(&staged_ok)));
-    assert_eq!(
-        fs::read(Path::new(published).join("files/receipt.txt")).unwrap(),
-        b"packed"
-    );
 
     // 3. Remapped child trying to call the un-delegated `/sdk/shader` fails at runtime!
     fs::write(
@@ -702,18 +669,10 @@ machine build(builder: @mutable BuildPlan) blocks? {
             "main.omg",
             "--build-input",
             "input.txt",
+            "--build-directories-readonly",
+            &dir_map,
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/packer",
-            packer_str,
-            "--program-read",
-            "input.txt",
-            "--program-write",
-            "receipt.txt",
-            "--program",
-            "/tools/shader",
-            shader_str,
             "build.omg",
         ],
     );
@@ -756,9 +715,6 @@ machine build(builder: @mutable BuildPlan) suspends? {
             &dir_map,
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/packer",
-            packer_str,
             "build.omg",
         ],
     );
@@ -786,11 +742,10 @@ machine build(builder: @mutable BuildPlan) suspends? {
         &parent,
         &[
             "build",
+            "--build-directories-readonly",
+            &dir_map,
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/packer",
-            packer_str,
             "build.omg",
         ],
     );
@@ -848,11 +803,10 @@ machine build(builder: @mutable BuildPlan) suspends? {
         &parent,
         &[
             "build",
+            "--build-directories-readonly",
+            &dir_map,
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/packer",
-            packer_str,
             "build.omg",
         ],
     );
@@ -884,11 +838,10 @@ machine build(builder: @mutable BuildPlan) suspends? {
         &parent,
         &[
             "build",
+            "--build-directories-readonly",
+            &dir_map,
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/packer",
-            packer_str,
             "build.omg",
         ],
     );
@@ -930,8 +883,10 @@ machine build(builder: @mutable BuildPlan) blocks? {
     )
     .unwrap();
 
-    let tool = build_tool(temp.path(), "packer");
-    let tool_str = tool.to_str().unwrap();
+    let tools_dir = temp.path().join("tools");
+    fs::create_dir(&tools_dir).unwrap();
+    let tool = build_tool(&tools_dir, "packer");
+    let dir_map = format!("{}::/tools", tools_dir.display());
     let profile = target::TargetProfile::host_if_supported().unwrap();
 
     // Direct embedding consent check via `prepare` / `interpret`.
@@ -948,7 +903,6 @@ machine build(builder: @mutable BuildPlan) blocks? {
         BuildProgramInvocation {
             allow: true,
             worker: Some(omega_bin()),
-            bindings: Vec::new(),
             table,
         }
     };
@@ -999,9 +953,8 @@ machine build(builder: @mutable BuildPlan) blocks? {
             extra[0],
             "--allow",
             "ProgramLaunch",
-            "--program",
-            "/tools/packer",
-            tool_str,
+            "--build-directories-readonly",
+            &dir_map,
         ];
         args.extend_from_slice(&extra[1..]);
         run_omega(&app, &args)
@@ -1058,7 +1011,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
     assert!(audit.status.success(), "{}", show(&audit));
     assert_eq!(fs::read(&lock).unwrap(), locked);
 
-    // Version 4 compilation route (`omega --check --allow ProgramLaunch --program ... build.omg`) consumes lock.
+    // Version 4 compilation route (`omega --check --allow ProgramLaunch --build-directories-readonly ... build.omg`) consumes lock.
     let v4_compile = || {
         run_omega(
             &app,
@@ -1066,9 +1019,8 @@ machine build(builder: @mutable BuildPlan) blocks? {
                 "--check",
                 "--allow",
                 "ProgramLaunch",
-                "--program",
-                "/tools/packer",
-                tool_str,
+                "--build-directories-readonly",
+                &dir_map,
                 "build.omg",
             ],
         )

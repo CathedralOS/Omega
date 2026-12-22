@@ -31,7 +31,7 @@ refresh). It covers two distinct measurement suites:
 
 ## Quick start: Single-command driver (`./target/release/xtask bench`)
 
-Instead of passing 15+ `--run-directories-*` and `--run-program` grants manually,
+Instead of passing `--run-directories-*` and `--run-allow ProgramLaunch` grants manually,
 use `target/release/xtask bench` (built from `tools/xtask/build.omg` with
 `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`;
 wrap with `mbx reserve --cpus <N> -- ./target/release/xtask ...` when enforcing a
@@ -73,12 +73,9 @@ Build a release `omega` binary, create an output directory, and run the suite:
 mkdir -p build/bench-out
 target/release/omega run --psi-work-budget 100000000 \
   --run-directories-readonly tools/bench/workloads::/workloads \
+  --run-directories-readonly target/release::/tools \
   --run-directories-readwrite build/bench-out::/out \
   --run-allow ProgramLaunch \
-  --run-program /tools/omega target/release/omega \
-  --run-program-read workloads \
-  --run-program-read out/generated \
-  --run-program-timeout 120000 \
   tools/bench/build.omg -- run --runs 3 --out /out/results.tsv
 ```
 
@@ -88,12 +85,9 @@ target/release/omega run --psi-work-budget 100000000 \
 New-Item -ItemType Directory -Force build/bench-out | Out-Null
 .\target\release\omega.exe run --psi-work-budget 100000000 `
   --run-directories-readonly "$(Resolve-Path tools/bench/workloads)::/workloads" `
+  --run-directories-readonly "$(Resolve-Path target/release)::/tools" `
   --run-directories-readwrite "$(Resolve-Path build/bench-out)::/out" `
   --run-allow ProgramLaunch `
-  --run-program /tools/omega (Resolve-Path target/release/omega.exe) `
-  --run-program-read workloads `
-  --run-program-read out/generated `
-  --run-program-timeout 120000 `
   tools/bench/build.omg -- run --runs 3 --out /out/results.tsv
 ```
 
@@ -102,11 +96,11 @@ The default mode measures checking. Add `--mode build` after the `run` subcomman
 ## Quick start: Generated-code runtime speed (`runtime/v1`)
 
 1. Build the 6 frozen runtime kernels natively with `omega build` and copy them
-   into `build/bench-out/bins/` (so the runner can also report exact native
-   binary sizes).
+   into `build/bench-out/bins/` (so the runner launches `/out/bins/bench_runtime_*`
+   and reports exact native binary sizes).
 2. Optionally build Rust `Psi 00`'s `lexing_lexer_timing` benchmark binary
    (`cargo bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run`)
-   and pass it as `--run-program /tools/rust_lexer <path>` to include direct
+   and copy it to `build/bench-out/bins/rust_lexer[.exe]` to include direct
    **Omega-native vs. Rust `Psi 00` Lexer** parity.
 
 ### Windows PowerShell
@@ -121,31 +115,11 @@ foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', '
 
 & $omega run --psi-work-budget 100000000 `
   --run-directories-readonly "$(Resolve-Path tools/bench/workloads)::/workloads" `
+  --run-directories-readonly "$(Resolve-Path target/release)::/tools" `
   --run-directories-readonly "$(Resolve-Path tools/bench/runtime)::/tools/bench/runtime" `
   --run-directories-readonly "$(Resolve-Path source/subsystems/source)::/source/subsystems/source" `
   --run-directories-readwrite "$(Resolve-Path build/bench-out)::/out" `
   --run-allow ProgramLaunch `
-  --run-program /tools/omega $omega `
-  --run-program-read workloads `
-  --run-program-read tools/bench/runtime `
-  --run-program-read source/subsystems/source `
-  --run-program-timeout 180000 `
-  --run-program /tools/rust_lexer (Resolve-Path build/bench-out/bins/rust_lexer.exe) `
-  --run-program-read workloads `
-  --run-program-timeout 120000 `
-  --run-program /kernels/omega_lexer (Resolve-Path build/bench-out/bins/bench_runtime_omega_lexer.exe) `
-  --run-program-read workloads `
-  --run-program-timeout 120000 `
-  --run-program /kernels/numerical (Resolve-Path build/bench-out/bins/bench_runtime_numerical.exe) `
-  --run-program-timeout 120000 `
-  --run-program /kernels/aggregate_memory (Resolve-Path build/bench-out/bins/bench_runtime_aggregate_memory.exe) `
-  --run-program-timeout 120000 `
-  --run-program /kernels/call_heavy (Resolve-Path build/bench-out/bins/bench_runtime_call_heavy.exe) `
-  --run-program-timeout 120000 `
-  --run-program /kernels/simd (Resolve-Path build/bench-out/bins/bench_runtime_simd.exe) `
-  --run-program-timeout 120000 `
-  --run-program /kernels/prism_dsp (Resolve-Path build/bench-out/bins/bench_runtime_prism_dsp.exe) `
-  --run-program-timeout 120000 `
   tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv
 ```
 
@@ -160,28 +134,11 @@ done
 
 target/release/omega run --psi-work-budget 100000000 \
   --run-directories-readonly tools/bench/workloads::/workloads \
+  --run-directories-readonly target/release::/tools \
   --run-directories-readonly tools/bench/runtime::/tools/bench/runtime \
   --run-directories-readonly source/subsystems/source::/source/subsystems/source \
   --run-directories-readwrite build/bench-out::/out \
   --run-allow ProgramLaunch \
-  --run-program /tools/omega target/release/omega \
-  --run-program-read workloads \
-  --run-program-read tools/bench/runtime \
-  --run-program-read source/subsystems/source \
-  --run-program-timeout 180000 \
-  --run-program /kernels/omega_lexer build/bench-out/bins/bench_runtime_omega_lexer \
-  --run-program-read workloads \
-  --run-program-timeout 120000 \
-  --run-program /kernels/numerical build/bench-out/bins/bench_runtime_numerical \
-  --run-program-timeout 120000 \
-  --run-program /kernels/aggregate_memory build/bench-out/bins/bench_runtime_aggregate_memory \
-  --run-program-timeout 120000 \
-  --run-program /kernels/call_heavy build/bench-out/bins/bench_runtime_call_heavy \
-  --run-program-timeout 120000 \
-  --run-program /kernels/simd build/bench-out/bins/bench_runtime_simd \
-  --run-program-timeout 120000 \
-  --run-program /kernels/prism_dsp build/bench-out/bins/bench_runtime_prism_dsp \
-  --run-program-timeout 120000 \
   tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv
 ```
 
@@ -200,7 +157,7 @@ target/release/omega run --psi-work-budget 100000000 \
 - `runtime [--only <kernel>] [--runs <1..15>] [--warmup <0..5>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]`
   - Verifies exact byte-for-byte native/Psi agreement on small runtime-supplied inputs before timing (unless `--skip-verify`), so zero wrong-code can look fast.
   - Discards untimed warmup runs (`--warmup`, defaulting to `1` when `--runs >= 2`, `0` when `--runs 1`), then runs each native binary `N` times (default `3`), requiring the requested iteration count and the same work units, work kind, token count and checksum across repetitions, taking medians and min/max spread of in-process `TimeHost` `kernel_ns`, OS `wall_ns`, `cpu_ns`, and `peak_rss_bytes`, plus native binary size (`bin_bytes`).
-  - When `omega_lexer` runs and `/tools/rust_lexer` is bound, times Rust `Psi 00` on the same four frozen `compiler_snapshot` files and measures `/out/bins/rust_lexer[.exe]` binary size when present. Both lexers reuse compact tables (one kind byte and one 32-bit start per token, plus an EOF offset), including whitespace and comments. Before timing, each hashes every row, the EOF offset and all decoded literals. The comparison fails if byte counts, token counts or fingerprints differ across runs or languages. Rebuild the Rust comparator for its table mode. For a separate significant-token diagnostic, run the native Omega kernel with `<iters> --count <files...>`.
+  - When `omega_lexer` runs and `/out/bins/rust_lexer[.exe]` is present, times Rust `Psi 00` on the same four frozen `compiler_snapshot` files and measures `/out/bins/rust_lexer[.exe]` binary size. Both lexers reuse compact tables (one kind byte and one 32-bit start per token, plus an EOF offset), including whitespace and comments. Before timing, each hashes every row, the EOF offset and all decoded literals. The comparison fails if byte counts, token counts or fingerprints differ across runs or languages. Rebuild the Rust comparator for its table mode. For a separate significant-token diagnostic, run the native Omega kernel with `<iters> --count <files...>`.
   - Writes `# omega-runtime-bench-results/1` TSV (appending `kernel_min_ns` and `kernel_max_ns` as trailing columns) when `--out` is supplied.
 - `runtime-diff </out/baseline.tsv> </out/candidate.tsv>`
   - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`). Both files must contain the same set of kernel names, once each, in any order. A missing, extra, duplicate, or unparseable kernel row exits 1 before any timing deltas are printed. Use the same kernel filter and Rust comparator selection for both runs. Comparisons require matching iterations, work units, work kind, and token count (DIFFERENT WORK, exit 1). A changed checksum or failed run reports CHECKSUM/FAIL and exits 1.

@@ -1,0 +1,258 @@
+// One-based links into the surviving instructions of this block. A new
+// definition cuts off accesses through that base and dates the new value.
+// Stores invalidate memory accesses across bases, but preserve arithmetic.
+// Each selected instruction belongs to at most one chain, so one link
+// per instruction suffices regardless of how many times registers are reused.
+use instruction_uses.omg as operands;
+use {native_selected_instructions}/selected_instruction_program.omg as ir;
+
+const REGISTERS: u64 = |ir|::MAX_SELECTED_VREGS;
+const INSTRUCTIONS: u64 = |ir|::MAX_SELECTED_INSTRUCTIONS;
+
+public data Index {
+    expressions: [u64; REGISTERS];
+    accesses: [u64; REGISTERS];
+    defined: [u64; REGISTERS];
+    previous: [u64; INSTRUCTIONS];
+    barrier: u64;
+}
+
+public machine define(
+    index: @mutable Index,
+    reg: u64,
+    position: u64
+) {
+    match reg < REGISTERS {
+        true -> {
+            index.accesses[reg] = 0;
+            index.expressions[reg] = 0;
+            index.defined[reg] = position;
+        },
+        false -> {}
+    }
+}
+
+public machine record_access(
+    index: @mutable Index,
+    inst: |ir|::SelectedInstructionEntry,
+    cursor: u64
+)
+    requires cursor < INSTRUCTIONS {
+    let store: bool8 = inst.opcode == |ir|::SEL_OP_STORE_MEM;
+    let base: u64 = inst.source_left_vreg;
+    match store {
+        true -> {
+            index.barrier = cursor + 1;
+        },
+        false -> {}
+    };
+    match base < REGISTERS && inst.register_class == |ir|::SEL_REG_CLASS_GPR64 && (store || (inst.destination_vreg != base && (inst.high_result_vreg == 0
+            || inst.high_result_vreg != base))) {
+        true -> {
+            index.previous[cursor] = match store {
+                true -> 0,
+                false -> index.accesses[base]
+            };
+            index.accesses[base] = cursor + 1;
+        },
+        false -> {}
+    }
+}
+
+machine width(
+    bytes: u8
+) -> u8 {
+    match bytes == 0 {
+        true -> 8,
+        false -> bytes
+    }
+}
+
+machine replacement(
+    bytes: u8,
+    store: bool8
+) -> u8 {
+    match {
+        bytes == 8 || (!store && bytes < 8) -> |ir|::SEL_OP_COPY_I64,
+        bytes != 1 && bytes != 2 && bytes != 4 -> |ir|::SEL_OP_NOP,
+        bytes == 1 -> |ir|::SEL_OP_ZEXT_U8,
+        bytes == 2 -> |ir|::SEL_OP_ZEXT_U16,
+        _ -> |ir|::SEL_OP_ZEXT_U32
+    }
+}
+
+public machine forward_load(
+    index: @Index,
+    program: @mutable |ir|::SelectedInstructionProgram,
+    cursor: u64,
+    reuse_loads: bool8
+) -> bool8
+    requires cursor < INSTRUCTIONS {
+    let load: |ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let base: u64 = load.source_left_vreg;
+    match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && index.accesses[base] <= cursor {
+        true -> search(index, program, cursor, reuse_loads, load, index.accesses[base]),
+        false -> false
+    }
+
+    machine search(
+        facts: @Index,
+        selected: @mutable |ir|::SelectedInstructionProgram,
+        target: u64,
+        reuse: bool8,
+        request: |ir|::SelectedInstructionEntry,
+        link: u64
+    ) -> bool8
+        requires link <= target && target < INSTRUCTIONS
+        terminates by link {
+        transition link == 0 || link < facts.barrier {
+            true -> false,
+            false -> {
+                let row: u64 = link - 1;
+                let source: |ir|::SelectedInstructionEntry = selected.instructions[row];
+                let store: bool8 = source.opcode == |ir|::SEL_OP_STORE_MEM;
+                let value: u64 = match store {
+                    true -> source.source_right_vreg,
+                    false -> source.destination_vreg
+                };
+                let bytes: u8 = width(request.memory_width_bytes);
+                let op: u8 = replacement(bytes, store);
+                let next: u64 = facts.previous[row];
+                transition {
+                    (store || reuse) && source.memory_offset == request.memory_offset && width(source.memory_width_bytes) == bytes && value < REGISTERS && facts.defined[value] <= link && op != |ir|::SEL_OP_NOP -> {
+                        selected.instructions[target].opcode = op;
+                        selected.instructions[target].source_left_vreg = value;
+                        selected.instructions[target].source_right_vreg = 0;
+                        selected.instructions[target].immediate_value = 0;
+                        selected.instructions[target].memory_offset = 0;
+                        selected.instructions[target].memory_width_bytes = 0;
+                        selected.instructions[target].memory_offset_folded = false;
+                        selected.instructions[target].memory_direct_offset_required = false;
+                        true
+                    },
+                    next < link -> search(facts, selected, target, reuse, request, next),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+machine opcode_is_commutative_rr(
+    opcode: u8
+) -> bool8 {
+    opcode == |ir|::SEL_OP_ADD_RR || opcode == |ir|::SEL_OP_MUL_RR || opcode == |ir|::SEL_OP_MNEG || opcode == |ir|::SEL_OP_AND_RR || opcode == |ir|::SEL_OP_OR_RR
+        || opcode == |ir|::SEL_OP_XOR_RR
+}
+
+// Normalize only operand order. The selected instruction retains all other
+// semantics, including the width and sign of a nonstandard integer extension.
+data Inputs [copy] {
+    left: u64;
+    right: u64;
+    binary: bool8;
+}
+
+machine inputs(
+    inst: |ir|::SelectedInstructionEntry
+) -> Inputs {
+    let a: u64 = inst.source_left_vreg;
+    let b: u64 = inst.source_right_vreg;
+    transition {
+        !|operands|::opcode_reads_right_operand(inst.opcode) -> Inputs { left: a, .. },
+        a > b && opcode_is_commutative_rr(inst.opcode) -> Inputs { left: b, right: a, binary: true },
+        _ -> Inputs { left: a, right: b, binary: true }
+    }
+}
+
+machine eligible(
+    inst: |ir|::SelectedInstructionEntry
+) -> bool8 {
+    |operands|::reusable_expression(inst.opcode) && !inst.writes_flags && !inst.reads_flags && inst.result_storage_bytes == 0 && inst.local_storage_bytes == 0
+        && inst.high_result_vreg == 0 && inst.destination_vreg < REGISTERS && (inst.register_class == |ir|::SEL_REG_CLASS_GPR64 || inst.register_class == |ir|::SEL_REG_CLASS_GPR32)
+}
+
+public data Insertion [copy] {
+    case Skipped;
+    case Indexed(reg: u64);
+}
+
+public machine record_expression(
+    index: @mutable Index,
+    inst: |ir|::SelectedInstructionEntry,
+    cursor: u64
+) -> Insertion
+    requires cursor < INSTRUCTIONS {
+    let args: Inputs = inputs(inst);
+    transition {
+        !eligible(inst) || args.left >= REGISTERS || args.right >= REGISTERS -> Insertion::Skipped,
+        inst.destination_vreg == args.left || (args.binary && inst.destination_vreg == args.right) -> Insertion::Skipped,
+        _ -> {
+            index.previous[cursor] = index.expressions[args.left];
+            index.expressions[args.left] = cursor + 1;
+            Insertion::Indexed { reg: args.left }
+        }
+    }
+}
+
+machine same_expression(
+    source: |ir|::SelectedInstructionEntry,
+    request: |ir|::SelectedInstructionEntry,
+    args: Inputs
+) -> bool8 {
+    source.opcode == request.opcode && source.register_class == request.register_class && inputs(source).right == args.right && source.immediate_value == request.immediate_value
+        && source.auxiliary_kind == request.auxiliary_kind && source.shift_amount == request.shift_amount && source.word_extension.bits == request.word_extension.bits
+        && source.word_extension.signed == request.word_extension.signed
+}
+
+public machine reuse_expression(
+    index: @Index,
+    program: @mutable |ir|::SelectedInstructionProgram,
+    cursor: u64
+) -> bool8
+    requires cursor < INSTRUCTIONS {
+    let request: |ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let args: Inputs = inputs(request);
+    transition {
+        !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
+        index.expressions[args.left] > cursor -> false,
+        _ -> search(index, program, cursor, request, args, index.expressions[args.left])
+    }
+
+    machine search(
+        facts: @Index,
+        selected: @mutable |ir|::SelectedInstructionProgram,
+        target: u64,
+        wanted: |ir|::SelectedInstructionEntry,
+        key: Inputs,
+        link: u64
+    ) -> bool8
+        requires link <= target && target < INSTRUCTIONS && key.right < REGISTERS
+        terminates by link {
+        // A definition of the left operand resets this chain. Once the
+        // right operand has changed, every older match is stale as well.
+        transition link == 0 || (key.binary && facts.defined[key.right] >= link) {
+            true -> false,
+            false -> {
+                let row: u64 = link - 1;
+                let source: |ir|::SelectedInstructionEntry = selected.instructions[row];
+                let dst: u64 = source.destination_vreg;
+                let next: u64 = facts.previous[row];
+                transition {
+                    dst < REGISTERS && facts.defined[dst] == link && same_expression(source, wanted, key) -> {
+                        selected.instructions[target] = |ir|::SelectedInstructionEntry {
+                            opcode: |ir|::SEL_OP_COPY_I64,
+                            destination_vreg: wanted.destination_vreg,
+                            source_left_vreg: dst,
+                            register_class: wanted.register_class,
+                            ..
+                        };
+                        true
+                    },
+                    next < link -> search(facts, selected, target, wanted, key, next),
+                    _ -> false
+                }
+            }
+        }
+    }
+}

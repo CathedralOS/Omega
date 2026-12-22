@@ -1,0 +1,237 @@
+// Address analysis consumes the original instructions before either rewrite.
+public const INST_OTHER: u8 = 0u8;
+public const INST_ADDR_OFFSET: u8 = 1u8;
+public const INST_MAT_I64: u8 = 2u8;
+public const INST_LOAD8: u8 = 3u8;
+public const INST_LOAD16: u8 = 4u8;
+public const INST_LOAD32: u8 = 5u8;
+public const INST_LOAD64: u8 = 6u8;
+public const INST_STORE: u8 = 7u8;
+public const INST_CALL_LIKE: u8 = 8u8;
+
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_USE: u8 = 1u8;
+public const ACCESS_DEF: u8 = 2u8;
+public const ACCESS_USE_DEF: u8 = 3u8;
+
+public const EMPTY_IDX: u64 = 18446744073709551615u64;
+
+public data InstRec [copy] {
+    imm_val: u64;
+    op0: u64;
+    op1: u64;
+    block_idx: u64;
+    byte_offset: u32;
+    kind: u8;
+    byte_size: u8;
+    op_count: u8;
+    op0_access: u8;
+    op1_access: u8;
+    unprotected: bool8;
+    has_mem_access: bool8;
+    other_origin_dep: bool8;
+}
+
+public machine inst_empty(
+) -> InstRec {
+    InstRec {
+        kind: INST_OTHER,
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        imm_val: 0u64,
+        op_count: 0u8,
+        op0: 0u64,
+        op0_access: ACCESS_NONE,
+        op1: 0u64,
+        op1_access: ACCESS_NONE,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        block_idx: 0u64
+    }
+}
+
+// One row per virtual register across the function. Keep cross-block uses
+// distinct from edge and spill references. A page split can update memory
+// operands in another block, but cannot update a spill or a successor edge.
+public data RegisterFacts [copy] {
+    definitions: u8;
+    entry_seen: bool8;
+    parameter_seen: bool8;
+    external_use: bool8;
+    has_use: bool8;
+    multiple_blocks: bool8;
+    use_block: u64;
+}
+
+public data Role [copy] {
+    case Entry;
+    case FixedView;
+    case BlockParameter;
+    case Parameter;
+    case CaseParameter;
+    case Argument;
+    case Structural;
+    case Case;
+    case Terminator;
+    case Spill;
+}
+
+public data Reference [copy] {
+    vreg: u64;
+    role: Role;
+}
+
+machine clear(
+    facts: @mutable [RegisterFacts],
+    i: u64
+)
+    requires i <= facts.length
+    terminates by facts.length - i {
+    transition i < facts.length {
+        false -> {},
+        true -> {
+            facts[i] = RegisterFacts { .. };
+            clear(facts, i + 1)
+        }
+    }
+}
+
+machine operand(
+    facts: @mutable [RegisterFacts],
+    v: u64,
+    access: u8,
+    block_idx: u64
+) -> bool8 {
+    transition {
+        v >= facts.length -> false,
+        access == ACCESS_USE -> {
+            match facts[v].has_use {
+                true -> {
+                    facts[v].multiple_blocks = facts[v].multiple_blocks || facts[v].use_block != block_idx;
+                },
+                false -> {
+                    facts[v].use_block = block_idx;
+                    facts[v].has_use = true;
+                }
+            };
+            true
+        },
+        access == ACCESS_DEF || access == ACCESS_USE_DEF -> {
+            facts[v].definitions = facts[v].definitions +| 1;
+            facts[v].external_use = facts[v].external_use || access == ACCESS_USE_DEF;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine instructions(
+    insts: @[InstRec],
+    facts: @mutable [RegisterFacts],
+    i: u64
+) -> bool8
+    requires i <= insts.length
+    terminates by insts.length - i {
+    transition i < insts.length {
+        false -> true,
+        true -> {
+            let ins: InstRec = insts[i];
+            transition {
+                ins.op_count > 2 -> false,
+                ins.op_count >= 1 && !operand(facts, ins.op0, ins.op0_access, ins.block_idx) -> false,
+                ins.op_count == 2 && !operand(facts, ins.op1, ins.op1_access, ins.block_idx) -> false,
+                _ -> instructions(insts, facts, i + 1)
+            }
+        }
+    }
+}
+
+data Effect [copy] {
+    case EntryDef;
+    case ParameterDef;
+    case ExternalUse;
+}
+
+machine effect(
+    role: Role
+) -> Effect {
+    match role {
+        Role::Entry -> Effect::EntryDef,
+        Role::FixedView -> Effect::EntryDef,
+        Role::BlockParameter -> Effect::ParameterDef,
+        Role::Parameter -> Effect::ParameterDef,
+        Role::CaseParameter -> Effect::ParameterDef,
+        Role::Argument -> Effect::ExternalUse,
+        Role::Structural -> Effect::ExternalUse,
+        Role::Case -> Effect::ExternalUse,
+        Role::Terminator -> Effect::ExternalUse,
+        Role::Spill -> Effect::ExternalUse
+    }
+}
+
+machine references(
+    refs: @[Reference],
+    facts: @mutable [RegisterFacts],
+    i: u64
+) -> bool8
+    requires i <= refs.length
+    terminates by refs.length - i {
+    transition {
+        i >= refs.length -> true,
+        refs[i].vreg >= facts.length -> false,
+        _ -> {
+            let v: u64 = refs[i].vreg;
+            let role: Role = refs[i].role;
+            // A block parameter can appear at its origin and on many incoming edges.
+            // Entry origin and fixed view describe the same definition.
+            match effect(role) {
+                Effect::EntryDef -> {
+                    match facts[v].entry_seen {
+                        false -> {
+                            facts[v].entry_seen = true;
+                            facts[v].definitions = facts[v].definitions +| 1;
+                        },
+                        true -> {}
+                    }
+                },
+                Effect::ParameterDef -> {
+                    match facts[v].parameter_seen {
+                        false -> {
+                            facts[v].parameter_seen = true;
+                            facts[v].definitions = facts[v].definitions +| 1;
+                        },
+                        true -> {}
+                    }
+                },
+                Effect::ExternalUse -> {
+                    facts[v].external_use = true;
+                }
+            };
+            references(refs, facts, i + 1)
+        }
+    }
+}
+
+public machine collect(
+    insts: @[InstRec],
+    refs: @[Reference],
+    facts: @mutable [RegisterFacts]
+) -> bool8 {
+    clear(facts, 0);
+    transition instructions(insts, facts, 0) && references(refs, facts, 0) {
+        true -> true,
+        false -> {
+            clear(facts, 0);
+            false
+        }
+    }
+}
+
+public machine local_use(
+    facts: @[RegisterFacts],
+    v: u64,
+    block_idx: u64
+) -> bool8 {
+    v < facts.length && facts[v].has_use && !facts[v].external_use && !facts[v].multiple_blocks && facts[v].use_block == block_idx
+}

@@ -1,17 +1,10 @@
+use {address_mode_fold}/address_mode_fold.omg as mode;
 use address_fold.omg as af;
-use condition_state.omg as cs;
 use place_and_hazards.omg as ph;
-use address_fold_and_state_entrypoints.omg as afse;
 
 public data TestBufs {
     af_insts: [|af|::AfInstruction; 4];
-    cs_insts: [|cs|::CsInstruction; 4];
     operands: [|af|::AfOperand; 8];
-    pred_starts: [u32; 4];
-    pred_lens: [u32; 4];
-    preds: [u32; 4];
-    cone: [bool8; 4];
-    frontier: [u32; 4];
 }
 
 public trait AddressFoldAndStateTests {
@@ -62,15 +55,15 @@ public machine test_address_fold_geometry_site_and_admission(
     satisfies AddressFoldAndStateTests::run
     crashes? Trap {
     // AArch64 scaled offsets: scale=8 allows 0..=32760 in multiples of 8
-    require_true(|af|::admitted_offset(32760u32, 8u32, |af|::ARCH_AARCH64));
-    require_true(!|af|::admitted_offset(32768u32, 8u32, |af|::ARCH_AARCH64));
-    require_true(!|af|::admitted_offset(12u32, 8u32, |af|::ARCH_AARCH64));
-    require_true(|af|::admitted_offset(12u32, 4u32, |af|::ARCH_AARCH64));
+    require_true(|mode|::offset_admitted(|mode|::ARCH_AARCH64, 32760u32, 8u32, |mode|::OffsetUse::Scaled));
+    require_true(!|mode|::offset_admitted(|mode|::ARCH_AARCH64, 32768u32, 8u32, |mode|::OffsetUse::Scaled));
+    require_true(!|mode|::offset_admitted(|mode|::ARCH_AARCH64, 12u32, 8u32, |mode|::OffsetUse::Scaled));
+    require_true(|mode|::offset_admitted(|mode|::ARCH_AARCH64, 12u32, 4u32, |mode|::OffsetUse::Scaled));
     // x86-64 disp32 signed non-negative max (2^31 - 1)
-    require_true(|af|::admitted_offset(2147483647u32, 8u32, |af|::ARCH_X86_64));
-    require_true(!|af|::admitted_offset(2147483648u32, 8u32, |af|::ARCH_X86_64));
+    require_true(|mode|::offset_admitted(|mode|::ARCH_X86_64, 2147483647u32, 8u32, |mode|::OffsetUse::Scaled));
+    require_true(!|mode|::offset_admitted(|mode|::ARCH_X86_64, 2147483648u32, 8u32, |mode|::OffsetUse::Scaled));
     // Wasm never folds
-    require_true(!|af|::admitted_offset(8u32, 8u32, |af|::ARCH_WASM32));
+    require_true(!|mode|::offset_admitted(|mode|::ARCH_WASM, 8u32, 8u32, |mode|::OffsetUse::Scaled));
 
     // Inst 0: AddressOffset(+16) v0 -> v1 (ops 0..2)
     bufs.operands[0u64] = mk_op(0u16, 0u32, |af|::ACCESS_USE, 0u16);
@@ -119,7 +112,7 @@ public machine test_address_fold_geometry_site_and_admission(
         @bufs.operands[0u64..6u64],
         0u64,
         2u64,
-        |af|::ARCH_AARCH64,
+        |mode|::ARCH_AARCH64,
         10u64,
         100u64
     );
@@ -132,7 +125,7 @@ public machine test_address_fold_geometry_site_and_admission(
         @bufs.operands[0u64..6u64],
         0u64,
         2u64,
-        |af|::ARCH_AARCH64,
+        |mode|::ARCH_AARCH64,
         10u64,
         100u64
     );
@@ -146,16 +139,16 @@ public machine test_address_fold_geometry_site_and_admission(
         @bufs.operands[0u64..6u64],
         0u64,
         2u64,
-        |af|::ARCH_AARCH64,
+        |mode|::ARCH_AARCH64,
         10u64,
         100u64
     );
     require_true(rej_align.status == |af|::AF_ERR_UNSUPPORTED_OFFSET);
     bufs.af_insts[2u64].byte_offset = 8u32;
 
-    // Negative twin: non-power-of-two AArch64 scale must fail closed.
-    require_true(!|af|::admitted_offset(4u32, 3u32, |af|::ARCH_AARCH64));
-    require_true(!|af|::admitted_offset(0u32, 6u32, |af|::ARCH_AARCH64));
+    // Non-power-of-two scales still require exact divisibility.
+    require_true(!|mode|::offset_admitted(|mode|::ARCH_AARCH64, 4u32, 3u32, |mode|::OffsetUse::Scaled));
+    require_true(|mode|::offset_admitted(|mode|::ARCH_AARCH64, 0u32, 6u32, |mode|::OffsetUse::Scaled));
 
     // Negative twin: intervening redefinition of derived pointer (v1) at inst 1 rejects.
     bufs.operands[3u64].vreg = 1u32;
@@ -164,7 +157,7 @@ public machine test_address_fold_geometry_site_and_admission(
         @bufs.operands[0u64..6u64],
         0u64,
         2u64,
-        |af|::ARCH_AARCH64,
+        |mode|::ARCH_AARCH64,
         10u64,
         100u64
     );
@@ -178,213 +171,12 @@ public machine test_address_fold_geometry_site_and_admission(
         @bufs.operands[0u64..6u64],
         0u64,
         2u64,
-        |af|::ARCH_AARCH64,
+        |mode|::ARCH_AARCH64,
         10u64,
         100u64
     );
     require_true(rej_foreign.status == |af|::AF_ERR_UNSUPPORTED_PRODUCER);
     bufs.af_insts[0u64].is_normalized_foreign_call = false;
-}
-
-public machine test_condition_state_operands_cone_and_reaching(
-    bufs: @mutable TestBufs
-)
-    satisfies AddressFoldAndStateTests::run
-    crashes? Trap {
-    // Inst 0: MaterializeI64(10) -> v0 (op 0)
-    // Inst 1: MaterializeI64(25) -> v1 (op 1)
-    // Inst 2: CompareI64(v0, v1) setting flag mask 0b10 (ops 2..4)
-    // Inst 3: CompareI64(v0, v0) self-compare fast path -> (0, 0) (ops 4..6)
-    bufs.operands[0u64] = mk_op(0u16, 0u32, |af|::ACCESS_DEF, 0u16);
-    bufs.operands[1u64] = mk_op(0u16, 1u32, |af|::ACCESS_DEF, 0u16);
-    bufs.operands[2u64] = mk_op(0u16, 0u32, |af|::ACCESS_USE, 0u16);
-    bufs.operands[3u64] = mk_op(1u16, 1u32, |af|::ACCESS_USE, 0u16);
-    bufs.operands[4u64] = mk_op(0u16, 0u32, |af|::ACCESS_USE, 0u16);
-    bufs.operands[5u64] = mk_op(1u16, 0u32, |af|::ACCESS_USE, 0u16);
-
-    bufs.cs_insts[0u64] = |cs|::CsInstruction {
-        kind: |cs|::CK_MATERIALIZE_I64,
-        block_index: 0u32,
-        position: 0u32,
-        operands_start: 0u32,
-        operands_len: 1u32,
-        literal_valid: true,
-        literal_bits: 10u64,
-        clean_units: true,
-        def_or_clobber_mask: 0u64
-    };
-    bufs.cs_insts[1u64] = |cs|::CsInstruction {
-        kind: |cs|::CK_MATERIALIZE_I64,
-        block_index: 0u32,
-        position: 1u32,
-        operands_start: 1u32,
-        operands_len: 1u32,
-        literal_valid: true,
-        literal_bits: 25u64,
-        clean_units: true,
-        def_or_clobber_mask: 0u64
-    };
-    bufs.cs_insts[2u64] = |cs|::CsInstruction {
-        kind: |cs|::CK_COMPARE_I64,
-        block_index: 0u32,
-        position: 2u32,
-        operands_start: 2u32,
-        operands_len: 2u32,
-        literal_valid: false,
-        literal_bits: 0u64,
-        clean_units: false,
-        def_or_clobber_mask: 2u64
-    };
-    bufs.cs_insts[3u64] = |cs|::CsInstruction {
-        kind: |cs|::CK_COMPARE_I64,
-        block_index: 0u32,
-        position: 3u32,
-        operands_start: 4u32,
-        operands_len: 2u32,
-        literal_valid: false,
-        literal_bits: 0u64,
-        clean_units: false,
-        def_or_clobber_mask: 0u64
-    };
-
-    let co: |cs|::ConstantOperandsResult = |cs|::constant_operands(@bufs.cs_insts[..], @bufs.operands[0u64..6u64], 2u64);
-    require_true(co.status == |cs|::CS_OK && co.left == 10u64 && co.right == 25u64);
-
-    let self_co: |cs|::ConstantOperandsResult = |cs|::constant_operands(@bufs.cs_insts[..], @bufs.operands[0u64..6u64], 3u64);
-    require_true(self_co.status == |cs|::CS_OK && self_co.left == 0u64 && self_co.right == 0u64);
-
-    // Same-block reaching event before position 3 for mask 0b10 finds inst at position 2
-    let ev: |cs|::ReachingEventResult = |cs|::same_block_reaching_event(@bufs.cs_insts[..], 0u32, 3u32, 2u64);
-    require_true(ev.status == |cs|::CS_OK && ev.block_index == 0u32 && ev.position == 2u32);
-
-    // Backward cone on CFG: 0 -> 1 -> 2, and unrelated block 3 (no path to 2), starting from dirty cone.
-    bufs.pred_starts[0u64] = 0u32;
-    bufs.pred_lens[0u64] = 0u32;
-    bufs.pred_starts[1u64] = 0u32;
-    bufs.pred_lens[1u64] = 1u32;
-    bufs.pred_starts[2u64] = 1u32;
-    bufs.pred_lens[2u64] = 1u32;
-    bufs.pred_starts[3u64] = 2u32;
-    bufs.pred_lens[3u64] = 0u32;
-    bufs.preds[0u64] = 0u32;
-    bufs.preds[1u64] = 1u32;
-    bufs.cone[0u64] = true;
-    bufs.cone[1u64] = true;
-    bufs.cone[2u64] = true;
-    bufs.cone[3u64] = true;
-
-    let rc: u8 = |cs|::compute_backward_cone(
-        @bufs.pred_starts[..],
-        @bufs.pred_lens[..],
-        @bufs.preds[..],
-        2u32,
-        @mutable bufs.cone[..],
-        @mutable bufs.frontier[..]
-    );
-    require_true(rc == |cs|::CS_OK && bufs.cone[0u64] && bufs.cone[1u64] && bufs.cone[2u64] && !bufs.cone[3u64]);
-
-    // Unknown lattice tag must join fail-closed to LATTICE_MULTIPLE.
-    let bad_lat: |cs|::LatticeEvent = |cs|::LatticeEvent { tag: 99u8, block_index: 0u32, position: 0u32 };
-    let joined_bad: |cs|::LatticeEvent = |cs|::join_lattice_event(bad_lat, bad_lat);
-    require_true(joined_bad.tag == |cs|::LATTICE_MULTIPLE);
-
-    // Multi-block CSR reaching_event on diamond CFG: 0 -> {1, 2} -> 3.
-    // Case A: B0 writes flags at pos 4; B1 and B2 do not write -> B3 uniquely reaches (0, 4).
-    let succ_starts: [u32; 4] = [0u32, 2u32, 3u32, 4u32];
-    let succ_lens: [u32; 4] = [2u32, 1u32, 1u32, 0u32];
-    let succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
-    let diamond_cone: [bool8; 4] = [true, true, true, true];
-    let writes_b0: [bool8; 4] = [true, false, false, false];
-    let write_pos_b0: [u32; 4] = [4u32, 0u32, 0u32, 0u32];
-    mutable entry_events: [|cs|::LatticeEvent; 4];
-    let unique_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
-        0u32,
-        3u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @succs[..],
-        @diamond_cone[..],
-        @writes_b0[..],
-        @write_pos_b0[..],
-        @mutable entry_events[..]
-    );
-    require_true(unique_reach.status == |cs|::CS_OK && unique_reach.block_index == 0u32 && unique_reach.position == 4u32);
-
-    // Case B: B1 also writes flags at pos 1 while B2 passes through (0, 4) -> conflict at B3 -> CS_ERR_USE.
-    let writes_conflict: [bool8; 4] = [true, true, false, false];
-    let write_pos_conflict: [u32; 4] = [4u32, 1u32, 0u32, 0u32];
-    let conflict_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
-        0u32,
-        3u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @succs[..],
-        @diamond_cone[..],
-        @writes_conflict[..],
-        @write_pos_conflict[..],
-        @mutable entry_events[..]
-    );
-    require_true(conflict_reach.status == |cs|::CS_ERR_USE);
-
-    // Case C: Only B1 writes flags; B2 carries Unknown from entry B0 -> B3 sees Unknown join (1, 1) -> CS_ERR_USE.
-    let writes_partial: [bool8; 4] = [false, true, false, false];
-    let partial_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
-        0u32,
-        3u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @succs[..],
-        @diamond_cone[..],
-        @writes_partial[..],
-        @write_pos_conflict[..],
-        @mutable entry_events[..]
-    );
-    require_true(partial_reach.status == |cs|::CS_ERR_USE);
-
-    // Out-of-range predecessor in compute_backward_cone must fail closed with CS_ERR_USE.
-    bufs.preds[1u64] = 99u32;
-    bufs.cone[0u64] = false;
-    bufs.cone[1u64] = false;
-    bufs.cone[2u64] = false;
-    bufs.cone[3u64] = false;
-    let rc_bad_pred: u8 = |cs|::compute_backward_cone(
-        @bufs.pred_starts[..],
-        @bufs.pred_lens[..],
-        @bufs.preds[..],
-        2u32,
-        @mutable bufs.cone[..],
-        @mutable bufs.frontier[..]
-    );
-    require_true(rc_bad_pred == |cs|::CS_ERR_USE);
-
-    // Out-of-range successor or malformed CSR span in reaching_event_multi_block must fail closed.
-    let bad_succs: [u32; 4] = [1u32, 99u32, 3u32, 3u32];
-    let bad_succ_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
-        0u32,
-        3u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @bad_succs[..],
-        @diamond_cone[..],
-        @writes_b0[..],
-        @write_pos_b0[..],
-        @mutable entry_events[..]
-    );
-    require_true(bad_succ_reach.status == |cs|::CS_ERR_USE);
-
-    let bad_succ_lens: [u32; 4] = [2u32, 1u32, 9u32, 0u32];
-    let bad_csr_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
-        0u32,
-        3u32,
-        @succ_starts[..],
-        @bad_succ_lens[..],
-        @succs[..],
-        @diamond_cone[..],
-        @writes_b0[..],
-        @write_pos_b0[..],
-        @mutable entry_events[..]
-    );
-    require_true(bad_csr_reach.status == |cs|::CS_ERR_USE);
 }
 
 public machine test_place_storage_and_window_hazards(
@@ -412,9 +204,6 @@ public machine test_place_storage_and_window_hazards(
     require_true(|ph|::unrostered_reach(false, false, true, |ph|::MEM_EFFECT_NONE) == |ph|::REACH_UNACCOUNTED);
     require_true(|ph|::unrostered_reach(false, false, false, |ph|::MEM_EFFECT_CALL_OR_BARRIER) == |ph|::REACH_UNACCOUNTED);
     require_true(|ph|::unrostered_reach(false, false, false, 99u8) == |ph|::REACH_UNACCOUNTED);
-
-    bufs.cone[0u64] = true;
-    require_true(bufs.cone[0u64]);
 }
 
 public machine test_packed256_address_fold_rewrite_and_measured_steps(
@@ -422,14 +211,12 @@ public machine test_packed256_address_fold_rewrite_and_measured_steps(
 )
     satisfies AddressFoldAndStateTests::run
     crashes? Trap {
-    // PackedLoad256 / PackedStore256 shapes (scale 32) and AArch64 32-byte scaled offset limits.
+    // PackedLoad256 / PackedStore256 shapes (scale 32) exceed AArch64 direct fold width even at aligned offsets.
     let s_ld256: |af|::ConsumerShape = |af|::consumer_shape(|af|::KIND_PACKED_LOAD256, 0u8);
     let s_st256: |af|::ConsumerShape = |af|::consumer_shape(|af|::KIND_PACKED_STORE256, 0u8);
     require_true(s_ld256.valid && s_ld256.scale == 32u32 && s_ld256.second_access == |af|::ACCESS_DEF);
     require_true(s_st256.valid && s_st256.scale == 32u32 && s_st256.second_access == |af|::ACCESS_USE);
-    require_true(|af|::admitted_offset(131040u32, 32u32, |af|::ARCH_AARCH64)); // 4095 * 32
-    require_true(!|af|::admitted_offset(131072u32, 32u32, |af|::ARCH_AARCH64)); // 4096 * 32
-    require_true(!|af|::admitted_offset(48u32, 32u32, |af|::ARCH_AARCH64)); // unaligned
+    require_true(!|mode|::offset_admitted(|mode|::ARCH_AARCH64, 96u32, 32u32, |mode|::OffsetUse::Scaled));
 
     // Inst 0: AddressOffset(+32) v0 -> v1; Inst 1: PackedLoad256(+64) v1 -> v2
     bufs.operands[0u64] = mk_op(0u16, 0u32, |af|::ACCESS_USE, 0u16);
@@ -463,7 +250,7 @@ public machine test_packed256_address_fold_rewrite_and_measured_steps(
         @bufs.operands[0u64..4u64],
         0u64,
         1u64,
-        |af|::ARCH_AARCH64,
+        |mode|::ARCH_X86_64,
         10u64,
         100u64
     );
@@ -473,9 +260,9 @@ public machine test_packed256_address_fold_rewrite_and_measured_steps(
     require_true(|af|::apply_address_fold_rewrite(@mutable bufs.af_insts[0u64..2u64], @mutable bufs.operands[0u64..4u64], adm));
     require_true(bufs.af_insts[1u64].byte_offset == 96u32 && bufs.operands[2u64].vreg == 0u32);
 
-    // Negative twin: PackedStore256 with unaligned combined offset (32 + 16 = 48) fails on AArch64.
+    // AArch64 rejects a 32-byte direct fold even with the same aligned displacement.
     bufs.af_insts[1u64].kind = |af|::KIND_PACKED_STORE256;
-    bufs.af_insts[1u64].byte_offset = 16u32;
+    bufs.af_insts[1u64].byte_offset = 64u32;
     bufs.operands[2u64] = mk_op(0u16, 1u32, |af|::ACCESS_USE, 0u16);
     bufs.operands[3u64] = mk_op(1u16, 2u32, |af|::ACCESS_USE, 1u16);
     let bad_st: |af|::AddressFoldAdmission = |af|::admit_address_fold(
@@ -483,7 +270,7 @@ public machine test_packed256_address_fold_rewrite_and_measured_steps(
         @bufs.operands[0u64..4u64],
         0u64,
         1u64,
-        |af|::ARCH_AARCH64,
+        |mode|::ARCH_AARCH64,
         10u64,
         100u64
     );
@@ -497,188 +284,12 @@ public machine test_packed256_address_fold_rewrite_and_measured_steps(
     require_true(!ms_ovf.ok);
 }
 
-public machine test_wired_all_address_fold_and_state_entrypoints(
+public machine test_adjacent_extents_are_disjoint(
     bufs: @mutable TestBufs
 )
     satisfies AddressFoldAndStateTests::run
     crashes? Trap {
-    // 1. address_fold.omg (positive x86_64 offset vs fail-closed unknown arch)
-    require_true(|afse|::afs_admitted_offset(16u32, 8u32, |af|::ARCH_X86_64));
-    require_true(!|afse|::afs_admitted_offset(16u32, 8u32, 255u8));
-
-    // 2. condition_state.omg (fail-closed absent vreg on empty slice)
-    let miss: |cs|::MaterializedResult = |afse|::afs_materialized_bits(@bufs.cs_insts[0u64..0u64], @bufs.operands[0u64..0u64], 42u32);
-    require_true(miss.status != |cs|::CS_OK);
-
-    // 3. place_and_hazards.omg (positive overlap vs disjoint non-overlap)
-    require_true(|afse|::afs_extent_intersects(0u32, 8u32, false, 4u32, 4u32));
-    require_true(!|afse|::afs_extent_intersects(0u32, 8u32, false, 8u32, 4u32));
-}
-
-machine init_300_reaching_diamond(
-    succ_starts: @mutable [u32],
-    succ_lens: @mutable [u32],
-    succs: @mutable [u32],
-    cone: @mutable [bool8],
-    block_has_write: @mutable [bool8],
-    block_write_pos: @mutable [u32],
-    in_worklist: @mutable [bool8],
-    blk: u64
-)
-    requires succ_starts.length == 300u64
-    requires succ_lens.length == 300u64
-    requires succs.length == 300u64
-    requires cone.length == 300u64
-    requires block_has_write.length == 300u64
-    requires block_write_pos.length == 300u64
-    requires in_worklist.length == 300u64
-    requires blk <= 300u64
-    terminates by 300u64 - blk {
-    match blk >= 300u64 {
-        true -> {},
-        false -> {
-            cone[blk] = true;
-            in_worklist[blk] = true;
-            block_has_write[blk] = blk == 1u64;
-            block_write_pos[blk] = match blk == 1u64 {
-                true -> 42u32,
-                false -> 0u32
-            };
-            match blk < 296u64 {
-                true -> {
-                    succ_starts[blk] = blk as u32;
-                    succ_lens[blk] = 1u32;
-                    succs[blk] = (blk + 1u64) as u32;
-                },
-                false ->
-                    match blk == 296u64 {
-                        true -> {
-                            succ_starts[blk] = 296u32;
-                            succ_lens[blk] = 2u32;
-                            succs[296u64] = 297u32;
-                            succs[297u64] = 298u32;
-                        },
-                        false ->
-                            match blk == 297u64 {
-                                true -> {
-                                    succ_starts[blk] = 298u32;
-                                    succ_lens[blk] = 1u32;
-                                    succs[298u64] = 299u32;
-                                },
-                                false ->
-                                    match blk == 298u64 {
-                                        true -> {
-                                            succ_starts[blk] = 299u32;
-                                            succ_lens[blk] = 1u32;
-                                            succs[299u64] = 299u32;
-                                        },
-                                        false -> {
-                                            succ_starts[blk] = 300u32;
-                                            succ_lens[blk] = 0u32;
-                                        }
-                                    }
-                            }
-                    }
-            };
-            init_300_reaching_diamond(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, in_worklist, blk + 1u64)
-        }
-    }
-}
-
-public machine test_unbounded_condition_state_reaching_worklist(
-    bufs: @mutable TestBufs
-)
-    satisfies AddressFoldAndStateTests::run
-    crashes? Trap {
-    // 300-block chain + diamond (> 256 legacy cap): 0 -> 1 (writes pos 42) -> ... -> 296 -> {297, 298} -> 299.
-    mutable succ_starts: [u32; 300];
-    mutable succ_lens: [u32; 300];
-    mutable succs: [u32; 300];
-    mutable cone: [bool8; 300];
-    mutable block_has_write: [bool8; 300];
-    mutable block_write_pos: [u32; 300];
-    mutable entry_events: [|cs|::LatticeEvent; 300];
-    mutable worklist: [u32; 300];
-    mutable in_worklist: [bool8; 300];
-    init_300_reaching_diamond(
-        @mutable succ_starts[..],
-        @mutable succ_lens[..],
-        @mutable succs[..],
-        @mutable cone[..],
-        @mutable block_has_write[..],
-        @mutable block_write_pos[..],
-        @mutable in_worklist[..],
-        0u64
-    );
-    let ok_res: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
-        0u32,
-        299u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @succs[..],
-        @cone[..],
-        @block_has_write[..],
-        @block_write_pos[..],
-        @mutable entry_events[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
-    );
-    require_true(ok_res.status == |cs|::CS_OK && ok_res.block_index == 1u32 && ok_res.position == 42u32);
-
-    // Negative twin 1: competing write in block 298 produces LATTICE_MULTIPLE -> CS_ERR_USE.
-    block_has_write[298u64] = true;
-    block_write_pos[298u64] = 99u32;
-    let conflict_res: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
-        0u32,
-        299u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @succs[..],
-        @cone[..],
-        @block_has_write[..],
-        @block_write_pos[..],
-        @mutable entry_events[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
-    );
-    require_true(conflict_res.status == |cs|::CS_ERR_USE);
-
-    // Negative twin 2: out-of-range successor fails closed.
-    block_has_write[298u64] = false;
-    succs[298u64] = 999u32;
-    let oob_res: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
-        0u32,
-        299u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @succs[..],
-        @cone[..],
-        @block_has_write[..],
-        @block_write_pos[..],
-        @mutable entry_events[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
-    );
-    require_true(oob_res.status == |cs|::CS_ERR_USE);
-
-    // Negative twin 3: malformed CSR span fails closed.
-    succs[298u64] = 299u32;
-    succ_lens[298u64] = 500u32;
-    let bad_span: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
-        0u32,
-        299u32,
-        @succ_starts[..],
-        @succ_lens[..],
-        @succs[..],
-        @cone[..],
-        @block_has_write[..],
-        @block_write_pos[..],
-        @mutable entry_events[..],
-        @mutable worklist[..],
-        @mutable in_worklist[..]
-    );
-    require_true(bad_span.status == |cs|::CS_ERR_USE);
-
-    bufs.cone[0u64] = true;
-    require_true(bufs.cone[0u64]);
+    // Adjacent extents are disjoint.
+    require_true(|ph|::extent_intersects(0u32, 8u32, false, 4u32, 4u32));
+    require_true(!|ph|::extent_intersects(0u32, 8u32, false, 8u32, 4u32));
 }

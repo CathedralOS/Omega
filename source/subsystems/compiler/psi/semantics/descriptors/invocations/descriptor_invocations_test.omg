@@ -241,3 +241,106 @@ public machine test_public_result_slots_and_writable_slots()
     );
     assert_true(!w_copy.ok);
 }
+
+public machine test_sealed_boundary_write_effects()
+    satisfies DescriptorInvocationsTests::run
+    crashes? Trap {
+    let owned_arg: [|di|::BoundaryArgWriteSpec; 1] = [|di|::BoundaryArgWriteSpec { actual_access: |di|::ACCESS_OWNED, formal_access: |di|::ACCESS_OWNED, view_tip_kind: |di|::VIEW_TIP_OTHER, tip_is_plain_owned: true }];
+    let backed_mut_arg: [|di|::BoundaryArgWriteSpec; 1] = [|di|::BoundaryArgWriteSpec { actual_access: |di|::ACCESS_MUTABLE_BORROW, formal_access: |di|::ACCESS_MUTABLE_BORROW, view_tip_kind: |di|::VIEW_TIP_BACKED_RANGE, tip_is_plain_owned: false }];
+    let other_mut_arg: [|di|::BoundaryArgWriteSpec; 1] = [|di|::BoundaryArgWriteSpec { actual_access: |di|::ACCESS_MUTABLE_BORROW, formal_access: |di|::ACCESS_MUTABLE_BORROW, view_tip_kind: |di|::VIEW_TIP_OTHER, tip_is_plain_owned: false }];
+
+    // Pure core custody transitions (CoreEach 0..=24, CoreResident AdoptZeroed/RetirePlain/Relocate) produce None even with receipts.
+    assert_true(|di|::classify_sealed_boundary_write_effect(|di|::BOUNDARY_EXEC_CORE_EACH, 0u8, false, true, false, true, @owned_arg[..]) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(|di|::BOUNDARY_EXEC_CORE_EACH, 24u8, false, true, false, true, @owned_arg[..]) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |di|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+        false,
+        true,
+        false,
+        true,
+        @owned_arg[..]
+    ) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |di|::CORE_RESIDENT_OP_RETIRE_PLAIN,
+        false,
+        true,
+        false,
+        true,
+        @owned_arg[..]
+    ) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |di|::CORE_RESIDENT_OP_RELOCATE,
+        false,
+        true,
+        false,
+        true,
+        @owned_arg[..]
+    ) == |di|::WRITE_EFFECT_NONE);
+
+    // Read-only sealed borrows/slices, CoreResidentPinnedFieldMut, and CoreEach borrows produce None (without receipts or native write reach).
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |di|::CORE_RESIDENT_OP_BORROW_SLICE,
+        false,
+        true,
+        false,
+        false,
+        @backed_mut_arg[..]
+    ) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |di|::CORE_RESIDENT_OP_BORROW_SLICE_MUT,
+        false,
+        true,
+        false,
+        false,
+        @backed_mut_arg[..]
+    ) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
+        0u8,
+        false,
+        true,
+        false,
+        false,
+        @backed_mut_arg[..]
+    ) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_EACH,
+        |di|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+        false,
+        true,
+        false,
+        false,
+        @backed_mut_arg[..]
+    ) == |di|::WRITE_EFFECT_NONE);
+
+    // AccessView preserves mutable borrow over BackedRange/Extent, fails closed on other mutable borrow.
+    assert_true(|di|::classify_sealed_boundary_write_effect(|di|::BOUNDARY_EXEC_ACCESS_VIEW, 0u8, false, true, false, false, @backed_mut_arg[..]) == |di|::WRITE_EFFECT_NONE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(|di|::BOUNDARY_EXEC_ACCESS_VIEW, 0u8, false, true, false, false, @other_mut_arg[..]) == |di|::WRITE_EFFECT_OPAQUE);
+
+    // Negative twins: reference outputs, native write reach, unknown ops fail closed as Opaque.
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |di|::CORE_RESIDENT_OP_BORROW_SLICE_MUT,
+        true,
+        true,
+        false,
+        false,
+        @backed_mut_arg[..]
+    ) == |di|::WRITE_EFFECT_OPAQUE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(
+        |di|::BOUNDARY_EXEC_CORE_RESIDENT,
+        |di|::CORE_RESIDENT_OP_BORROW_SLICE_MUT,
+        false,
+        false,
+        true,
+        false,
+        @backed_mut_arg[..]
+    ) == |di|::WRITE_EFFECT_OPAQUE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(|di|::BOUNDARY_EXEC_CORE_RESIDENT, 16u8, false, true, false, false, @owned_arg[..]) == |di|::WRITE_EFFECT_OPAQUE);
+    assert_true(|di|::classify_sealed_boundary_write_effect(|di|::BOUNDARY_EXEC_CORE_EACH, 25u8, false, true, false, false, @owned_arg[..]) == |di|::WRITE_EFFECT_OPAQUE);
+}

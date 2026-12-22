@@ -21,6 +21,14 @@ public machine pr_domain_supports_conserved_decomposition(
     |part|::domain_supports_conserved_decomposition(d, expected_carrier)
 }
 
+public machine pr_validate_cross_carrier_partition_outputs(
+    input_domains: @[u64],
+    outputs: @[|part|::PartitionOutputDomainRow],
+    machine_has_declaration: bool8
+) -> bool8 {
+    |part|::validate_cross_carrier_partition_outputs(input_domains, outputs, machine_has_declaration)
+}
+
 // 3. partition_measurements_and_returns.omg
 public machine pr_observe_interval_set_budget(
     remaining: u64,
@@ -56,4 +64,12 @@ public machine pr_partition_visited_words_insert(
     block_id: u64
 ) -> bool8 {
     |ret|::partition_visited_words_insert(words, block_id)
+}
+
+public machine pr_resolve_partition_record_field_slot(
+    is_built: bool8,
+    has_built_initializer: bool8,
+    field_kind: u8
+) -> u8 {
+    |ret|::resolve_partition_record_field_slot(is_built, has_built_initializer, field_kind)
 }

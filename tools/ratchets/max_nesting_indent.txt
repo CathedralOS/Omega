@@ -6,7 +6,7 @@
 60 source/application/arguments/commands/inspect.omg
 64 source/application/arguments/commands/packages.omg
 60 source/application/arguments/commands/rewrite.omg
-76 source/application/arguments/commands/run.omg
+60 source/application/arguments/commands/run.omg
 96 source/application/arguments/options/compile.omg
 56 source/application/commands/analyze/analyze.omg
 56 source/application/commands/complexity/complexity.omg
@@ -303,15 +303,12 @@
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/pressure_order/scheduling/latency.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/progress_measure.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/rewrite_pipeline.omg
-52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/analysis/condition_state.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/analysis/load-forwarding/forwarding_index.omg
 128 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/analysis/load-forwarding/load_forwarding_admission.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/analysis/place_storage.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/call-inlining/policy/baseline_simd_and_provenance.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/call-inlining/rewrite/cfg_cleanup.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/call-inlining/rewrite/copied_calls_audit.omg
-64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/constant-condition-rewrites/constant_boolean.omg
-76 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/constant-condition-rewrites/constant_branch.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/copy-and-extension-rewrites/copied_call_operand.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/copy-and-extension-rewrites/copy_removal.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/copy-and-extension-rewrites/redundant_extension.omg
@@ -323,7 +320,6 @@
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/structural-and-progress/progress_measure.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-cse/same_block_cse.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-fold-and-state/address_fold.omg
-68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-fold-and-state/condition_state.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-mode-fold/common_base.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-mode-fold/x86_memory_alu_fold.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/pair-memory-and-cleanup/pair_memory.omg
@@ -332,13 +328,10 @@
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/analysis/dead_local_stores.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/analysis/provenance.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/cleanup-passes/compare_branch_and_tbl_split.omg
-68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/external-coalescing/external_coalescing.omg
+56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/external-coalescing/external_coalescing.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm-and-slot-analysis/slot_analysis.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm/licm.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm/write_and_pointer_analysis.omg
-56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/ccmp/ccmp_model.omg
-60 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/flag-ccmp-addr-cse/address_cse.omg
-88 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/flag-ccmp-addr-cse/flag_reuse_and_ccmp.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/if-convert/arm_lowering_and_branch_extract.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/if-convert/if_convert.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/encoded-scalar-specialization/encoded_scalar_specialization.omg
@@ -791,7 +784,7 @@
 116 source/subsystems/compiler/psi/artifact/wire/codecs/storage/atomic_operations/atomic_operations.omg
 100 source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire/structural_field_wire.omg
 108 source/subsystems/compiler/psi/artifact/wire/codecs/structural/result_wire/structural_result_wire.omg
-64 source/subsystems/compiler/psi/artifact/wire/codecs/structural/signature_wire/structural_signature_wire.omg
+52 source/subsystems/compiler/psi/artifact/wire/codecs/structural/signature_wire/structural_signature_wire.omg
 72 source/subsystems/compiler/psi/artifact/wire/contract_forms/calls/contract_forms/contract_forms.omg
 68 source/subsystems/compiler/psi/artifact/wire/debug_map.omg
 60 source/subsystems/compiler/psi/artifact/wire/foundation_validation/calls/boundary_contracts/scalar_boundary_contracts.omg
@@ -897,7 +890,7 @@
 72 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation_core/subjects/transport_rewrite.omg
 56 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation_core/subjects/vocabulary_and_data_subjects.omg
 88 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation_carriers/denotation_carriers.omg
-76 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/traversal_and_denotation/dag_scope_traversal.omg
+72 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/traversal_and_denotation/dag_scope_traversal.omg
 60 source/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/float_integer_conversion/float_integer_conversion.omg
 76 source/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/float_meaning_and_denotation.omg
 72 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/affine/affine_and_quotient_bounds/quotient_remainder_bounds.omg
@@ -962,7 +955,6 @@
 56 source/subsystems/compiler/psi/semantics/storage/activation/lease-park/activation_lease_park.omg
 92 source/subsystems/compiler/psi/semantics/storage/activation/program-launcher/program_launcher.omg
 88 source/subsystems/compiler/psi/semantics/storage/activation/step-resume/activation_step_resume.omg
-56 source/subsystems/compiler/psi/semantics/storage/activation/storage-entry/program_storage_entry.omg
 80 source/subsystems/compiler/psi/semantics/storage/activation/storage/activation_storage.omg
 128 source/subsystems/compiler/psi/semantics/storage/borrows/borrowed-result-leaves/borrowed_result_leaves.omg
 52 source/subsystems/compiler/psi/semantics/storage/borrows/native-borrows/native_borrows.omg

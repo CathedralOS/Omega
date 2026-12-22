@@ -808,10 +808,13 @@ machine check_candidates(
     mutable values: [|evidence|::ValueSlot; 32];
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    mutable edges: [u64; 1];
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         body,
         @mutable row,
+        @mutable edges[..0],
+        0,
         |catalog|::CallableScope::Detached,
         @formals[..0],
         @descriptors[..0],
@@ -866,10 +869,13 @@ machine check_candidate_match(
     mutable values: [|evidence|::ValueSlot; 32];
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    mutable edges: [u64; 1];
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         body,
         @mutable row,
+        @mutable edges[..0],
+        0,
         |catalog|::CallableScope::Detached,
         @formals[..0],
         @descriptors[..0],
@@ -1777,10 +1783,13 @@ public machine test_element_view_read_and_subslice_bind_obligations()
     mutable values: [|evidence|::ValueSlot; 16];
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    mutable edges: [u64; 1];
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         @buffer[..encoded_len],
         @mutable row,
+        @mutable edges[..0],
+        0,
         |catalog|::CallableScope::Detached,
         @formals[..0],
         @descriptors[..0],
@@ -1846,10 +1855,13 @@ public machine test_element_view_write_binds_obligation()
     mutable values: [|evidence|::ValueSlot; 16];
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    mutable edges: [u64; 1];
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         @buffer[..encoded_len],
         @mutable row,
+        @mutable edges[..0],
+        0,
         |catalog|::CallableScope::Detached,
         @formals[..0],
         @descriptors[..0],

@@ -246,3 +246,82 @@ public machine dedup_storage_alternatives(
         }
     }
 }
+
+// Mirrors `DescriptorDataflow::access_view_provider_formation` (`33530268d7`):
+// forms an `AccessFormation` origin for a provider origin marked `is_access_view`
+// whose first invocation site is owned by a normal `Operation`.
+public const INVOC_OWNER_OPERATION: u8 = 0u8;
+public const INVOC_OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
+public const INVOC_OWNER_CLEANUP: u8 = 2u8;
+
+public data AccessViewFormationResult [copy] {
+    formed: bool8;
+    machine_id: u64;
+    operation_id: u64;
+    place_id: u64;
+    carrier_type: u64;
+}
+
+public machine access_view_provider_formation(
+    provider_is_access_view: bool8,
+    has_first_invocation: bool8,
+    first_invocation_owner_kind: u8,
+    first_invocation_operation_id: u64,
+    machine_id: u64,
+    place_id: u64,
+    reference_or_carrier_type: u64,
+    is_reference_type: bool8,
+    referent_type: u64
+) -> AccessViewFormationResult
+    reaches none {
+    let absent: AccessViewFormationResult = AccessViewFormationResult {
+        formed: false,
+        machine_id: 0u64,
+        operation_id: 0u64,
+        place_id: 0u64,
+        carrier_type: 0u64
+    };
+    let valid_site: bool8 = provider_is_access_view && has_first_invocation && first_invocation_owner_kind == INVOC_OWNER_OPERATION && first_invocation_operation_id != 0u64
+        && machine_id != 0u64 && place_id != 0u64;
+    match valid_site {
+        false -> absent,
+        true -> {
+            let carrier: u64 = match is_reference_type {
+                true -> referent_type,
+                false -> reference_or_carrier_type
+            };
+            match carrier == 0u64 {
+                true -> absent,
+                false ->
+                    AccessViewFormationResult {
+                        formed: true,
+                        machine_id: machine_id,
+                        operation_id: first_invocation_operation_id,
+                        place_id: place_id,
+                        carrier_type: carrier
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors the origin availability filter in `storage_resolution.rs` (`33530268d7`):
+// `Origin::Provider(provider)` with `provider.is_access_view` supports captured-address
+// resolution rather than marking the reference descriptor unavailable.
+public const ORIGIN_KIND_BACKING_SUPPORTED: u8 = 0u8;
+public const ORIGIN_KIND_CAPTURED_STORAGE: u8 = 1u8;
+public const ORIGIN_KIND_PROVIDER: u8 = 2u8;
+public const ORIGIN_KIND_OTHER: u8 = 3u8;
+
+public machine origin_supports_captured_address_account(
+    origin_kind: u8,
+    provider_is_access_view: bool8
+) -> bool8
+    reaches none {
+    match origin_kind {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> provider_is_access_view,
+        _ -> false
+    }
+}

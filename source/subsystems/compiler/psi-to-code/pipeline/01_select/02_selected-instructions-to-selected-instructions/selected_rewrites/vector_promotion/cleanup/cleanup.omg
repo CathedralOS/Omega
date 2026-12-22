@@ -7,8 +7,6 @@
 //   child cleanup and LICM subpackages.
 // - `cleanup.omg`: vreg liveness/use-count core and unified package entrypoints.
 
-use {cleanup_passes}/cleanup_passes.omg as cp;
-use {external_coalescing}/external_coalescing.omg as ec;
 use {licm_and_slot_analysis}/licm.omg as lsa_licm;
 
 // 1:1 Omega port of the core cleanup, symbolic byte-slice matching, interval
@@ -842,22 +840,6 @@ public machine can_fold_boolean_branch_in_block(
     all_chain_insts_unpinned_and_non_mem: bool8
 ) -> bool8 {
     !block_has_settlement && !flag_units_empty && flags_dead_into_successors && all_chain_insts_unpinned_and_non_mem
-}
-
-public machine cleanup_eval_select_condition(
-    cond: u32,
-    lhs: u64,
-    rhs: u64
-) -> bool8 {
-    |cp|::eval_select_condition(cond, lhs, rhs)
-}
-
-public machine external_coalescing_offset_supported(
-    is_arm64: bool8,
-    byte_offset: u32,
-    width: u32
-) -> bool8 {
-    |ec|::packed_mem_offset_supported(is_arm64, byte_offset, width)
 }
 
 public machine licm_hoist_headroom(

@@ -566,10 +566,7 @@ machine inspect_cli_flag(
                 forbids_check_role: false
             },
         false ->
-            match |byte_text|::bytes_equal(flag_name, "--allow") || |byte_text|::bytes_equal(flag_name, "--program-read") || |byte_text|::bytes_equal(
-                    flag_name,
-                    "--program-write"
-                ) || |byte_text|::bytes_equal(flag_name, "--program-timeout") {
+            match |byte_text|::bytes_equal(flag_name, "--allow") {
                 true ->
                     FlagMatch {
                         known: true,
@@ -579,160 +576,123 @@ machine inspect_cli_flag(
                         forbids_check_role: false
                     },
                 false ->
-                    match |byte_text|::bytes_equal(flag_name, "--program") {
-                        true ->
-                            FlagMatch {
+                    match |byte_text|::bytes_equal(flag_name, "--compare-tests") {
+                        true -> FlagMatch {
                                 known: true,
-                                arity: 2u64,
-                                allowed: is_check || is_build || is_update,
+                                arity: 0u64,
+                                allowed: is_build,
                                 requires_check_role: false,
-                                forbids_check_role: false
+                                forbids_check_role: true
                             },
                         false ->
-                            match |byte_text|::bytes_equal(flag_name, "--compare-tests") {
-                                true -> FlagMatch {
+                            match |byte_text|::bytes_equal(flag_name, "--every-validator") {
+                                true ->
+                                    FlagMatch {
                                         known: true,
                                         arity: 0u64,
-                                        allowed: is_build,
+                                        allowed: is_check || is_build,
                                         requires_check_role: false,
-                                        forbids_check_role: true
+                                        forbids_check_role: false
                                     },
                                 false ->
-                                    match |byte_text|::bytes_equal(flag_name, "--every-validator") {
-                                        true ->
-                                            FlagMatch {
+                                    match |byte_text|::bytes_equal(flag_name, "--bootstrap-assumptions") || |byte_text|::bytes_equal(
+                                            flag_name,
+                                            "--interrupt-delivery-assumptions"
+                                        ) {
+                                        true -> FlagMatch {
                                                 known: true,
-                                                arity: 0u64,
-                                                allowed: is_check || is_build,
+                                                arity: 1u64,
+                                                allowed: is_build,
                                                 requires_check_role: false,
-                                                forbids_check_role: false
+                                                forbids_check_role: true
                                             },
                                         false ->
-                                            match |byte_text|::bytes_equal(flag_name, "--bootstrap-assumptions") || |byte_text|::bytes_equal(
-                                                    flag_name,
-                                                    "--interrupt-delivery-assumptions"
-                                                ) {
+                                            match |byte_text|::bytes_equal(flag_name, "--offline") {
                                                 true ->
                                                     FlagMatch {
                                                         known: true,
-                                                        arity: 1u64,
-                                                        allowed: is_build,
+                                                        arity: 0u64,
+                                                        allowed: is_check || is_build || is_update,
                                                         requires_check_role: false,
-                                                        forbids_check_role: true
+                                                        forbids_check_role: false
                                                     },
                                                 false ->
-                                                    match |byte_text|::bytes_equal(flag_name, "--offline") {
+                                                    match |byte_text|::bytes_equal(flag_name, "--timings") || |byte_text|::bytes_equal(
+                                                            flag_name,
+                                                            "--timings-tsv"
+                                                        ) {
                                                         true ->
                                                             FlagMatch {
                                                                 known: true,
                                                                 arity: 0u64,
-                                                                allowed: is_check || is_build || is_update,
+                                                                allowed: is_check || is_build,
                                                                 requires_check_role: false,
                                                                 forbids_check_role: false
                                                             },
                                                         false ->
-                                                            match |byte_text|::bytes_equal(flag_name, "--timings") || |byte_text|::bytes_equal(
-                                                                    flag_name,
-                                                                    "--timings-tsv"
-                                                                ) {
+                                                            match |byte_text|::bytes_equal(flag_name, "--verbose") {
                                                                 true ->
                                                                     FlagMatch {
                                                                         known: true,
                                                                         arity: 0u64,
-                                                                        allowed: is_check || is_build,
+                                                                        allowed: true,
                                                                         requires_check_role: false,
                                                                         forbids_check_role: false
                                                                     },
                                                                 false ->
-                                                                    match |byte_text|::bytes_equal(flag_name, "--verbose") {
+                                                                    match |byte_text|::bytes_equal(flag_name, "--validator") || |byte_text|::bytes_equal(
+                                                                            flag_name,
+                                                                            "--disable-optimization"
+                                                                        ) {
                                                                         true ->
                                                                             FlagMatch {
                                                                                 known: true,
-                                                                                arity: 0u64,
-                                                                                allowed: true,
+                                                                                arity: 1u64,
+                                                                                allowed: is_check || is_build,
                                                                                 requires_check_role: false,
                                                                                 forbids_check_role: false
                                                                             },
                                                                         false ->
-                                                                            match |byte_text|::bytes_equal(flag_name, "--validator") || |byte_text|::bytes_equal(
-                                                                                    flag_name,
-                                                                                    "--disable-optimization"
-                                                                                ) {
+                                                                            match |byte_text|::bytes_equal(flag_name, "--build-directories-readonly")
+                                                                                    || |byte_text|::bytes_equal(flag_name, "--build-directories-readwrite") {
                                                                                 true ->
                                                                                     FlagMatch {
                                                                                         known: true,
                                                                                         arity: 1u64,
-                                                                                        allowed: is_check || is_build,
+                                                                                        allowed: (is_check || is_build || is_run) && !is_saved,
                                                                                         requires_check_role: false,
                                                                                         forbids_check_role: false
                                                                                     },
                                                                                 false ->
-                                                                                    match |byte_text|::bytes_equal(flag_name, "--build-directories-readonly")
-                                                                                            || |byte_text|::bytes_equal(
+                                                                                    match |byte_text|::bytes_equal(flag_name, "--run-allow") || |byte_text|::bytes_equal(
                                                                                             flag_name,
-                                                                                            "--build-directories-readwrite"
-                                                                                        ) {
+                                                                                            "--run-directories-readonly"
+                                                                                        ) || |byte_text|::bytes_equal(flag_name, "--run-directories-readwrite") {
                                                                                         true ->
                                                                                             FlagMatch {
                                                                                                 known: true,
                                                                                                 arity: 1u64,
-                                                                                                allowed: (is_check || is_build || is_run) && !is_saved,
+                                                                                                allowed: is_run,
                                                                                                 requires_check_role: false,
-                                                                                                forbids_check_role: false
+                                                                                                forbids_check_role: true
                                                                                             },
                                                                                         false ->
-                                                                                            match |byte_text|::bytes_equal(flag_name, "--run-allow")
-                                                                                                    || |byte_text|::bytes_equal(flag_name, "--run-program-read")
-                                                                                                    || |byte_text|::bytes_equal(
-                                                                                                    flag_name,
-                                                                                                    "--run-program-write"
-                                                                                                ) || |byte_text|::bytes_equal(
-                                                                                                    flag_name,
-                                                                                                    "--run-program-timeout"
-                                                                                                ) || |byte_text|::bytes_equal(
-                                                                                                    flag_name,
-                                                                                                    "--run-directories-readonly"
-                                                                                                ) || |byte_text|::bytes_equal(
-                                                                                                    flag_name,
-                                                                                                    "--run-directories-readwrite"
-                                                                                                ) {
+                                                                                            match |byte_text|::bytes_equal(flag_name, "--keep") {
                                                                                                 true ->
                                                                                                     FlagMatch {
                                                                                                         known: true,
-                                                                                                        arity: 1u64,
+                                                                                                        arity: 0u64,
                                                                                                         allowed: is_run,
                                                                                                         requires_check_role: false,
                                                                                                         forbids_check_role: true
                                                                                                     },
                                                                                                 false ->
-                                                                                                    match |byte_text|::bytes_equal(flag_name, "--run-program") {
-                                                                                                        true ->
-                                                                                                            FlagMatch {
-                                                                                                                known: true,
-                                                                                                                arity: 2u64,
-                                                                                                                allowed: is_run,
-                                                                                                                requires_check_role: false,
-                                                                                                                forbids_check_role: true
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            match |byte_text|::bytes_equal(flag_name, "--keep") {
-                                                                                                                true ->
-                                                                                                                    FlagMatch {
-                                                                                                                        known: true,
-                                                                                                                        arity: 0u64,
-                                                                                                                        allowed: is_run,
-                                                                                                                        requires_check_role: false,
-                                                                                                                        forbids_check_role: true
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    FlagMatch {
-                                                                                                                        known: false,
-                                                                                                                        arity: 0u64,
-                                                                                                                        allowed: false,
-                                                                                                                        requires_check_role: false,
-                                                                                                                        forbids_check_role: false
-                                                                                                                    }
-                                                                                                            }
+                                                                                                    FlagMatch {
+                                                                                                        known: false,
+                                                                                                        arity: 0u64,
+                                                                                                        allowed: false,
+                                                                                                        requires_check_role: false,
+                                                                                                        forbids_check_role: false
                                                                                                     }
                                                                                             }
                                                                                     }

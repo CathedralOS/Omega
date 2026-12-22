@@ -4276,8 +4276,37 @@ machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
         }
     }
     machine forwarded_cell(slot: i32, cell: i32) {
-        transition cell >= 0 {
-            true -> self.parameter_order(source, state_index, before, slot, 8, cell, 0, guard, truth, strict)
+        transition (cell >= 0) &&
+            (self.parameter_order(source, state_index, before, slot, 8, cell, 0, guard, truth, strict) == 1) {
+            true -> 1
+            _ -> forwarded_slice_len(slot, self.checked_slice_length_slot(self.immutable_value_source(scalar)))
+        }
+    }
+    machine forwarded_slice_len(slot: i32, s_slice: i32) {
+        transition (s_slice >= 0) &&
+            (self.parameter_order(source, state_index, before, slot, 8, s_slice, 8, guard, truth, strict) == 1) {
+            true -> 1
+            _ -> forwarded_record_field(slot, self.immutable_value_source(scalar))
+        }
+    }
+    machine forwarded_record_field(slot: i32, origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> forwarded_record_field_check(slot, origin)
+            _ -> literal(slot, self.interval_literal(scalar))
+        }
+    }
+    machine forwarded_record_field_check(slot: i32, origin: i32) {
+        transition (((self.place_fields[origin] >= 0) && (omega_unsigned_width(self.place_types[origin]) > 0)) ||
+                ((origin != scalar) && (self.place_offsets[origin] == 0) &&
+                 (omega_unsigned_width(self.place_types[origin]) > 0))) &&
+            ((self.place_indirect[origin] == 0) ||
+             ((self.place_indirect[origin] == 1) && (self.place_fields[origin] >= 0))) &&
+            ((self.immutable_integer_place(state_index, origin) == 1) ||
+             ((origin == scalar) && (self.place_fields[origin] >= 0))) &&
+            (self.place_roots[origin] >= 0) && (self.place_offsets[origin] >= 0) &&
+            (self.parameter_order(source, state_index, before, slot, 8, self.place_roots[origin], self.place_offsets[origin],
+                guard, truth, strict) == 1) {
+            true -> 1
             _ -> literal(slot, self.interval_literal(scalar))
         }
     }

@@ -2,6 +2,7 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // read/clauses/rankings.rs. Validate the selected ranking and its inputs
 // before emitting the machine. The subject list and the fixed-bound list
 // are distinct even when their elements have the same type.
+use read/proofs/parameter_bounds.omg;
 use read/proofs/numeric_policy.omg as spelling_bytes;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
@@ -37,17 +38,80 @@ public machine progress(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     declaration: @|machines|::Machine,
-    program: @|lpir|::LoweredProgram,
-    first_local: u32
-) -> |lpir|::MachineProgress {
+    program: @mutable |lpir|::LoweredProgram,
+    first_local: u32,
+    slot: u64
+)
+    requires slot < |lpir|::MAX_LOWERED_MACHINES {
+    let start: u64 = program.rank_component_count as u64;
+    let count: u64 = match declaration.ranking_view.count != 0 {
+        true -> 1,
+        false -> declaration.ranking_subjects.count as u64
+    };
     transition {
-        !declaration.terminates_guarantee ->
-            |lpir|::MachineProgress {
+        !declaration.terminates_guarantee -> {
+            program.progress[slot] = |lpir|::MachineProgress {
                 may_diverge: true,
                 derive_termination: !declaration.is_public && declaration.native_callback_parameters.count == 0,
                 ..
-            },
-        // Admission above lowering accepts two subjects only for BoundedDistance.
+            };
+        },
+        declaration.ranking_subjects.count == 0 || declaration.ranking_view_arguments.count != 0 || declaration.ranking_range.arena_index != 0 -> {
+            program.progress[slot] = |lpir|::MachineProgress { .. };
+        },
+        start + count > program.rank_components.length ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, declaration.span.span.start, declaration.span.span.end, 0),
+        _ -> {
+            bind(tables, resolved, typed, declaration, program, first_local, start, 0, count);
+            // Preserve the existing inference path for a scalar subject
+            // that does not bind a local. Never shorten a tuple.
+            match count == 1 && start < program.rank_components.length && program.rank_components[start].rank_local == 0 {
+                true -> {
+                    program.progress[slot] = |lpir|::MachineProgress { .. };
+                },
+                false -> {
+                    program.progress[slot] = |lpir|::MachineProgress { rank_start: start as u32, rank_count: count as u32, .. };
+                    program.rank_component_count = (start + count) as u32;
+                }
+            };
+        }
+    }
+
+    machine bind(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        declaration: @|machines|::Machine,
+        program: @mutable |lpir|::LoweredProgram,
+        first_local: u32,
+        start: u64,
+        index: u64,
+        count: u64
+    )
+        requires index <= count
+        terminates by count - index {
+        transition index < count && start +| index < program.rank_components.length {
+            false -> {},
+            true -> {
+                let row: |lpir|::RankingComponent = component(tables, resolved, typed, declaration, program, first_local, index);
+                program.rank_components[start +| index] = row;
+                bind(tables, resolved, typed, declaration, program, first_local, start, index + 1, count)
+            }
+        }
+    }
+}
+
+machine component(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: @|machines|::Machine,
+    program: @|lpir|::LoweredProgram,
+    first_local: u32,
+    index_in_rank: u64
+) -> |lpir|::RankingComponent {
+    transition {
+        // Only the explicit BoundedDistance view consumes a pair as one distance.
         declaration.ranking_subjects.count == 2 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0 -> {
             let first: u64 = declaration.ranking_subjects.start.arena_index as u64;
             distance_progress(
@@ -66,10 +130,9 @@ public machine progress(
         },
         // Stage 06 reads rank_local as a decreasing scalar or collection length.
         // IncreasingTo measures distance to its argument, never the cursor itself.
-        declaration.ranking_subjects.count != 1 || declaration.ranking_view_arguments.count != 0 || declaration.ranking_range.arena_index != 0 ->
-            |lpir|::MachineProgress { .. },
+        declaration.ranking_subjects.count == 0 -> |lpir|::RankingComponent { .. },
         _ -> {
-            let subject: Operand = operand(tables, typed, declaration.ranking_subjects.start.arena_index as u64);
+            let subject: Operand = operand(tables, typed, (declaration.ranking_subjects.start.arena_index as u64) +| index_in_rank);
             let id: u64 = subject.handle.arena_index as u64;
             let index: u64 = match id > 0 && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
                 false -> 0,
@@ -87,7 +150,7 @@ public machine progress(
                 false -> affine_difference_progress(tables, resolved, typed, declaration, program, first_local, id),
                 true -> {
                     let local: u32 = |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, resolved.expr_syms[index - 1]);
-                    |lpir|::MachineProgress { rank_local: local, .. }
+                    |lpir|::RankingComponent { rank_local: local, .. }
                 }
             }
         }
@@ -203,18 +266,18 @@ public machine progress(
         program: @|lpir|::LoweredProgram,
         first_local: u32,
         root_id: u64
-    ) -> |lpir|::MachineProgress {
+    ) -> |lpir|::RankingComponent {
         let off: OffsetSplit = unwrap_offset(tables, root_id);
         let scl: ScaleSplit = unwrap_scale(tables, off.inner_id);
         let diff_slot: u64 = scl.inner_id -| 1u64;
         transition scl.inner_id == 0u64 || diff_slot >= tables.expressions.nodes.length {
-            true -> |lpir|::MachineProgress { .. },
+            true -> |lpir|::RankingComponent { .. },
             false ->
                 match tables.expressions.nodes[diff_slot] {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
                             |exprs|::BinaryOperator::Subtract -> {
-                                let distance: |lpir|::MachineProgress = distance_progress(
+                                let distance: |lpir|::RankingComponent = distance_progress(
                                     tables,
                                     resolved,
                                     typed,
@@ -231,15 +294,15 @@ public machine progress(
                                 // subtraction and a distance clamped to zero.
                                 match {
                                     distance.rank_upper_field_symbol != 0 && (scl.inner_id != root_id || expression.policy != |numeric|::ARITH_EXACT) ->
-                                        |lpir|::MachineProgress { .. },
+                                        |lpir|::RankingComponent { .. },
                                     distance.fixed_limit != 0 && expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING ->
-                                        |lpir|::MachineProgress { .. },
+                                        |lpir|::RankingComponent { .. },
                                     _ -> distance
                                 }
                             },
-                            _ -> |lpir|::MachineProgress { .. }
+                            _ -> |lpir|::RankingComponent { .. }
                         },
-                    _ -> |lpir|::MachineProgress { .. }
+                    _ -> |lpir|::RankingComponent { .. }
                 }
         }
     }
@@ -256,7 +319,7 @@ public machine progress(
         bounded: bool8,
         scale: u64,
         offset: u64
-    ) -> |lpir|::MachineProgress {
+    ) -> |lpir|::RankingComponent {
         let left_id: u64 = upper.arena_index as u64;
         let right_id: u64 = cursor.arena_index as u64;
         let left_slot: u64 = left_id -| 1u64;
@@ -284,20 +347,26 @@ public machine progress(
         };
         let upper_local: u32 = name_local(tables, resolved, declaration, program, first_local, upper_name_id);
         let cursor_local: u32 = name_local(tables, resolved, declaration, program, first_local, right_id);
-        match (upper_local != 0u32 || integer_literal_u64(tables, upper) != 0) && cursor_local != 0u32 && upper_local != cursor_local {
+        // A fixed array extent is independent of the containing place.
+        // Keep dynamic lengths bound to their parameter as before.
+        let limit: u64 = match member && field == 0 && upper_local == 0 {
+            true -> |parameter_bounds|::fixed_length(tables, typed, left_slot).u64_val,
+            false -> integer_literal_u64(tables, upper)
+        };
+        match (upper_local != 0u32 || limit != 0) && cursor_local != 0u32 && upper_local != cursor_local {
             true ->
-                |lpir|::MachineProgress {
+                |lpir|::RankingComponent {
                     rank_local: cursor_local,
                     bounded_distance: bounded,
-                    fixed_limit: integer_literal_u64(tables, upper),
+                    fixed_limit: limit,
                     rank_upper_local: upper_local,
-                    rank_upper_is_length: member && field == 0,
+                    rank_upper_is_length: member && field == 0 && limit == 0,
                     rank_upper_field_symbol: field,
                     rank_scale: scale,
                     rank_offset: offset,
                     ..
                 },
-            false -> |lpir|::MachineProgress { .. }
+            false -> |lpir|::RankingComponent { .. }
         }
     }
 }
@@ -444,6 +513,8 @@ public machine refusal(
                     distance(tables, typed, prepared, bounds, first, first + 1),
                 written && view == |catalog|::RANKING_VIEW_NAT_INCREASING_TO && rank.subjects.count == 1 && rank.view_arguments.count == 1 ->
                     distance(tables, typed, prepared, bounds, first, rank.view_arguments.start.arena_index as u64),
+                rank.subjects.count > 1 && !written && rank.view_arguments.count == 0 && bounds.arena_index == 0 && selected in |rside|::RankingViewSelection::Unresolved ->
+                    tuple_inputs(tables, typed, prepared, first, rank.subjects.count as u64),
                 rank.subjects.count != 1 || rank.view_arguments.count != 0 -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                 _ -> {
                     let subject: Operand = operand(tables, typed, first);
@@ -458,6 +529,35 @@ public machine refusal(
                                 false -> error
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Typing selects a default view only for a single subject. With no
+// explicit view each tuple component must itself be a natural number.
+machine tuple_inputs(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    at: u64,
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> |lpir|::LOWER_REFUSAL_NONE,
+        false -> {
+            let subject: Operand = operand(tables, typed, at);
+            transition {
+                subject.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                !catalog_natural(@typed.pool, subject.ty) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                _ -> {
+                    let error: u8 = check_input(tables, typed, prepared, subject.handle, subject.ty, InputRole::Subject);
+                    transition error == |lpir|::LOWER_REFUSAL_NONE {
+                        false -> error,
+                        true -> tuple_inputs(tables, typed, prepared, at +| 1, remaining - 1)
                     }
                 }
             }

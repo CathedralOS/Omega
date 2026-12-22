@@ -724,3 +724,171 @@ public machine validate_writable_descriptor_slots(
         }
     }
 }
+
+// Mirrors `descriptors/descriptor_results/invocation/boundary.rs` (`9c5499220b`,
+// `33530268d7`, `5dac112bc0`, `aeb5fc202f`, `3921e43d68`):
+// classifies `ProviderWriteEffect` (`None` vs `Opaque`) for pure core custody
+// transitions, read-only sealed borrows/slices/`AdoptZeroed`/`RetirePlain`,
+// `CoreResidentPinnedFieldMut`, `CoreEach` (all 25 ops), and `AccessView`
+// over `toolchain::Extent` or `toolchain::BackedRange`.
+public const BOUNDARY_EXEC_OTHER: u8 = 0u8;
+public const BOUNDARY_EXEC_ACCESS_VIEW: u8 = 1u8;
+public const BOUNDARY_EXEC_OWNED_ACTIVATION: u8 = 2u8;
+public const BOUNDARY_EXEC_CORE_RESIDENT: u8 = 3u8;
+public const BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 4u8;
+public const BOUNDARY_EXEC_CORE_EACH: u8 = 5u8;
+
+public const ACT_OP_LEASE_GET: u8 = 10u8;
+public const ACT_OP_LEASE_GET_MUTABLE: u8 = 11u8;
+
+public const CORE_RESIDENT_OP_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_OP_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_OP_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_OP_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_OP_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_OP_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_OP_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_OP_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_OP_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_OP_STACK_BACKING_CLOSE: u8 = 9u8;
+public const CORE_RESIDENT_OP_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_OP_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_OP_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_OP_ZERO_INITIALIZE: u8 = 13u8;
+public const CORE_RESIDENT_OP_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_OP_RELOCATE: u8 = 15u8;
+
+public const CORE_EACH_OP_MAX: u8 = 24u8;
+public const CORE_EACH_OP_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_OP_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_OP_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_OP_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public const WRITE_EFFECT_NONE: u8 = 0u8;
+public const WRITE_EFFECT_OPAQUE: u8 = 1u8;
+
+public const VIEW_TIP_OTHER: u8 = 0u8;
+public const VIEW_TIP_EXTENT: u8 = 1u8;
+public const VIEW_TIP_BACKED_RANGE: u8 = 2u8;
+
+public data BoundaryArgWriteSpec [copy] {
+    actual_access: u8;
+    formal_access: u8;
+    view_tip_kind: u8;
+    tip_is_plain_owned: bool8;
+}
+
+public machine is_pure_core_custody_execution(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8
+    reaches none {
+    match execution_kind {
+        5u8 -> sub_op <= CORE_EACH_OP_MAX,
+        3u8 ->
+            sub_op == CORE_RESIDENT_OP_INITIALIZE || sub_op == CORE_RESIDENT_OP_INITIALIZE_PINNED || sub_op == CORE_RESIDENT_OP_MOVE_OUT || sub_op == CORE_RESIDENT_OP_DESTROY_TAKE
+                || sub_op == CORE_RESIDENT_OP_STACK_BACKING_CLOSE || sub_op == CORE_RESIDENT_OP_ADOPT_ZEROED || sub_op == CORE_RESIDENT_OP_ZERO_INITIALIZE
+                || sub_op == CORE_RESIDENT_OP_RETIRE_PLAIN || sub_op == CORE_RESIDENT_OP_RELOCATE,
+        _ -> false
+    }
+}
+
+public machine is_read_only_sealed_boundary_execution(
+    execution_kind: u8,
+    sub_op: u8
+) -> bool8
+    reaches none {
+    match execution_kind {
+        2u8 -> sub_op == ACT_OP_LEASE_GET || sub_op == ACT_OP_LEASE_GET_MUTABLE,
+        3u8 ->
+            sub_op == CORE_RESIDENT_OP_BORROW_SHARED || sub_op == CORE_RESIDENT_OP_BORROW_MUT || sub_op == CORE_RESIDENT_OP_BORROW_PINNED_MUT
+                || sub_op == CORE_RESIDENT_OP_PINNED_AS_REF || sub_op == CORE_RESIDENT_OP_BORROW_SLICE || sub_op == CORE_RESIDENT_OP_BORROW_SLICE_MUT
+                || sub_op == CORE_RESIDENT_OP_ADOPT_ZEROED || sub_op == CORE_RESIDENT_OP_RETIRE_PLAIN,
+        4u8 -> true,
+        5u8 ->
+            sub_op == CORE_EACH_OP_BORROW_ONE || sub_op == CORE_EACH_OP_BORROW_ONE_MUT || sub_op == CORE_EACH_OP_SPARSE_BORROW_ONE || sub_op == CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+        _ -> false
+    }
+}
+
+machine all_args_owned_or_shared_matching_loop(
+    arguments: @[BoundaryArgWriteSpec],
+    arg_index: u64
+) -> bool8
+    requires arg_index <= arguments.length
+    reaches none
+    terminates by arguments.length - arg_index {
+    match arg_index == arguments.length {
+        true -> true,
+        false -> {
+            let arg: BoundaryArgWriteSpec = arguments[arg_index];
+            let allowed: bool8 = arg.actual_access == arg.formal_access && (arg.actual_access == ACCESS_OWNED || arg.actual_access == ACCESS_SHARED_BORROW);
+            match allowed {
+                false -> false,
+                true -> all_args_owned_or_shared_matching_loop(arguments, arg_index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_access_view_args_preserved_loop(
+    arguments: @[BoundaryArgWriteSpec],
+    arg_index: u64
+) -> bool8
+    requires arg_index <= arguments.length
+    reaches none
+    terminates by arguments.length - arg_index {
+    match arg_index == arguments.length {
+        true -> true,
+        false -> {
+            let arg: BoundaryArgWriteSpec = arguments[arg_index];
+            let preserved: bool8 = match arg.actual_access == arg.formal_access {
+                false -> false,
+                true ->
+                    match arg.actual_access {
+                        1u8 -> true,
+                        2u8 -> arg.view_tip_kind == VIEW_TIP_EXTENT || arg.view_tip_kind == VIEW_TIP_BACKED_RANGE,
+                        3u8 -> arg.view_tip_kind == VIEW_TIP_EXTENT || arg.view_tip_kind == VIEW_TIP_BACKED_RANGE,
+                        0u8 -> arg.tip_is_plain_owned,
+                        _ -> false
+                    }
+            };
+            match preserved {
+                false -> false,
+                true -> all_access_view_args_preserved_loop(arguments, arg_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine classify_sealed_boundary_write_effect(
+    execution_kind: u8,
+    sub_op: u8,
+    has_reference_outputs: bool8,
+    service_ceiling_empty: bool8,
+    has_native_write_reach: bool8,
+    has_completion_receipts: bool8,
+    arguments: @[BoundaryArgWriteSpec]
+) -> u8
+    reaches none {
+    match has_reference_outputs {
+        true -> WRITE_EFFECT_OPAQUE,
+        false ->
+            match is_pure_core_custody_execution(execution_kind, sub_op) && service_ceiling_empty && all_args_owned_or_shared_matching_loop(arguments, 0u64) {
+                true -> WRITE_EFFECT_NONE,
+                false ->
+                    match has_completion_receipts || has_native_write_reach {
+                        true -> WRITE_EFFECT_OPAQUE,
+                        false ->
+                            match is_read_only_sealed_boundary_execution(execution_kind, sub_op) {
+                                true -> WRITE_EFFECT_NONE,
+                                false ->
+                                    match execution_kind == BOUNDARY_EXEC_ACCESS_VIEW && all_access_view_args_preserved_loop(arguments, 0u64) {
+                                        true -> WRITE_EFFECT_NONE,
+                                        false -> WRITE_EFFECT_OPAQUE
+                                    }
+                            }
+                    }
+            }
+    }
+}

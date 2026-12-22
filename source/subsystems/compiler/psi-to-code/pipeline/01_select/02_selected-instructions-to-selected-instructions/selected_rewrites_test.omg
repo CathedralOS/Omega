@@ -1,6 +1,5 @@
 use aegraph/aegraph_ranges.omg as ranges;
 use progress_measure.omg as pm;
-use selected_rewrites/analysis/condition_state.omg as cs;
 use selected_rewrites/analysis/place_storage.omg as ps;
 use selected_rewrites/analysis/window_hazards.omg as wh;
 use {address_mode_fold}/address_mode_fold.omg as address_mode;
@@ -17,8 +16,6 @@ use {cleanup}/cleanup.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as encoded;
-use {external_coalescing}/external_coalescing.omg as coalescing;
-use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
 use {if_convert}/arm_lowering_and_branch_extract.omg as if_convert;
 use {licm_and_slot_analysis}/licm.omg as dominators;
 use {licm}/licm.omg;
@@ -34,8 +31,7 @@ use {pressure_order}/scheduling/latency.omg;
 use {rewrite_selected_pipeline}/rewrite_pipeline.omg as pipeline;
 use {scalar_float_promotion}/block_params_and_dead_pruning.omg as floats;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as immediates;
-use {selected_address_cse}/large_offset_split.omg as address_cse;
-use {selected_address_fold_and_state}/address_fold.omg;
+use {selected_address_cse}/register_facts.omg as address_cse;
 use {selected_aegraph_bridge}/analysis/algebra_values.omg as algebra;
 use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
 use {selected_aegraph_bridge}/analysis/region_partition.omg as ab_rp;
@@ -57,10 +53,7 @@ use {selected_aegraph_trial}/model/context.omg as trial_context;
 use {selected_aegraph_trial}/model/trial_model.omg as trial;
 use {selected_aegraph_trial}/passes/chain.omg as chains;
 use {selected_aegraph_trial}/passes/screen.omg;
-use {selected_ccmp}/ccmp_model.omg as ccmp;
-use {selected_constant_condition_rewrites}/constant_boolean.omg as booleans;
 use {selected_copy_and_extension_rewrites}/copied_call_operand.omg as copies;
-use {selected_flag_reuse}/flag_state.omg as flags;
 use {selected_literal_fold_rewrites}/rewrite/actions_and_rewrite.omg as literals;
 use {selected_pair_memory}/pair_model.omg as pairs;
 use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
@@ -72,7 +65,6 @@ use {selected_structural_and_progress}/structural_and_progress_entrypoints.omg a
 use {slot_analysis}/slot_analysis.omg as slots;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength;
 use {vec256_promotion}/splat_and_block_params.omg as vec256;
-use {vector_promotion}/vector_promotion.omg as vectors;
 use {vector_promotion}/instruction.omg as vp_vz;
 
 public trait SelectedRewritesTests {
@@ -191,91 +183,8 @@ public machine test_window_hazards_and_place_storage()
     require_ok(!|ps|::extent_reached_by(13u32, 4u32, false, seq_acc, @rows[..]));
 }
 
-public machine test_condition_state_and_progress_measure()
+public machine test_rewrite_progress_measure()
     crashes? Trap {
-    require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
-    require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
-
-    // Diamond CFG: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3.
-    // Block 0 writes unit at pos 2; blocks 1 & 2 do not write; target block 3 uniquely sees (0, 2).
-    let pred_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 4u64];
-    let pred_sources: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
-    let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
-    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
-    mutable cone: [bool8; 4];
-    mutable stack: [u64; 4];
-    require_ok(|cs|::compute_backward_cone(4u64, @pred_offsets[..], @pred_sources[..], 3u64, @mutable cone[..], @mutable stack[..]));
-    require_ok(cone[0u64] && cone[1u64] && cone[2u64] && cone[3u64]);
-
-    let writes_unique: [|cs|::BlockLastWrite; 4] = [
-        |cs|::BlockLastWrite { has_write: true, inst_pos: 2u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 }
-    ];
-    mutable events: [|cs|::LatticeEvent; 4];
-    let r_ok: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @cone[..],
-        @writes_unique[..],
-        @mutable events[..]
-    );
-    require_ok(r_ok.ok && r_ok.block_idx == 0u64 && r_ok.inst_pos == 2u64);
-
-    // If block 1 also writes at pos 0, target block 3 sees two conflicting writers -> fails closed.
-    let writes_conflict: [|cs|::BlockLastWrite; 4] = [
-        |cs|::BlockLastWrite { has_write: true, inst_pos: 2u64 },
-        |cs|::BlockLastWrite { has_write: true, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 }
-    ];
-    let r_conflict: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @cone[..],
-        @writes_conflict[..],
-        @mutable events[..]
-    );
-    require_ok(!r_conflict.ok);
-
-    // Out-of-range predecessor in backward cone must fail closed.
-    let bad_preds: [u64; 4] = [0u64, 0u64, 1u64, 99u64];
-    require_ok(!|cs|::compute_backward_cone(4u64, @pred_offsets[..], @bad_preds[..], 3u64, @mutable cone[..], @mutable stack[..]));
-
-    // Out-of-range successor or malformed CSR span must fail solve_reaching_event even if another path reached target.
-    let bad_succ_targets: [u64; 4] = [1u64, 99u64, 3u64, 3u64];
-    let r_bad_succ: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @succ_offsets[..],
-        @bad_succ_targets[..],
-        @cone[..],
-        @writes_unique[..],
-        @mutable events[..]
-    );
-    require_ok(!r_bad_succ.ok);
-
-    let bad_succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 9u64, 4u64];
-    let r_bad_csr: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @bad_succ_offsets[..],
-        @succ_targets[..],
-        @cone[..],
-        @writes_unique[..],
-        @mutable events[..]
-    );
-    require_ok(!r_bad_csr.ok);
-
     // Progress measure matching Rust test `ranks_reset_at_block_entry_and_follow_each_function_revision`:
     // Block 0: 3 calls each using+defining vreg 0 -> ranks 0 + 1 + 2 = 3.
     // Block 1: 2 calls each using+defining vreg 0 -> ranks 0 + 1 = 1. Total = 4.
@@ -443,15 +352,10 @@ public machine test_address_and_condition_queries()
     let dom_bits: [u64; 2] = [1u64, 3u64];
     let sorted_u32: [u32; 3] = [10u32, 20u32, 30u32];
 
-    require_ok(|address_fold|::admitted_offset(16u32, 8u32, 1u8));
-    require_ok(|address_mode|::offset_admitted(1u8, 16u32, 8u32, true));
+    require_ok(|address_mode|::offset_admitted(1u8, 16u32, 8u32, |address_mode|::OffsetUse::Vector));
     require_ok(|cleanup_passes|::ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
     require_ok(|promotion|::is_specializable_inline_codec(8u64));
     require_ok(!|promotion|::is_specializable_inline_codec(3u64));
-    require_ok(|vectors|::external_offset_supported(1u32, 64u64));
-    require_ok(|ccmp|::cond_invert(0u8) == 1u8);
-    require_ok(|flags|::cond_invert(0u8) == 1u8);
-    require_ok(|flag_ccmp|::aarch64_nzcv_true(0u8) == 4u8);
     require_ok(|dominators|::dominates_flat(@dom_bits[..], 0u64, 0u64));
     require_ok(|literals|::partition_point_u32(@sorted_u32[..], 20u32) == 1u64);
     require_ok(|immediates|::is_power_of_two_u64(64u64));
@@ -472,10 +376,8 @@ machine test_rewrite_predicates()
     require_ok(|blocks|::sym_unknown().kind == |blocks|::SYM_UNKNOWN);
     require_ok(check_ci_empty_lookup());
     require_ok(check_cln_empty_gpr());
-    require_ok(|booleans|::declared_bool_consumer(4u8));
     require_ok(!|copies|::declared_call_consumer(0u8));
     require_ok(|encoded|::const_bottom().state == |encoded|::LATTICE_BOTTOM);
-    require_ok(|coalescing|::packed_mem_offset_supported(false, 0u32, 16u32));
     require_ok(check_ifc_empty_origin());
     require_ok(|licm|::min_u64(4u64, 8u64) == 4u64);
     require_ok(!|bit_pack|::no_bsl_match().matched);
@@ -496,7 +398,6 @@ machine test_rewrite_predicates()
     require_ok(|strength|::decompose_mul_constant(3u64, 3u8, 3u8).kind != 0u8);
     require_ok(check_sp_empty_reach());
     require_ok(!|trial|::trial_spec_valid(2u8, 0u64));
-    require_ok(!|booleans|::declared_bool_consumer(0u8));
     require_ok(!check_po_discovery(0u64));
     require_ok(|strength|::decompose_mul_constant(13u64, 3u8, 3u8).kind == 0u8);
 }
@@ -755,8 +656,6 @@ public machine test_range_progress_and_hazards()
     mutable slots: [|pm|::RankSlot; 2];
     let meas: |pm|::MeasureResult = |pm|::function_contribution(0u64, 0u64, @empty_b[..], @empty_i[..], @empty_o[..], @mutable slots[..], 1u64);
     require_ok(meas.ok && meas.total == 0u64);
-    require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
-    require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
     let acc: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
         origin: 0u64,
         place: 1u64,
@@ -926,7 +825,7 @@ public machine test_selected_rewrites_cases()
     crashes? Trap {
     test_selection_uses_exact_operation_bounds();
     test_window_hazards_and_place_storage();
-    test_condition_state_and_progress_measure();
+    test_rewrite_progress_measure();
     test_address_and_condition_queries();
     test_rewrite_predicates();
     test_aegraph_dp_extract();
@@ -934,8 +833,7 @@ public machine test_selected_rewrites_cases()
     test_structural_progress_and_call_inlining();
     test_range_progress_and_hazards();
     test_vector_promotion();
-    require_ok(|address_fold|::admitted_offset(8u32, 8u32, 0u8));
-    require_ok(|address_mode|::offset_admitted(0u8, 8u32, 8u32, true));
+    require_ok(|address_mode|::offset_admitted(0u8, 8u32, 8u32, |address_mode|::OffsetUse::Vector));
     let empty_blocks: [|pm|::BlockMeasureSpan; 0] = [];
     let empty_insts: [|pm|::InstMeasureRow; 0] = [];
     let empty_ops: [|pm|::InstOperandRow; 0] = [];

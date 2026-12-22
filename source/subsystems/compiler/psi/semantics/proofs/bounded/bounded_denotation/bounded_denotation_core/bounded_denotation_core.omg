@@ -233,3 +233,29 @@ public machine bdc_binary_op_slot(
 ) -> u64 {
     |bdc_vds|::binary_op_slot(op)
 }
+
+public machine bdc_plan_divisor_refinement(
+    premise_divisor: i64,
+    goal_divisor: i64
+) -> |bdc_bmr|::DivisorRefinementPlan {
+    |bdc_bmr|::plan_divisor_refinement(premise_divisor, goal_divisor)
+}
+
+public machine bdc_plan_math_remainder_zero_evidence(
+    goal_divisor: i64,
+    has_divisor_eq_slot: bool8,
+    zero_on_left: bool8,
+    coeffs: @[i64],
+    var_starts: @[u32],
+    var_counts: @[u32],
+    var_types: @[u32],
+    var_ids: @[u32],
+    known: @|bdc_bmr|::KnownDivisible
+) -> |bdc_bmr|::MathRemainderEvidencePlan {
+    |bdc_bmr|::plan_math_remainder_zero_evidence(goal_divisor, has_divisor_eq_slot, zero_on_left, coeffs, var_starts, var_counts, var_types, var_ids, known)
+}
+
+public machine bdc_math_remainder_zero_required_tier(
+) -> |bdc_fsts|::IntegerTheoryTier {
+    |bdc_fsts|::math_remainder_zero_required_tier()
+}

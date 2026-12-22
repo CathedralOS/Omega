@@ -425,3 +425,39 @@ public machine inline_view_elements_admitted(
         @mutable scheduled[..]
     )
 }
+
+// Mirrors `boundary_accesses.rs` (`9c5499220b`, `33530268d7`, `3921e43d68`):
+// `is_read_only_compiler_primitive` admits `NumericPrimitive`, `LayoutTargetFacts`,
+// `CoreResident` (16 ops `0..=15`), `CoreResidentPinnedFieldMut`, `CoreEach` (25 ops `0..=24`),
+// and `AccessView`, while retiring legacy Run/Extent/non-View AccessLifecycle primitives.
+public const PRIM_EXEC_OTHER: u8 = 0u8;
+public const PRIM_EXEC_NUMERIC_PRIMITIVE: u8 = 1u8;
+public const PRIM_EXEC_LAYOUT_TARGET_FACTS: u8 = 2u8;
+public const PRIM_EXEC_ACCESS_VIEW: u8 = 3u8;
+public const PRIM_EXEC_CORE_RESIDENT: u8 = 4u8;
+public const PRIM_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 5u8;
+public const PRIM_EXEC_CORE_EACH: u8 = 6u8;
+
+public const CORE_RESIDENT_OP_MAX: u8 = 15u8;
+public const CORE_EACH_OP_MAX: u8 = 24u8;
+
+public machine is_read_only_compiler_primitive_boundary(
+    execution_kind: u8,
+    sub_op: u8,
+    has_attachment: bool8
+) -> bool8
+    reaches none {
+    match has_attachment {
+        true -> false,
+        false ->
+            match execution_kind {
+                1u8 -> true,
+                2u8 -> true,
+                3u8 -> true,
+                4u8 -> sub_op <= CORE_RESIDENT_OP_MAX,
+                5u8 -> true,
+                6u8 -> sub_op <= CORE_EACH_OP_MAX,
+                _ -> false
+            }
+    }
+}

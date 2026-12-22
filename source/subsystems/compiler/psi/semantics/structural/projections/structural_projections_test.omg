@@ -843,3 +843,62 @@ public machine test_custody_requires_exact_runtime_selectors()
     expect(!|sp|::structural_path_starts_with(@steps[..], outside, first));
     expect(!|sp|::valid_runtime_path(@steps[..], outside, true));
 }
+
+public machine test_observed_contract_field_and_erased_scalar_read_type()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap {
+    let fields: [|rfs|::ContractFieldDeclaration; 4] = [
+        |rfs|::ContractFieldDeclaration {
+            field_id: 1u64,
+            is_erased_relevance: false,
+            field_type_kind: |rfs|::FIELD_TYPE_SCALAR,
+            has_scalar_type: true,
+            scalar_type_id: 64u32,
+            structural_type_id: 0u64
+        },
+        |rfs|::ContractFieldDeclaration {
+            field_id: 2u64,
+            is_erased_relevance: true,
+            field_type_kind: |rfs|::FIELD_TYPE_ERASED,
+            has_scalar_type: true,
+            scalar_type_id: 32u32,
+            structural_type_id: 0u64
+        },
+        |rfs|::ContractFieldDeclaration {
+            field_id: 3u64,
+            is_erased_relevance: true,
+            field_type_kind: |rfs|::FIELD_TYPE_ERASED,
+            has_scalar_type: false,
+            scalar_type_id: 0u32,
+            structural_type_id: 0u64
+        },
+        |rfs|::ContractFieldDeclaration {
+            field_id: 4u64,
+            is_erased_relevance: false,
+            field_type_kind: |rfs|::FIELD_TYPE_STRUCTURAL,
+            has_scalar_type: false,
+            scalar_type_id: 0u32,
+            structural_type_id: 90u64
+        }
+    ];
+
+    // Live lookup rejects erased field 2; contract lookup accepts it.
+    expect(!|rfs|::observed_live_field_declaration(true, @fields[..], 2u64).found);
+    let contract_erased: |rfs|::ContractFieldLookup = |spe|::proj_observed_contract_field_declaration(true, @fields[..], 2u64);
+    expect(contract_erased.found && contract_erased.field.scalar_type_id == 32u32);
+    expect(!|spe|::proj_observed_contract_field_declaration(false, @fields[..], 2u64).found);
+
+    // Canonical primitive read type succeeds for represented scalar (1), Erased { scalar: Some } (2),
+    // and structural child wrapping PrimitiveScalar (4).
+    let read_live: |place|::PrimitiveReadTypeResult = |spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 1u64, false, 0u32);
+    expect(read_live.found && read_live.scalar_type_id == 64u32);
+    let read_erased_scalar: |place|::PrimitiveReadTypeResult = |spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 2u64, false, 0u32);
+    expect(read_erased_scalar.found && read_erased_scalar.scalar_type_id == 32u32);
+    let read_struct_scalar: |place|::PrimitiveReadTypeResult = |spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 4u64, true, 16u32);
+    expect(read_struct_scalar.found && read_struct_scalar.scalar_type_id == 16u32);
+
+    // Negative twins: Erased { scalar: None } (3), non-primitive structural child (4), absent field fail closed.
+    expect(!|spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 3u64, false, 0u32).found);
+    expect(!|spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 4u64, false, 0u32).found);
+    expect(!|spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 99u64, false, 0u32).found);
+}

@@ -9725,7 +9725,20 @@ machine OmegaScalarCompiler::record_has_qualified_linear_field(
     let row: OmegaDataSyntax = self.parser.data_items[index];
     transition row.multiplicity {
         OmegaDataMultiplicity::Linear -> scan(row.first_field, row.first_field + row.field_count)
+        OmegaDataMultiplicity::Affine -> supplier(row)
         _ -> 0
+    }
+    machine supplier(row: OmegaDataSyntax) {
+        transition (self.data_is_lifetime_only(index) == 1) && (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
+            true -> loan(row)
+            _ -> 0
+        }
+    }
+    machine loan(row: OmegaDataSyntax) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> scan(row.first_field, row.first_field + row.field_count)
+            _ -> 0
+        }
     }
     machine scan(slot: i32, limit: i32) {
         transition slot < limit {
@@ -9755,7 +9768,8 @@ machine OmegaScalarCompiler::check_qualified_linear_req_expr(
             OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
             OmegaExpressionKind::Integer -> 1
             OmegaExpressionKind::Boolean -> 1
-            OmegaExpressionKind::Path -> path_expr(row)
+            OmegaExpressionKind::Path -> path_expr(row, -1)
+            OmegaExpressionKind::Cast -> cast(row.payload0, self.parser.cast_expressions[row.payload0])
             _ -> 0
         }
     }
@@ -9790,22 +9804,76 @@ machine OmegaScalarCompiler::check_qualified_linear_req_expr(
             _ -> status
         }
     }
-    machine path_expr(row: OmegaExpressionSyntax) {
+    // Inside a supplier's predicate an explicit domain removal names
+    // the same field and domain as its declaration. It yields no value
+    // or proof for the caller. Do not interpret a conversion as a removal.
+    machine cast(index: i32, row: OmegaCastExpressionSyntax) {
+        transition (index == row.first_entry) && (row.domain_application < 0) && (self.data_is_lifetime_only(owner) == 1) {
+            true -> cast_kind(row)
+            _ -> 0
+        }
+    }
+    machine cast_kind(row: OmegaCastExpressionSyntax) {
+        transition row.kind {
+            OmegaCastKind::RemoveDomain -> removed(self.parser.expressions[row.value],
+                self.resolve_declaration(source, row.domain.start, row.domain.end, OmegaDeclarationKind::Domain))
+            _ -> 0
+        }
+    }
+    machine removed(value: OmegaExpressionSyntax, domain: i32) {
+        transition value.kind {
+            OmegaExpressionKind::Path -> removed_path(value, domain)
+            _ -> 0
+        }
+    }
+    machine removed_path(value: OmegaExpressionSyntax, domain: i32) {
+        transition domain >= 0 {
+            true -> path_expr(value, domain)
+            _ -> 0
+        }
+    }
+    machine path_expr(row: OmegaExpressionSyntax, domain: i32) {
         transition (row.payload1 >= 2) && (row.payload2 == 1) {
-            true -> path_root(row, self.parser.members[row.payload0])
+            true -> path_root(row, self.parser.members[row.payload0], domain)
+            _ -> bare_field(row, domain)
+        }
+    }
+    machine bare_field(row: OmegaExpressionSyntax, domain: i32) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (self.data_is_lifetime_only(owner) == 1) {
+            true -> path_field(self.parser.members[row.payload0], domain)
             _ -> 0
         }
     }
-    machine path_root(row: OmegaExpressionSyntax, root: OmegaRelativeSpan) {
-        transition self.span_equals(source, root.start, root.end, "self") == 1 {
-            true -> path_field(self.parser.members[row.payload0 + 1])
+    machine path_root(row: OmegaExpressionSyntax, root: OmegaRelativeSpan, domain: i32) {
+        transition (self.span_equals(source, root.start, root.end, "self") == 1) &&
+            ((domain < 0) || (row.payload1 == 2)) {
+            true -> path_field(self.parser.members[row.payload0 + 1], domain)
             _ -> 0
         }
     }
-    machine path_field(field: OmegaRelativeSpan) {
-        transition self.resolve_field(source, owner, field.start, field.end) >= 0 {
-            true -> 1
+    machine path_field(field: OmegaRelativeSpan, domain: i32) {
+        let slot: i32 = self.resolve_field(source, owner, field.start, field.end);
+        transition slot >= 0 {
+            true -> qualification(slot, domain)
             _ -> missing_field(field.start)
+        }
+    }
+    machine qualification(slot: i32, domain: i32) {
+        transition domain < 0 {
+            true -> 1
+            _ -> declared(self.parser.type_references[self.parser.data_fields[slot].type_reference], domain)
+        }
+    }
+    machine declared(row: OmegaTypeReferenceSyntax, domain: i32) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> matches(self.parser.type_domains[row.payload1], domain)
+            _ -> 0
+        }
+    }
+    machine matches(term: OmegaTypeDomainSyntax, domain: i32) {
+        transition (term.previous < 0) && (term.application < 0) && (term.carrier_end == 0) {
+            true -> self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain) == domain
+            _ -> 0
         }
     }
     machine missing_field(coordinate: i32) {
@@ -9840,6 +9908,103 @@ machine OmegaScalarCompiler::qualified_linear_field_extent(
     return self.qualified_linear_ref_extent(source, owner, self.parser.data_fields[slot].type_reference);
 }
 
+// A dependent loan may carry a protected value or a thin pointer into
+// a constrained array. Neither shape exposes the field as a plain value.
+data OmegaLoanCarrier {
+    case Word(kind: i32);
+    case ArrayView(element: i32, count: i32);
+}
+
+// The element comparison is an obligation of the supplier. Check the
+// indexed operand and its bound without authorizing creation or indexing
+// through the enclosing loan. The array itself occupies no inline storage.
+machine OmegaScalarCompiler::array_loan_extent(
+    @mutable self, source: @[u8], domain: OmegaDomainSyntax, element: i32, count: i32
+) -> i32 {
+    transition (domain.carrier >= 0) && (domain.application < 0) && (domain.static_parameter_count == 0) &&
+        (domain.access_policy < 0) && (domain.requirement_count == 1) {
+        true -> carrier(self.parser.type_references[domain.carrier])
+        _ -> 0
+    }
+    machine carrier(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::FixedArray -> length(row)
+            _ -> 0
+        }
+    }
+    machine length(row: OmegaTypeReferenceSyntax) {
+        transition self.evaluate_array_length_expr(source, row.payload1, row.payload2) == count {
+            true -> item(self.parser.type_references[row.payload0])
+            _ -> 0
+        }
+    }
+    machine item(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> named(row)
+            _ -> 0
+        }
+    }
+    machine named(row: OmegaTypeReferenceSyntax) {
+        transition self.integer_carrier(source, row.payload0, row.payload1) == element {
+            true -> predicate(self.parser.expressions[self.parser.requirements[domain.first_requirement].expression])
+            _ -> 0
+        }
+    }
+    machine predicate(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> compare(self.parser.binary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine compare(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> operands(self.parser.expressions[row.left], self.parser.expressions[row.right])
+            _ -> 0
+        }
+    }
+    machine operands(left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition left.kind {
+            OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[left.payload0], right)
+            _ -> 0
+        }
+    }
+    machine indexed(row: OmegaIndexedExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition self.parser.expressions[row.base].kind {
+            OmegaExpressionKind::Path -> base(row, right)
+            _ -> 0
+        }
+    }
+    machine base(row: OmegaIndexedExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition self.parser.expressions[row.base].path_kind {
+            OmegaPathExpressionKind::SelfValue -> position(self.parser.expressions[row.index], right)
+            _ -> 0
+        }
+    }
+    machine position(index: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition index.kind {
+            OmegaExpressionKind::Integer -> bound(index, right)
+            _ -> 0
+        }
+    }
+    machine bound(index: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        self.scan_integer(source, index, 64);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) && (self.literal_value < count) {
+            true -> value(right)
+            _ -> 0
+        }
+    }
+    machine value(right: OmegaExpressionSyntax) {
+        transition right.kind {
+            OmegaExpressionKind::Integer -> literal(right)
+            _ -> 0
+        }
+    }
+    machine literal(right: OmegaExpressionSyntax) {
+        self.scan_integer(source, right, element);
+        transition self.literal_status { 1 -> 8 _ -> 0 }
+    }
+}
+
 machine OmegaScalarCompiler::qualified_linear_ref_extent(
     @mutable self, source: @[u8], owner: i32, type_reference: i32
 ) -> i32 {
@@ -9848,8 +10013,96 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
         _ -> 0
     }
     machine inspect_ref(row: OmegaTypeReferenceSyntax) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> supplier_case(row)
+            _ -> loan_field(row)
+        }
+    }
+    // A supplier may copy its own qualified word. The dependent can only
+    // measure its enclosing sum. It never receives a plain payload kind.
+    machine supplier_case(row: OmegaTypeReferenceSyntax) {
+        transition (self.parser.data_items[owner].case_count > 0) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) == 0) {
+            true -> protected_word(row)
+            _ -> 0
+        }
+    }
+    machine protected_word(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> carrier(self.parser.type_references[row.payload0], row.payload1)
+            _ -> 0
+        }
+    }
+    machine carrier(row: OmegaTypeReferenceSyntax, domain: i32) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> scalar(self.integer_carrier(source, row.payload0, row.payload1), domain)
+            _ -> 0
+        }
+    }
+    machine scalar(kind: i32, domain: i32) {
+        transition kind > 0 {
+            true -> domain_shape(OmegaLoanCarrier::Word(kind), domain, 0)
+            _ -> 0
+        }
+    }
+    machine loan_field(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Reference -> view(row)
             OmegaTypeReferenceKind::Constrained -> unwrap_base(row.payload0, row.payload1, 0)
+            _ -> 0
+        }
+    }
+    machine view(row: OmegaTypeReferenceSyntax) {
+        transition (row.payload1 == 0) && (row.payload2 == 1) && (self.data_is_lifetime_only(owner) == 1) {
+            true -> referent(row.payload0, self.parser.type_references[row.payload0])
+            _ -> 0
+        }
+    }
+    machine referent(index: i32, row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> array_shape(self.parser.type_references[row.payload0], row.payload1)
+            OmegaTypeReferenceKind::NamedWithLifetimes -> nested(self.stored_field_type(source, index) - 1000000)
+            _ -> 0
+        }
+    }
+    // The normal stored type lookup checks the declared lifetime arity.
+    // A shared reference needs only the identity of the checked supplier
+    // declaration. Never lay out its contents recursively through a pointer.
+    machine nested(target: i32) {
+        transition (target >= 0) && (target < self.parser.data_count) {
+            true -> nested_record(target)
+            _ -> 0
+        }
+    }
+    machine nested_record(target: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> nested_supplier(target)
+            _ -> 0
+        }
+    }
+    machine nested_supplier(target: i32) {
+        transition (self.demand.types[target] == 1) && (self.data_is_lifetime_only(target) == 1) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, target)) == 0) {
+            true -> 8
+            _ -> 0
+        }
+    }
+    machine array_shape(row: OmegaTypeReferenceSyntax, domain: i32) {
+        transition row.kind {
+            OmegaTypeReferenceKind::FixedArray -> element(row, domain, self.parser.type_references[row.payload0])
+            _ -> 0
+        }
+    }
+    machine element(row: OmegaTypeReferenceSyntax, domain: i32, item: OmegaTypeReferenceSyntax) {
+        transition item.kind {
+            OmegaTypeReferenceKind::Named -> array_view(domain, self.integer_carrier(source, item.payload0, item.payload1),
+                self.evaluate_array_length_expr(source, row.payload1, row.payload2))
+            _ -> 0
+        }
+    }
+    machine array_view(domain: i32, kind: i32, count: i32) {
+        transition (omega_unsigned_width(kind) > 0) && (count > 0) {
+            true -> qualified(OmegaLoanCarrier::ArrayView(kind, count), domain, 0)
             _ -> 0
         }
     }
@@ -9864,46 +10117,52 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
     machine named_base(base_row: OmegaTypeReferenceSyntax, domain_index: i32, applied_steps: i32) {
         let word: i32 = self.integer_carrier(source, base_row.payload0, base_row.payload1);
         transition word > 0 {
-            true -> guarded_word(word, domain_index, applied_steps)
+            true -> qualified(OmegaLoanCarrier::Word(word), domain_index, applied_steps)
             _ -> resolve_base(base_row, domain_index, applied_steps)
         }
     }
     // Only measure an existing affine loan. No owned field kind, predicate
     // fact or permission to issue the supplier's value follows from its size.
-    machine guarded_word(word: i32, domain_index: i32, applied_steps: i32) {
+    machine qualified(shape: OmegaLoanCarrier, domain_index: i32, applied_steps: i32) {
         transition self.parser.data_items[owner].multiplicity {
-            OmegaDataMultiplicity::Affine -> word_shape(word, domain_index, applied_steps)
+            OmegaDataMultiplicity::Affine -> domain_shape(shape, domain_index, applied_steps)
             _ -> 0
         }
     }
-    machine word_shape(word: i32, domain_index: i32, applied_steps: i32) {
+    machine domain_shape(shape: OmegaLoanCarrier, domain_index: i32, applied_steps: i32) {
         transition (applied_steps == 0) && (domain_index >= 0) {
-            true -> word_term(word, self.parser.type_domains[domain_index])
+            true -> domain_term(shape, self.parser.type_domains[domain_index])
             _ -> 0
         }
     }
-    machine word_term(word: i32, term: OmegaTypeDomainSyntax) {
+    machine domain_term(shape: OmegaLoanCarrier, term: OmegaTypeDomainSyntax) {
         transition (term.previous < 0) && (term.application < 0) && (term.carrier_end == 0) {
-            true -> word_domain(word, self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain))
+            true -> domain_slot(shape, self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain))
             _ -> 0
         }
     }
-    machine word_domain(word: i32, index: i32) {
+    machine domain_slot(shape: OmegaLoanCarrier, index: i32) {
         transition index >= 0 {
-            true -> supplier(word, index, self.declaration_unit(OmegaDeclarationKind::Domain, index))
+            true -> supplier(shape, index, self.declaration_unit(OmegaDeclarationKind::Domain, index))
             _ -> 0
         }
     }
-    machine supplier(word: i32, index: i32, unit: i32) {
+    machine supplier(shape: OmegaLoanCarrier, index: i32, unit: i32) {
         transition self.is_subject_unit(unit) {
-            0 -> inspect_supplier(word, index, unit)
+            0 -> inspect_supplier(shape, index, unit)
             _ -> 0
         }
     }
-    machine inspect_supplier(word: i32, index: i32, unit: i32) {
+    machine inspect_supplier(shape: OmegaLoanCarrier, index: i32, unit: i32) {
         transition self.select_construction_unit(source, unit) {
-            1 -> check_policy(word, self.parser.domains[self.local_domain_row(unit, index)])
+            1 -> check_carrier_shape(shape, self.parser.domains[self.local_domain_row(unit, index)])
             _ -> restore(0)
+        }
+    }
+    machine check_carrier_shape(shape: OmegaLoanCarrier, domain: OmegaDomainSyntax) {
+        transition shape {
+            OmegaLoanCarrier::Word{kind} -> check_policy(kind, domain)
+            OmegaLoanCarrier::ArrayView{element, count} -> restore(self.array_loan_extent(source, domain, element, count))
         }
     }
     machine check_policy(word: i32, domain: OmegaDomainSyntax) {
@@ -10503,11 +10762,11 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     }
     machine qualified_linear_mult(slot: i32, limit: i32, size: i32) {
         transition self.parser.data_items[owner].multiplicity {
-            OmegaDataMultiplicity::Affine -> qualified_linear_extent(
+            OmegaDataMultiplicity::Linear -> unsupported(slot)
+            _ -> qualified_linear_extent(
                 slot, limit, size,
                 self.qualified_linear_ref_extent(source, owner, self.parser.data_payload_fields[slot].type_reference)
             )
-            _ -> unsupported(slot)
         }
     }
     machine qualified_linear_extent(slot: i32, limit: i32, size: i32, extent: i32) {
@@ -10805,15 +11064,15 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine sum_multiplicity() {
         transition self.parser.data_items[index].multiplicity {
-            OmegaDataMultiplicity::Unrestricted -> complete_sum(1)
-            OmegaDataMultiplicity::Affine -> affine_sum()
+            OmegaDataMultiplicity::Unrestricted -> finish_sum(1)
+            OmegaDataMultiplicity::Affine -> finish_sum(0)
             _ -> unsupported()
         }
     }
-    machine affine_sum() {
+    machine finish_sum(copyable: i32) {
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
-            _ -> complete_sum(0)
+            _ -> complete_sum(copyable)
         }
     }
     machine complete_sum(copyable: i32) {
@@ -18137,8 +18396,8 @@ machine OmegaScalarCompiler::wide128_shift_ok(@mutable self, rhs: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::wide128_u_bits(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, depth: i32
+machine OmegaScalarCompiler::wide128_u_bits_expr(
+    @mutable self, expr: i32, depth: i32
 ) -> i32 {
     transition depth < 8 {
         true -> inspect(self.immutable_value_source(expr))
@@ -18167,8 +18426,8 @@ machine OmegaScalarCompiler::wide128_u_bits(
         transition skind == 1 { true -> 1 _ -> 128 }
     }
     machine bin_bits(row: OmegaBinaryExpressionSyntax) {
-        let lb: i32 = self.wide128_u_bits(source, state_index, before, row.left, depth + 1);
-        let rb: i32 = self.wide128_u_bits(source, state_index, before, row.right, depth + 1);
+        let lb: i32 = self.wide128_u_bits_expr(row.left, depth + 1);
+        let rb: i32 = self.wide128_u_bits_expr(row.right, depth + 1);
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add_bits(lb, rb)
             OmegaBinaryOperatorKind::Multiply -> omega_min_i32(lb + rb, 128)
@@ -18182,6 +18441,12 @@ machine OmegaScalarCompiler::wide128_u_bits(
         let mx: i32 = omega_max_i32(lb, rb);
         transition mx < 128 { true -> mx + 1 _ -> 128 }
     }
+}
+
+machine OmegaScalarCompiler::wide128_u_bits(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, depth: i32
+) -> i32 {
+    return self.wide128_u_bits_expr(expr, depth);
 }
 
 machine OmegaScalarCompiler::wide128_s_bits(
