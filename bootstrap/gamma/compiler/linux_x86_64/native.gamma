@@ -207,7 +207,22 @@
         (p1 Int (i_address (i_field p0 2 33807) 48))) ; 0f 84 rel32  je label_48
     (i_ret (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field p1 7 21545252752753481) 7 69849038291988519) 7 35056052008684363) 7 20599404189255719) 7 32802044061373577) 7 6807611366772783) 7 56097015191079243) 7 33040196) 4 549815112))))
 
-; Native binary integer ops (+, -, *, eq, lt) directly on top two stack slots.
+; The slot helper has checked both tags and loaded the dividend into rax.
+; As in e_divide, zero and INT64_MIN / -1 trap for both operations.
+; Negating a copy of the dividend overflows exactly at INT64_MIN.
+(def n_divide_slots ((s Int) (kind Int)) Int
+  (let ((divide Int (+ (s_next_label s) 1))
+        (load Int (i_field (s_new s) 4 656182091)) ; 4b 8b 1c 27  mov rbx, [r15+r12]
+        (test Int (i_field load 3 14386504)) ; 48 85 db  test rbx, rbx
+        (zero Int (i_address (i_field test 2 33807) 1)) ; je trap
+        (minus Int (i_field zero 4 4294673224)) ; 48 83 fb ff  cmp rbx, -1
+        (other Int (i_address (i_field minus 2 34063) divide)) ; jne divide
+        (check Int (i_field other 6 239656100792648)) ; 48 89 c1 48 f7 d9  mov rcx, rax; neg rcx
+        (overflow Int (i_address (i_field check 2 32783) 1)) ; jo trap
+        (result Int (n_idiv (s_mark overflow divide))))
+    (if (eq kind 10) result (n_remainder result))))
+
+; Native binary integer operations on the top two tagged stack slots.
 (def n_binary_body ((s Int) (kind Int)) Int
   (let ((b0 Int (i_field s 4 283935561)) ; 49 83 ec 10  sub r12, 16
         (b1 Int (i_field b0 5 1065811217227)) ; 4b 8b 4c 27 f8  mov rcx, [r15+r12-8]
@@ -217,15 +232,16 @@
         (b5 Int (if (eq kind 7) (i_field b4 4 654574411) ; add rax, [r15+r12]
           (if (eq kind 8) (i_field b4 4 654584651) ; sub rax, [r15+r12]
             (if (eq kind 9) (i_field b4 5 167582306123) ; imul rax, [r15+r12]
-              (let ((cmp Int (i_field b4 4 654588747))) ; cmp rax, [r15+r12]
-                (if (eq kind 12) (i_field cmp 6 211888180859919) ; sete al; movzx eax, al
-                  (i_field cmp 6 211888180861967)))))))) ; setl al; movzx eax, al
+              (if (lt kind 12) (n_divide_slots b4 kind)
+                (let ((cmp Int (i_field b4 4 654588747))) ; cmp rax, [r15+r12]
+                  (if (eq kind 12) (i_field cmp 6 211888180859919) ; sete al; movzx eax, al
+                    (i_field cmp 6 211888180861967))))))))) ; setl al; movzx eax, al
     (i_field b5 5 1031450954059))) ; 4b 89 44 27 f0  mov [r15+r12-16], rax
 (def n_binary_slots ((s Int) (kind Int)) Int (i_ret (n_binary_body s kind)))
 
 ; Labels 27..39 implement primitive kinds 7..19.
 (def n_primitive_helper ((s Int) (kind Int)) Int
-  (if (+ (lt kind 10) (+ (eq kind 12) (eq kind 13))) (n_binary_slots s kind)
+  (if (lt kind 14) (n_binary_slots s kind)
     (if (eq kind 14) (n_pair_slots s)
       (if (+ (eq kind 17) (eq kind 18)) (n_project s kind)
         (i_ret (e_primitive_body s kind))))))
@@ -347,12 +363,12 @@
 (def i_mul ((s Int) (a Int) (b Int)) Int
   (n_store (i_field (n_operands s a b) 4 3283029832) a)) ; 48 0f af c3
 
-; cqo; idiv rbx. Shared lowering has already checked both traps.
-(def n_divide ((s Int) (a Int) (b Int)) Int
-  (i_field (n_operands s a b) 5 1082185521480)) ; 48 99 48 f7 fb
-(def i_div ((s Int) (a Int) (b Int)) Int (n_store (n_divide s a b) a))
+; Both callers check the divisor and signed overflow before idiv.
+(def n_idiv ((s Int)) Int (i_field s 5 1082185521480)) ; 48 99 48 f7 fb  cqo; idiv rbx
+(def n_remainder ((s Int)) Int (i_field s 3 13666632)) ; 48 89 d0  mov rax, rdx
+(def i_div ((s Int) (a Int) (b Int)) Int (n_store (n_idiv (n_operands s a b)) a))
 (def i_mod ((s Int) (a Int) (b Int)) Int
-  (n_store (i_field (n_divide s a b) 3 13666632) a)) ; 48 89 d0
+  (n_store (n_remainder (n_idiv (n_operands s a b))) a))
 
 ; r15 owns flat memory. rbx holds its offset, rax the transferred value.
 (def i_loadb ((s Int) (dst Int) (addr Int)) Int
