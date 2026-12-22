@@ -4,30 +4,6 @@
 // Specification: wiki/spec/build/compiler_request.md#shared-package-identity.
 // No compatibility readers exist for the retired two-tag origin text.
 
-// Only same-sign sums can wrap. Measure the distance past the last
-// in-range operand, then count from the opposite endpoint. Both the
-// threshold and the distance fit i32, including when right is MIN.
-machine omega_add32(left: i32, right: i32) -> i32 {
-    transition right < 0 {
-        true -> lower(-2147483648 - right)
-        _ -> upper(2147483647 - right)
-    }
-
-    machine lower(limit: i32) {
-        transition left < limit {
-            true -> 2147483647 + ((left - limit) + 1)
-            _ -> left + right
-        }
-    }
-
-    machine upper(limit: i32) {
-        transition left > limit {
-            true -> -2147483648 + ((left - limit) - 1)
-            _ -> left + right
-        }
-    }
-}
-
 machine omega_blake3_start_flag(blocks_compressed: i32) -> i32 {
     transition blocks_compressed {
         0 -> 1
@@ -119,17 +95,17 @@ machine OmegaBlake3::compress(@mutable self, use_iv: i32, counter_lo: i32, block
         m8: i32, m9: i32, m10: i32, m11: i32,
         m12: i32, m13: i32, m14: i32, m15: i32
     ) {
-        let ax: i32 = omega_add32(omega_add32(a, b), m0);
+        let ax: i32 = a +% b +% m0;
         let du: i32 = d ^ ax;
         // Disjoint parts sum exactly, even when the shifted word is negative.
         let dx: i32 = (du << 16) + ((du >> 16) & 65535);
-        let cx: i32 = omega_add32(c, dx);
+        let cx: i32 = c +% dx;
         let bu: i32 = b ^ cx;
         let bx: i32 = (bu << 20) + ((bu >> 12) & 1048575);
-        let ay: i32 = omega_add32(omega_add32(ax, bx), m1);
+        let ay: i32 = ax +% bx +% m1;
         let dv: i32 = dx ^ ay;
         let dy: i32 = (dv << 24) + ((dv >> 8) & 16777215);
-        let cy: i32 = omega_add32(cx, dy);
+        let cy: i32 = cx +% dy;
         let bv: i32 = bx ^ cy;
         let by: i32 = (bv << 25) + ((bv >> 7) & 33554431);
         transition step {

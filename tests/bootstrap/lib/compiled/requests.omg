@@ -27,7 +27,7 @@ const BETA_COMPILER_SOURCE_SIZE: u64 = 12536u64;
 const BETA_COMPILER_TAPE_SIZE: u64 = 1773u64;
 const GAMMA_EVALUATOR_SOURCE_SIZE: u64 = 48303u64;
 const GAMMA_EVALUATOR_TAPE_SIZE: u64 = 8447u64;
-const EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE: u64 = 743177u64;
+const EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE: u64 = 744011u64;
 
 const ALPHA_VM_MAX_PAGES: u64 = 16384u64;
 
@@ -1147,7 +1147,7 @@ public machine verify_epsilon_entry_receipt(
         true -> {
             mutable actual_hex: [u8; 64];
             let hashed: bool8 = |stamp_lib|::compute_sha256_hex(receipt_bytes, @mutable actual_hex);
-            hashed && |buffer_lib|::bytes_equal(@actual_hex[..], "8119a506dc92fba329abf9e1ad51796e2ebc8dc8a25d6f774ab035890ced8d5e")
+            hashed && |buffer_lib|::bytes_equal(@actual_hex[..], "bc8d38cb99a89fa9e867fd2446284312f62eb05d57235b0d6ded91ed65c10665")
         }
     }
 }

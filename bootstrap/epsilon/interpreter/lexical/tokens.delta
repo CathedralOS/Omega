@@ -191,7 +191,8 @@
       (if (eq leftByte '&') 46
       (if (eq leftByte '<') 55
       (if (eq leftByte '>') 56 0))))))
-      (if (eq leftByte '-') (if (eq rightByte '>') 42 0) 0))))
+      (if (eq leftByte '-') (if (eq rightByte '>') 42 0)
+      (if (eq leftByte '+') (if (eq rightByte '%') 63 0) 0)))))
 
 (def epsilon_two_byte_symbol_at ((source EpsilonSourceView) (start Int) (length Int) (c Int)) Int
   (if (lt (+ start 1) length)

@@ -10,6 +10,7 @@
     (EpsilonGreater 0)
     (EpsilonGreaterEqual 0)
     (EpsilonAdd 0)
+    (EpsilonWrappingAdd 0)
     (EpsilonSubtract 0)
     (EpsilonMultiply 0)
     (EpsilonBitOr 0)

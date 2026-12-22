@@ -12,6 +12,13 @@
 (def epsilon_evaluator_signed_i32 ((value Int)) Int
   (if (lt 2147483647 value) (- value 4294967296) value))
 
+; The exact sum of two i32 values fits Delta Int and crosses at most
+; one endpoint. Restore the low word before the next operation.
+(def epsilon_evaluator_wrapping_add ((left Int) (right Int)) Int
+  (let sum Int (+ left right)
+    (if (lt sum -2147483648) (+ sum 4294967296)
+      (epsilon_evaluator_signed_i32 sum))))
+
 ; Both inputs are unsigned. Consume two bits at a time and add only
 ; the weights present on both sides. The last place is at most 2^30,
 ; so advancing it to 2^32 fits Delta Int even for two full words.
@@ -59,6 +66,7 @@
     (EpsilonGreaterEqual
       (EpsilonEvaluatorScalarValue (if (lt left right) 0 1)))
     (EpsilonAdd (epsilon_evaluator_i32_outcome (+ left right)))
+    (EpsilonWrappingAdd (EpsilonEvaluatorScalarValue (epsilon_evaluator_wrapping_add left right)))
     (EpsilonSubtract (epsilon_evaluator_i32_outcome (- left right)))
     (EpsilonMultiply (epsilon_evaluator_i32_outcome (* left right)))
     ; Logical operations must pass through the short-circuit dispatcher.

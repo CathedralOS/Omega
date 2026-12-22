@@ -17,4 +17,5 @@
   (EpsilonSubtract)
   (EpsilonMultiply)
   (EpsilonDivide)
-  (EpsilonRemainder))
+  (EpsilonRemainder)
+  (EpsilonWrappingAdd))

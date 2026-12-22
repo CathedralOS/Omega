@@ -148,7 +148,7 @@ bit_and        := equality ("&" equality)*
 equality       := comparison (("==" | "!=") comparison)*
 comparison     := shift (("<" | "<=" | ">" | ">=") shift)*
 shift          := additive (("<<" | ">>") additive)*
-additive       := multiplicative (("+" | "-") multiplicative)*
+additive       := multiplicative (("+" | "+%" | "-") multiplicative)*
 multiplicative := unary (("*" | "/" | "%") unary)*
 unary          := "-" unary | postfix_expression
 postfix_expression
@@ -196,7 +196,7 @@ state/machine name all reject as `InvalidControlTarget` at the continuation's
 first byte.
 
 Epsilon has no `use` statements, attributes, domains, range types, contracts,
-`terminates by` clauses, special result bindings, wrapping/saturating operators,
+`terminates by` clauses, special result bindings, saturating operators,
 generics, or modules.
 
 ## 4. Names, types, and closure checking
@@ -414,6 +414,9 @@ callable.
 `i32` is signed two's-complement (`-2147483648..2147483647`):
 
 - `+`, `-`, and `*` trap as `Overflow` outside `i32` range;
+- `+%` adds two `i32` operands modulo 2^32 and interprets the low word as
+  signed `i32`. It is the only wrapping arithmetic operator. Like `+`, it is
+  left associative and evaluates both operands in order;
 - `/` truncates toward zero and `%` keeps the dividend's sign;
 - dividing or taking remainder by zero traps as `DivisionByZero`;
 - `-2147483648 / -1` (and remainder) traps as `SignedDivisionOverflow`;
