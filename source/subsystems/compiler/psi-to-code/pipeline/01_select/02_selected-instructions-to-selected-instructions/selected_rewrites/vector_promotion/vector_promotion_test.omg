@@ -1,3 +1,4 @@
+use ymm_module.omg as ym;
 use cfg.omg;
 use movemask.omg as mm;
 use chunk_liveness.omg as liveness;
@@ -108,91 +109,65 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     require_true(target_hit.found && target_hit.machine_id == 42u32 && !target_miss.found);
 
     // Module with no dirty YMM functions returns early with all false.
-    mutable clean_fns: [|vz|::ModuleFunctionVzeroupperInfo; 2];
+    mutable clean_fns: [|ym|::Function; 2];
     clean_fns[0u64].is_entry_machine = true;
     clean_fns[1u64].has_indirect_callable_call = true;
-    let no_edges: [|vz|::CallGraphEdge; 0] = [];
-    let clean_res: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@clean_fns[..], @no_edges[..], true);
-    require_true(!clean_res.any_dirty_ymm && !clean_res.may_dirty_ymm[0u64] && !clean_res.may_dirty_ymm[1u64]);
+    let no_edges: [|ym|::Call; 0] = [];
+    mutable p2: [|ym|::Policy; 2];
+    mutable v2: [|ym|::Vertex; 2];
+    mutable l2: [|ym|::Links; 0];
+    let clean: |ym|::Analysis = |ym|::analyze(@clean_fns[..], @no_edges[..], true, @mutable p2[..], @mutable v2[..], @mutable l2[..]);
+    require_true(clean.valid && !clean.any_dirty && !p2[0u64].may_dirty_ymm && !p2[1u64].may_dirty_ymm);
 
     // Module with 4 functions:
     // fn0 (entry) --direct--> fn1 --direct--> fn2 (directly dirties YMM),
     // fn0 --tail--> fn3 (called internally only via tail call from entry, has indirect call).
     // Expected may_dirty_ymm: fn2 (direct), fn1 (calls fn2), fn0 (calls fn1), fn3 (indirect call) -> all true.
     // Expected returns_to_foreign (with contracts): fn0 (entry), fn3 (tail-called from fn0); fn1 & fn2 stay internal (false)!
-    mutable fns: [|vz|::ModuleFunctionVzeroupperInfo; 4];
+    mutable fns: [|ym|::Function; 4];
     fns[0u64].is_entry_machine = true;
     fns[2u64].directly_dirties_ymm = true;
     fns[3u64].has_indirect_callable_call = true;
-    mutable edges: [|vz|::CallGraphEdge; 3];
-    edges[0u64] = |vz|::CallGraphEdge { caller_index: 0u64, callee_index: 1u64, is_tail_call: false };
-    edges[1u64] = |vz|::CallGraphEdge { caller_index: 1u64, callee_index: 2u64, is_tail_call: false };
-    edges[2u64] = |vz|::CallGraphEdge { caller_index: 0u64, callee_index: 3u64, is_tail_call: true };
-    let res_contracts: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@fns[..], @edges[..], true);
-    require_true(res_contracts.any_dirty_ymm && res_contracts.may_dirty_ymm[0u64] && res_contracts.may_dirty_ymm[1u64] && res_contracts.may_dirty_ymm[2u64]
-        && res_contracts.may_dirty_ymm[3u64] && res_contracts.returns_to_foreign[0u64] && !res_contracts.returns_to_foreign[1u64] && !res_contracts.returns_to_foreign[2u64]
-        && res_contracts.returns_to_foreign[3u64]);
-
-    // Without execution contracts, every function is conservatively treated as returning to foreign.
-    let res_no_contracts: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@fns[..], @edges[..], false);
-    require_true(res_no_contracts.returns_to_foreign[0u64] && res_no_contracts.returns_to_foreign[1u64] && res_no_contracts.returns_to_foreign[2u64]
-        && res_no_contracts.returns_to_foreign[3u64]);
-
-    // 18-function chain beyond MAX_MODULE_FUNCTIONS = 16 via CSR BFS `_into`.
-    mutable fns18: [|vz|::ModuleFunctionVzeroupperInfo; 18];
+    mutable edges: [|ym|::Call; 3];
+    edges[0u64] = |ym|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: false };
+    edges[1u64] = |ym|::Call { caller_index: 1u64, callee_index: 2u64, is_tail_call: false };
+    edges[2u64] = |ym|::Call { caller_index: 0u64, callee_index: 3u64, is_tail_call: true };
+    mutable p: [|ym|::Policy; 4];
+    mutable v: [|ym|::Vertex; 4];
+    mutable l: [|ym|::Links; 3];
+    let known: |ym|::Analysis = |ym|::analyze(@fns[..], @edges[..], true, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(known.valid && known.any_dirty && p[0u64].may_dirty_ymm && p[1u64].may_dirty_ymm && p[2u64].may_dirty_ymm && p[3u64].may_dirty_ymm);
+    require_true(p[0u64].returns_to_foreign && !p[1u64].returns_to_foreign && !p[2u64].returns_to_foreign && p[3u64].returns_to_foreign);
+    require_true(p[3u64].requires_clean_entry && p[0u64].requires_clean_entry && !p[1u64].requires_clean_entry);
+    let unknown: |ym|::Analysis = |ym|::analyze(@fns[..], @edges[..], false, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(unknown.valid && p[0u64].returns_to_foreign && p[1u64].returns_to_foreign && p[2u64].returns_to_foreign && p[3u64].returns_to_foreign);
+    mutable fns18: [|ym|::Function; 18];
     fns18[0u64].is_entry_machine = true;
     fns18[17u64].directly_dirties_ymm = true;
-    let edges17: [|vz|::CallGraphEdge; 17] = [
-        |vz|::CallGraphEdge { caller_index: 0u64, callee_index: 1u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 1u64, callee_index: 2u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 2u64, callee_index: 3u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 3u64, callee_index: 4u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 4u64, callee_index: 5u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 5u64, callee_index: 6u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 6u64, callee_index: 7u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 7u64, callee_index: 8u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 8u64, callee_index: 9u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 9u64, callee_index: 10u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 10u64, callee_index: 11u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 11u64, callee_index: 12u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 12u64, callee_index: 13u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 13u64, callee_index: 14u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 14u64, callee_index: 15u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 15u64, callee_index: 16u64, is_tail_call: true },
-        |vz|::CallGraphEdge { caller_index: 16u64, callee_index: 17u64, is_tail_call: true }
+    let edges17: [|ym|::Call; 17] = [
+        |ym|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: true },
+        |ym|::Call { caller_index: 1u64, callee_index: 2u64, is_tail_call: true },
+        |ym|::Call { caller_index: 2u64, callee_index: 3u64, is_tail_call: true },
+        |ym|::Call { caller_index: 3u64, callee_index: 4u64, is_tail_call: true },
+        |ym|::Call { caller_index: 4u64, callee_index: 5u64, is_tail_call: true },
+        |ym|::Call { caller_index: 5u64, callee_index: 6u64, is_tail_call: true },
+        |ym|::Call { caller_index: 6u64, callee_index: 7u64, is_tail_call: true },
+        |ym|::Call { caller_index: 7u64, callee_index: 8u64, is_tail_call: true },
+        |ym|::Call { caller_index: 8u64, callee_index: 9u64, is_tail_call: true },
+        |ym|::Call { caller_index: 9u64, callee_index: 10u64, is_tail_call: true },
+        |ym|::Call { caller_index: 10u64, callee_index: 11u64, is_tail_call: true },
+        |ym|::Call { caller_index: 11u64, callee_index: 12u64, is_tail_call: true },
+        |ym|::Call { caller_index: 12u64, callee_index: 13u64, is_tail_call: true },
+        |ym|::Call { caller_index: 13u64, callee_index: 14u64, is_tail_call: true },
+        |ym|::Call { caller_index: 14u64, callee_index: 15u64, is_tail_call: true },
+        |ym|::Call { caller_index: 15u64, callee_index: 16u64, is_tail_call: true },
+        |ym|::Call { caller_index: 16u64, callee_index: 17u64, is_tail_call: true }
     ];
-    mutable dirty18: [bool8; 18];
-    mutable foreign18: [bool8; 18];
-    mutable internal18: [bool8; 18];
-    mutable counts18: [u64; 18];
-    mutable offsets19: [u64; 19];
-    mutable targets17: [u64; 17];
-    mutable worklist18: [u64; 18];
-    let any18: bool8 = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
-        @fns18[..],
-        @edges17[..],
-        true,
-        @mutable dirty18[..],
-        @mutable foreign18[..],
-        @mutable internal18[..],
-        @mutable counts18[..],
-        @mutable offsets19[..],
-        @mutable targets17[..],
-        @mutable worklist18[..]
-    );
-    require_true(any18 && dirty18[0u64] && dirty18[17u64] && foreign18[0u64] && foreign18[17u64]);
-    mutable dirty18_fp: [bool8; 18];
-    mutable foreign18_fp: [bool8; 18];
-    mutable internal18_fp: [bool8; 18];
-    let any18_fp: bool8 = |vz|::propagate_module_ymm_dirty_and_foreign_returns_into(
-        @fns18[..],
-        @edges17[..],
-        true,
-        @mutable dirty18_fp[..],
-        @mutable foreign18_fp[..],
-        @mutable internal18_fp[..]
-    );
-    require_true(any18_fp && dirty18_fp[0u64] && dirty18_fp[17u64] && foreign18_fp[0u64] && foreign18_fp[17u64]);
+    mutable p18: [|ym|::Policy; 18];
+    mutable v18: [|ym|::Vertex; 18];
+    mutable l18: [|ym|::Links; 17];
+    let large: |ym|::Analysis = |ym|::analyze(@fns18[..], @edges17[..], true, @mutable p18[..], @mutable v18[..], @mutable l18[..]);
+    require_true(large.valid && large.any_dirty && p18[0u64].may_dirty_ymm && p18[17u64].may_dirty_ymm && p18[0u64].returns_to_foreign && p18[17u64].returns_to_foreign);
 }
 
 public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
@@ -444,29 +419,63 @@ public machine test_vec_param_csr_span_and_fast_exit_gates()
     require_true(oob.param_count == 0u64);
 }
 
-public machine test_interprocedural_ymm_and_tail_return_bfs_matches_fixpoint()
+public machine test_ymm_tail_cycles_and_disconnected_roots()
     satisfies VectorPromotionTests::run
     crashes? Trap {
     // Call graph: 0 -> 1 -> 2 <-> 3; 4 -> 5 (clean island).
     // All edges are tail calls; fn 3 directly dirties YMM; fn 0 is entry root.
-    mutable funcs: [|vz|::ModuleFunctionVzeroupperInfo; 6];
+    mutable funcs: [|ym|::Function; 6];
     funcs[0u64].is_entry_machine = true;
     funcs[3u64].directly_dirties_ymm = true;
-    mutable edges: [|vz|::CallGraphEdge; 5];
-    edges[0u64] = |vz|::CallGraphEdge { caller_index: 0u64, callee_index: 1u64, is_tail_call: true };
-    edges[1u64] = |vz|::CallGraphEdge { caller_index: 1u64, callee_index: 2u64, is_tail_call: true };
-    edges[2u64] = |vz|::CallGraphEdge { caller_index: 2u64, callee_index: 3u64, is_tail_call: true };
-    edges[3u64] = |vz|::CallGraphEdge { caller_index: 3u64, callee_index: 2u64, is_tail_call: true };
-    edges[4u64] = |vz|::CallGraphEdge { caller_index: 4u64, callee_index: 5u64, is_tail_call: true };
+    mutable edges: [|ym|::Call; 5];
+    edges[0u64] = |ym|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: true };
+    edges[1u64] = |ym|::Call { caller_index: 1u64, callee_index: 2u64, is_tail_call: true };
+    edges[2u64] = |ym|::Call { caller_index: 2u64, callee_index: 3u64, is_tail_call: true };
+    edges[3u64] = |ym|::Call { caller_index: 3u64, callee_index: 2u64, is_tail_call: true };
+    edges[4u64] = |ym|::Call { caller_index: 4u64, callee_index: 5u64, is_tail_call: true };
+    mutable p: [|ym|::Policy; 6];
+    mutable v: [|ym|::Vertex; 6];
+    mutable l: [|ym|::Links; 5];
+    let result: |ym|::Analysis = |ym|::analyze(@funcs[..], @edges[..], true, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(result.valid && result.any_dirty && p[0u64].may_dirty_ymm && p[1u64].may_dirty_ymm && p[2u64].may_dirty_ymm && p[3u64].may_dirty_ymm);
+    require_true(!p[4u64].may_dirty_ymm && !p[5u64].may_dirty_ymm);
+    require_true(p[0u64].returns_to_foreign && p[1u64].returns_to_foreign && p[2u64].returns_to_foreign && p[3u64].returns_to_foreign);
+    require_true(p[4u64].returns_to_foreign && p[5u64].returns_to_foreign);
+}
 
-    let ref_res: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@funcs[..], @edges[..], true);
-    let bfs_res: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs(@funcs[..], @edges[..], true);
-    require_true(bfs_res.any_dirty_ymm == ref_res.any_dirty_ymm && bfs_res.any_dirty_ymm);
-    require_true(bfs_res.may_dirty_ymm[0u64] && bfs_res.may_dirty_ymm[1u64] && bfs_res.may_dirty_ymm[2u64] && bfs_res.may_dirty_ymm[3u64]);
-    require_true(!bfs_res.may_dirty_ymm[4u64] && !bfs_res.may_dirty_ymm[5u64]);
-    require_true(bfs_res.returns_to_foreign[0u64] == ref_res.returns_to_foreign[0u64] && bfs_res.returns_to_foreign[1u64] == ref_res.returns_to_foreign[1u64]
-        && bfs_res.returns_to_foreign[2u64] == ref_res.returns_to_foreign[2u64] && bfs_res.returns_to_foreign[3u64] == ref_res.returns_to_foreign[3u64]
-        && bfs_res.returns_to_foreign[4u64] == ref_res.returns_to_foreign[4u64] && bfs_res.returns_to_foreign[5u64] == ref_res.returns_to_foreign[5u64]);
+public machine test_avx_boundaries_and_clean_entry()
+    satisfies VectorPromotionTests::run
+    crashes? Trap {
+    mutable funcs: [|ym|::Function; 6];
+    funcs[0u64].directly_dirties_ymm = true;
+    funcs[1u64].entry_avx_proven = true;
+    funcs[2u64].entry_avx_proven = true;
+    funcs[4u64].external_win64 = true;
+    funcs[4u64].calls_system_v = true;
+    funcs[5u64].has_foreign_call = true;
+    let edges: [|ym|::Call; 5] = [
+        |ym|::Call { caller_index: 0u64, callee_index: 1u64, .. },
+        |ym|::Call { caller_index: 1u64, callee_index: 2u64, .. },
+        |ym|::Call { caller_index: 2u64, callee_index: 3u64, .. },
+        |ym|::Call { caller_index: 3u64, callee_index: 4u64, .. },
+        |ym|::Call { caller_index: 0u64, callee_index: 5u64, .. }
+    ];
+    mutable p: [|ym|::Policy; 6];
+    mutable v: [|ym|::Vertex; 6];
+    mutable l: [|ym|::Links; 5];
+    let result: |ym|::Analysis = |ym|::analyze(@funcs[..], @edges[..], true, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(result.valid && p[1u64].may_enter_dirty && p[2u64].may_enter_dirty && !p[3u64].may_enter_dirty);
+    require_true(p[1u64].emit_before_return && !p[2u64].emit_before_return && !p[2u64].requires_clean_entry);
+    require_true(p[3u64].requires_clean_entry && p[4u64].requires_clean_entry && p[4u64].returns_to_foreign);
+    require_true(p[0u64].requires_clean_entry && p[5u64].requires_clean_entry);
+    funcs[4u64].calls_system_v = false;
+    funcs[5u64].has_foreign_call = false;
+    funcs[2u64].touches_non_gpr = true;
+    let again: |ym|::Analysis = |ym|::analyze(@funcs[..], @edges[..], true, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(again.valid && !p[0u64].requires_clean_entry && !p[2u64].requires_clean_entry && !p[3u64].requires_clean_entry);
+    funcs[2u64].entry_avx_proven = false;
+    let last: |ym|::Analysis = |ym|::analyze(@funcs[..], @edges[..], true, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(last.valid && p[2u64].requires_clean_entry && !p[1u64].requires_clean_entry && !p[2u64].may_enter_dirty);
 }
 
 public machine test_packed_chunk_liveness_worklist_loop_and_kill()
@@ -605,28 +614,20 @@ public machine test_multiword_chunk_liveness()
 public machine test_vzeroupper_rejects_invalid_edges()
     satisfies VectorPromotionTests::run
     crashes? Trap {
-    // Out-of-bounds call-graph edge (bad caller or bad callee) fails closed in BOTH fixpoint and BFS
-    //    module YMM analyses: marks all functions may_dirty_ymm=true and returns_to_foreign=true.
-    mutable clean_fns: [|vz|::ModuleFunctionVzeroupperInfo; 3];
+    mutable clean_fns: [|ym|::Function; 3];
     clean_fns[0u64].is_entry_machine = true;
-    let bad_caller_edge: [|vz|::CallGraphEdge; 1] = [|vz|::CallGraphEdge { caller_index: 9u64, callee_index: 1u64, is_tail_call: false }];
-    let bad_callee_edge: [|vz|::CallGraphEdge; 1] = [|vz|::CallGraphEdge { caller_index: 0u64, callee_index: 7u64, is_tail_call: true }];
-
-    let fp_bad_caller: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@clean_fns[..], @bad_caller_edge[..], true);
-    require_true(fp_bad_caller.any_dirty_ymm && fp_bad_caller.may_dirty_ymm[0u64] && fp_bad_caller.may_dirty_ymm[1u64] && fp_bad_caller.may_dirty_ymm[2u64]);
-    require_true(fp_bad_caller.returns_to_foreign[0u64] && fp_bad_caller.returns_to_foreign[1u64] && fp_bad_caller.returns_to_foreign[2u64]);
-
-    let bfs_bad_caller: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs(@clean_fns[..], @bad_caller_edge[..], true);
-    require_true(bfs_bad_caller.any_dirty_ymm && bfs_bad_caller.may_dirty_ymm[0u64] && bfs_bad_caller.may_dirty_ymm[1u64] && bfs_bad_caller.may_dirty_ymm[2u64]);
-    require_true(bfs_bad_caller.returns_to_foreign[0u64] && bfs_bad_caller.returns_to_foreign[1u64] && bfs_bad_caller.returns_to_foreign[2u64]);
-
-    let fp_bad_callee: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@clean_fns[..], @bad_callee_edge[..], true);
-    require_true(fp_bad_callee.any_dirty_ymm && fp_bad_callee.may_dirty_ymm[0u64] && fp_bad_callee.may_dirty_ymm[1u64] && fp_bad_callee.may_dirty_ymm[2u64]);
-    require_true(fp_bad_callee.returns_to_foreign[0u64] && fp_bad_callee.returns_to_foreign[1u64] && fp_bad_callee.returns_to_foreign[2u64]);
-
-    let bfs_bad_callee: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs(@clean_fns[..], @bad_callee_edge[..], true);
-    require_true(bfs_bad_callee.any_dirty_ymm && bfs_bad_callee.may_dirty_ymm[0u64] && bfs_bad_callee.may_dirty_ymm[1u64] && bfs_bad_callee.may_dirty_ymm[2u64]);
-    require_true(bfs_bad_callee.returns_to_foreign[0u64] && bfs_bad_callee.returns_to_foreign[1u64] && bfs_bad_callee.returns_to_foreign[2u64]);
+    let bad_caller_edge: [|ym|::Call; 1] = [|ym|::Call { caller_index: 9u64, callee_index: 1u64, is_tail_call: false }];
+    let bad_callee_edge: [|ym|::Call; 1] = [|ym|::Call { caller_index: 0u64, callee_index: 7u64, is_tail_call: true }];
+    mutable p: [|ym|::Policy; 3];
+    mutable v: [|ym|::Vertex; 3];
+    mutable l: [|ym|::Links; 1];
+    let bad_src: |ym|::Analysis = |ym|::analyze(@clean_fns[..], @bad_caller_edge[..], true, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(!bad_src.valid && bad_src.any_dirty && p[0u64].may_dirty_ymm && p[1u64].returns_to_foreign && p[2u64].requires_clean_entry);
+    let bad_dst: |ym|::Analysis = |ym|::analyze(@clean_fns[..], @bad_callee_edge[..], true, @mutable p[..], @mutable v[..], @mutable l[..]);
+    require_true(!bad_dst.valid && bad_dst.any_dirty && p[2u64].may_dirty_ymm && p[1u64].requires_clean_entry && p[0u64].emit_before_return);
+    let ok: [|ym|::Call; 1] = [|ym|::Call { caller_index: 0u64, callee_index: 1u64,.. }];
+    let short: |ym|::Analysis = |ym|::analyze(@clean_fns[..], @ok[..], true, @mutable p[..], @mutable v[..], @mutable l[..0u64]);
+    require_true(!short.valid && short.any_dirty);
 }
 
 public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
