@@ -882,9 +882,8 @@ machine validate_function_header(
             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
         (function_input.result_fields.count != 0 && function_input.result_kind != |abstract_calls|::RESULT_STRUCTURAL) || !valid_parameters(@function_input.result_fields.types[..], function_input.result_fields.count, 0) ->
             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
-        !valid_parameters(@function_input.parameter_types[..], function_input.parameter_count, 0) ->
-            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
-        _ -> |abstract_ir|::ADMIT_OK
+        valid_parameters(@function_input.parameter_types[..], function_input.parameter_count, 0) -> |abstract_ir|::ADMIT_OK,
+        _ -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor)
     }
 }
 
