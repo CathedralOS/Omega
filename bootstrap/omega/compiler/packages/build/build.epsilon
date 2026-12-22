@@ -1213,7 +1213,7 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
         transition true { true -> discarded(offset, self.ground_value(source, body, handle, offset, expression, execute)) }
     }
     machine discarded(offset: i32, value: GroundBuildValue) {
-        transition value { GroundBuildValue::Invalid -> finish(0) _ -> next(offset + 1) }
+        transition value { GroundBuildValue::Invalid -> operation(offset, 0) _ -> next(offset + 1) }
     }
     machine local_value(offset: i32, local: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) &&
@@ -1263,6 +1263,15 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     machine typed(offset: i32, local: i32, annotation: i32, value: GroundBuildValue) {
         transition self.build_value_matches(source, body, annotation, value) {
             1 -> store(offset, local, value)
+            _ -> unresolved(offset, local)
+        }
+    }
+    // A pending file discards this entire validation pass. Mark the local
+    // invalid so dependent expressions cannot read an earlier attempt's
+    // value, and let independent initializers request their files too.
+    machine unresolved(offset: i32, local: i32) {
+        transition (execute == 0) && (self.build_files_pending() == 1) {
+            true -> store(offset, local, GroundBuildValue::Invalid)
             _ -> finish(0)
         }
     }
