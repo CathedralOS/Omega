@@ -1,6 +1,6 @@
 use place_overlap.omg;
 use specialization_waves.omg;
-use place_overlap_and_waves.omg as entry;
+use {psi_descriptor_locations}/descriptor_locations.omg as path;
 
 public trait Stage05PlaceOverlapAndWavesTests {
     machine run()
@@ -34,140 +34,142 @@ machine assert_equal_bool(
 }
 
 // 1. Place overlap fast-rejects distinct roots and distinguishes sibling fields vs dynamic indices.
-public machine test_place_overlap_root_and_segments()
+public machine test_place_overlap_uses_descriptor_paths()
     satisfies Stage05PlaceOverlapAndWavesTests::run
     crashes? Trap {
-    mutable places: [|place_overlap|::ExactPlaceNode; 5];
-    // 0: root 10
-    places[0u64] = |place_overlap|::ExactPlaceNode {
-        is_root: true,
-        root_identifier: 10u32,
-        parent_place: |place_overlap|::PLACE_ABSENT,
-        segment_kind: 0u32,
-        segment_value: 0u32
-    };
-    // 1: root 20
-    places[1u64] = |place_overlap|::ExactPlaceNode {
-        is_root: true,
-        root_identifier: 20u32,
-        parent_place: |place_overlap|::PLACE_ABSENT,
-        segment_kind: 0u32,
-        segment_value: 0u32
-    };
-    // 2: root10.field(1)
-    places[2u64] = |place_overlap|::ExactPlaceNode {
-        is_root: false,
-        root_identifier: 0u32,
-        parent_place: 0u32,
-        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
-        segment_value: 1u32
-    };
-    // 3: root10.field(2)
-    places[3u64] = |place_overlap|::ExactPlaceNode {
-        is_root: false,
-        root_identifier: 0u32,
-        parent_place: 0u32,
-        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
-        segment_value: 2u32
-    };
-    // 4: root10.field(1)[dynamic]
-    places[4u64] = |place_overlap|::ExactPlaceNode {
-        is_root: false,
-        root_identifier: 0u32,
-        parent_place: 2u32,
-        segment_kind: |place_overlap|::SEGMENT_KIND_DYNAMIC_INDEX,
-        segment_value: 0u32
-    };
-
-    // Distinct roots never touch.
-    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 2u32, 1u32), false);
-    // Sibling fields under the same root never touch.
-    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 2u32, 3u32), false);
-    // Ancestor/descendant under the same field touch.
-    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 2u32, 4u32), true);
-    // Root write touches all descendants.
-    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 4u32, 0u32), true);
-
-    // Lineages deeper than the 16-segment stack buffer must conservatively report overlap under the same root.
-    mutable deep_places: [|place_overlap|::ExactPlaceNode; 20];
-    deep_places[0u64] = |place_overlap|::ExactPlaceNode {
-        is_root: true,
-        root_identifier: 10u32,
-        parent_place: |place_overlap|::PLACE_ABSENT,
-        segment_kind: 0u32,
-        segment_value: 0u32
-    };
-    deep_places[1u64] = |place_overlap|::ExactPlaceNode {
-        is_root: false,
-        root_identifier: 0u32,
-        parent_place: 0u32,
-        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
-        segment_value: 2u32
-    };
-    init_deep_chain(@mutable deep_places[..], 2u64, 0u32);
-    // Node 18 is 17 segments deep under root 10 (field 1 repeated); must conservatively touch node 1 (field 2).
-    assert_equal_bool(|place_overlap|::places_may_touch(@deep_places[..], 18u32, 1u32), true);
+    let places: [|place_overlap|::ExactPlaceNode; 11] = [
+        |place_overlap|::ExactPlaceNode::Root { identifier: 0u32 },
+        |place_overlap|::ExactPlaceNode::Root { identifier: 10u32 },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 0u32, segment: |path|::seg_field(1u64) },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 0u32, segment: |path|::seg_field(2u64) },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 2u32, segment: |path|::seg_runtime_index(3u64) },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 2u32, segment: |path|::seg_fixed_range(4u64, 8u64) },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 2u32, segment: |path|::seg_fixed_index(7u64) },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 2u32, segment: |path|::seg_fixed_index(8u64) },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 2u32, segment: |path|::seg_extent() },
+        |place_overlap|::ExactPlaceNode::Projection {
+            parent: 2u32,
+            segment: |path|::seg_repr_view(1u64, false, 0u8)
+        },
+        |place_overlap|::ExactPlaceNode::Projection { parent: 10u32, segment: |path|::seg_field(1u64) }
+    ];
+    mutable left: [|path|::DescriptorPathSegment; 2];
+    mutable right: [|path|::DescriptorPathSegment; 2];
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 0u32, 0u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 2u32, 1u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 2u32, 3u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 4u32, 0u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 2u32, 4u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 5u32, 6u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 5u32, 7u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 7u32, 5u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 6u32, 7u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 4u32, 6u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 8u32, 4u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 8u32, 6u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 9u32, 6u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 10u32, 10u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Invalid,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 12u32, 1u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Invalid,
+        true
+    );
+    mutable selections: [|place_overlap|::ActiveDispatchSelection; 3];
+    selections[0] = |place_overlap|::ActiveDispatchSelection { subject_place: 0u32, payload_parameter_count: 2u32 };
+    selections[1] = |place_overlap|::ActiveDispatchSelection { subject_place: 1u32, payload_parameter_count: 3u32 };
+    selections[2] = |place_overlap|::ActiveDispatchSelection { subject_place: 10u32, payload_parameter_count: 0u32 };
+    assert_equal_bool(|place_overlap|::invalidate_touched_dispatches(@places[..], @mutable selections[..], 2u32, @mutable left[..], @mutable right[..]), true);
+    assert_equal_u32(selections[0].payload_parameter_count, 0u32);
+    assert_equal_u32(selections[1].payload_parameter_count, 3u32);
+    selections[2].payload_parameter_count = 1u32;
+    assert_equal_bool(|place_overlap|::invalidate_touched_dispatches(@places[..], @mutable selections[..], 2u32, @mutable left[..], @mutable right[..]), false)
 }
 
-machine init_deep_chain(
-    places: @mutable [|place_overlap|::ExactPlaceNode],
-    index: u64,
-    parent: u32
-)
-    requires places.length >= 19u64 && index <= 19u64
-    terminates by 19u64 - index {
-    match index < 19u64 {
-        false -> {},
-        true -> {
-            places[index] = |place_overlap|::ExactPlaceNode {
-                is_root: false,
-                root_identifier: 0u32,
-                parent_place: parent,
-                segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
-                segment_value: 1u32
-            };
-            init_deep_chain(places, index + 1u64, index as u32)
+public machine test_deep_place_paths_and_dispatch_invalidation()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap {
+    mutable places: [|place_overlap|::ExactPlaceNode; 82];
+    places[0] = |place_overlap|::ExactPlaceNode::Root { identifier: 10u32 };
+    fill(@mutable places[..], 0u64);
+    places[81] = |place_overlap|::ExactPlaceNode::Projection { parent: 79u32, segment: |path|::seg_field(2u64) };
+    mutable left: [|path|::DescriptorPathSegment; 80];
+    mutable right: [|path|::DescriptorPathSegment; 80];
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 80u32, 81u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Disjoint,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 79u32, 80u32, @mutable left[..], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    assert_equal_bool(
+        |place_overlap|::places_may_touch(@places[..], 80u32, 81u32, @mutable left[..79u64], @mutable right[..]) in |place_overlap|::Relation::Overlap,
+        true
+    );
+    mutable selections: [|place_overlap|::ActiveDispatchSelection; 2];
+    selections[0] = |place_overlap|::ActiveDispatchSelection { subject_place: 79u32, payload_parameter_count: 2u32 };
+    selections[1] = |place_overlap|::ActiveDispatchSelection { subject_place: 81u32, payload_parameter_count: 3u32 };
+    assert_equal_bool(|place_overlap|::invalidate_touched_dispatches(@places[..], @mutable selections[..], 80u32, @mutable left[..], @mutable right[..]), true);
+    assert_equal_u32(selections[0].payload_parameter_count, 0u32);
+    assert_equal_u32(selections[1].payload_parameter_count, 3u32)
+
+    machine fill(
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        parent: u64
+    )
+        requires places.length == 82u64 && parent <= 80u64
+        terminates by 80u64 - parent {
+        transition parent < 80u64 {
+            false -> {},
+            true -> {
+                places[parent + 1u64] = |place_overlap|::ExactPlaceNode::Projection { parent: parent as u32, segment: |path|::seg_field(1u64) };
+                fill(places, parent + 1u64)
+            }
         }
     }
 }
 
-// 2. Dispatch invalidation clears only overlapping active payload selections.
-public machine test_dispatch_payload_invalidation()
-    satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
-    mutable places: [|place_overlap|::ExactPlaceNode; 3];
-    places[0u64] = |place_overlap|::ExactPlaceNode {
-        is_root: true,
-        root_identifier: 1u32,
-        parent_place: |place_overlap|::PLACE_ABSENT,
-        segment_kind: 0u32,
-        segment_value: 0u32
-    };
-    places[1u64] = |place_overlap|::ExactPlaceNode {
-        is_root: true,
-        root_identifier: 2u32,
-        parent_place: |place_overlap|::PLACE_ABSENT,
-        segment_kind: 0u32,
-        segment_value: 0u32
-    };
-    places[2u64] = |place_overlap|::ExactPlaceNode {
-        is_root: false,
-        root_identifier: 0u32,
-        parent_place: 0u32,
-        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
-        segment_value: 7u32
-    };
-    mutable selections: [|place_overlap|::ActiveDispatchSelection; 2];
-    selections[0u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 0u32, payload_parameter_count: 2u32 };
-    selections[1u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 1u32, payload_parameter_count: 3u32 };
-
-    let cleared: u32 = |place_overlap|::invalidate_touched_dispatches(@places[..], @mutable selections[..], 2u32);
-    assert_equal_u32(cleared, 1u32);
-    assert_equal_u32(selections[0u64].payload_parameter_count, 0u32);
-    assert_equal_u32(selections[1u64].payload_parameter_count, 3u32);
-}
-
-// 3. Specialization wave partitioning separates direct and polymorphic applications in order.
 public machine test_specialization_wave_partition_and_boundary_gate()
     satisfies Stage05PlaceOverlapAndWavesTests::run
     crashes? Trap {
@@ -302,129 +304,4 @@ public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 3u32, 0u32) == 333u64, true);
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 5u32, 1u32) == 555u64, true);
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 4u32, 0u32) == 0u64, true);
-}
-
-public machine test_place_touch_and_waves_entrypoints_wiring()
-    satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
-    let places: [|place_overlap|::ExactPlaceNode; 1] = [|place_overlap|::ExactPlaceNode { is_root: true, root_identifier: 0u32, parent_place: |place_overlap|::PLACE_ABSENT, segment_kind: 0u32, segment_value: 0u32 }];
-    assert_equal_u32(|entry|::root_place_of(@places[..], 0u32), 0u32);
-    assert_equal_bool(|entry|::places_may_touch(@places[..], 0u32, 0u32), true);
-    assert_equal_u32(|entry|::classify_boundary_publish_gate(0u32, 0u32), |specialization_waves|::BOUNDARY_GATE_SKIP_EMPTY);
-    assert_equal_bool(|entry|::should_run_specialization_fixpoint(2u64), true);
-}
-
-machine fill_deep_place_chain_loop(
-    places: @mutable [|place_overlap|::ExactPlaceNode],
-    idx: u64,
-    end_idx: u64
-)
-    requires end_idx <= places.length && idx >= 1u64 && idx <= end_idx && end_idx <= 128u64
-    terminates by end_idx - idx {
-    transition idx < end_idx {
-        false -> {},
-        true -> {
-            let parent_u32: u32 = (idx - 1u64) as u32;
-            places[idx] = |place_overlap|::ExactPlaceNode {
-                is_root: false,
-                root_identifier: 0u32,
-                parent_place: parent_u32,
-                segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
-                segment_value: 1u32
-            };
-            fill_deep_place_chain_loop(places, idx + 1u64, end_idx)
-        }
-    }
-}
-
-public machine test_unbounded_deep_place_root_and_scratch_overlap()
-    satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
-    // 80-segment deep place chain (> old 64-step root_place_of cap and > old 16-segment buffer).
-    // 0: root 10; 1..80: field(1) repeated 80 times; 81: child of 79 with field(2) (diverges at depth 80).
-    mutable places: [|place_overlap|::ExactPlaceNode; 82];
-    places[0u64] = |place_overlap|::ExactPlaceNode {
-        is_root: true,
-        root_identifier: 10u32,
-        parent_place: |place_overlap|::PLACE_ABSENT,
-        segment_kind: 0u32,
-        segment_value: 0u32
-    };
-    fill_deep_place_chain_loop(@mutable places[..], 1u64, 81u64);
-    places[81u64] = |place_overlap|::ExactPlaceNode {
-        is_root: false,
-        root_identifier: 0u32,
-        parent_place: 79u32,
-        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
-        segment_value: 2u32
-    };
-
-    // Previously root_place_of truncated at 64 steps and returned PLACE_ABSENT!
-    assert_equal_u32(|place_overlap|::root_place_of(@places[..], 80u32), 10u32);
-    assert_equal_u32(|place_overlap|::root_place_of(@places[..], 81u32), 10u32);
-
-    mutable s_kinds: [u32; 96];
-    mutable s_vals: [u32; 96];
-    mutable w_kinds: [u32; 96];
-    mutable w_vals: [u32; 96];
-
-    // Disjoint siblings at depth 80: precisely false with 96-slot scratch.
-    assert_equal_bool(
-        |entry|::places_may_touch_with_scratch(@places[..], 80u32, 81u32, @mutable s_kinds[..], @mutable s_vals[..], @mutable w_kinds[..], @mutable w_vals[..]),
-        false
-    );
-    // Parent (79) and child (80) overlap: true.
-    assert_equal_bool(
-        |entry|::places_may_touch_with_scratch(@places[..], 79u32, 80u32, @mutable s_kinds[..], @mutable s_vals[..], @mutable w_kinds[..], @mutable w_vals[..]),
-        true
-    );
-    // Negative twin: undersized 16-slot scratch conservatively reports overlap (true).
-    assert_equal_bool(
-        |entry|::places_may_touch_with_scratch(
-            @places[..],
-            80u32,
-            81u32,
-            @mutable s_kinds[0u64..16u64],
-            @mutable s_vals[0u64..16u64],
-            @mutable w_kinds[0u64..16u64],
-            @mutable w_vals[0u64..16u64]
-        ),
-        true
-    );
-
-    // Dispatch invalidation reuses caller scratch and clears only overlapping selection (79), keeping sibling (81).
-    mutable selections: [|place_overlap|::ActiveDispatchSelection; 2];
-    selections[0u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 79u32, payload_parameter_count: 2u32 };
-    selections[1u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 81u32, payload_parameter_count: 3u32 };
-    let cleared: u32 = |entry|::invalidate_touched_dispatches_with_scratch(
-        @places[..],
-        @mutable selections[..],
-        80u32,
-        @mutable s_kinds[..],
-        @mutable s_vals[..],
-        @mutable w_kinds[..],
-        @mutable w_vals[..]
-    );
-    assert_equal_u32(cleared, 1u32);
-    assert_equal_u32(selections[0u64].payload_parameter_count, 0u32);
-    assert_equal_u32(selections[1u64].payload_parameter_count, 3u32);
-
-    // Negative twin: cyclic place chain terminates cleanly returning PLACE_ABSENT.
-    let cycle: [|place_overlap|::ExactPlaceNode; 2] = [
-        |place_overlap|::ExactPlaceNode {
-            is_root: false,
-            root_identifier: 0u32,
-            parent_place: 1u32,
-            segment_kind: 0u32,
-            segment_value: 0u32
-        },
-        |place_overlap|::ExactPlaceNode {
-            is_root: false,
-            root_identifier: 0u32,
-            parent_place: 0u32,
-            segment_kind: 0u32,
-            segment_value: 0u32
-        }
-    ];
-    assert_equal_u32(|place_overlap|::root_place_of(@cycle[..], 0u32), |place_overlap|::PLACE_ABSENT);
 }

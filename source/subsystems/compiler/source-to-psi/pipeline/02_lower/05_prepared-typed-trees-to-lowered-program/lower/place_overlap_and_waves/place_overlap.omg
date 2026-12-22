@@ -1,19 +1,10 @@
-// Stage 05 zero-allocation root-place fast check, path overlap, and dispatch payload invalidation.
-// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/places/paths.rs.
-
-public const PLACE_ABSENT: u32 = 4294967295u32;
-
-public const SEGMENT_KIND_FIELD: u32 = 0u32;
-public const SEGMENT_KIND_CASE: u32 = 1u32;
-public const SEGMENT_KIND_FIXED_INDEX: u32 = 2u32;
-public const SEGMENT_KIND_DYNAMIC_INDEX: u32 = 3u32;
+// Stage 05 uses the same root-relative descriptor paths as the checker.
+// Only projections have a parent. Root identifiers name storage, not rows.
+use {psi_descriptor_locations}/descriptor_locations.omg as path;
 
 public data ExactPlaceNode [copy] {
-    is_root: bool8;
-    root_identifier: u32;
-    parent_place: u32;
-    segment_kind: u32;
-    segment_value: u32;
+    case Root(identifier: u32);
+    case Projection(parent: u32, segment: |path|::DescriptorPathSegment);
 }
 
 public data ActiveDispatchSelection [copy] {
@@ -21,264 +12,118 @@ public data ActiveDispatchSelection [copy] {
     payload_parameter_count: u32;
 }
 
-// Chase parent links without allocating any path buffer to obtain the root
-// storage identifier of `place_handle`, or `PLACE_ABSENT` on invalid/cyclic handles.
-public machine root_place_of(
-    places: @[ExactPlaceNode],
-    place_handle: u32
-) -> u32 {
-    walk_to_root(places, place_handle, places.length)
-
-    machine walk_to_root(
-        places: @[ExactPlaceNode],
-        current_place: u32,
-        remaining_steps: u64
-    ) -> u32
-        terminates by remaining_steps {
-        let slot: u64 = current_place as u64;
-        transition remaining_steps == 0u64 || current_place == PLACE_ABSENT || slot >= places.length {
-            true -> PLACE_ABSENT,
-            false -> {
-                let node: ExactPlaceNode = places[slot];
-                match node.is_root {
-                    true -> node.root_identifier,
-                    false -> walk_to_root(places, node.parent_place, remaining_steps - 1u64)
-                }
-            }
-        }
-    }
+public data Relation [copy] {
+    case Invalid;
+    case Disjoint;
+    case Overlap;
 }
 
-data LineageOutcome [copy] {
-    reached_root: bool8;
+data Lineage [copy] {
+    valid: bool8;
+    root: u32;
     depth: u64;
 }
 
-// Unbounded scratch-backed counterpart to `places_may_touch`:
-// 1. Different roots -> immediately false with zero path collection.
-// 2. Identical place handle -> immediately true with zero path collection.
-// 3. Same root -> collect both root-first paths into caller-owned scratch slices
-//    and compare segment-by-segment (distinct field/case/fixed-index segments
-//    are disjoint; dynamic indices or lineages exceeding the scratch slices
-//    conservatively overlap).
-public machine places_may_touch_with_scratch(
+// Bound parent walks by the table itself. A missing row or cycle is an
+// invalid lineage, never evidence that two places are disjoint.
+machine lineage(
     places: @[ExactPlaceNode],
-    subject_place: u32,
-    written_place: u32,
-    subject_kinds: @mutable [u32],
-    subject_values: @mutable [u32],
-    written_kinds: @mutable [u32],
-    written_values: @mutable [u32]
-) -> bool8 {
-    let subject_root: u32 = root_place_of(places, subject_place);
-    let written_root: u32 = root_place_of(places, written_place);
-    match subject_root == PLACE_ABSENT || written_root == PLACE_ABSENT || subject_root != written_root {
-        true -> false,
-        false ->
-            match subject_place == written_place {
-                true -> true,
-                false -> {
-                    let subject_lineage: LineageOutcome = collect_lineage_reversed(places, subject_place, subject_kinds, subject_values, 0u64, places.length);
-                    let written_lineage: LineageOutcome = collect_lineage_reversed(places, written_place, written_kinds, written_values, 0u64, places.length);
-                    match subject_lineage.reached_root && written_lineage.reached_root {
-                        false -> true,
-                        true ->
-                            compare_from_root(
-                                @subject_kinds[..],
-                                @subject_values[..],
-                                subject_lineage.depth,
-                                @written_kinds[..],
-                                @written_values[..],
-                                written_lineage.depth
-                            )
-                    }
-                }
+    at: u32,
+    depth: u64
+) -> Lineage
+    requires depth <= places.length
+    terminates by places.length - depth {
+    let index: u64 = at as u64;
+    transition {
+        depth >= places.length || index >= places.length -> Lineage { .. },
+        _ ->
+            match places[index] {
+                ExactPlaceNode::Root { identifier } -> Lineage { valid: true, root: identifier, depth: depth },
+                ExactPlaceNode::Projection { parent, segment } -> lineage(places, parent, depth + 1u64)
             }
-    }
-
-    machine collect_lineage_reversed(
-        places: @[ExactPlaceNode],
-        current_place: u32,
-        kinds_buffer: @mutable [u32],
-        values_buffer: @mutable [u32],
-        depth: u64,
-        remaining_steps: u64
-    ) -> LineageOutcome
-        terminates by remaining_steps {
-        let slot: u64 = current_place as u64;
-        transition remaining_steps == 0u64 || current_place == PLACE_ABSENT || slot >= places.length {
-            true -> LineageOutcome { reached_root: false, depth: depth },
-            false -> {
-                let node: ExactPlaceNode = places[slot];
-                match node.is_root {
-                    true -> LineageOutcome { reached_root: true, depth: depth },
-                    false ->
-                        match depth < kinds_buffer.length && depth < values_buffer.length {
-                            false -> LineageOutcome { reached_root: false, depth: depth },
-                            true -> {
-                                kinds_buffer[depth] = node.segment_kind;
-                                values_buffer[depth] = node.segment_value;
-                                collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth + 1u64, remaining_steps - 1u64)
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    machine segments_may_overlap(
-        left_kind: u32,
-        left_value: u32,
-        right_kind: u32,
-        right_value: u32
-    ) -> bool8 {
-        match left_kind == SEGMENT_KIND_DYNAMIC_INDEX || right_kind == SEGMENT_KIND_DYNAMIC_INDEX {
-            true -> true,
-            false -> left_kind == right_kind && left_value == right_value
-        }
-    }
-
-    // Reversed buffers store root's direct child at `depth - 1` down to leaf at `0`.
-    machine compare_from_root(
-        subject_kinds: @[u32],
-        subject_values: @[u32],
-        subject_remaining: u64,
-        written_kinds: @[u32],
-        written_values: @[u32],
-        written_remaining: u64
-    ) -> bool8
-        terminates by subject_remaining {
-        transition subject_remaining == 0u64 || written_remaining == 0u64 {
-            true -> true,
-            false -> {
-                let subject_slot: u64 = subject_remaining - 1u64;
-                let written_slot: u64 = written_remaining - 1u64;
-                transition subject_slot >= subject_kinds.length || subject_slot >= subject_values.length || written_slot >= written_kinds.length
-                        || written_slot >= written_values.length {
-                    true -> true,
-                    false ->
-                        match segments_may_overlap(
-                                subject_kinds[subject_slot],
-                                subject_values[subject_slot],
-                                written_kinds[written_slot],
-                                written_values[written_slot]
-                            ) {
-                            false -> false,
-                            true -> compare_from_root(subject_kinds, subject_values, subject_slot, written_kinds, written_values, written_slot)
-                        }
-                }
-            }
-        }
     }
 }
 
-// Legacy 16-segment stack-buffered wrapper over `places_may_touch_with_scratch`.
+// The length is known before copying, so the first projection lands at zero.
+machine write_path(
+    places: @[ExactPlaceNode],
+    at: u32,
+    segments: @mutable [|path|::DescriptorPathSegment],
+    depth: u64
+) -> bool8
+    requires depth <= segments.length
+    terminates by depth {
+    let index: u64 = at as u64;
+    transition {
+        depth == 0u64 -> true,
+        index >= places.length -> false,
+        _ ->
+            match places[index] {
+                ExactPlaceNode::Root { identifier } -> false,
+                ExactPlaceNode::Projection { parent, segment } -> {
+                    segments[depth - 1u64] = segment;
+                    write_path(places, parent, segments, depth - 1u64)
+                }
+            }
+    }
+}
+
 public machine places_may_touch(
     places: @[ExactPlaceNode],
-    subject_place: u32,
-    written_place: u32
-) -> bool8 {
-    mutable subject_kinds: [u32; 16];
-    mutable subject_values: [u32; 16];
-    mutable written_kinds: [u32; 16];
-    mutable written_values: [u32; 16];
-    places_may_touch_with_scratch(
-        places,
-        subject_place,
-        written_place,
-        @mutable subject_kinds[..],
-        @mutable subject_values[..],
-        @mutable written_kinds[..],
-        @mutable written_values[..]
-    )
-}
-
-// Clear cached payload parameter counts on every active dispatch whose subject
-// place may overlap `written_place`, reusing caller scratch across selections.
-public machine invalidate_touched_dispatches_with_scratch(
-    places: @[ExactPlaceNode],
-    selections: @mutable [ActiveDispatchSelection],
-    written_place: u32,
-    subject_kinds: @mutable [u32],
-    subject_values: @mutable [u32],
-    written_kinds: @mutable [u32],
-    written_values: @mutable [u32]
-) -> u32 {
-    scan_selections(places, selections, written_place, 0u64, 0u32, subject_kinds, subject_values, written_kinds, written_values)
-
-    machine scan_selections(
-        places: @[ExactPlaceNode],
-        selections: @mutable [ActiveDispatchSelection],
-        written_place: u32,
-        selection_index: u64,
-        cleared_count: u32,
-        subject_kinds: @mutable [u32],
-        subject_values: @mutable [u32],
-        written_kinds: @mutable [u32],
-        written_values: @mutable [u32]
-    ) -> u32
-        requires selection_index <= selections.length
-        terminates by selections.length - selection_index {
-        transition selection_index >= selections.length {
-            true -> cleared_count,
-            false -> {
-                let current: ActiveDispatchSelection = selections[selection_index];
-                let should_clear: bool8 = current.payload_parameter_count > 0u32 && places_may_touch_with_scratch(
-                    places,
-                    current.subject_place,
-                    written_place,
-                    subject_kinds,
-                    subject_values,
-                    written_kinds,
-                    written_values
-                );
-                let next_cleared: u32 = match should_clear {
-                    true -> {
-                        selections[selection_index] = ActiveDispatchSelection {
-                            subject_place: current.subject_place,
-                            payload_parameter_count: 0u32
-                        };
-                        match cleared_count < 4294967295u32 {
-                            true -> cleared_count + 1u32,
-                            false -> 4294967295u32
-                        }
-                    },
-                    false -> cleared_count
-                };
-                scan_selections(
-                    places,
-                    selections,
-                    written_place,
-                    selection_index + 1u64,
-                    next_cleared,
-                    subject_kinds,
-                    subject_values,
-                    written_kinds,
-                    written_values
-                )
-            }
-        }
+    subject: u32,
+    written: u32,
+    left: @mutable [|path|::DescriptorPathSegment],
+    right: @mutable [|path|::DescriptorPathSegment]
+) -> Relation {
+    let a: Lineage = lineage(places, subject, 0u64);
+    let b: Lineage = lineage(places, written, 0u64);
+    let overlaps: [|path|::FieldOverlapPair; 0] = [];
+    transition {
+        !a.valid || !b.valid -> Relation::Invalid,
+        a.root != b.root -> Relation::Disjoint,
+        subject == written || a.depth == 0u64 || b.depth == 0u64 -> Relation::Overlap,
+        a.depth > left.length || b.depth > right.length -> Relation::Overlap,
+        !write_path(places, subject, left, a.depth) || !write_path(places, written, right, b.depth) -> Relation::Invalid,
+        |path|::may_overlap(@overlaps[..], 0u64, @left[..], a.depth, @right[..], b.depth) -> Relation::Overlap,
+        _ -> Relation::Disjoint
     }
 }
 
-// Clear cached payload parameter counts on every active dispatch whose subject
-// place may overlap `written_place`, returning how many dispatches were cleared.
+// A write invalidates the selected payload, not the dispatch itself.
+// Return false to abort lowering on a malformed place, as in touch_selected.
 public machine invalidate_touched_dispatches(
     places: @[ExactPlaceNode],
     selections: @mutable [ActiveDispatchSelection],
-    written_place: u32
-) -> u32 {
-    mutable subject_kinds: [u32; 16];
-    mutable subject_values: [u32; 16];
-    mutable written_kinds: [u32; 16];
-    mutable written_values: [u32; 16];
-    invalidate_touched_dispatches_with_scratch(
-        places,
-        selections,
-        written_place,
-        @mutable subject_kinds[..],
-        @mutable subject_values[..],
-        @mutable written_kinds[..],
-        @mutable written_values[..]
-    )
+    written: u32,
+    left: @mutable [|path|::DescriptorPathSegment],
+    right: @mutable [|path|::DescriptorPathSegment]
+) -> bool8 {
+    scan(places, selections, written, left, right, 0u64)
+
+    machine scan(
+        places: @[ExactPlaceNode],
+        selections: @mutable [ActiveDispatchSelection],
+        written: u32,
+        left: @mutable [|path|::DescriptorPathSegment],
+        right: @mutable [|path|::DescriptorPathSegment],
+        index: u64
+    ) -> bool8
+        requires index <= selections.length
+        terminates by selections.length - index {
+        transition {
+            index >= selections.length -> true,
+            selections[index].payload_parameter_count == 0u32 -> scan(places, selections, written, left, right, index + 1u64),
+            _ -> {
+                let subject: u32 = selections[index].subject_place;
+                transition places_may_touch(places, subject, written, left, right) {
+                    Relation::Invalid -> false,
+                    Relation::Disjoint -> scan(places, selections, written, left, right, index + 1u64),
+                    Relation::Overlap -> {
+                        selections[index].payload_parameter_count = 0u32;
+                        scan(places, selections, written, left, right, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
 }
