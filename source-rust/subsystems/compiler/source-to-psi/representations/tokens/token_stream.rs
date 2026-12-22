@@ -212,6 +212,36 @@ impl<'source> TokenStream<'source> {
         result
     }
 
+    /// Populates all columns (kinds, starts, and decoded string literals) in one pass.
+    /// The callback must leave either `starts.len() == kinds.len()` (unfinished) or
+    /// `starts.len() == kinds.len() + 1` with trailing sentinel `source_text().len() as u32`.
+    #[inline(always)]
+    pub fn build_with<R>(
+        &mut self,
+        build: impl FnOnce(
+            &mut Vec<u8>,
+            &mut Vec<u32>,
+            &mut Vec<DecodedLiteralEntry>,
+            &mut Option<Arc<Vec<u8>>>,
+        ) -> R,
+    ) -> R {
+        self.require_building();
+        let result = build(
+            &mut self.kinds,
+            &mut self.starts,
+            &mut self.decoded_entries,
+            &mut self.decoded_bytes,
+        );
+        let expected_len = self.kinds.len();
+        assert!(
+            self.starts.len() == expected_len
+                || (self.starts.len() == expected_len + 1
+                    && self.starts[expected_len] == self.source.text().len() as u32),
+            "unpaired token columns"
+        );
+        result
+    }
+
     /// Appends a quoted string literal and its decoded bytes.
     pub fn push_decoded(&mut self, start: usize, decode: impl FnOnce(&mut Vec<u8>)) {
         let Ok(()) = self.try_push_decoded::<std::convert::Infallible>(start, |bytes| {

@@ -129,6 +129,155 @@ pub(super) fn is_punctuation_pair(pair: u16) -> bool {
         & matches!(candidate.kind, TokenKind::Punctuation(_))
 }
 
+const MAX_KEYWORD_LEN: usize = {
+    let mut max_len = 0usize;
+    let mut keywords = KeywordKind::IN_CODE_ORDER;
+    while let [keyword, rest @ ..] = keywords {
+        let len = keyword.lexeme().len();
+        if len > max_len {
+            max_len = len;
+        }
+        keywords = rest;
+    }
+    max_len
+};
+
+/// Marks the only first bytes that need special classification when `width >= 2`:
+/// `"` (string), `'0'..='9'` (multi-byte number), `'/'` (comments & slash ops),
+/// `'.'` (`..`, `..=`, `.5`), and `'<'` (`<<`, `<<%`, `<<|`, `<<!`, `<=`).
+pub(super) const SPECIAL_WIDE_FIRST: [u8; 256] = {
+    let mut table = [0u8; 256];
+    table[b'"' as usize] = 1;
+    table[b'/' as usize] = 1;
+    table[b'.' as usize] = 1;
+    table[b'<' as usize] = 1;
+    let mut digit = b'0';
+    while digit <= b'9' {
+        table[digit as usize] = 1;
+        digit += 1;
+    }
+    table
+};
+
+/// Single-load lookup table combining the 7-bit base `CompactTokenKind` (bits 0..=6)
+/// with the `SPECIAL_WIDE_FIRST` flag in bit 7 (`0x80`).
+pub(super) const FAST_TOKEN_KIND_WITH_SPECIAL: [u8; 256] = {
+    let mut table = [0u8; 256];
+    let mut index = 0;
+    while index < 256 {
+        let base = FAST_TOKEN_KIND_U8[index];
+        assert!(base < 0x80, "CompactTokenKind must fit in 7 bits");
+        table[index] = base | (SPECIAL_WIDE_FIRST[index] << 7);
+        index += 1;
+    }
+    table
+};
+
+/// Branchless O(1) compact kind lookup for any non-special token (handles whitespace, 1-byte
+/// punctuation, identifiers, keywords, and all unambiguous 2-byte operators via `cmov`).
+#[inline(always)]
+pub(super) fn resolve_fast_kind_from_word(
+    bytes: &[u8],
+    start: usize,
+    word: u64,
+    width: usize,
+    base: u8,
+) -> u8 {
+    let candidate = PREFIXES[prefix_slot(word as u16, width)];
+    let matched =
+        (((word ^ candidate.word) << candidate.shift) == 0) & (candidate.width as usize == width);
+    let fast_kind = if matched {
+        candidate.compact_kind
+    } else {
+        base
+    };
+    if matched & (width > 8) {
+        verify_long_keyword(
+            bytes,
+            start,
+            width,
+            candidate.kind,
+            candidate.compact_kind,
+            base,
+        )
+    } else {
+        fast_kind
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn verify_long_keyword(
+    bytes: &[u8],
+    start: usize,
+    width: usize,
+    kind: TokenKind,
+    keyword_compact_kind: u8,
+    fallback_kind: u8,
+) -> u8 {
+    let TokenKind::Keyword(keyword) = kind else {
+        return fallback_kind;
+    };
+    if bytes.get(start + 8..start + width) == Some(&keyword.lexeme().as_bytes()[8..]) {
+        keyword_compact_kind
+    } else {
+        fallback_kind
+    }
+}
+
+#[inline(always)]
+pub(super) fn classify_ident_or_keyword_compact(bytes: &[u8], start: usize, width: usize) -> u8 {
+    if width > MAX_KEYWORD_LEN {
+        return CompactTokenKind::IDENTIFIER;
+    }
+    let pair = u16::from_le_bytes([bytes[start], bytes[start + 1]]);
+    let candidate = PREFIXES[prefix_slot(pair, width)];
+    if candidate.width as usize != width {
+        return CompactTokenKind::IDENTIFIER;
+    }
+    if let Some(chunk) = bytes.get(start..start + 8) {
+        let word = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        if ((word ^ candidate.word) << candidate.shift) == 0 {
+            if width <= 8 {
+                return candidate.compact_kind;
+            }
+            if let TokenKind::Keyword(keyword) = candidate.kind
+                && bytes[start + 8..start + width] == keyword.lexeme().as_bytes()[8..]
+            {
+                return candidate.compact_kind;
+            }
+        }
+        return CompactTokenKind::IDENTIFIER;
+    }
+    if let TokenKind::Keyword(keyword) = candidate.kind
+        && &bytes[start..start + width] == keyword.lexeme().as_bytes()
+    {
+        candidate.compact_kind
+    } else {
+        CompactTokenKind::IDENTIFIER
+    }
+}
+
+/// Fast O(1) compact kind lookup for any 2-byte punctuation operator (including `..`, `<<`, `/%`, `/|`, `/!`, `/=`).
+#[inline(always)]
+pub(super) fn classify_punct_pair_compact(pair: u16) -> u8 {
+    let candidate = PREFIXES[prefix_slot(pair, 2)];
+    if candidate.width == 2 && candidate.word as u16 == pair {
+        return candidate.compact_kind;
+    }
+    match &pair.to_le_bytes() {
+        b".." => CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
+        b"<<" => CompactTokenKind::encode_punctuation(PunctuationKind::LessLess),
+        b"/%" => CompactTokenKind::encode_punctuation(PunctuationKind::SlashWrapping),
+        b"/|" => CompactTokenKind::encode_punctuation(PunctuationKind::SlashSaturating),
+        b"/!" => CompactTokenKind::encode_punctuation(PunctuationKind::SlashTrapping),
+        b"/=" => CompactTokenKind::encode_punctuation(PunctuationKind::SlashEqual),
+        _ => unreachable!("Stage 1 only emits valid 2-byte punctuation pairs"),
+    }
+}
+
 #[inline(always)]
 pub(super) fn classify_ident_or_keyword(bytes: &[u8]) -> TokenKind {
     if let [first, second, ..] = bytes {
@@ -141,34 +290,6 @@ pub(super) fn classify_ident_or_keyword(bytes: &[u8]) -> TokenKind {
         }
     }
     TokenKind::Identifier
-}
-
-#[inline(always)]
-pub(super) fn resolve_fast_kind_compact(
-    window: &[u8; 72],
-    start: usize,
-    word: u64,
-    width: usize,
-) -> u8 {
-    let base = FAST_TOKEN_KIND_U8[word as u8 as usize];
-    let candidate = PREFIXES[prefix_slot(word as u16, width)];
-    // Shift away lookahead bytes beyond the spelling.
-    let matched = ((word ^ candidate.word) << candidate.shift) == 0;
-    if matched & (candidate.width as usize == width)
-        && (width <= 8 || keyword_tail_matches(window, start, width, candidate.kind))
-    {
-        candidate.compact_kind
-    } else {
-        base
-    }
-}
-
-#[cold]
-fn keyword_tail_matches(window: &[u8; 72], start: usize, width: usize, kind: TokenKind) -> bool {
-    let TokenKind::Keyword(keyword) = kind else {
-        return false;
-    };
-    window.get(start + 8..start + width) == Some(&keyword.lexeme().as_bytes()[8..])
 }
 
 #[cfg(test)]
@@ -185,14 +306,13 @@ mod tests {
             let start = 64 - width;
             window[start..64].copy_from_slice(spelling);
             for expected in [TokenKind::Keyword(keyword), TokenKind::Identifier] {
-                let word = crate::simd::load_u64_le(&window, start);
                 assert_eq!(
                     classify_ident_or_keyword(&window[start..64]),
                     expected,
                     "{keyword:?}"
                 );
                 assert_eq!(
-                    resolve_fast_kind_compact(&window, start, word, width),
+                    classify_ident_or_keyword_compact(&window, start, width),
                     CompactTokenKind::from_token_kind(expected).0,
                     "{keyword:?}"
                 );

@@ -7,15 +7,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use source_text::Span;
 use tokens::TokenKind;
 
-use crate::bitmask_index::{
-    byte_balanced_ranges, classify_token_span, scan_bitmask_chunks, scan_split_radix_chunks,
-};
+use crate::bitmask_index::{byte_balanced_ranges, classify_token_span, scan_unit_bitmask_into};
 use crate::{ByteScanner, LexError, resolve_thread_count, simd};
 
 /// Reusable scratch buffer for [`lex_unit_simd_compact_offsets_reusing`].
 #[derive(Default)]
 pub struct SimdCompactOffsetsScratch {
     starts: Vec<u32>,
+    starts_masks: Vec<u64>,
 }
 
 /// Flat SIMD-compacted token-start offset stream (`4 bytes/token`, deferred keyword resolution).
@@ -136,30 +135,17 @@ pub fn lex_unit_simd_compact_offsets_reusing<'source>(
 
 impl SimdCompactOffsetsScratch {
     fn scan(&mut self, source: &str) -> Result<(), LexError> {
-        let starts = &mut self.starts;
-        starts.clear();
+        self.starts.clear();
         if source.len() > u32::MAX as usize {
             return Err(LexError::outside_lexical_profile(Span::new(0, 0)));
         }
         if source.is_empty() {
-            starts.push(0);
+            self.starts.push(0);
             return Ok(());
         }
-        starts.reserve(crate::token_capacity(source.len()) + 16);
-        let fast_count = scan_bitmask_chunks(source, |chunk_index, mask| {
-            simd::compact_mask64_into(mask, (chunk_index * 64) as u32, starts);
-        })?;
-        let token_count = match fast_count {
-            Some(count) => count,
-            None => {
-                starts.clear();
-                scan_split_radix_chunks(source, |chunk_index, mask| {
-                    simd::compact_mask64_into(mask, (chunk_index * 64) as u32, starts);
-                })?
-            }
-        };
-        debug_assert_eq!(starts.len(), token_count);
-        starts.push(source.len() as u32);
+        let token_count = scan_unit_bitmask_into(source, &mut self.starts_masks)?;
+        simd::compact_masks_into(&self.starts_masks, token_count, &mut self.starts);
+        self.starts.push(source.len() as u32);
         Ok(())
     }
 
