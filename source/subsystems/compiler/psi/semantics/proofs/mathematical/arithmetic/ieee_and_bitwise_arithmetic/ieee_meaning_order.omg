@@ -2,6 +2,12 @@
 // projection, and comparison operators.
 // Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee.rs`
 
+public const MEANING_NAN: u8 = 0u8;
+public const MEANING_NEG_INF: u8 = 1u8;
+public const MEANING_POS_INF: u8 = 2u8;
+public const MEANING_NEG_ZERO: u8 = 3u8;
+public const MEANING_FINITE: u8 = 4u8;
+
 public data IeeeMeaning [copy] {
     // 0 = NaN, 1 = NegInf, 2 = PosInf, 3 = NegZero, 4 = Finite(payload)
     tag: u8;

@@ -13,7 +13,8 @@ use {psi_mathematical_term_arena}/handles.omg;
 use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
 use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_rem;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
-use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
+use {psi_mathematical_ieee_and_bitwise_arithmetic}/division_and_square_root.omg as ieee_div;
+use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_meaning_order.omg as ieee_meaning;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
 use term/quotient_and_levels/quotient_family_laws.omg as quot_laws;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -3391,9 +3392,10 @@ public machine test_arithmetic_and_term_operations()
     require_true(|ieee_bit|::u64_bit_len(0u64) == 0u64);
     require_true(|ieee_bit|::u64_bit_len(8u64) == 4u64);
 
-    // 5. arithmetic/ieee_order_div_sqrt_and_narrow
-    require_true(|ieee_ord|::u128_is_zero(|ieee_ord|::u128_from_u64(0u64)));
-    require_true(!|ieee_ord|::u128_is_zero(|ieee_ord|::u128_from_u64(5u64)));
+    // 5. Square root consumes the shared IEEE representation.
+    let four: |ieee_meaning|::IeeeMeaning = |ieee_bit|::ieee_meaning_from_f64_bits(0x4010000000000000u64);
+    let two: |ieee_meaning|::IeeeMeaning = |ieee_div|::eval_ieee_sqrt(|ieee_bit|::IEEE_FMT_BINARY64, |ieee_bit|::IEEE_DIR_RNE, four);
+    require_true(|ieee_bit|::ieee_meaning_to_f64_bits(two) == 0x4000000000000000u64);
 
     // 6. arithmetic/integer_arithmetic
     require_true(|int_core|::proof_term_child_count(13u8) == 4u64);

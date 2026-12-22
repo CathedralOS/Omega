@@ -139,9 +139,11 @@ public data NarrowResult [copy] {
     magnitude: u64;
 }
 
-public data DecodedFinite [copy] {
+public data Operand [copy] {
+    tag: u8;
+    is_negative: bool8;
     significand: u64;
-    exponent: i64;
+    exponent: i32;
 }
 
 public data ExactProduct [copy] {
@@ -1742,19 +1744,28 @@ public machine ieee_narrow_64_to_32(
 // ============================================================================
 
 // Mirrors `ieee_decode` in `ieee_arith/arith_ops.rs`.
-public machine ieee_decode(
+machine decode_finite(
     format: u8,
-    magnitude: u64
-) -> DecodedFinite {
+    magnitude: u64,
+    is_negative: bool8
+) -> Operand {
     match format == IEEE_FMT_BINARY32 {
         true -> {
             let biased_exp: u64 = (magnitude >> 23u64) & 255u64;
             let fraction: u64 = magnitude & F32_FRAC_MASK_U64;
             match biased_exp == 0u64 {
-                true -> DecodedFinite { significand: fraction, exponent: -149i64 },
-                false -> DecodedFinite {
+                true -> Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
+                        significand: fraction,
+                        exponent: -149i32
+                    },
+                false ->
+                    Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
                         significand: F32_MIN_NORM_MAG_U64 | fraction,
-                        exponent: (biased_exp as i64) - 150i64
+                        exponent: (biased_exp as i32) - 150i32
                     }
             }
         },
@@ -1762,10 +1773,18 @@ public machine ieee_decode(
             let biased_exp: u64 = (magnitude >> 52u64) & 2047u64;
             let fraction: u64 = magnitude & F64_FRAC_MASK_U64;
             match biased_exp == 0u64 {
-                true -> DecodedFinite { significand: fraction, exponent: -1074i64 },
-                false -> DecodedFinite {
+                true -> Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
+                        significand: fraction,
+                        exponent: -1074i32
+                    },
+                false ->
+                    Operand {
+                        tag: EXACT_PROD_FINITE,
+                        is_negative: is_negative,
                         significand: F64_MIN_NORM_MAG_U64 | fraction,
-                        exponent: (biased_exp as i64) - 1075i64
+                        exponent: (biased_exp as i32) - 1075i32
                     }
             }
         }
@@ -2228,249 +2247,85 @@ machine add_dyadic(
     }
 }
 
-// Mirrors `meaning_to_ep` in `ieee_arith/arith_ops.rs`.
-public machine meaning_to_exact_product(
+// Signed classification and exact dyadic value of one input.
+// The format bounds its significand to 53 bits and its exponent fits i32.
+public machine decode_operand(
     format: u8,
     meaning: |imo|::IeeeMeaning
-) -> ExactProduct {
-    match meaning.tag {
-        0u8 -> ExactProduct {
-                tag: EXACT_PROD_NAN,
-                is_negative: false,
-                significand: u256_zero(),
-                exponent: 0i64
-            },
-        1u8 -> ExactProduct {
-                tag: EXACT_PROD_INF,
-                is_negative: true,
-                significand: u256_zero(),
-                exponent: 0i64
-            },
-        2u8 -> ExactProduct {
-                tag: EXACT_PROD_INF,
-                is_negative: false,
-                significand: u256_zero(),
-                exponent: 0i64
-            },
-        3u8 -> ExactProduct {
-                tag: EXACT_PROD_ZERO,
-                is_negative: true,
-                significand: u256_zero(),
-                exponent: 0i64
-            },
-        4u8 -> {
+) -> Operand {
+    transition meaning.tag {
+        |imo|::MEANING_NEG_INF -> Operand { tag: EXACT_PROD_INF, is_negative: true, .. },
+        |imo|::MEANING_POS_INF -> Operand { tag: EXACT_PROD_INF, .. },
+        |imo|::MEANING_NEG_ZERO -> Operand { tag: EXACT_PROD_ZERO, is_negative: true, .. },
+        |imo|::MEANING_FINITE -> {
             let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
-            match parts.valid {
-                false -> ExactProduct {
-                        tag: EXACT_PROD_NAN,
-                        is_negative: false,
-                        significand: u256_zero(),
-                        exponent: 0i64
-                    },
-                true ->
-                    match parts.is_zero {
-                        true -> ExactProduct {
-                                tag: EXACT_PROD_ZERO,
-                                is_negative: false,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            },
-                        false -> {
-                            let decoded: DecodedFinite = ieee_decode(format, parts.magnitude);
-                            ExactProduct {
-                                tag: EXACT_PROD_FINITE,
-                                is_negative: parts.is_negative,
-                                significand: u256_from_u64(decoded.significand),
-                                exponent: decoded.exponent
-                            }
-                        }
-                    }
+            let max_finite: u64 = match format == IEEE_FMT_BINARY32 {
+                true -> F32_MAX_FIN_MAG_U64,
+                false -> F64_MAX_FIN_MAG_U64
+            };
+            transition {
+                !parts.valid || parts.magnitude > max_finite -> Operand { tag: EXACT_PROD_NAN, .. },
+                parts.is_zero -> Operand { tag: EXACT_PROD_ZERO, .. },
+                _ -> {
+                    decode_finite(format, parts.magnitude, parts.is_negative)
+                }
             }
         },
-        _ -> ExactProduct {
-                tag: EXACT_PROD_NAN,
-                is_negative: false,
-                significand: u256_zero(),
-                exponent: 0i64
-            }
+        _ -> Operand { tag: EXACT_PROD_NAN, .. }
     }
 }
 
-// Mirrors `exact_mul_ep` in `ieee_arith/arith_ops.rs`.
-public machine exact_mul_product(
+machine exact_mul_product(
     format: u8,
     left_value: |imo|::IeeeMeaning,
     right_value: |imo|::IeeeMeaning
 ) -> ExactProduct {
-    let left_prod: ExactProduct = meaning_to_exact_product(format, left_value);
-    let right_prod: ExactProduct = meaning_to_exact_product(format, right_value);
-    let result_is_negative: bool8 = left_prod.is_negative != right_prod.is_negative;
-    match left_prod.tag == EXACT_PROD_NAN || right_prod.tag == EXACT_PROD_NAN {
-        true -> ExactProduct {
-                tag: EXACT_PROD_NAN,
-                is_negative: false,
-                significand: u256_zero(),
-                exponent: 0i64
-            },
-        false ->
-            match left_prod.tag {
-                1u8 ->
-                    match right_prod.tag == EXACT_PROD_ZERO {
-                        true -> ExactProduct {
-                                tag: EXACT_PROD_NAN,
-                                is_negative: false,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            },
-                        false -> ExactProduct {
-                                tag: EXACT_PROD_INF,
-                                is_negative: result_is_negative,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            }
-                    },
-                2u8 ->
-                    match right_prod.tag == EXACT_PROD_INF {
-                        true -> ExactProduct {
-                                tag: EXACT_PROD_NAN,
-                                is_negative: false,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            },
-                        false -> ExactProduct {
-                                tag: EXACT_PROD_ZERO,
-                                is_negative: result_is_negative,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            }
-                    },
-                3u8 ->
-                    match right_prod.tag {
-                        1u8 -> ExactProduct {
-                                tag: EXACT_PROD_INF,
-                                is_negative: result_is_negative,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            },
-                        2u8 -> ExactProduct {
-                                tag: EXACT_PROD_ZERO,
-                                is_negative: result_is_negative,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            },
-                        3u8 -> {
-                            let exp_safe: bool8 = left_prod.exponent >= -EXPONENT_SAFE_LIMIT && left_prod.exponent <= EXPONENT_SAFE_LIMIT && right_prod.exponent >= -EXPONENT_SAFE_LIMIT
-                                && right_prod.exponent <= EXPONENT_SAFE_LIMIT;
-                            match exp_safe {
-                                false -> ExactProduct {
-                                        tag: EXACT_PROD_NAN,
-                                        is_negative: false,
-                                        significand: u256_zero(),
-                                        exponent: 0i64
-                                    },
-                                true ->
-                                    ExactProduct {
-                                        tag: EXACT_PROD_FINITE,
-                                        is_negative: result_is_negative,
-                                        significand: u256_mul_u64(left_prod.significand.word0, right_prod.significand.word0),
-                                        exponent: left_prod.exponent + right_prod.exponent
-                                    }
-                            }
-                        },
-                        _ -> ExactProduct {
-                                tag: EXACT_PROD_NAN,
-                                is_negative: false,
-                                significand: u256_zero(),
-                                exponent: 0i64
-                            }
-                    },
-                _ -> ExactProduct {
-                        tag: EXACT_PROD_NAN,
-                        is_negative: false,
-                        significand: u256_zero(),
-                        exponent: 0i64
-                    }
+    let left: Operand = decode_operand(format, left_value);
+    let right: Operand = decode_operand(format, right_value);
+    let negative: bool8 = left.is_negative != right.is_negative;
+    let infinite: bool8 = left.tag == EXACT_PROD_INF || right.tag == EXACT_PROD_INF;
+    let zero: bool8 = left.tag == EXACT_PROD_ZERO || right.tag == EXACT_PROD_ZERO;
+    transition {
+        left.tag == EXACT_PROD_NAN || right.tag == EXACT_PROD_NAN || (zero && infinite) -> ExactProduct { tag: EXACT_PROD_NAN, .. },
+        infinite -> ExactProduct { tag: EXACT_PROD_INF, is_negative: negative, .. },
+        zero -> ExactProduct { tag: EXACT_PROD_ZERO, is_negative: negative, .. },
+        _ ->
+            ExactProduct {
+                tag: EXACT_PROD_FINITE,
+                is_negative: negative,
+                significand: u256_mul_u64(left.significand, right.significand),
+                exponent: (left.exponent as i64) + (right.exponent as i64)
             }
     }
 }
 
-// Mirrors `ieee_add_ep` in `ieee_arith/arith_ops.rs`.
-public machine ieee_add_exact_product(
+machine ieee_add_exact_product(
     format: u8,
     rounding_direction: u8,
-    left_prod: ExactProduct,
+    left: ExactProduct,
     right_value: |imo|::IeeeMeaning
 ) -> |imo|::IeeeMeaning {
-    match left_prod.tag {
-        0u8 -> ieee_nan(),
-        1u8 ->
-            match right_value.tag {
-                0u8 -> ieee_nan(),
-                1u8 ->
-                    match left_prod.is_negative {
-                        true -> ieee_neg_inf(),
-                        false -> ieee_nan()
-                    },
-                2u8 ->
-                    match left_prod.is_negative {
-                        true -> ieee_nan(),
-                        false -> ieee_pos_inf()
-                    },
-                _ -> ieee_signed_inf(left_prod.is_negative)
-            },
-        2u8 ->
-            match right_value.tag {
-                0u8 -> ieee_nan(),
-                1u8 -> ieee_neg_inf(),
-                2u8 -> ieee_pos_inf(),
-                3u8 ->
-                    match left_prod.is_negative {
-                        true -> ieee_neg_zero(),
-                        false -> cancel_zero(rounding_direction)
-                    },
-                4u8 ->
-                    match right_value.payload == 0i64 {
-                        true ->
-                            match left_prod.is_negative {
-                                true -> cancel_zero(rounding_direction),
-                                false -> ieee_pos_zero()
-                            },
-                        false -> right_value
-                    },
-                _ -> ieee_nan()
-            },
-        3u8 ->
-            match right_value.tag {
-                0u8 -> ieee_nan(),
-                1u8 -> ieee_neg_inf(),
-                2u8 -> ieee_pos_inf(),
-                3u8 -> ieee_round_dyadic(format, rounding_direction, left_prod.is_negative, left_prod.significand, left_prod.exponent, false),
-                4u8 -> {
-                    let right_parts: FiniteExtraction = extract_finite_payload(right_value.payload);
-                    match right_parts.valid {
-                        false -> ieee_nan(),
-                        true ->
-                            match right_parts.is_zero {
-                                true -> ieee_round_dyadic(format, rounding_direction, left_prod.is_negative, left_prod.significand, left_prod.exponent, false),
-                                false -> {
-                                    let decoded_right: DecodedFinite = ieee_decode(format, right_parts.magnitude);
-                                    add_dyadic(
-                                        format,
-                                        rounding_direction,
-                                        left_prod.is_negative,
-                                        left_prod.significand,
-                                        left_prod.exponent,
-                                        right_parts.is_negative,
-                                        u256_from_u64(decoded_right.significand),
-                                        decoded_right.exponent
-                                    )
-                                }
-                            }
-                    }
-                },
-                _ -> ieee_nan()
-            },
-        _ -> ieee_nan()
+    let right: Operand = decode_operand(format, right_value);
+    let opposite: bool8 = left.is_negative != right.is_negative;
+    transition {
+        left.tag == EXACT_PROD_NAN || right.tag == EXACT_PROD_NAN -> ieee_nan(),
+        left.tag == EXACT_PROD_INF && right.tag == EXACT_PROD_INF && opposite -> ieee_nan(),
+        left.tag == EXACT_PROD_INF -> ieee_signed_inf(left.is_negative),
+        right.tag == EXACT_PROD_INF -> ieee_signed_inf(right.is_negative),
+        left.tag == EXACT_PROD_ZERO && right.tag == EXACT_PROD_ZERO && opposite -> cancel_zero(rounding_direction),
+        left.tag == EXACT_PROD_ZERO -> right_value,
+        right.tag == EXACT_PROD_ZERO -> ieee_round_dyadic(format, rounding_direction, left.is_negative, left.significand, left.exponent, false),
+        _ ->
+            add_dyadic(
+                format,
+                rounding_direction,
+                left.is_negative,
+                left.significand,
+                left.exponent,
+                right.is_negative,
+                u256_from_u64(right.significand),
+                right.exponent as i64
+            )
     }
 }
 
@@ -2481,7 +2336,14 @@ public machine ieee_add(
     left_value: |imo|::IeeeMeaning,
     right_value: |imo|::IeeeMeaning
 ) -> |imo|::IeeeMeaning {
-    ieee_add_exact_product(format, rounding_direction, meaning_to_exact_product(format, left_value), right_value)
+    let left: Operand = decode_operand(format, left_value);
+    let product: ExactProduct = ExactProduct {
+        tag: left.tag,
+        is_negative: left.is_negative,
+        significand: u256_from_u64(left.significand),
+        exponent: left.exponent as i64
+    };
+    ieee_add_exact_product(format, rounding_direction, product, right_value)
 }
 
 // Mirrors `ieee_sub` in `ieee_arith/arith_ops.rs`.
@@ -2787,5 +2649,68 @@ public machine prove_ieee_fma_exact_witness(
         format: format,
         rounding_direction: rounding_direction,
         result_value: computed
+    }
+}
+
+public data BitListSplit [copy] {
+    ok: bool8;
+    low_bits: u64;
+    high_bits: u64;
+    low_all_zero: bool8;
+}
+
+public machine eval_bitlist_split(
+    word_value: u64,
+    split_count: u8
+) -> BitListSplit {
+    match split_count >= 64u8 {
+        true -> BitListSplit {
+                ok: false,
+                low_bits: 0u64,
+                high_bits: 0u64,
+                low_all_zero: false
+            },
+        false -> {
+            let low_mask: u64 = (1u64 << (split_count as u64)) - 1u64;
+            let low_part: u64 = word_value & low_mask;
+            let high_part: u64 = word_value >>(split_count as u64);
+            BitListSplit {
+                ok: true,
+                low_bits: low_part,
+                high_bits: high_part,
+                low_all_zero: low_part == 0u64
+            }
+        }
+    }
+}
+
+public machine eval_bitlist_prepend(
+    low_bits: u64,
+    high_bits: u64,
+    low_width: u8
+) -> u64 {
+    match low_width >= 64u8 {
+        true -> low_bits,
+        false -> {
+            let shifted_high: u64 = u64_shl_step(high_bits, low_width as u64);
+            let low_mask: u64 = (1u64 << (low_width as u64)) - 1u64;
+            shifted_high | (low_bits & low_mask)
+        }
+    }
+}
+
+public machine verify_bitlist_split_prepend_roundtrip(
+    word_value: u64,
+    split_count: u8
+) -> bool8 {
+    let split_res: BitListSplit = eval_bitlist_split(word_value, split_count);
+    match split_res.ok {
+        false -> false,
+        true -> {
+            let rebuilt: u64 = eval_bitlist_prepend(split_res.low_bits, split_res.high_bits, split_count);
+            let shifted_zeros: u64 = eval_bitlist_prepend(0u64, split_res.high_bits, split_count);
+            let split_zeros: BitListSplit = eval_bitlist_split(shifted_zeros, split_count);
+            rebuilt == word_value && split_zeros.ok && split_zeros.low_all_zero
+        }
     }
 }

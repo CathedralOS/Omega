@@ -1,6 +1,5 @@
 // Generated signature structure and executable arithmetic examples.
 use ieee_order_and_narrow_proofs.omg as ionp;
-use ieee_div_sqrt_and_bitlist_eval.omg as idse;
 use {psi_mathematical_term_arena}/builder.omg;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
@@ -142,146 +141,11 @@ public machine test_ieee_declaration_scope_and_conclusions(
     require_true(bad_report.status == |tw|::KERNEL_ERR_UNBOUND_REFERENCE && bad_report.failing_declaration == bad_decl);
 }
 
-public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics(
+public machine test_ieee_base_construction(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
     crashes? Trap {
-    buffers.arena = |shape|::State { .. };
-
-    let nan_val: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9221120237041090560u64);
-    let neg_inf: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(18442240474082181120u64);
-    let pos_inf: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9218868437227405312u64);
-    let neg_zero: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9223372036854775808u64);
-    let pos_zero: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(0u64);
-    let neg_one: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(13830554455654793216u64);
-    let pos_one: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(4607182418800017408u64);
-    let pos_two: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(4611686018427387904u64);
-
-    // IEEE-754 order laws: +0 == -0, NaN unordered, transitivity and weakening.
-    require_true(|idse|::eval_ieee_eq(pos_zero, neg_zero));
-    require_true(|idse|::eval_ieee_eq(neg_zero, pos_zero));
-    require_true(!|idse|::eval_ieee_eq(nan_val, nan_val));
-    require_true(!|idse|::eval_ieee_le(nan_val, pos_inf));
-    require_true(!|idse|::eval_ieee_lt(neg_inf, nan_val));
-    require_true(|idse|::eval_ieee_lt(neg_inf, neg_one));
-    require_true(|idse|::eval_ieee_lt(neg_one, pos_zero));
-    require_true(|idse|::eval_ieee_lt(pos_zero, pos_one));
-    require_true(|idse|::eval_ieee_lt(pos_one, pos_two));
-    require_true(|idse|::eval_ieee_lt(pos_two, pos_inf));
-    require_true(|idse|::eval_ieee_le(neg_one, pos_two));
-
-    // BitList split/prepend roundtrip lemmas (`bitlist_lemmas.rs`).
-    require_true(|idse|::verify_bitlist_split_prepend_roundtrip(4607182418800017408u64, 29u8));
-    require_true(|idse|::verify_bitlist_split_prepend_roundtrip(9218868437227405311u64, 52u8));
-    require_true(|idse|::verify_bitlist_split_prepend_roundtrip(0u64, 23u8));
-    require_true(!|idse|::verify_bitlist_split_prepend_roundtrip(42u64, 64u8));
-}
-
-public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification(
-    buffers: @mutable IeeeProofTestBufs
-)
-    satisfies IeeeOrderDivSqrtNarrowTests::run
-    crashes? Trap {
-    buffers.arena = |shape|::State { .. };
-
-    let pos_zero_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(0u64);
-    let neg_zero_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9223372036854775808u64);
-    let one_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(4607182418800017408u64); // 1.0f64
-    let neg_one_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(13830554455654793216u64); // -1.0f64
-    let two_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(4611686018427387904u64); // 2.0f64
-    let three_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(4613937818241073152u64); // 3.0f64
-    let four_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(4616189618054758400u64); // 4.0f64
-    let half_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(4602678819172646912u64); // 0.5f64
-    let min_sub_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(1u64); // 2^-1074
-    let pos_inf_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9218868437227405312u64);
-    let neg_inf_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(18442240474082181120u64);
-
-    // 1. Special cases mirroring `arithmetic/tests.rs::ieee_div_and_sqrt_witness_verified_match_ieee754`
-    require_true(|idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RNE, one_64, pos_zero_64).tag == |idse|::MEANING_POS_INF);
-    require_true(|idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RNE, one_64, neg_zero_64).tag == |idse|::MEANING_NEG_INF);
-    require_true(|idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RNE, pos_zero_64, pos_zero_64).tag == |idse|::MEANING_NAN);
-    require_true(|idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RNE, pos_inf_64, neg_inf_64).tag == |idse|::MEANING_NAN);
-    require_true(|idse|::eval_ieee_sqrt(|idse|::FMT_BINARY64, |idse|::DIR_RNE, neg_zero_64).tag == |idse|::MEANING_NEG_ZERO);
-    require_true(|idse|::eval_ieee_sqrt(|idse|::FMT_BINARY64, |idse|::DIR_RNE, neg_one_64).tag == |idse|::MEANING_NAN);
-    require_true(|idse|::eval_ieee_sqrt(|idse|::FMT_BINARY64, |idse|::DIR_RNE, pos_inf_64).tag == |idse|::MEANING_POS_INF);
-
-    // 2. Bit-exact IEEE-754 f64 division across RNE, RTP, RTN, RTZ!
-    // 1.0 / 2.0 == 0.5 (0x3FE0_0000_0000_0000)
-    let div_1_2: |idse|::IeeeMeaningVal = |idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RNE, one_64, two_64);
-    require_true(|idse|::ieee_val_to_f64_bits(div_1_2) == |idse|::ieee_val_to_f64_bits(half_64));
-
-    // 1.0 / 3.0 in RNE == 0x3FD5_5555_5555_5555 (4599676419421066581); RTP == +1 ULP (4599676419421066582)
-    let div_1_3_rne: |idse|::IeeeMeaningVal = |idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RNE, one_64, three_64);
-    let div_1_3_rtp: |idse|::IeeeMeaningVal = |idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RTP, one_64, three_64);
-    let div_1_3_rtz: |idse|::IeeeMeaningVal = |idse|::eval_ieee_div(|idse|::FMT_BINARY64, |idse|::DIR_RTZ, one_64, three_64);
-    require_true(|idse|::ieee_val_to_f64_bits(div_1_3_rne) == 4599676419421066581u64);
-    require_true(|idse|::ieee_val_to_f64_bits(div_1_3_rtp) == 4599676419421066582u64);
-    require_true(|idse|::ieee_val_to_f64_bits(div_1_3_rtz) == 4599676419421066581u64);
-
-    // Witness verification for f64 div RNE(1.0, 3.0) + negative twin rejecting forged quotient.
-    let decoded_one: |idse|::DecodedSigExp = |idse|::decode_finite_mag(|idse|::FMT_BINARY64, one_64.magnitude);
-    let decoded_three: |idse|::DecodedSigExp = |idse|::decode_finite_mag(|idse|::FMT_BINARY64, three_64.magnitude);
-    let div_num_1_3: |idse|::Uint128 = |idse|::u128_shl_u64(decoded_one.significand, 54u8);
-    let div_qr_1_3: |idse|::Uint128DivRem = |idse|::u128_div_rem(div_num_1_3, |idse|::u128_from_u64(decoded_three.significand));
-    require_true(div_qr_1_3.ok);
-    require_true(|idse|::verify_ieee_div_fin_witness(
-        |idse|::FMT_BINARY64,
-        |idse|::DIR_RNE,
-        one_64,
-        three_64,
-        div_qr_1_3.quotient.low_word,
-        div_qr_1_3.remainder,
-        div_1_3_rne
-    ));
-    require_true(!|idse|::verify_ieee_div_fin_witness(
-        |idse|::FMT_BINARY64,
-        |idse|::DIR_RNE,
-        one_64,
-        three_64,
-        div_qr_1_3.quotient.low_word ^ 1u64,
-        div_qr_1_3.remainder,
-        div_1_3_rne
-    ));
-
-    // 3. Bit-exact IEEE-754 f64 sqrt across RNE, RTN, and min_subnormal!
-    // sqrt(4.0) == 2.0
-    let sqrt_4: |idse|::IeeeMeaningVal = |idse|::eval_ieee_sqrt(|idse|::FMT_BINARY64, |idse|::DIR_RNE, four_64);
-    require_true(|idse|::ieee_val_to_f64_bits(sqrt_4) == 4611686018427387904u64);
-
-    // sqrt(2.0) in RNE == 0x3FF6_A09E_667F_3BCD (4609047870845172685); RTN == -1 ULP (4609047870845172684)
-    let sqrt_2_rne: |idse|::IeeeMeaningVal = |idse|::eval_ieee_sqrt(|idse|::FMT_BINARY64, |idse|::DIR_RNE, two_64);
-    let sqrt_2_rtn: |idse|::IeeeMeaningVal = |idse|::eval_ieee_sqrt(|idse|::FMT_BINARY64, |idse|::DIR_RTN, two_64);
-    require_true(|idse|::ieee_val_to_f64_bits(sqrt_2_rne) == 4609047870845172685u64);
-    require_true(|idse|::ieee_val_to_f64_bits(sqrt_2_rtn) == 4609047870845172684u64);
-
-    // sqrt(min_subnormal = 2^-1074) == 2^-537 (0x1E60_0000_0000_0000 == 2188749418902061056)
-    let sqrt_min_sub: |idse|::IeeeMeaningVal = |idse|::eval_ieee_sqrt(|idse|::FMT_BINARY64, |idse|::DIR_RNE, min_sub_64);
-    require_true(|idse|::ieee_val_to_f64_bits(sqrt_min_sub) == 2188749418902061056u64);
-
-    // Witness verification for f64 sqrt RNE(2.0) + negative twin rejecting forged root.
-    let decoded_two: |idse|::DecodedSigExp = |idse|::decode_finite_mag(|idse|::FMT_BINARY64, two_64.magnitude);
-    let sqrt_rad_2: |idse|::Uint128 = |idse|::u128_shl_u64(decoded_two.significand, 55u8);
-    let sqrt_qr_2: |idse|::Uint128IsqrtRem = |idse|::u128_isqrt_rem(sqrt_rad_2);
-    require_true(sqrt_qr_2.ok);
-    require_true(|idse|::verify_ieee_sqrt_fin_witness(|idse|::FMT_BINARY64, |idse|::DIR_RNE, two_64, sqrt_qr_2.root, sqrt_qr_2.remainder, sqrt_2_rne));
-    require_true(!|idse|::verify_ieee_sqrt_fin_witness(|idse|::FMT_BINARY64, |idse|::DIR_RNE, two_64, sqrt_qr_2.root ^ 1u64, sqrt_qr_2.remainder, sqrt_2_rne));
-
-    // 4. Bit-exact IEEE-754 f32 sqrt(2.0f32) == 0x3FB5_04F3 (1068827891u32)
-    let two_32: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f32_bits(1073741824u32); // 2.0f32
-    let sqrt_2_32: |idse|::IeeeMeaningVal = |idse|::eval_ieee_sqrt(|idse|::FMT_BINARY32, |idse|::DIR_RNE, two_32);
-    require_true(|idse|::ieee_val_to_f32_bits(sqrt_2_32) == 1068827891u32);
-}
-
-public machine test_ieee_base_and_bitlist_construction(
-    buffers: @mutable IeeeProofTestBufs
-)
-    satisfies IeeeOrderDivSqrtNarrowTests::run
-    crashes? Trap {
-    let w: |idse|::Uint128 = |idse|::u128_from_u64(42u64);
-    require_true(w.low_word == 42u64 && w.high_word == 0u64);
-    require_true(|idse|::verify_bitlist_split_prepend_roundtrip(305419896u64, 16u8));
-
     buffers.arena = |shape|::State { .. };
     |ionp|::ieee_theory_reset(@mutable buffers.theory);
     require_true(|ionp|::ensure_ieee_base_handles(

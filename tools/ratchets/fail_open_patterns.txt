@@ -539,7 +539,6 @@
 1 source/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/float_rules_and_admission/ieee_order_chains.omg
 1 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/open_terms_and_order.omg
 3 source/subsystems/compiler/psi/semantics/proofs/bounded/kernel/kernel_decision_rules.omg
-1 source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_order_div_sqrt_and_narrow/ieee_div_sqrt_and_bitlist_eval.omg
 8 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_tables.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/structural_equality.omg
 2 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg

@@ -1,7 +1,7 @@
 use bitwise_and_clamp.omg as bac;
 use ieee_meaning_order.omg as imo;
 use ieee_and_bitwise_laws.omg as ibl;
-use ieee_and_bitwise_arithmetic_entrypoints.omg as entry;
+use division_and_square_root.omg as idse;
 
 public trait IeeeAndBitwiseLawsTests {
     machine run()
@@ -309,14 +309,157 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     require_true(|ibl|::prove_ieee_fma_zero_addend_eq_mul(f32_fmt, rne, pi_32, euler_32).proved);
 }
 
-public machine test_ieee_and_bitwise_arithmetic_entrypoints_wiring()
+public machine test_clamp_power_and_signed_zero_laws()
     satisfies IeeeAndBitwiseLawsTests::run
     crashes? Trap {
-    require_true(|entry|::int_clamp_range_i64(-5i64, 5i64, 12i64) == 5i64);
-    require_true(|entry|::pow2_u64(4u32) == 16u64);
+    require_true(|bac|::int_clamp_range_i64(-5i64, 5i64, 12i64) == 5i64);
+    require_true(|bac|::pow2_u64(4u32) == 16u64);
 
     let z: |imo|::IeeeMeaning = |ibl|::ieee_pos_zero();
     let one: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64);
-    require_true(|entry|::ieee_lt(z, one) && |entry|::ieee_eq(z, z));
-    require_true(|entry|::prove_ieee_add_comm(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, z, one).proved);
+    require_true(|imo|::ieee_lt(z, one) && |imo|::ieee_eq(z, z));
+    require_true(|ibl|::prove_ieee_add_comm(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, z, one).proved);
+}
+
+public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics()
+    satisfies IeeeAndBitwiseLawsTests::run
+    crashes? Trap {
+    require_true(|ibl|::verify_bitlist_split_prepend_roundtrip(305419896u64, 16u8));
+
+    let nan_val: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9221120237041090560u64);
+    let neg_inf: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(18442240474082181120u64);
+    let pos_inf: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9218868437227405312u64);
+    let neg_zero: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9223372036854775808u64);
+    let pos_zero: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(0u64);
+    let neg_one: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(13830554455654793216u64);
+    let pos_one: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64);
+    let pos_two: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4611686018427387904u64);
+
+    // IEEE-754 order laws: +0 == -0, NaN unordered, transitivity and weakening.
+    require_true(|imo|::ieee_eq(pos_zero, neg_zero));
+    require_true(|imo|::ieee_eq(neg_zero, pos_zero));
+    require_true(!|imo|::ieee_eq(nan_val, nan_val));
+    require_true(!|imo|::ieee_le(nan_val, pos_inf));
+    require_true(!|imo|::ieee_lt(neg_inf, nan_val));
+    require_true(|imo|::ieee_lt(neg_inf, neg_one));
+    require_true(|imo|::ieee_lt(neg_one, pos_zero));
+    require_true(|imo|::ieee_lt(pos_zero, pos_one));
+    require_true(|imo|::ieee_lt(pos_one, pos_two));
+    require_true(|imo|::ieee_lt(pos_two, pos_inf));
+    require_true(|imo|::ieee_le(neg_one, pos_two));
+
+    // BitList split/prepend roundtrip lemmas (`bitlist_lemmas.rs`).
+    require_true(|ibl|::verify_bitlist_split_prepend_roundtrip(4607182418800017408u64, 29u8));
+    require_true(|ibl|::verify_bitlist_split_prepend_roundtrip(9218868437227405311u64, 52u8));
+    require_true(|ibl|::verify_bitlist_split_prepend_roundtrip(0u64, 23u8));
+    require_true(!|ibl|::verify_bitlist_split_prepend_roundtrip(42u64, 64u8));
+}
+
+public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification()
+    satisfies IeeeAndBitwiseLawsTests::run
+    crashes? Trap {
+    let pos_zero_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(0u64);
+    let neg_zero_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9223372036854775808u64);
+    let one_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64); // 1.0f64
+    let neg_one_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(13830554455654793216u64); // -1.0f64
+    let two_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4611686018427387904u64); // 2.0f64
+    let three_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4613937818241073152u64); // 3.0f64
+    let four_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4616189618054758400u64); // 4.0f64
+    let half_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4602678819172646912u64); // 0.5f64
+    let min_sub_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(1u64); // 2^-1074
+    let pos_inf_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9218868437227405312u64);
+    let neg_inf_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(18442240474082181120u64);
+
+    // 1. Special cases mirroring `arithmetic/tests.rs::ieee_div_and_sqrt_witness_verified_match_ieee754`
+    require_true(|idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, pos_zero_64).tag == |imo|::MEANING_POS_INF);
+    require_true(|idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, neg_zero_64).tag == |imo|::MEANING_NEG_INF);
+    require_true(|idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, pos_zero_64, pos_zero_64).tag == |imo|::MEANING_NAN);
+    require_true(|idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, pos_inf_64, neg_inf_64).tag == |imo|::MEANING_NAN);
+    require_true(|idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, neg_zero_64).tag == |imo|::MEANING_NEG_ZERO);
+    require_true(|idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, neg_one_64).tag == |imo|::MEANING_NAN);
+    require_true(|idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, pos_inf_64).tag == |imo|::MEANING_POS_INF);
+
+    // The smallest normal divided by the smallest subnormal is 2^52.
+    // Its scaled quotient is 2^106, with zero in the low word.
+    let normal: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4503599627370496u64);
+    let ratio: |imo|::IeeeMeaning = |idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, normal, min_sub_64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(ratio) == 0x4330000000000000u64);
+    let quotient: |ibl|::Uint256 = |ibl|::u256_from_u128_parts(4398046511104u64, 0);
+    let empty: |ibl|::Uint256 = |ibl|::u256_zero();
+    require_true(|idse|::verify_ieee_div_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, normal, min_sub_64, quotient, empty, ratio));
+    require_true(!|idse|::verify_ieee_div_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, normal, min_sub_64, empty, empty, ratio));
+    let mixed: |imo|::IeeeMeaning = |ibl|::ieee_mul(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, ratio, min_sub_64);
+    require_true(|ibl|::ieee_meaning_structural_eq(mixed, normal));
+
+    // 2. Bit-exact IEEE-754 f64 division across RNE, RTP, RTN, RTZ!
+    // 1.0 / 2.0 == 0.5 (0x3FE0_0000_0000_0000)
+    let div_1_2: |imo|::IeeeMeaning = |idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, two_64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(div_1_2) == |ibl|::ieee_meaning_to_f64_bits(half_64));
+
+    // 1.0 / 3.0 in RNE == 0x3FD5_5555_5555_5555 (4599676419421066581); RTP == +1 ULP (4599676419421066582)
+    let div_1_3_rne: |imo|::IeeeMeaning = |idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, three_64);
+    let div_1_3_rtp: |imo|::IeeeMeaning = |idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RTP, one_64, three_64);
+    let div_1_3_rtz: |imo|::IeeeMeaning = |idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RTZ, one_64, three_64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(div_1_3_rne) == 4599676419421066581u64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(div_1_3_rtp) == 4599676419421066582u64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(div_1_3_rtz) == 4599676419421066581u64);
+
+    // 2^106 = (3 * 2^51) * 12009599006321322 + 2^52.
+    let q: |ibl|::Uint256 = |ibl|::u256_from_u64(12009599006321322);
+    let r: |ibl|::Uint256 = |ibl|::u256_from_u64(4503599627370496);
+    let bad_low: |ibl|::Uint256 = |ibl|::u256_from_u64(q.word0 ^ 1);
+    let bad_high: |ibl|::Uint256 = |ibl|::u256_from_u128_parts(0x8000000000000000u64, q.word0);
+    let bad_top: |ibl|::Uint256 = |ibl|::Uint256 { word0: q.word0, word3: 1, .. };
+    require_true(|idse|::verify_ieee_div_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, three_64, q, r, div_1_3_rne));
+    require_true(!|idse|::verify_ieee_div_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, three_64, bad_low, r, div_1_3_rne));
+    require_true(!|idse|::verify_ieee_div_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, three_64, bad_high, r, div_1_3_rne));
+    require_true(!|idse|::verify_ieee_div_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, one_64, three_64, bad_top, r, div_1_3_rne));
+
+    // 3. Bit-exact IEEE-754 f64 sqrt across RNE, RTN, and min_subnormal!
+    // sqrt(4.0) == 2.0
+    let sqrt_4: |imo|::IeeeMeaning = |idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, four_64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(sqrt_4) == 4611686018427387904u64);
+
+    // sqrt(2.0) in RNE == 0x3FF6_A09E_667F_3BCD (4609047870845172685); RTN == -1 ULP (4609047870845172684)
+    let sqrt_2_rne: |imo|::IeeeMeaning = |idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, two_64);
+    let sqrt_2_rtn: |imo|::IeeeMeaning = |idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RTN, two_64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(sqrt_2_rne) == 4609047870845172685u64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(sqrt_2_rtn) == 4609047870845172684u64);
+
+    // sqrt(min_subnormal = 2^-1074) == 2^-537 (0x1E60_0000_0000_0000 == 2188749418902061056)
+    let sqrt_min_sub: |imo|::IeeeMeaning = |idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, min_sub_64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(sqrt_min_sub) == 2188749418902061056u64);
+
+    // Witness verification for f64 sqrt RNE(2.0) + negative twin rejecting forged root.
+    // 2^107 = 12738103345051545^2 + 3292739303401103.
+    let root: u64 = 12738103345051545;
+    let remainder: |ibl|::Uint256 = |ibl|::u256_from_u64(3292739303401103);
+    require_true(|idse|::verify_ieee_sqrt_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, two_64, root, remainder, sqrt_2_rne));
+    require_true(!|idse|::verify_ieee_sqrt_fin_witness(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, two_64, root ^ 1u64, remainder, sqrt_2_rne));
+
+    // 4. Bit-exact IEEE-754 f32 sqrt(2.0f32) == 0x3FB5_04F3 (1068827891u32)
+    let two_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(1073741824u32); // 2.0f32
+    let sqrt_2_32: |imo|::IeeeMeaning = |idse|::eval_ieee_sqrt(|ibl|::IEEE_FMT_BINARY32, |ibl|::IEEE_DIR_RNE, two_32);
+    require_true(|ibl|::ieee_meaning_to_f32_bits(sqrt_2_32) == 1068827891u32);
+}
+
+public machine test_ieee_div_rounds_at_the_range_limits()
+    satisfies IeeeAndBitwiseLawsTests::run
+    crashes? Trap {
+    let f: u8 = |ibl|::IEEE_FMT_BINARY64;
+    let smallest: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(1);
+    let negative: |imo|::IeeeMeaning = |ibl|::ieee_negate(smallest);
+    let largest: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(0x7fefffffffffffffu64);
+    let half: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(0x3fe0000000000000u64);
+    let two: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(0x4000000000000000u64);
+    // Half a subnormal unit is a tie. Keep the sign even when the result is zero.
+    require_true(|ibl|::ieee_meaning_to_f64_bits(|idse|::eval_ieee_div(f, |ibl|::IEEE_DIR_RNE, smallest, two)) == 0);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(|idse|::eval_ieee_div(f, |ibl|::IEEE_DIR_RTP, smallest, two)) == 1);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(|idse|::eval_ieee_div(f, |ibl|::IEEE_DIR_RNE, negative, two)) == 0x8000000000000000u64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(|idse|::eval_ieee_div(f, |ibl|::IEEE_DIR_RTN, negative, two)) == 0x8000000000000001u64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(|idse|::eval_ieee_div(f, |ibl|::IEEE_DIR_RTZ, largest, half)) == 0x7fefffffffffffffu64);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(|idse|::eval_ieee_div(f, |ibl|::IEEE_DIR_RNE, largest, half)) == 0x7ff0000000000000u64);
+    let one32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(0x3f800000u32);
+    let three32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(0x40400000u32);
+    require_true(|ibl|::ieee_meaning_to_f32_bits(|idse|::eval_ieee_div(|ibl|::IEEE_FMT_BINARY32, |ibl|::IEEE_DIR_RNE, one32, three32)) == 0x3eaaaaabu32);
 }
