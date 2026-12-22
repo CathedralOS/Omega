@@ -44,9 +44,6 @@ public data TestBufs {
     sealed_hex_buf: [u8; 8192];
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
-    known_consts: [u64; 16];
-    known_const_valid: [u8; 16];
-    def_count: [u32; 16];
     regions: [|rp|::RegionSpan; 16];
     defined_in_region: [u8; 16];
     live_out_vregs: [u32; 8];
@@ -136,21 +133,6 @@ machine zero_u8_buf(
     }
 }
 
-machine zero_u32_buf(
-    buf: @mutable [u32],
-    idx: u64
-) -> u64
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx >= buf.length {
-        true -> 0u64,
-        false -> {
-            buf[idx] = 0u32;
-            zero_u32_buf(buf, idx + 1u64)
-        }
-    }
-}
-
 machine fill_u32_buf(
     buf: @mutable [u32],
     val: u32,
@@ -189,11 +171,11 @@ public machine test_live_implicit_units_and_region_partitioning(
     bufs: @mutable TestBufs
 )
     crashes? Trap {
-    _ = zero_u8_buf(@mutable bufs.known_const_valid[..], 0u64);
-    _ = zero_u32_buf(@mutable bufs.def_count[..], 0u64);
-    bufs.def_count[1u64] = 1u32;
-    bufs.known_const_valid[2u64] = 1u8;
-    bufs.known_consts[2u64] = 42u64;
+    let facts: [|rp|::RegisterFact; 3] = [
+        |rp|::RegisterFact::Unknown,
+        |rp|::RegisterFact::SingleDefinition,
+        |rp|::RegisterFact::Constant { value: 42 }
+    ];
 
     // Bit 1 = NZCV flags, Bit 2 = ABI preserved unit
     // [0] CmpReg(v1, v1)  (self-compare, defines NZCV bit 1)
@@ -208,19 +190,40 @@ public machine test_live_implicit_units_and_region_partitioning(
     bufs.insts[3u64] = mk_bridge_inst(13u32, |rp|::BK_CMP_IMM, 2u32, 0u32, 0u32, 1u8, false, 10u64, 0u64, 1u64, 0u64, false);
     bufs.insts[4u64] = mk_bridge_inst(14u32, |rp|::BK_SELECT, 4u32, 5u32, 6u32, 2u8, true, 0u64, 1u64, 0u64, 0u64, true);
 
-    let rcount: u64 = |rp|::partition_block_pure_regions(
-        @bufs.insts[..],
-        5u64,
-        2u64,
-        @bufs.known_consts[..],
-        @bufs.known_const_valid[..],
-        @bufs.def_count[..],
+    let short: |rp|::Partition = |rp|::partition_block_pure_regions(
+        @bufs.insts[..5],
+        5,
+        2,
+        @facts[..],
         @mutable bufs.live_after[..],
-        @mutable bufs.regions[..]
+        @mutable bufs.regions[..2]
     );
-
-    // Expect 3 regions: [1..2), [2..3), [4..5)
-    require_true(rcount == 3u64);
+    require_true(short in |rp|::Partition::InsufficientStorage);
+    // Missing register evidence must leave the immediate compare unknown.
+    let partial: |rp|::Partition = |rp|::partition_block_pure_regions(
+        @bufs.insts[..5],
+        5,
+        2,
+        @facts[..2],
+        @mutable bufs.live_after[..],
+        @mutable bufs.regions[..3]
+    );
+    require_true(partial in |rp|::Partition::Complete);
+    require_true(!bufs.regions[2].flags.known);
+    let result: |rp|::Partition = |rp|::partition_block_pure_regions(
+        @bufs.insts[..5],
+        5,
+        2,
+        @facts[..],
+        @mutable bufs.live_after[..],
+        @mutable bufs.regions[..3]
+    );
+    require_true(
+        match result {
+            |rp|::Partition::Complete { count } -> count == 3,
+            |rp|::Partition::InsufficientStorage -> false
+        }
+    );
 
     // Region 0: [1..2), has_select=true, known self-compare flags (0, 0), live_unit_mask includes NZCV(1) + ABI(2) = 3
     require_true(bufs.regions[0u64].start == 1u64 && bufs.regions[0u64].end == 2u64);
