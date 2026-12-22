@@ -1,0 +1,138 @@
+// Compute one destination per local block before changing any edges.
+// The reachability pass has already mapped successor IDs to local slots.
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+data Visit [copy] {
+    case Fresh;
+    case Active;
+    case Done;
+}
+
+public data Route [copy] {
+    block_id: u64;
+    state: Visit;
+}
+
+public machine resolve(
+    blocks: @[|selected_ir|::SelectedBlockEntry],
+    terms: @[|selected_ir|::SelectedTerminatorEntry],
+    entry: u64,
+    targets: @[u32],
+    routes: @mutable [Route],
+    path: @mutable [u32]
+) -> bool8
+    requires
+    blocks.length <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    transition blocks.length == terms.length && routes.length == blocks.length && path.length == blocks.length && targets.length == blocks.length * 2 {
+        false -> false,
+        true -> {
+            initialize(blocks, terms, entry, routes, 0);
+            resolve_all(routes, path, targets, 0)
+        }
+    }
+
+    machine initialize(
+        blocks: @[|selected_ir|::SelectedBlockEntry],
+        terms: @[|selected_ir|::SelectedTerminatorEntry],
+        entry: u64,
+        routes: @mutable [Route],
+        slot: u64
+    )
+        requires slot <= routes.length && routes.length ==
+        blocks.length &&
+        blocks.length == terms.length
+        terminates by routes.length - slot {
+        transition slot < routes.length {
+            false -> {},
+            true -> {
+                let block: |selected_ir|::SelectedBlockEntry = blocks[slot];
+                let state: Visit = match block.block_id != entry && block.instructions_len == 0 && terms[slot].terminator_kind == |selected_ir|::SEL_TERM_JUMP {
+                    true -> Visit::Fresh,
+                    false -> Visit::Done
+                };
+                routes[slot] = Route { block_id: block.block_id, state: state };
+                initialize(blocks, terms, entry, routes, slot + 1)
+            }
+        }
+    }
+
+    machine resolve_all(
+        routes: @mutable [Route],
+        path: @mutable [u32],
+        targets: @[u32],
+        slot: u64
+    ) -> bool8
+        requires slot <= routes.length && routes.length <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by routes.length - slot {
+        transition {
+            slot == routes.length -> true,
+            !walk(routes, path, targets, slot, 0) -> false,
+            _ -> resolve_all(routes, path, targets, slot + 1)
+        }
+    }
+
+    machine walk(
+        routes: @mutable [Route],
+        path: @mutable [u32],
+        targets: @[u32],
+        slot: u64,
+        depth: u64
+    ) -> bool8
+        requires depth <= path.length && routes.length <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by path.length - depth {
+        transition slot < routes.length {
+            false -> false,
+            true -> {
+                let route: Route = routes[slot];
+                transition route.state {
+                    Visit::Done -> finish(routes, path, depth, slot, route.block_id, false),
+                    Visit::Active -> finish(routes, path, depth, slot, route.block_id, true),
+                    Visit::Fresh -> {
+                        let edge: u64 = slot * 2;
+                        transition depth < path.length && edge < targets.length {
+                            false -> false,
+                            true -> {
+                                routes[slot].state = Visit::Active;
+                                path[depth] = slot as u32;
+                                walk(routes, path, targets, targets[edge] as u64, depth + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Each member of a cycle resolves to itself. The prefix before the
+    // cycle resolves to the first repeated block, as in follow_trivial_jumps.
+    machine finish(
+        routes: @mutable [Route],
+        path: @[u32],
+        depth: u64,
+        stop: u64,
+        destination: u64,
+        in_cycle: bool8
+    ) -> bool8
+        requires depth <= path.length
+        terminates by depth {
+        transition depth > 0 {
+            false -> !in_cycle,
+            true -> {
+                let slot: u64 = path[depth - 1] as u64;
+                transition slot < routes.length {
+                    false -> false,
+                    true -> {
+                        routes[slot].state = Visit::Done;
+                        match in_cycle {
+                            true -> {},
+                            false -> {
+                                routes[slot].block_id = destination;
+                            }
+                        };
+                        finish(routes, path, depth - 1, stop, destination, in_cycle && slot != stop)
+                    }
+                }
+            }
+        }
+    }
+}

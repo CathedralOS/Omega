@@ -2,6 +2,7 @@
 // instruction stream is the input to register allocation.
 
 use pack_selected_blocks.omg as packing;
+use jump_targets.omg as jumps;
 use instruction_uses.omg as operands;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 use {selected_constant_condition_rewrites}/constant_boolean.omg as boolean;
@@ -21,7 +22,6 @@ const MAX_REWRITE_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
 const MAX_MEM_TRACK_ENTRIES: u64 = 16u64;
 const ALL_ONES_U64: u64 = 18446744073709551615u64;
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
-const MAX_JUMP_THREAD_HOPS: u64 = 16u64;
 
 // A selected slice rule never implies a whole-function cleanup pass.
 // Scalar cleanup also owns baseline copy, address and extension cleanup.
@@ -4812,13 +4812,18 @@ machine collect_successors(
     }
 }
 
-machine prune_unreachable_blocks_in_range(
+machine rewrite_function(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_start: u64,
     block_end: u64,
-    entry_block_id: u64
+    entry_block_id: u64,
+    pass: FunctionPass
 ) -> bool8
     requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    match pass in FunctionPass::ReturnBranches && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+        true -> if_convert_return_branches_in_range(program, block_start, block_end),
+        false -> {}
+    };
     let count: u64 = block_end - block_start;
     let entry: u64 = find_block_slot_by_id(program, block_start, block_end, entry_block_id);
     mutable graph: Successors;
@@ -4839,7 +4844,26 @@ machine prune_unreachable_blocks_in_range(
                 false -> false,
                 true -> {
                     clear_unreachable_loop(program, block_start, block_end, block_start, @reachable[..]);
-                    true
+                    transition pass {
+                        FunctionPass::ReturnBranches -> true,
+                        FunctionPass::Cleanup -> {
+                            mutable values: |operands|::LiveValues;
+                            eliminate_in_range(program, block_start, block_end, @mutable values);
+                            fuse_trailing_and_branches_in_range(program, block_start, block_start, block_end);
+                            mutable routes: [|jumps|::Route; |selected_ir|::MAX_SELECTED_BLOCKS];
+                            transition |jumps|::resolve(
+                                    @program.blocks[block_start..block_end],
+                                    @program.terminators[block_start..block_end],
+                                    entry_block_id,
+                                    @graph.targets[..count * 2],
+                                    @mutable routes[..count],
+                                    @mutable worklist[..count]
+                                ) {
+                                false -> false,
+                                true -> thread_edges(program, block_start, block_end, @graph.targets[..count * 2], @routes[..count], block_start)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -4888,113 +4912,54 @@ machine prune_unreachable_blocks_in_range(
     }
 }
 
-machine resolve_jump_target_in_range(
-    program: @|selected_ir|::SelectedInstructionProgram,
-    block_start: u64,
-    block_end: u64,
-    target_block_id: u64,
-    remaining_hops: u64
-) -> u64
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by remaining_hops {
-    transition remaining_hops == 0u64 {
-        true -> target_block_id,
-        false -> {
-            let slot: u64 = find_block_slot_by_id(program, block_start, block_end, target_block_id);
-            transition slot >= block_start && slot < block_end {
-                false -> target_block_id,
-                true -> {
-                    let blk: |selected_ir|::SelectedBlockEntry = program.blocks[slot];
-                    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[slot];
-                    let is_empty_jump: bool8 = blk.instructions_len == 0u64 && term.terminator_kind == |selected_ir|::SEL_TERM_JUMP;
-                    match is_empty_jump && term.taken_target_block != target_block_id {
-                        true -> resolve_jump_target_in_range(program, block_start, block_end, term.taken_target_block, remaining_hops - 1u64),
-                        false -> target_block_id
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine thread_empty_jump_trampolines_in_range(
+machine thread_edges(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
-    block_start: u64,
-    block_end: u64
-)
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
-    thread_loop(program, block_start, block_start, block_end);
-
-    machine thread_loop(
-        target: @mutable |selected_ir|::SelectedInstructionProgram,
-        range_start: u64,
-        block_cursor: u64,
-        range_end: u64
-    )
-        requires range_start <= block_cursor && block_cursor <= range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by range_end - block_cursor {
-        transition block_cursor < range_end {
-            false -> {},
-            true -> {
-                let term: |selected_ir|::SelectedTerminatorEntry = target.terminators[block_cursor];
-                match term.terminator_kind == |selected_ir|::SEL_TERM_JUMP {
-                    true -> {
-                        let resolved: u64 = resolve_jump_target_in_range(target, range_start, range_end, term.taken_target_block, MAX_JUMP_THREAD_HOPS);
-                        match resolved != term.taken_target_block {
-                            true -> {
-                                target.terminators[block_cursor].taken_target_block = resolved;
-                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
-                            },
-                            false -> {}
-                        };
-                    },
-                    false ->
-                        match term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
-                                || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH {
-                            true -> {
-                                let resolved_taken: u64 = resolve_jump_target_in_range(
-                                    target,
-                                    range_start,
-                                    range_end,
-                                    term.taken_target_block,
-                                    MAX_JUMP_THREAD_HOPS
-                                );
-                                let resolved_fallthrough: u64 = resolve_jump_target_in_range(
-                                    target,
-                                    range_start,
-                                    range_end,
-                                    term.fallthrough_target_block,
-                                    MAX_JUMP_THREAD_HOPS
-                                );
-                                match resolved_taken == resolved_fallthrough {
-                                    true -> {
-                                        target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                            high_result_vreg: 0,
-                                            terminator_kind: |selected_ir|::SEL_TERM_JUMP,
-                                            condition_vreg: 0u64,
-                                            branch_condition_kind: 0u64,
-                                            taken_target_block: resolved_taken,
-                                            fallthrough_target_block: 0u64,
-                                            inverted_condition_code: 0u8
-                                        };
-                                        target.immediate_folds = saturating_inc_u64(target.immediate_folds);
-                                    },
-                                    false -> {
-                                        match resolved_taken != term.taken_target_block || resolved_fallthrough != term.fallthrough_target_block {
-                                            true -> {
-                                                target.terminators[block_cursor].taken_target_block = resolved_taken;
-                                                target.terminators[block_cursor].fallthrough_target_block = resolved_fallthrough;
-                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
-                                            },
-                                            false -> {}
-                                        };
-                                    }
-                                };
-                            },
-                            false -> {}
-                        }
-                };
-                thread_loop(target, range_start, block_cursor + 1u64, range_end)
+    start: u64,
+    end: u64,
+    targets: @[u32],
+    routes: @[|jumps|::Route],
+    cursor: u64
+) -> bool8
+    requires start <= cursor && cursor <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> true,
+        true -> {
+            let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[cursor];
+            let kind: u8 = term.terminator_kind;
+            let branch: bool8 = kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+            let edge: u64 = (cursor - start) * 2;
+            transition {
+                !branch && kind != |selected_ir|::SEL_TERM_JUMP -> thread_edges(program, start, end, targets, routes, cursor + 1),
+                edge >= targets.length || (targets[edge] as u64) >= routes.length -> false,
+                branch && (edge + 1 >= targets.length || (targets[edge + 1] as u64) >= routes.length) -> false,
+                _ -> {
+                    let taken: u64 = routes[targets[edge] as u64].block_id;
+                    let other: u64 = match branch {
+                        true -> routes[targets[edge + 1] as u64].block_id,
+                        false -> term.fallthrough_target_block
+                    };
+                    match branch && taken == other {
+                        true -> {
+                            program.terminators[cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                                taken_target_block: taken,
+                                ..
+                            };
+                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                        },
+                        false ->
+                            match taken != term.taken_target_block || other != term.fallthrough_target_block {
+                                true -> {
+                                    program.terminators[cursor].taken_target_block = taken;
+                                    program.terminators[cursor].fallthrough_target_block = other;
+                                    program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
+                                },
+                                false -> {}
+                            }
+                    };
+                    thread_edges(program, start, end, targets, routes, cursor + 1)
+                }
             }
         }
     }
@@ -5740,26 +5705,7 @@ machine rewrite_functions(
                 false -> false,
                 true -> {
                     let end: u64 = start + len;
-                    let ok: bool8 = match pass {
-                        FunctionPass::Cleanup ->
-                            match prune_unreachable_blocks_in_range(program, start, end, row.entry_block_id) {
-                                false -> false,
-                                true -> {
-                                    mutable live: |operands|::LiveValues;
-                                    eliminate_in_range(program, start, end, @mutable live);
-                                    fuse_trailing_and_branches_in_range(program, start, start, end);
-                                    thread_empty_jump_trampolines_in_range(program, start, end);
-                                    true
-                                }
-                            },
-                        FunctionPass::ReturnBranches -> {
-                            match program.target_arch == |selected_ir|::SEL_ARCH_ALPHA {
-                                true -> {},
-                                false -> if_convert_return_branches_in_range(program, start, end)
-                            };
-                            prune_unreachable_blocks_in_range(program, start, end, row.entry_block_id)
-                        }
-                    };
+                    let ok: bool8 = rewrite_function(program, start, end, row.entry_block_id, pass);
                     transition ok {
                         false -> false,
                         true -> rewrite_functions(program, index + 1, limit, pass)

@@ -7183,6 +7183,24 @@ public machine test_reachability_across_word_boundary(
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_ALPHA);
     bufs.selected_program.instruction_count = 0;
     single_function(@mutable bufs.selected_program, 1, 66);
+    // An empty chain longer than sixteen edges must reach the same
+    // exit as a direct edge. Reuse the fixture for a three-block cycle.
+    seed_chain(@mutable bufs.selected_program, 0);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.terminators[0].taken_target_block == 66);
+    require_ok(bufs.selected_program.terminators[1].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT);
+
+    seed_chain(@mutable bufs.selected_program, 0);
+    bufs.selected_program.terminators[65] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 64,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.terminators[0].taken_target_block == 64);
+    require_ok(bufs.selected_program.terminators[63].taken_target_block == 65 && bufs.selected_program.terminators[64].taken_target_block == 66
+        && bufs.selected_program.terminators[65].taken_target_block == 64);
+
     seed_blocks(@mutable bufs.selected_program, 0);
     bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_JUMP,
@@ -7195,6 +7213,28 @@ public machine test_reachability_across_word_boundary(
     bufs.selected_program.terminators[0].taken_target_block = 67;
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
     require_ok(!bufs.selected_program.admitted);
+
+    machine seed_chain(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        slot: u64
+    )
+        requires slot <= 65
+        terminates by 65 - slot {
+        program.blocks[slot] = |selected_ir|::SelectedBlockEntry { block_id: slot + 1, .. };
+        transition slot < 65 {
+            true -> {
+                program.terminators[slot] = |selected_ir|::SelectedTerminatorEntry {
+                    terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                    taken_target_block: slot + 2,
+                    ..
+                };
+                seed_chain(program, slot + 1)
+            },
+            false -> {
+                program.terminators[slot] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
+            }
+        }
+    }
 
     machine seed_blocks(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
