@@ -5902,6 +5902,71 @@ public machine test_value_map_hides_rows_from_earlier_machines()
     require_ok(|lowerer|::get_expr_val(@values, first) == |lpir|::VALUE_NONE && |lowerer|::get_expr_val(@values, second) == |lpir|::VALUE_NONE);
 }
 
+public machine test_refused_root_leaves_no_nested_machines()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let root_name: u32 = |rside|::intern_name(@mutable resolved.names, "root");
+    let first_name: u32 = |rside|::intern_name(@mutable resolved.names, "first");
+    let second_name: u32 = |rside|::intern_name(@mutable resolved.names, "second");
+    let root: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, root_name, true, 0, 0, 0);
+    let first: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, root, first_name, true, 0, 0, 0);
+    let second: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, root, second_name, true, 1, 0, 0);
+    require_ok(root > 0 && (root as u64) <= resolved.installed_machine_header.length && first > 0 && second > 0);
+    resolved.installed_machine_header[(root - 1) as u64] = true;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    |fixtures|::prepare(@mutable tables.spellings, "root");
+    let header: |machines|::Machine = |machines|::Machine { bodyless: true, .. };
+    tables.nested_machines.items[0] = header;
+    tables.nested_machines.items[1] = header;
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable values: |lowerer|::ExprValueMap;
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    let parent: |machines|::Machine = |machines|::Machine { bodyless: true, nested_machines: make_span(0, 2), .. };
+    |lowerer|::lower_machine_with_core(
+        |lowerer|::CoreRankings { .. },
+        "",
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @params,
+        @clauses,
+        parent,
+        root,
+        @mutable values,
+        @mutable program
+    );
+    // The first child has no body or installed header. Its sibling still waits.
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == first);
+    require_ok(values.nested.len == 1 && values.nested.items[0].machine_sym == second);
+
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine_with_core(
+        |lowerer|::CoreRankings { .. },
+        "",
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @params,
+        @clauses,
+        header,
+        root,
+        @mutable values,
+        @mutable program
+    );
+    require_ok(|lowerer|::is_ok(@program) && program.machine_count == 0 && values.nested.len == 0);
+}
+
 public machine test_predicate_bindings_restore_shadowed_values()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
