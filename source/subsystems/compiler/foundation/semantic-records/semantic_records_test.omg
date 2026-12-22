@@ -232,8 +232,10 @@ public machine test_product_targets_and_selections(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap {
-    verify_all_targets(0u64, bufs);
-    require_true(|ss|::product_target_from_code(17u64) == |ss|::TARGET_NONE);
+    verify_all_targets(0u64, |ss|::TARGET_COUNT as u64, bufs);
+    require_true(|ss|::product_target_from_code(|ss|::TARGET_COUNT as u64) == |ss|::TARGET_NONE);
+    require_true(|ss|::product_target_from_canonical_name(|ss|::profile_target_name(17u8)) == |ss|::TARGET_IOS_ARM64);
+    require_true(|ss|::product_target_from_canonical_name(|ss|::profile_target_name(18u8)) == |ss|::TARGET_IOS_ARM64_SIMULATOR);
 
     let wf_cm: [u8; 17] = "CompleteMigration";
     let wf_no: [u8; 7] = "Unknown";
@@ -244,12 +246,13 @@ public machine test_product_targets_and_selections(
 
     machine verify_all_targets(
         target_index: u64,
+        target_count: u64,
         bufs: @mutable SemanticRecordsTestBufs
     )
-        requires target_index <= 17u64
+        requires target_index <= target_count
         crashes? Trap
-        terminates by 17u64 - target_index {
-        transition target_index < 17u64 {
+        terminates by target_count - target_index {
+        transition target_index < target_count {
             true -> {
                 let code: u8 = target_index as u8;
                 require_true(|ss|::product_target_from_code(target_index) == code);
@@ -260,7 +263,7 @@ public machine test_product_targets_and_selections(
                 };
                 let wc: |cb|::WriteResult = |ss|::product_target_write_source_case(code, @mutable bufs.buf[..], 0u64);
                 require_true(wc.ok && wc.next_pos > 0u64);
-                verify_all_targets(target_index + 1u64, bufs)
+                verify_all_targets(target_index + 1u64, target_count, bufs)
             },
             _ -> done()
         }
