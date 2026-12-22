@@ -98,15 +98,7 @@ machine write_machine_signature(
                 _ -> w67
             };
             let w9: |codec_bytes|::WriteResult = match w8.ok {
-                true -> {
-                    match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL {
-                        true -> {
-                            scratch.ref_origin_cache = zero_value::<[|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]>();
-                        },
-                        false -> {}
-                    };
-                    write_sig_result(input, semantic_out, w8.next_pos, spec, @mutable scratch.ref_origin_cache)
-                },
+                true -> write_sig_result(input, semantic_out, w8.next_pos, spec, @mutable scratch.ref_origin_cache),
                 _ -> w8
             };
             match w9.ok {
@@ -451,6 +443,27 @@ machine write_origin_headers(
     }
 }
 
+// Only metadata fields need clearing because readers bound `place_ids` by `count`,
+// and `collect_reference_origins` rejects any machine id past `input.machine_count`.
+machine reset_reference_origin_cache_prefix(
+    cache: @mutable [|canon|::ReferenceOriginList],
+    machine_index: u64,
+    machine_limit: u64
+)
+    requires machine_index <= machine_limit, machine_limit <= cache.length
+    terminates by machine_limit - machine_index {
+    transition machine_index >= machine_limit {
+        true -> {},
+        false -> {
+            cache[machine_index].count = 0u64;
+            cache[machine_index].cursor = 0u64;
+            cache[machine_index].parent = 0u64;
+            cache[machine_index].active = false;
+            reset_reference_origin_cache_prefix(cache, machine_index + 1u64, machine_limit)
+        }
+    }
+}
+
 machine write_reference_source(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
@@ -469,6 +482,11 @@ machine write_reference_source(
         spec.structural_param_count == 0 || spec.block_ext_count == 0 -> invalid,
         _ -> {
             let ty: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
+            let cache_limit: u64 = match input.machine_count <= cache.length {
+                true -> input.machine_count,
+                false -> cache.length
+            };
+            reset_reference_origin_cache_prefix(@mutable cache[..], 0u64, cache_limit);
             let valid: bool8 = collect_reference_origins(
                 input,
                 ty,
