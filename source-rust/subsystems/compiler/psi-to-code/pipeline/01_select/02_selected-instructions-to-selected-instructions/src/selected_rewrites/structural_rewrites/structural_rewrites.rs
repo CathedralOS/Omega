@@ -85,7 +85,13 @@ impl StructuralRewrite {
         input: &SelectedInstructionPlan,
         budget: optimization_core::OptimizationWorkBudget,
         environment: &ValidatedTargetRegisterEnvironment,
-    ) -> Result<Vec<selected_instructions::InlinedCalleeRecord>, StructuralRewriteError> {
+    ) -> Result<
+        (
+            Vec<selected_instructions::InlinedCalleeRecord>,
+            Vec<selected_instructions::SpecializedCalleeRecord>,
+        ),
+        StructuralRewriteError,
+    > {
         let contracts = &input.contracts;
         let requires_assembly_sequence = |machine| {
             contracts.function_abi(machine).is_some_and(|abi| {
@@ -97,7 +103,7 @@ impl StructuralRewrite {
                 // Addressing and scalar cleanup runs in `normalize_baseline_addressing`
                 // before structural rewrites so `RetainedSelection::after_addressing`
                 // records its output.
-                Ok(Vec::new())
+                Ok((Vec::new(), Vec::new()))
             }
             Self::GraphSearch(policy) => {
                 let keys = environment.selected_keys();
@@ -157,7 +163,7 @@ impl StructuralRewrite {
                         optimize(&mut machines, index, function);
                     }
                 }
-                Ok(Vec::new())
+                Ok((Vec::new(), Vec::new()))
             }
             Self::ReductionReassociation | Self::PressureAwareScheduling => {
                 #[cfg(feature = "schedule-research")]
@@ -166,7 +172,7 @@ impl StructuralRewrite {
                     && let Some(trial) = crate::pressure_order::latency::trial()
                 {
                     crate::pressure_order::latency::apply(functions, budget, trial);
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), Vec::new()));
                 }
                 crate::pressure_order::apply_with_capacity(
                     functions,
@@ -182,7 +188,7 @@ impl StructuralRewrite {
                         crate::pressure_order::Capacity::new(function, contracts, environment)
                     },
                 );
-                Ok(Vec::new())
+                Ok((Vec::new(), Vec::new()))
             }
             Self::AcyclicCallInlining => {
                 let outcome = crate::selected_rewrites::call_inlining::inline_and_simplify(
@@ -195,29 +201,44 @@ impl StructuralRewrite {
                     !candidates.next().expect("one decision per selected body")
                         || !internal_body(input, function.machine)
                 });
-                Ok(outcome.inlined_callees)
+                let existing_max_machine = input
+                    .contracts
+                    .function_abis()
+                    .iter()
+                    .map(|row| row.machine)
+                    .chain(input.functions.iter().map(|function| function.machine))
+                    .max()
+                    .unwrap_or(input.entry);
+                let specialized_clones = crate::selected_rewrites::call_inlining::const_arg_specialization::specialize_constant_arguments(
+                    functions,
+                    existing_max_machine,
+                    environment,
+                    |machine| internal_body(input, machine),
+                    requires_assembly_sequence,
+                )?;
+                Ok((outcome.inlined_callees, specialized_clones))
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), Vec::new()));
                 }
                 crate::selected_rewrites::vector_promotion::promote_and_simplify_with_contracts(
                     functions,
                     environment,
                     Some(contracts),
                 )?;
-                Ok(Vec::new())
+                Ok((Vec::new(), Vec::new()))
             }
             Self::LoopOptimization => {
                 if !contracts.allows_opportunistic_vector_registers() {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), Vec::new()));
                 }
                 let _ = crate::selected_rewrites::loop_optimization::optimize_program_loops(
                     functions,
                     environment,
                     Some(contracts),
                 );
-                Ok(Vec::new())
+                Ok((Vec::new(), Vec::new()))
             }
         }
     }
@@ -308,11 +329,20 @@ fn require_applicable(
 struct RewrittenBodies {
     functions: Vec<SelectedFunction>,
     inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
+    specialized_clones: Vec<selected_instructions::SpecializedCalleeRecord>,
 }
 
 impl RewrittenBodies {
-    fn publish(self, input: &SelectedInstructionPlan) -> SelectedInstructionPlan {
-        crate::rewritten_plan_with_inlined_callees(input, self.functions, self.inlined_callees)
+    fn publish(
+        self,
+        input: &SelectedInstructionPlan,
+    ) -> Result<SelectedInstructionPlan, StructuralRewriteError> {
+        crate::rewritten_plan_with_call_rewrites(
+            input,
+            self.functions,
+            self.inlined_callees,
+            self.specialized_clones,
+        )
     }
 }
 
@@ -330,7 +360,7 @@ fn execute(
     {
         return Ok(input.clone());
     }
-    Ok(rewrite_bodies(rewrite, input, environment, budget)?.publish(input))
+    rewrite_bodies(rewrite, input, environment, budget)?.publish(input)
 }
 
 fn rewrite_bodies(
@@ -345,13 +375,15 @@ fn rewrite_bodies(
         ));
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
-    let inlined_callees = rewrite.apply(&mut functions, input, budget, environment)?;
+    let (inlined_callees, specialized_clones) =
+        rewrite.apply(&mut functions, input, budget, environment)?;
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
     Ok(RewrittenBodies {
         functions,
         inlined_callees,
+        specialized_clones,
     })
 }
 

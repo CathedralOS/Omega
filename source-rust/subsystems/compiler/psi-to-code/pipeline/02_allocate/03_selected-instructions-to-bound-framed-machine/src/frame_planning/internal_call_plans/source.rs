@@ -47,10 +47,11 @@ pub(super) fn function_facts<'a>(
     source: &'a PlanningSource<'_>,
     machine: MachineId,
 ) -> Result<&'a target_vocabulary::publication::EmissionFunctionFacts, Error> {
+    let original = source.program.contracts.original_machine(machine);
     find_unique_by_machine(
         &source.semantic.functions,
         source.semantic_strictly_sorted,
-        machine,
+        original,
         |row| row.machine,
     )
     .ok_or(Error::Mismatch(
@@ -70,6 +71,7 @@ pub(super) fn function_abi<'a>(
         ))
 }
 pub(super) fn call_target_matches(
+    source: &PlanningSource<'_>,
     expected: operation_operands::calls::AbstractCallTarget,
     actual: target_vocabulary::NativeCallTarget,
 ) -> bool {
@@ -77,7 +79,7 @@ pub(super) fn call_target_matches(
         (
             operation_operands::calls::AbstractCallTarget::Machine(expected),
             target_vocabulary::NativeCallTarget::Machine(actual),
-        ) => expected == actual,
+        ) => expected == source.program.contracts.original_machine(actual),
         _ => false,
     }
 }

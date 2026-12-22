@@ -551,7 +551,8 @@ pub(super) fn audit_snapshot(
         }
     }
     for function in selected_plan.functions.iter() {
-        if lowered_machines.binary_search(&function.machine).is_err() {
+        let source_machine = selected_plan.contracts.original_machine(function.machine);
+        if lowered_machines.binary_search(&source_machine).is_err() {
             report
                 .violations
                 .push(FactTransportViolation::SilentSubstitution {

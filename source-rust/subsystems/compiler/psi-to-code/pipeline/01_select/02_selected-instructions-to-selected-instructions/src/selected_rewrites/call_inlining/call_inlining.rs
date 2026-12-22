@@ -48,6 +48,7 @@ use crate::selected_rewrites::structural_rewrites::{StructuralRewriteError, inst
 mod baseline_simd;
 pub(crate) use baseline_simd::normalize_baseline_simd;
 use baseline_simd::total_instructions;
+pub(crate) mod const_arg_specialization;
 #[cfg(any(test, feature = "dag-bytes"))]
 mod copied_calls;
 mod provenance;

@@ -429,13 +429,14 @@ pub(super) fn collect_selected_exact_tokens(
     sort_by_key_if_needed(&mut exact, |row| proof_key(&row.token));
     let mut tokens = Vec::new();
     for function in selected_plan.functions.iter() {
+        let source_machine = selected_plan.contracts.original_machine(function.machine);
         let mut source_values = build_vreg_source_value_table(function);
         let start = definitions
             .hoisted
-            .partition_point(|row| row.0 < function.machine);
+            .partition_point(|row| row.0 < source_machine);
         for &(_, register, value) in definitions.hoisted[start..]
             .iter()
-            .take_while(|row| row.0 == function.machine)
+            .take_while(|row| row.0 == source_machine)
         {
             if let Some(slot @ None) = source_values.get_mut(register.0 as usize) {
                 *slot = Some(value);
@@ -449,7 +450,7 @@ pub(super) fn collect_selected_exact_tokens(
                     let owner_machine = instruction
                         .provenance
                         .inlined_machine()
-                        .unwrap_or(function.machine);
+                        .unwrap_or(source_machine);
                     if audit_selected_word(
                         &exact,
                         (owner_machine, obligation, accepted_fact.bytes()),
@@ -464,7 +465,7 @@ pub(super) fn collect_selected_exact_tokens(
                     let mut read_values = [None, None];
                     let mut literals = [None, None];
                     for (slot, id) in instruction.vreg_uses().take(2).enumerate() {
-                        read_values[slot] = if owner_machine != function.machine {
+                        read_values[slot] = if owner_machine != source_machine {
                             inlined_operands::resolve_inlined_operand(
                                 terminal_module,
                                 legalized_plan,

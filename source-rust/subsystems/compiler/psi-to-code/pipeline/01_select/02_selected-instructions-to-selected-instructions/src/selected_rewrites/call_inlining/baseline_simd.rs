@@ -52,16 +52,16 @@ impl MachineIndex {
     }
 }
 
-struct InlineSchedule {
-    order: Vec<usize>,
-    in_cycle: Vec<bool>,
-    costs: Vec<super::CalleeCost>,
-    batches: Vec<Vec<usize>>,
+pub(super) struct InlineSchedule {
+    pub(super) order: Vec<usize>,
+    pub(super) in_cycle: Vec<bool>,
+    pub(super) costs: Vec<super::CalleeCost>,
+    pub(super) batches: Vec<Vec<usize>>,
 }
 
 /// Orders functions bottom-up (callees before callers) via Tarjan SCCs, marks cyclic ones,
 /// and counts direct internal call sites targeting each function.
-fn compute_bottom_up_order(
+pub(super) fn compute_bottom_up_order(
     functions: &[SelectedFunction],
     machines: &MachineIndex,
 ) -> InlineSchedule {

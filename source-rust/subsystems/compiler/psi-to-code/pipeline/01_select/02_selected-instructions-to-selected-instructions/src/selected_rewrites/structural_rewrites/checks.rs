@@ -94,14 +94,43 @@ impl StructuralRewrite {
             }
             expected = expected.with_inlined_callees(inlined_callees);
         }
+        let new_specialized_clones: Vec<_> = output
+            .contracts
+            .specialized_clones()
+            .iter()
+            .copied()
+            .filter(|record| {
+                input
+                    .contracts
+                    .specialized_clones()
+                    .binary_search_by_key(&record.clone, |existing| existing.clone)
+                    .is_err()
+            })
+            .collect();
+        if !new_specialized_clones.is_empty() {
+            if self != Self::AcyclicCallInlining {
+                return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+            }
+            for record in &new_specialized_clones {
+                if !internal_body(input, record.original)
+                    || input.function(record.original).is_none()
+                {
+                    return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+                }
+            }
+            expected = expected
+                .with_specialized_clones(new_specialized_clones.clone())
+                .map_err(|_| StructuralRewriteValidationError::ProgramChanged { optimization })?;
+        }
         if expected != *output.contracts
             || input.psi != output.psi
             || input.work_schedule != output.work_schedule
             || input.target != output.target
             || input.entry != output.entry
-            || output.functions.len() > input.functions.len()
             || (self != Self::AcyclicCallInlining
                 && input.functions.len() != output.functions.len())
+            || (self == Self::AcyclicCallInlining
+                && output.functions.len() > input.functions.len() + new_specialized_clones.len())
         {
             return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
         }
@@ -142,9 +171,13 @@ impl StructuralRewrite {
                 }
             })?;
             let kept = match &graph {
-                Some(graph) => {
-                    calls_stay_within_reach(graph, position, after, &mut reachability_scratch)
-                }
+                Some(graph) => calls_stay_within_reach(
+                    graph,
+                    position,
+                    after,
+                    &output.contracts,
+                    &mut reachability_scratch,
+                ),
                 None => calls_and_entry_unchanged(before, after),
             };
             if !kept {
@@ -154,8 +187,44 @@ impl StructuralRewrite {
                 });
             }
         }
-        if remaining.next().is_some() {
-            return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+        for extra in remaining {
+            let Some(record) = new_specialized_clones
+                .iter()
+                .find(|record| record.clone == extra.machine)
+            else {
+                return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+            };
+            let Some(before) = input.function(record.original) else {
+                return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+            };
+            if extra.attachment != before.attachment || extra.structural != before.structural {
+                return Err(StructuralRewriteValidationError::SignatureChanged {
+                    optimization,
+                    machine: extra.machine,
+                });
+            }
+            references_resolve(extra, &mut defined_buffer).map_err(|reason| {
+                StructuralRewriteValidationError::MalformedOutput {
+                    optimization,
+                    machine: extra.machine,
+                    reason,
+                }
+            })?;
+            if let Some(graph) = &graph
+                && let Some(orig_pos) = graph.position(record.original)
+                && !calls_stay_within_reach(
+                    graph,
+                    orig_pos,
+                    extra,
+                    &output.contracts,
+                    &mut reachability_scratch,
+                )
+            {
+                return Err(StructuralRewriteValidationError::PostconditionFailed {
+                    optimization,
+                    machine: extra.machine,
+                });
+            }
         }
         Ok(())
     }
@@ -272,7 +341,9 @@ pub(crate) fn validate_structural_rewrites(
         )
         .map_err(StructuralRewriteValidationError::Execution)?;
         let inlined_callees = bodies.inlined_callees.clone();
-        let replayed = bodies.publish(&step.input);
+        let replayed = bodies
+            .publish(&step.input)
+            .map_err(StructuralRewriteValidationError::Execution)?;
         if replayed != *step.output {
             return Err(StructuralRewriteValidationError::Nondeterministic {
                 optimization: step.rewrite.optimization(),
@@ -594,6 +665,7 @@ fn calls_stay_within_reach(
     graph: &InputCallGraph,
     start: usize,
     after: &SelectedFunction,
+    contracts: &selected_instructions::SelectedProgramContracts,
     scratch: &mut ReachabilityScratch,
 ) -> bool {
     if call_targets(after).next().is_none() {
@@ -631,7 +703,9 @@ fn calls_stay_within_reach(
     }
     call_targets(after).all(|target| {
         let callee = match target {
-            SelectedCallTarget::Machine(machine) => graph.position(machine),
+            SelectedCallTarget::Machine(machine) => {
+                graph.position(contracts.original_machine(machine))
+            }
             _ => None,
         };
         callee.map_or_else(

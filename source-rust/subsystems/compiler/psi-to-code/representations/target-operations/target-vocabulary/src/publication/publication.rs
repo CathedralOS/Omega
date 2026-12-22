@@ -294,6 +294,10 @@ impl NativePublicationFacts {
         self.boundary_owners.binary_search(&machine).is_ok()
     }
 
+    pub fn boundary_owners(&self) -> &[MachineId] {
+        &self.boundary_owners
+    }
+
     pub fn function(&self, machine: MachineId) -> Option<&NativeFunctionPublication> {
         self.functions
             .binary_search_by_key(&machine, |row| row.machine)

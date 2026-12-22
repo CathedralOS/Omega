@@ -77,10 +77,11 @@ pub(super) fn collect_selected_provenance_obligations(
 ) -> Vec<(MachineId, ObligationId)> {
     let mut provenance = Vec::new();
     for function in selected_plan.functions.iter() {
+        let source_machine = selected_plan.contracts.original_machine(function.machine);
         for block in &function.blocks {
             for instruction in &block.instructions {
                 for &obligation in &instruction.provenance.obligations {
-                    provenance.push((function.machine, obligation));
+                    provenance.push((source_machine, obligation));
                 }
                 for &(inlined_machine, obligation) in instruction.provenance.inlined_obligations() {
                     provenance.push((inlined_machine, obligation));
