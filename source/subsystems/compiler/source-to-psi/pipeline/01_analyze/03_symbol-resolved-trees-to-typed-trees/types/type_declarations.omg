@@ -1161,7 +1161,9 @@ machine lower_extent(
             let binding: u64 = symbol as u64;
             transition {
                 kind == |rside|::KIND_CONSTANT && binding > 0 && binding <= typed.index_values.length ->
-                    match typed.index_values[binding - 1] {
+                    // A named length uses the constant's checked magnitude.
+                    // Its stored carrier still governs expression arithmetic.
+                    match |closed_extents|::constant_value(symbol, @resolved.symbol_kind[..], @typed.index_values[..]) {
                         |tside|::IndexValue::Literal { value } -> |tside|::FixedArrayLength::Literal { value: value },
                         _ -> |tside|::FixedArrayLength::ConstParameter { symbol: symbol }
                     },
