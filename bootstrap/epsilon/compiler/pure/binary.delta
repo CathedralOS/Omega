@@ -20,6 +20,7 @@
     (EpsilonShiftLeft (EpsilonDeltaArithmetic "epsilon_compiled_shift_left"))
     (EpsilonShiftRight (EpsilonDeltaArithmetic "epsilon_compiled_shift_right"))
     (EpsilonAdd (EpsilonDeltaArithmetic "epsilon_compiled_add"))
+    (EpsilonWrappingAdd (EpsilonDeltaEvaluateBoth "EpsilonWrappingAdd"))
     (EpsilonSubtract (EpsilonDeltaArithmetic "epsilon_compiled_subtract"))
     (EpsilonMultiply (EpsilonDeltaArithmetic "epsilon_compiled_multiply"))
     (EpsilonDivide (EpsilonDeltaEvaluateBoth "EpsilonDivide"))

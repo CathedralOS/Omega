@@ -394,11 +394,12 @@
           (if (eq code 55) (epsilon_take_infix 8 EpsilonShiftLeft source minimum current left start)
           (if (eq code 56) (epsilon_take_infix 8 EpsilonShiftRight source minimum current left start)
           (if (eq code 57) (epsilon_take_infix 9 EpsilonAdd source minimum current left start)
+          (if (eq code 63) (epsilon_take_infix 9 EpsilonWrappingAdd source minimum current left start)
           (if (eq code 58) (epsilon_take_infix 9 EpsilonSubtract source minimum current left start)
           (if (eq code 59) (epsilon_take_infix 10 EpsilonMultiply source minimum current left start)
           (if (eq code 60) (epsilon_take_infix 10 EpsilonDivide source minimum current left start)
           (if (eq code 61) (epsilon_take_infix 10 EpsilonRemainder source minimum current left start)
-            current))))))))))))))))))))))))
+            current)))))))))))))))))))))))))
 
 (def epsilon_parse_binary_min ((source EpsilonSourceView) (cursor Int)
   (minimum Int)) EpsilonExpressionParseOutcome

@@ -20,10 +20,10 @@ Epsilon language limit, or restores an Epsilon Alpha backend.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 648,271 | `3078377d8392306e3fe9a07a21676ef8fd42cfedb61bf4f6d63eddfd127ced0d` |
+| packed Epsilon evaluator closure | 648,903 | `0f5469c923996d8989964b3b7dc244021e948842906056377ea71256030f8084` |
 | execution driver `execution_driver.delta` | 2,150 | `ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa` |
 | Delta support section | 4,303 | `72301f6d74beea9d6a3a0a86fe96eb90aae7571126474a7b3018eca0bfff5cc8` |
-| reconstructed evaluator receipt | 735,764 | `033d4a321715d2adb64ba2f8abd2f0713b6931bd879dbe588ce8ec3ac730d33f` |
+| reconstructed evaluator receipt | 736,614 | `3df8ba363b3103e8ba139baa959bd00be3fd4a2904451b7d0a6c4a403c8277c9` |
 
 Compiling the packed evaluator, execution driver, and support section with the
 Delta compiler (`DCREQ`, profile 1) reproduces this exact receipt. The
@@ -40,7 +40,7 @@ codes, and stdout carries the returned result buffer.
 The evaluator reads one Gamma request:
 
 ```text
-0..4    little-endian u32 receipt length = 735,764
+0..4    little-endian u32 receipt length = 736,614
 4..     exact receipt bytes
 ...     sealed input = the private driver frame:
 
@@ -93,7 +93,7 @@ chain running the receipt:
 Two adapter limits always bind before the Gamma evaluator's outer limits:
 
 - The 4,194,304-byte sealed-input cap limits total accepted requests to
-  `4 + 735,764 + 4,194,304 = 4,930,072` bytes, far below Gamma's 137,363,456
+  `4 + 736,614 + 4,194,304 = 4,930,072` bytes, far below Gamma's 137,363,456
   bytes. Gamma's outer request limit only catches frames the adapter would
   already refuse, though it stays tested.
 - The 4,194,304-byte output cap always triggers before Gamma's 135,266,304-byte

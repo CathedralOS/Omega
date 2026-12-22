@@ -157,17 +157,17 @@ bytes without separators. It never parses or compiles Delta. Callers read
 `OMEGA_PATH_EPSILON_EVALUATOR_SOURCES` from the shared registry instead of
 treating the entry file as the whole program.
 
-The packed library is 12,766 lines / 648,271 bytes (SHA-256
-`3078377d8392306e3fe9a07a21676ef8fd42cfedb61bf4f6d63eddfd127ced0d`). The manifest
+The packed library is 12,766 lines / 648,903 bytes (SHA-256
+`0f5469c923996d8989964b3b7dc244021e948842906056377ea71256030f8084`). The manifest
 is 16,915 bytes (SHA-256
-`9e9fa42c081c0046586640cb19a9634afa7cbffce5f6653db9135a201cf40f29`).
+`4ad458be710cceea4e9eea883799524e0303979e0c775f5968e1764378afcf67`).
 `tools/bootstrap/epsilon/evaluator_env.sh` verifies both hashes on every build.
 The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
 checks mismatch refusals for every byte of the closure hash. A hash verifies
 byte identity, not that the evaluator implements Epsilon correctly.
 
 The public entry appends [interpreter.delta](../interpreter.delta) to the packed
-library. Compiling that with Delta produces a 743,177-byte Gamma receipt; see
+library. Compiling that with Delta produces a 744,011-byte Gamma receipt; see
 the [entry contract](EVALUATOR_ENTRY.md) for its hash and request format. One
 [executable test](../../../tests/bootstrap/interpreted/omega-executable/README.md)
 appends its own diagnostic driver for private-frame tests instead.
