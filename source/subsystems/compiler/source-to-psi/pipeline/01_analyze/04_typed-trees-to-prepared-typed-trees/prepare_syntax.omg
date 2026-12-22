@@ -2270,6 +2270,23 @@ machine extract_call_static_type_args(
         }
     }
 
+    machine unwrap_constrained_type_ref(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        remaining: u64
+    ) -> |rel|::PageHandle
+        terminates by remaining {
+        let slot: u64 = (handle.arena_index as u64) -| 1u64;
+        transition remaining == 0u64 || handle.arena_index == 0u32 || slot >= tables.type_references.nodes.length {
+            true -> handle,
+            false ->
+                match tables.type_references.nodes[slot] {
+                    |type_nodes|::TypeReferenceNode::Constrained { base_type,.. } -> unwrap_constrained_type_ref(tables, base_type, remaining - 1u64),
+                    _ -> handle
+                }
+        }
+    }
+
     machine extract_loop(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2301,11 +2318,17 @@ machine extract_call_static_type_args(
             false -> offset,
             true -> {
                 let static_arg: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[base_slot + offset];
+                let index: u64 = base_slot + offset;
+                let supplied: u32 = typed.static_types[index];
                 let resolved_arg_sym: u32 = match static_arg {
-                    |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
-                        match type_reference.arena_index > 0u32 {
+                    |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                        let effective_ref: |rel|::PageHandle = match |tside|::type_kind(@typed.pool, supplied) == |tside|::TY_KIND_POLICY_INTEGER {
+                            true -> type_reference,
+                            false -> unwrap_constrained_type_ref(tables, type_reference, 16u64)
+                        };
+                        match effective_ref.arena_index > 0u32 {
                             true -> {
-                                let type_slot: u64 = (type_reference.arena_index - 1u32) as u64;
+                                let type_slot: u64 = (effective_ref.arena_index - 1u32) as u64;
                                 let folded_const_expr: |pside|::ConstValue = match type_slot < tables.type_references.nodes.length {
                                     true -> {
                                         let type_node: |type_nodes|::TypeReferenceNode = tables.type_references.nodes[type_slot];
@@ -2325,7 +2348,8 @@ machine extract_call_static_type_args(
                                 }
                             },
                             false -> |rside|::SYMBOL_NONE
-                        },
+                        }
+                    },
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count >= 1 && application.member.arena_index == 0 && base_slot + offset < resolved.static_syms.length {
                             true -> {
@@ -2379,8 +2403,6 @@ machine extract_call_static_type_args(
                         },
                     _ -> |pside|::const_none()
                 };
-                let index: u64 = base_slot + offset;
-                let supplied: u32 = typed.static_types[index];
                 let literal: bool8 = static_arg in |exprs|::StaticMachineArgument::ConstLiteral;
                 let typed_integer: bool8 = |tside|::type_kind(@typed.pool, supplied) == |tside|::TY_KIND_CONST_INTEGER;
                 let consistent: bool8 = match |tside|::argument_extent(@typed.pool, supplied) {

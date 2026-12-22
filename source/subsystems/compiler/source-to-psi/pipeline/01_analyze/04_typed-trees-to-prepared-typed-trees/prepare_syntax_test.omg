@@ -5096,3 +5096,122 @@ public machine test_const_integer128_folds_and_refuses_overflow()
     prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(1u64),.. }, bad_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
+
+public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
+    satisfies ConstStringPrepareTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let name_main: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let name_id: u32 = |rside|::intern_name(@mutable resolved.names, "id");
+    let name_p: u32 = |rside|::intern_name(@mutable resolved.names, "P");
+    let name_item: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let name_mem: u32 = |rside|::intern_name(@mutable resolved.names, "Mem");
+    let name_wrap: u32 = |rside|::intern_name(@mutable resolved.names, "Wrapping");
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name_main, true, 0u32, 0u64, 1u64);
+    let id_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name_id, true, 1u32, 1u64, 2u64);
+    let p_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, id_sym, name_p, false, 0u32, 2u64, 3u64);
+    let item_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, name_item, true, 0u32, 3u64, 4u64);
+    let mem_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, name_mem, true, 0u32, 4u64, 5u64);
+    let wrap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, name_wrap, true, 1u32, 5u64, 6u64);
+    require_ok(main_sym > 0u32 && (main_sym as u64) <= |rside|::MAX_SYMBOLS && id_sym > 0u32 && (id_sym as u64) <= |rside|::MAX_SYMBOLS && p_sym != 0u32);
+    resolved.type_parameters[(id_sym - 1u32) as u64] = make_span(0u64, 1u64);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        ..
+    };
+    tables.generics.type_count = 1u32;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, item_sym, 0u32, 0u32);
+    let policy_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, wrap_sym, 0u32);
+    let unit_fn: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+    typed.sym_types[(main_sym - 1u32) as u64] = unit_fn;
+    typed.sym_types[(id_sym - 1u32) as u64] = unit_fn;
+
+    tables.type_references.nodes[0] = |type_nodes|::TypeReferenceNode::Named { name: |type_nodes|::StaticName { .. } };
+    resolved.type_syms[0] = item_sym;
+    tables.type_references.nodes[1] = |type_nodes|::TypeReferenceNode::Constrained {
+        base_type: make_handle(0u64),
+        constraints: make_span(0u64, 1u64)
+    };
+    resolved.type_syms[1] = mem_sym;
+    tables.type_references.nodes[2] = |type_nodes|::TypeReferenceNode::Constrained {
+        base_type: make_handle(0u64),
+        constraints: make_span(0u64, 2u64)
+    };
+    resolved.type_syms[2] = |rside|::SYMBOL_NONE;
+    tables.type_references.nodes[3] = |type_nodes|::TypeReferenceNode::Constrained {
+        base_type: make_handle(0u64),
+        constraints: make_span(0u64, 1u64)
+    };
+    resolved.type_syms[3] = wrap_sym;
+    tables.type_references.count = 4u64;
+
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(1u64) };
+    tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(2u64) };
+    tables.expressions.static_arguments[2] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(3u64) };
+    tables.expressions.static_count = 3u32;
+
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.count = 1u64;
+    resolved.expr_syms[0] = id_sym;
+    typed.expr_types[0] = |tside|::TYPE_UNIT;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let id_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+    let body: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+
+    // Positive 1: single non-policy domain unwraps to Item (not Mem).
+    typed.static_types[0] = item_ty;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, id_decl, id_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.specs.type_args_count == 1u32 && prepared.specs.type_args[0] == item_sym);
+
+    // Positive 2: conjunction domain (resolved.type_syms == SYMBOL_NONE) unwraps to Item.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(1u64, 1u64),
+            ..
+        }
+    };
+    typed.static_types[1] = item_ty;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, id_decl, id_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.specs.type_args_count == 1u32 && prepared.specs.type_args[0] == item_sym);
+
+    // Negative twin: policy-integer qualification keeps wrap_sym instead of unwrapping.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(2u64, 1u64),
+            ..
+        }
+    };
+    typed.static_types[2] = policy_u64;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, id_decl, id_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.specs.type_args_count == 1u32 && prepared.specs.type_args[0] == wrap_sym);
+}
