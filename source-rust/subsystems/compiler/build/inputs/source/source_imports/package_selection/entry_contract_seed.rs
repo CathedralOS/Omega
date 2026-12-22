@@ -255,15 +255,26 @@ pub(super) fn package_entry_contract_supplier(
     contract: ContractPackage,
 ) -> Result<Option<(semantic_vocabulary::PackageKeyIdentity, PathBuf)>, Vec<Diagnostic>> {
     let closure = contract_closure_sources(contract);
+    // Captured roots use the host's separator. Spelling the members the same way
+    // lets every probe use the capture's exact path index.
+    let native_closure: Vec<(PathBuf, &[u8])> = closure
+        .iter()
+        .map(|&(relative, expected)| {
+            (
+                std::path::Path::new(relative).components().collect(),
+                expected,
+            )
+        })
+        .collect();
     let filesystem = inputs.source_filesystem();
     let mut matches = inputs.packages().filter(|(_, root)| {
         // Check target-specific `entry.omg` (the final closure member) first so
         // non-matching packages short-circuit on a single lookup without comparing
         // shared `calling/calling.omg` / `entry/entry_shapes.omg` files.
-        closure
+        native_closure
             .iter()
             .rev()
-            .all(|&(relative, expected)| filesystem.file_bytes_eq(&root.join(relative), expected))
+            .all(|(relative, expected)| filesystem.file_bytes_eq(&root.join(relative), expected))
     });
     match (matches.next(), matches.next()) {
         (None, None) => Ok(None),

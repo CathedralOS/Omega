@@ -133,6 +133,45 @@ pub(crate) fn is_indexable_path(_bytes: &[u8]) -> bool {
     false
 }
 
+/// Membership index over selected source paths. When every path has only one
+/// spelling, byte order answers a lookup without parsing path components.
+pub(super) struct SelectedPaths<'sources> {
+    paths: Vec<&'sources Path>, // Sorted by spelling when `single_spelling`, otherwise by `Path` order.
+    single_spelling: bool,
+}
+
+impl<'sources> SelectedPaths<'sources> {
+    pub(super) fn new(mut paths: Vec<&'sources Path>) -> Self {
+        let single_spelling = paths
+            .iter()
+            .all(|path| is_indexable_path(path.as_os_str().as_encoded_bytes()));
+        if single_spelling {
+            paths.sort_unstable_by_key(|path| path.as_os_str().as_encoded_bytes());
+        } else {
+            paths.sort_unstable();
+        }
+        Self {
+            paths,
+            single_spelling,
+        }
+    }
+
+    pub(super) fn contains(&self, path: &Path) -> bool {
+        let spelling = path.as_os_str().as_encoded_bytes();
+        if !self.single_spelling {
+            self.paths.binary_search(&path).is_ok()
+        } else if is_indexable_path(spelling) {
+            self.paths
+                .binary_search_by_key(&spelling, |selected| {
+                    selected.as_os_str().as_encoded_bytes()
+                })
+                .is_ok()
+        } else {
+            self.paths.contains(&path)
+        }
+    }
+}
+
 #[inline]
 fn hash_path_bytes(bytes: &[u8]) -> u32 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
@@ -1189,6 +1228,39 @@ pub(super) fn search_sorted_by<T>(
 mod acquisition_tests {
     use super::*;
     use crate::build_declarations::{BuildDependencySource, BuildRequest, ProjectName};
+
+    #[test]
+    fn selected_paths_answer_membership_exactly_as_path_equality() {
+        let host = |text: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!("C:{}", text.replace('/', "\\")))
+            } else {
+                PathBuf::from(text)
+            }
+        };
+        let canonical = ["/pkg/b.omg", "/pkg/a/b.omg", "/pkg/a-b.omg", "/pkg/a.omg"].map(host);
+        let respelled = host("/pkg/a").join(".").join("b.omg");
+        let relative = PathBuf::from("pkg/a.omg");
+        let absent = host("/pkg/a");
+        let queries = canonical.iter().chain([&respelled, &relative, &absent]);
+        for extra in [None, Some(&relative)] {
+            let paths: Vec<&Path> = canonical
+                .iter()
+                .chain(extra)
+                .map(PathBuf::as_path)
+                .collect();
+            let selected = SelectedPaths::new(paths.clone());
+            assert_eq!(selected.single_spelling, extra.is_none());
+            for query in queries.clone() {
+                assert_eq!(
+                    selected.contains(query),
+                    paths.contains(&query.as_path()),
+                    "{}",
+                    query.display()
+                );
+            }
+        }
+    }
 
     fn product_import_graph(directory: &Path) -> (PackageCompilationInputs, PackageKeyIdentity) {
         let root = PackageKeyIdentity::from_digest([1; 32]).unwrap();

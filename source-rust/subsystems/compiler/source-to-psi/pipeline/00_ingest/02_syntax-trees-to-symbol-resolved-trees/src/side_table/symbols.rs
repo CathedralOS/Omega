@@ -2206,7 +2206,8 @@ impl SideTableSymbolIndex {
         // The parser can supply one qualified identifier or a sequence of
         // identifiers. In both forms resolve the file alias in the importer's
         // scope before traversing any of its members.
-        if let Some(locator) = semantic_vocabulary::SourceLocator::parse(raw_head)
+        if names_file_alias(raw_head)
+            && let Some(locator) = semantic_vocabulary::SourceLocator::parse(raw_head)
             && let Some(alias) = locator.alias
         {
             let mut stack = [""; 8];
@@ -2742,10 +2743,24 @@ fn push_segment<'a>(
     }
 }
 
+/// Only a spelling that opens with `|` can carry a file alias, so other names
+/// need no locator validation when the caller asks solely about the alias.
+#[inline]
+pub(crate) fn names_file_alias(text: &str) -> bool {
+    text.as_bytes().first() == Some(&b'|')
+}
+
+/// A nonempty spelling without separators is its own single locator component.
+#[inline]
+fn is_single_component(text: &str) -> bool {
+    !text.is_empty() && !text.bytes().any(|byte| matches!(byte, b':' | b'|'))
+}
+
 #[inline]
 pub(crate) fn contains_double_colon(text: &str) -> bool {
-    semantic_vocabulary::SourceLocator::parse(text)
-        .is_some_and(|locator| locator.alias.is_some() || locator.member().is_some())
+    !is_single_component(text)
+        && semantic_vocabulary::SourceLocator::parse(text)
+            .is_some_and(|locator| locator.alias.is_some() || locator.member().is_some())
 }
 
 fn with_source_components<'source, R>(
@@ -2757,6 +2772,10 @@ fn with_source_components<'source, R>(
     let mut length = 0;
     let mut overflow = None;
     for text in parts {
+        if is_single_component(text) {
+            push_segment(&mut stack, &mut length, &mut overflow, text);
+            continue;
+        }
         if SourceLocator::alias_component(text).is_some() && length == 0 {
             push_segment(&mut stack, &mut length, &mut overflow, text);
             continue;
@@ -2816,6 +2835,51 @@ pub(crate) enum QualifiedNameLookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The byte checks that skip locator parsing must agree with the parser on
+    /// every spelling, including malformed ones.
+    #[test]
+    fn locator_shortcuts_agree_with_the_parser() {
+        use semantic_vocabulary::SourceLocator;
+        for text in [
+            "",
+            "name",
+            ":",
+            "|",
+            "a:b",
+            "a::b",
+            "a::",
+            "::a",
+            "a|b",
+            "|a|",
+            "||",
+            "|a|::b",
+            "|a|::",
+            "||::b",
+            "|a|::b::c",
+            "|a::b",
+            "a::|b|",
+            "\u{e9}",
+            "a::::b",
+        ] {
+            let parsed = SourceLocator::parse(text);
+            let has_alias = parsed.is_some_and(|locator| locator.alias.is_some());
+            assert!(!has_alias || names_file_alias(text), "{text}");
+            assert_eq!(
+                contains_double_colon(text),
+                parsed.is_some_and(|locator| {
+                    locator.alias.is_some() || locator.member().is_some()
+                }),
+                "{text}"
+            );
+            if is_single_component(text) {
+                assert_eq!(SourceLocator::alias_component(text), None, "{text}");
+                let components: Vec<_> =
+                    parsed.expect("one valid component").components().collect();
+                assert_eq!(components, [text]);
+            }
+        }
+    }
 
     #[test]
     fn appending_a_script_publishes_each_builtin_once_in_symbol_order() {

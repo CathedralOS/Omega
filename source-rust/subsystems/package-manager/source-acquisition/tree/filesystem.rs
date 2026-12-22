@@ -209,9 +209,10 @@ pub(crate) fn read_capability_file_observed(
     };
     require_unchanged_source_file(&metadata, &final_entry, display_path)?;
 
-    if missing && let Some(reads) = reads {
-        reads.retain_file(display_path, &metadata, &bytes);
-    }
+    let bytes = match reads {
+        Some(reads) if missing => reads.retain_file(display_path, &metadata, bytes),
+        Some(_) | None => bytes,
+    };
     let executable = capability_metadata_is_executable(&metadata);
     Ok((metadata, bytes, executable))
 }

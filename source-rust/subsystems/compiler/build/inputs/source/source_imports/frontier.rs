@@ -72,6 +72,7 @@ fn last_separator(bytes: &[u8]) -> Option<usize> {
 struct PackageRootIndex {
     indexed_len: usize,
     all_clean: bool,
+    distinct_roots: bool, // Each root names one owner, so an exact lookup finds every owner of a root.
     buckets: Vec<(u32, u32)>,
     sorted_by_root: Vec<u32>,
     sorted_by_lineage: Vec<u32>,
@@ -85,6 +86,7 @@ impl PackageRootIndex {
         self.sorted_by_lineage.clear();
         if roots.is_empty() {
             self.all_clean = true;
+            self.distinct_roots = true;
             return;
         }
         self.sorted_by_root.extend(
@@ -93,6 +95,11 @@ impl PackageRootIndex {
         self.sorted_by_root.sort_unstable_by(|&left, &right| {
             roots[left as usize].root.cmp(&roots[right as usize].root)
         });
+
+        self.distinct_roots = self
+            .sorted_by_root
+            .windows(2)
+            .all(|pair| roots[pair[0] as usize].root != roots[pair[1] as usize].root);
 
         self.sorted_by_lineage.extend(
             roots
@@ -182,7 +189,23 @@ impl PackageRootIndex {
 
     #[inline]
     fn deepest_match(&self, roots: &[RegisteredPackageRoot], clean_path: &[u8]) -> Option<usize> {
-        if let Some(index) = self.lookup_exact(roots, clean_path) {
+        self.find_containing(roots, clean_path, |_| true)
+    }
+
+    /// Visits the owners whose roots contain `clean_path`, deepest first, and
+    /// returns the first one `accept` takes.
+    #[inline]
+    fn find_containing(
+        &self,
+        roots: &[RegisteredPackageRoot],
+        clean_path: &[u8],
+        mut accept: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        let mut accepted = |target: &[u8]| {
+            self.lookup_exact(roots, target)
+                .filter(|&index| accept(index))
+        };
+        if let Some(index) = accepted(clean_path) {
             return Some(index);
         }
         #[cfg(windows)]
@@ -200,7 +223,7 @@ impl PackageRootIndex {
                 break;
             };
             if sep + 1 == min_prefix {
-                if let Some(index) = self.lookup_exact(roots, &clean_path[..min_prefix]) {
+                if let Some(index) = accepted(&clean_path[..min_prefix]) {
                     return Some(index);
                 }
                 break;
@@ -208,7 +231,7 @@ impl PackageRootIndex {
             if sep < min_prefix {
                 break;
             }
-            if let Some(index) = self.lookup_exact(roots, &clean_path[..sep]) {
+            if let Some(index) = accepted(&clean_path[..sep]) {
                 return Some(index);
             }
             end = sep;
@@ -490,6 +513,46 @@ impl SourceStorage {
 
     pub(crate) fn default_package_root(&self) -> &Path {
         &self.default_package_root
+    }
+
+    /// Moves the parse discovery kept for `path` out of its owner's inventory
+    /// so first admission can relocate `SyntaxTrees` in place without cloning.
+    /// The earliest registered containing owner that still holds one supplies it.
+    pub(crate) fn take_retained_unit(
+        &mut self,
+        path: &Path,
+    ) -> Option<std::sync::Arc<source_compiler::RetainedSourceParse>> {
+        let roots = &self.package_roots;
+        let holds_retained = |index: usize| {
+            roots[index]
+                .logical_inventory
+                .as_ref()
+                .is_some_and(|inventory| inventory.holds_retained(path))
+        };
+        let index = &self.package_root_index;
+        let path_bytes = path.as_os_str().as_encoded_bytes();
+        let supplier = if index.indexed_len == roots.len()
+            && index.all_clean
+            && index.distinct_roots
+            && is_indexable_path(path_bytes)
+        {
+            let mut earliest: Option<usize> = None;
+            index.find_containing(roots, path_bytes, |candidate| {
+                if earliest.is_none_or(|first| candidate < first) && holds_retained(candidate) {
+                    earliest = Some(candidate);
+                }
+                false
+            });
+            earliest
+        } else {
+            (0..roots.len()).find(|&candidate| {
+                path.starts_with(&roots[candidate].root) && holds_retained(candidate)
+            })
+        }?;
+        self.package_roots[supplier]
+            .logical_inventory
+            .as_mut()?
+            .take_retained(path)
     }
 
     fn nested_package_roots(&self, root: &Path) -> Vec<PathBuf> {
@@ -1944,6 +2007,57 @@ mod tests {
             implicit,
             supplied.source_metadata(&path, Some(SourceOrigin::Toolchain))
         );
+    }
+
+    /// A retained parse is supplied by the earliest registered owner, so the
+    /// index walk must reach every root that contains the file and no other.
+    #[test]
+    fn containing_root_walk_visits_every_owner_of_a_path() {
+        use super::{PackageRootIndex, RegisteredPackageRoot};
+        let host = |text: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!("C:{}", text.replace('/', "\\")))
+            } else {
+                PathBuf::from(text)
+            }
+        };
+        let mut roots: Vec<_> = [
+            "/work/app/lib",
+            "/work",
+            "/work/app",
+            "/work/app-two",
+            "/other",
+        ]
+        .map(|root| RegisteredPackageRoot::new(&host(root)))
+        .into();
+        let mut index = PackageRootIndex::default();
+        index.rebuild(&roots);
+        assert!(index.all_clean && index.distinct_roots);
+        for file in [
+            "/work/app/lib/deep/a.omg",
+            "/work/app-two/a.omg",
+            "/work/a.omg",
+            "/none/a.omg",
+        ] {
+            let file = host(file);
+            let mut visited = Vec::new();
+            let accepted =
+                index.find_containing(&roots, file.as_os_str().as_encoded_bytes(), |candidate| {
+                    visited.push(candidate);
+                    false
+                });
+            assert_eq!(accepted, None);
+            visited.sort_unstable();
+            let containing: Vec<usize> = (0..roots.len())
+                .filter(|&candidate| file.starts_with(&roots[candidate].root))
+                .collect();
+            assert_eq!(visited, containing, "{}", file.display());
+        }
+
+        // Two owners of one root share a lookup slot, so the walk is not used.
+        roots.push(RegisteredPackageRoot::new(&host("/work")));
+        index.rebuild(&roots);
+        assert!(!index.distinct_roots);
     }
 
     #[test]

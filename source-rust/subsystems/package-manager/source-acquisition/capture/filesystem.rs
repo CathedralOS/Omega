@@ -676,6 +676,9 @@ impl SourceFileSystem {
     }
 
     pub fn file_bytes_eq(&self, path: &Path, expected: &[u8]) -> bool {
+        if let Ok(SourcePath::Captured { tree, relative, .. }) = self.route(path) {
+            return tree.file_bytes_eq(&relative, expected);
+        }
         self.check_file_bytes(path, expected).unwrap_or(false)
     }
 
@@ -868,9 +871,19 @@ impl SourceFileSystem {
                 };
                 #[cfg(not(unix))]
                 let relative = Cow::Borrowed(
+                    // The index matched `root` as an exact leading spelling, so
+                    // valid text can drop it without parsing components.
                     absolute
-                        .strip_prefix(root)
-                        .expect("indexed capture root prefixes path"),
+                        .to_str()
+                        .and_then(|text| {
+                            let below = text.get(root.as_os_str().len()..)?;
+                            Some(Path::new(below.strip_prefix('\\').unwrap_or(below)))
+                        })
+                        .unwrap_or_else(|| {
+                            absolute
+                                .strip_prefix(root)
+                                .expect("indexed capture root prefixes path")
+                        }),
                 );
                 return Ok(Some(SourcePath::Captured {
                     root,

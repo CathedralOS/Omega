@@ -37,6 +37,7 @@ pub struct CapturedSourceTree {
     // Lazily computed BLAKE3 content digests indexed alongside `entries`;
     // shared across overlapping local captures via `SourceReads`.
     content_digests: Box<[OnceLock<DigestSlot>]>,
+    has_symlinks: bool, // Without links, a canonical spelling absent from `entries` names nothing.
 }
 
 impl std::fmt::Debug for CapturedSourceTree {
@@ -103,10 +104,14 @@ impl CapturedSourceTree {
         let count = entries.len();
         let utf8_views = std::iter::repeat_with(OnceLock::new).take(count).collect();
         let content_digests = std::iter::repeat_with(OnceLock::new).take(count).collect();
+        let has_symlinks = entries
+            .iter()
+            .any(|(_, node)| matches!(node, CapturedSourceNode::Symlink { .. }));
         Self {
             entries,
             utf8_views,
             content_digests,
+            has_symlinks,
         }
     }
 
@@ -137,6 +142,9 @@ impl CapturedSourceTree {
     }
 
     fn get_index(&self, path: &Path) -> Option<usize> {
+        if is_clean_direct_path(path) {
+            return self.clean_index(path);
+        }
         let (first, _) = self.entries.first()?;
         match first.as_path().cmp(path) {
             std::cmp::Ordering::Equal => return Some(0),
@@ -162,6 +170,24 @@ impl CapturedSourceTree {
             .map(|slot| slot + 1)
     }
 
+    /// Binary search for a path that satisfies `is_clean_direct_path`. Stored
+    /// entries are canonical too, so comparing spellings gives `Path` order
+    /// without parsing either side into components at every probe.
+    fn clean_index(&self, path: &Path) -> Option<usize> {
+        let target = path.as_os_str().as_encoded_bytes();
+        self.entries
+            .binary_search_by(|(existing, _)| {
+                compare_canonical_spellings(existing.as_os_str().as_encoded_bytes(), target)
+            })
+            .ok()
+    }
+
+    /// True when `path` is a canonical spelling that this link-free tree does
+    /// not hold, so walking its components could only rediscover its absence.
+    fn is_certainly_absent(&self, path: &Path) -> bool {
+        !self.has_symlinks && is_clean_direct_path(path) && self.clean_index(path).is_none()
+    }
+
     fn get(&self, path: &Path) -> Option<&CapturedSourceNode> {
         self.get_index(path).map(|index| &self.entries[index].1)
     }
@@ -174,7 +200,7 @@ impl CapturedSourceTree {
         if !is_clean_direct_path(path) {
             return None;
         }
-        let index = self.get_index(path)?;
+        let index = self.clean_index(path)?;
         match self.entries[index].1 {
             CapturedSourceNode::Directory | CapturedSourceNode::File { .. } => Some(index),
             CapturedSourceNode::Symlink { .. } => None,
@@ -357,12 +383,15 @@ impl CapturedSourceTree {
     pub fn exists(&self, path: &Path) -> bool {
         path.as_os_str().is_empty()
             || self.resolve_direct(path).is_some()
-            || self.canonicalize(path).is_ok()
+            || (!self.is_certainly_absent(path) && self.canonicalize(path).is_ok())
     }
 
     pub fn is_file(&self, path: &Path) -> bool {
         if let Some(node) = self.resolve_direct(path) {
             return matches!(node, CapturedSourceNode::File { .. });
+        }
+        if self.is_certainly_absent(path) {
+            return false;
         }
         self.canonicalize(path).is_ok_and(|resolved| {
             matches!(self.get(&resolved), Some(CapturedSourceNode::File { .. }))
@@ -376,10 +405,19 @@ impl CapturedSourceTree {
         if let Some(node) = self.resolve_direct(path) {
             return matches!(node, CapturedSourceNode::Directory);
         }
+        if self.is_certainly_absent(path) {
+            return false;
+        }
         self.canonicalize(path).is_ok_and(|resolved| {
             resolved.as_os_str().is_empty()
                 || matches!(self.get(&resolved), Some(CapturedSourceNode::Directory))
         })
+    }
+
+    /// Whether `path` names a captured file holding exactly `expected`.
+    pub fn file_bytes_eq(&self, path: &Path, expected: &[u8]) -> bool {
+        !self.is_certainly_absent(path)
+            && self.file_bytes(path).is_ok_and(|bytes| bytes == expected)
     }
 
     pub fn file_bytes(&self, path: &Path) -> io::Result<&[u8]> {
@@ -484,6 +522,53 @@ fn verify_explicit_parent_directories(
     Ok(())
 }
 
+/// Orders two canonical relative spellings as `Path` orders their components:
+/// a finished component sorts before a longer one that extends it.
+fn compare_canonical_spellings(left: &[u8], right: &[u8]) -> std::cmp::Ordering {
+    let is_separator = |byte: u8| byte == b'/' || (cfg!(windows) && byte == b'\\');
+    let rank = |byte: u8| {
+        if is_separator(byte) {
+            0
+        } else {
+            u16::from(byte) + 1
+        }
+    };
+    let mut offset = 0usize;
+    loop {
+        offset += shared_prefix_length(&left[offset..], &right[offset..]);
+        match (left.get(offset), right.get(offset)) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(&left_byte), Some(&right_byte)) => {
+                match rank(left_byte).cmp(&rank(right_byte)) {
+                    // Windows spells one separator as either `/` or `\`.
+                    std::cmp::Ordering::Equal => offset += 1,
+                    std::cmp::Ordering::Less => return std::cmp::Ordering::Less,
+                    std::cmp::Ordering::Greater => return std::cmp::Ordering::Greater,
+                }
+            }
+        }
+    }
+}
+
+fn shared_prefix_length(left: &[u8], right: &[u8]) -> usize {
+    let (left_words, _) = left.as_chunks::<8>();
+    let (right_words, _) = right.as_chunks::<8>();
+    let equal_words = left_words
+        .iter()
+        .zip(right_words)
+        .take_while(|(left_word, right_word)| left_word == right_word)
+        .count();
+    let start = equal_words * 8;
+    start
+        + left[start..]
+            .iter()
+            .zip(&right[start..])
+            .take_while(|(left_byte, right_byte)| left_byte == right_byte)
+            .count()
+}
+
 fn is_clean_direct_path(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     if bytes.is_empty() || bytes.contains(&0) {
@@ -514,6 +599,9 @@ fn is_clean_direct_path(path: &Path) -> bool {
 }
 
 fn validate_entry_path(path: &Path) -> io::Result<()> {
+    if is_clean_direct_path(path) {
+        return Ok(());
+    }
     #[cfg(not(windows))]
     {
         let bytes = path.as_os_str().as_encoded_bytes();
@@ -646,6 +734,102 @@ fn path_error(kind: io::ErrorKind, path: &Path, message: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    /// Entries are sorted by `Path` order, so the spelling comparison must give
+    /// that order for every pair, including names that extend a sibling with a
+    /// byte below the separator and either Windows separator.
+    #[test]
+    fn canonical_spellings_order_exactly_as_their_path_components() {
+        use super::{compare_canonical_spellings, is_clean_direct_path};
+        use std::path::Path;
+
+        let mut spellings = vec![
+            "a".to_string(),
+            "a!".into(),
+            "a-b".into(),
+            "a.b".into(),
+            "a/b".into(),
+            "a/b/c".into(),
+            "a/b-c/d".into(),
+            "a0".into(),
+            "ab".into(),
+            "b".into(),
+            "abcdefgh".into(),
+            "abcdefgh/i".into(),
+            "abcdefgh-i".into(),
+            "abcdefghijklmnop/q".into(),
+            "abcdefghijklmnop.q".into(),
+            "\u{e9}/a".into(),
+            "\u{e9}a".into(),
+        ];
+        if cfg!(windows) {
+            let respelled: Vec<_> = spellings
+                .iter()
+                .map(|spelling| spelling.replace('/', "\\"))
+                .collect();
+            spellings.extend(respelled);
+            spellings.push("a/b\\c".into());
+        }
+        for left in &spellings {
+            // Windows entries may keep `/`, but only `\` spellings are looked up
+            // through the index.
+            assert_eq!(
+                is_clean_direct_path(Path::new(left)),
+                cfg!(not(windows)) || !left.contains('/'),
+                "{left}"
+            );
+            for right in &spellings {
+                assert_eq!(
+                    compare_canonical_spellings(left.as_bytes(), right.as_bytes()),
+                    Path::new(left).cmp(Path::new(right)),
+                    "{left} against {right}"
+                );
+            }
+        }
+    }
+
+    /// Absence is decided from the index only when no link could supply the
+    /// path; a linked parent must still be followed.
+    #[test]
+    fn absent_paths_are_refused_and_linked_parents_are_still_followed() {
+        use super::{CapturedSourceNode, CapturedSourceTree};
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+
+        let file = || CapturedSourceNode::File {
+            bytes: Arc::from(b"alpha".as_slice()),
+            executable: false,
+        };
+        let plain = [
+            (PathBuf::from("src"), CapturedSourceNode::Directory),
+            (PathBuf::from("src/a.omg"), file()),
+        ];
+        let link_free = CapturedSourceTree::new(plain.clone()).unwrap();
+        let linked = CapturedSourceTree::new(plain.into_iter().chain([(
+            PathBuf::from("alias"),
+            CapturedSourceNode::Symlink {
+                target: PathBuf::from("src"),
+            },
+        )]))
+        .unwrap();
+
+        let through_link = Path::new("alias/a.omg");
+        assert!(linked.exists(through_link) && linked.is_file(through_link));
+        assert!(linked.is_dir(Path::new("alias")));
+        assert!(linked.file_bytes_eq(through_link, b"alpha"));
+        for tree in [&link_free, &linked] {
+            assert!(tree.file_bytes_eq(Path::new("src/a.omg"), b"alpha"));
+            assert!(tree.is_file(Path::new("src/./a.omg")));
+            assert!(!tree.file_bytes_eq(Path::new("src/a.omg"), b"beta"));
+            for absent in ["src/b.omg", "src/a.omg/b", "missing", "missing/a.omg"] {
+                let absent = Path::new(absent);
+                assert!(!tree.exists(absent), "{}", absent.display());
+                assert!(!tree.is_file(absent) && !tree.is_dir(absent));
+                assert!(!tree.file_bytes_eq(absent, b"alpha"));
+            }
+        }
+        assert!(!link_free.exists(through_link));
+    }
+
     /// A package-relative path spelled with `/` is canonical on every host,
     /// and a spelling with an empty or `.` component never is.
     #[test]
