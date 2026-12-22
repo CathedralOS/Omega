@@ -907,11 +907,21 @@ machine OmegaScalarCompiler::stored_field_type(@mutable self, source: @[u8], ind
     }
     machine field(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
+            OmegaTypeReferenceKind::Named -> floating(row.payload0, row.payload1)
             OmegaTypeReferenceKind::Constrained -> qualification(row, self.qualified_loan_domain(source, row))
             OmegaTypeReferenceKind::NamedWithLifetimes -> lifetime_data(row)
             OmegaTypeReferenceKind::Reference -> self.reference_carrier(source, row)
             _ -> 0
         }
+    }
+    machine floating(start: i32, end: i32) {
+        transition self.span_equals(source, start, end, "f32") {
+            1 -> omega_f32_carrier()
+            _ -> double_precision(start, end)
+        }
+    }
+    machine double_precision(start: i32, end: i32) {
+        transition self.span_equals(source, start, end, "f64") { 1 -> omega_f64_carrier() _ -> 0 }
     }
     machine lifetime_data(row: OmegaTypeReferenceSyntax) {
         let target: i32 = self.resolve_data(source, row.payload0, row.payload1);
