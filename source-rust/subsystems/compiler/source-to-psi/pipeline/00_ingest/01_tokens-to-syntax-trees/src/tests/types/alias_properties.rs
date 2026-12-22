@@ -46,7 +46,7 @@ fn an_alias_records_the_multiplicity_it_asserts() {
 /// read (`properties_and_requirements.rs`); a cleanup is refused by the alias
 /// rule.
 #[test]
-fn an_alias_with_a_carry_list_or_a_cleanup_is_refused() {
+fn an_alias_rejects_invalid_properties_and_access_clauses() {
     for (source, rule) in [
         (
             "data Held [carry(suspension: forbidden, cpu: same, thread: any, address: stable)] = u8;",
@@ -58,7 +58,7 @@ fn an_alias_with_a_carry_list_or_a_cleanup_is_refused() {
         ),
         (
             "data Held dropped by finish = Lease;",
-            "`dropped by` is retired",
+            "expected `{`, found identifier `dropped`",
         ),
         (
             "data Held access LeaseAccess = Lease;",

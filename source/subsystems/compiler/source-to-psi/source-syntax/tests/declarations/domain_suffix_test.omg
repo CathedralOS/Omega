@@ -377,3 +377,21 @@ public machine test_domain_clauses_follow_the_declaration_head()
         _ -> check(false)
     }
 }
+
+public machine test_domain_tail_uses_the_real_item_boundary()
+    satisfies DomainSuffixTests::run
+    crashes? Trap {
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("domain T::Ready { Factory::issue; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain T::Ready {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain T::Ready established by Factory::issue;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain T::Ready access Policy established by Factory::issue;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain T::Parent::Child unexpected;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
+    check(|syntax|::parse_text("domain u8::Ready requires dropped;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 1 && file.roots.clauses.fact_count == 1);
+    check(|syntax|::parse_text("domain u8::Ready requires established;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 1 && file.roots.clauses.fact_count == 1);
+    check(|syntax|::parse_text("domain T::Parent::Child domain T::Other;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.fact_count == 1);
+}

@@ -6,33 +6,7 @@
 // - `namespaces.omg`: package declaration parsing.
 // - `domain_propositions_and_namespaces_test.omg`: Psi + native verification suite.
 
-use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
-use {psi_tokens}/punctuation.omg;
-use {source_parser_token_input}/token_input.omg as input;
-
-public const DOMAIN_ACCESS_OK_SEMICOLON: u32 = 0u32;
-public const DOMAIN_ACCESS_OK_POLICY: u32 = 1u32;
-public const DOMAIN_ACCESS_OK_TERMINATED_AFTER_REQUIRES: u32 = 2u32;
-public const DOMAIN_ACCESS_ERR_EMPTY_BODY: u32 = 3u32;
-public const DOMAIN_ACCESS_ERR_LEGACY_ROUTE_BODY: u32 = 4u32;
-public const DOMAIN_ACCESS_ERR_OPERATOR_IN_BODY: u32 = 5u32;
-public const DOMAIN_ACCESS_ERR_PREDICATE_BODY: u32 = 6u32;
-public const DOMAIN_ACCESS_ERR_LATE_SATISFIES: u32 = 7u32;
-public const DOMAIN_ACCESS_ERR_RETIRED_ESTABLISHED: u32 = 8u32;
-public const DOMAIN_ACCESS_ERR_EXPECTED_END: u32 = 9u32;
-
-public const DOMAIN_HEAD_SEMICOLON: u32 = 0u32;
-public const DOMAIN_HEAD_LEFT_BRACE: u32 = 1u32;
-public const DOMAIN_HEAD_ACCESS: u32 = 2u32;
-public const DOMAIN_HEAD_SATISFIES: u32 = 3u32;
-public const DOMAIN_HEAD_ESTABLISHED: u32 = 4u32;
-public const DOMAIN_HEAD_OTHER: u32 = 5u32;
-
-public const DOMAIN_BODY_RIGHT_BRACE: u32 = 0u32;
-public const DOMAIN_BODY_LEGACY_ROUTE: u32 = 1u32;
-public const DOMAIN_BODY_OPERATOR_OR_BOUNDARY: u32 = 2u32;
-public const DOMAIN_BODY_OTHER: u32 = 3u32;
 
 public const DOMAIN_CLASSIFICATION_UNKNOWN: u32 = 0u32;
 public const DOMAIN_CLASSIFICATION_PROGRESS_PROFILE: u32 = 1u32;
@@ -63,75 +37,6 @@ public machine classify_domain_classification_word(
     match |keywords|::lexeme_equals(word_bytes, "ProgressProfile") {
         true -> DOMAIN_CLASSIFICATION_PROGRESS_PROFILE,
         false -> DOMAIN_CLASSIFICATION_UNKNOWN
-    }
-}
-
-// Mirrors `domains.rs::parse_domain_access_policy` status dispatch.
-public machine classify_domain_access_tail(
-    head_kind: u32,
-    body_kind: u32,
-    requires_consumed: bool8,
-    at_requires_terminator: bool8
-) -> u32 {
-    match head_kind {
-        0u32 -> DOMAIN_ACCESS_OK_SEMICOLON, // DOMAIN_HEAD_SEMICOLON
-        1u32 -> { // DOMAIN_HEAD_LEFT_BRACE
-            match body_kind {
-                0u32 -> DOMAIN_ACCESS_ERR_EMPTY_BODY, // DOMAIN_BODY_RIGHT_BRACE
-                1u32 -> DOMAIN_ACCESS_ERR_LEGACY_ROUTE_BODY, // DOMAIN_BODY_LEGACY_ROUTE
-                2u32 -> DOMAIN_ACCESS_ERR_OPERATOR_IN_BODY, // DOMAIN_BODY_OPERATOR_OR_BOUNDARY
-                _ -> DOMAIN_ACCESS_ERR_PREDICATE_BODY
-            }
-        },
-        2u32 -> DOMAIN_ACCESS_OK_POLICY, // DOMAIN_HEAD_ACCESS
-        3u32 -> DOMAIN_ACCESS_ERR_LATE_SATISFIES, // DOMAIN_HEAD_SATISFIES
-        4u32 -> DOMAIN_ACCESS_ERR_RETIRED_ESTABLISHED, // DOMAIN_HEAD_ESTABLISHED
-        _ -> {
-            match requires_consumed && at_requires_terminator {
-                true -> DOMAIN_ACCESS_OK_TERMINATED_AFTER_REQUIRES,
-                false -> DOMAIN_ACCESS_ERR_EXPECTED_END
-            }
-        }
-    }
-}
-
-// domains.rs::at_legacy_authored_route requires an ordinary identifier
-// at the head. Subsequent members follow take_identifier's keyword rule.
-public machine is_legacy_authored_route(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
-) -> bool8 {
-    transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER {
-        false -> false,
-        true -> {
-            let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition rest.pos <= rest.end {
-                true -> tail(stream, rest, false),
-                false -> false
-            }
-        }
-    }
-
-    machine tail(
-        stream: @|tokens|::CompactTokenStream,
-        cursor: |input|::ParserCursor,
-        has_member: bool8
-    ) -> bool8
-        terminates by cursor.end - cursor.pos
-        requires cursor.pos <= cursor.end {
-        let code: u8 = |input|::cursor_code(stream, cursor);
-        transition {
-            code == |input|::PUNCT_SEMICOLON -> has_member,
-            code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON -> false,
-            _ -> {
-                let member: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-                let rest: |input|::ParserCursor = |input|::cursor_advance(stream, member);
-                transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) && rest.pos <= rest.end && rest.end - rest.pos < cursor.end - cursor.pos {
-                    true -> tail(stream, rest, true),
-                    false -> false
-                }
-            }
-        }
     }
 }
 

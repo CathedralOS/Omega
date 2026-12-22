@@ -294,7 +294,6 @@ fn parse_data_definition<'tokens, 'source>(
             parse_required_logical_proof_facts_until(syntax_trees, input, |input, _| {
                 input.at_contextual("requires")
                     || input.at_contextual("access")
-                    || input.at_contextual("dropped")
                     || input.at_punctuation(PunctuationKind::LeftBrace)
                     || input.is_empty()
             })?;
@@ -309,8 +308,6 @@ fn parse_data_definition<'tokens, 'source>(
         input = next;
     } else if input.at_contextual("access") {
         return Err(input.error_here("duplicate `access` clause on data declaration"));
-    } else if input.at_contextual("dropped") {
-        return Err(input.error_here(crate::declarations::domains::RETIRED_DROPPED_BY));
     }
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
 

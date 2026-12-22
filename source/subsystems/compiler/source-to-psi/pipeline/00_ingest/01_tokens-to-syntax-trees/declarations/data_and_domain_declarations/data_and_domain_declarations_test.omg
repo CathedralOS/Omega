@@ -115,8 +115,8 @@ public machine test_domain_fact_boundaries()
     let invalid: [u8; 1] = [|tokens|::TAG_INVALID];
     assert_true(|rules|::domain_requires_terminator(@name[..], "access", true, false));
     assert_true(|rules|::domain_requires_terminator(@name[..], "satisfies", true, false));
-    assert_true(|rules|::domain_requires_terminator(@name[..], "established", true, false));
-    assert_true(|rules|::domain_requires_terminator(@name[..], "dropped", true, false));
+    assert_true(!|rules|::domain_requires_terminator(@name[..], "established", true, false));
+    assert_true(!|rules|::domain_requires_terminator(@name[..], "dropped", true, false));
     assert_true(|rules|::domain_requires_terminator(@name[..], "operator", false, false));
     assert_true(!|rules|::domain_requires_terminator(@name[..], "operator", true, false));
     assert_true(|rules|::domain_requires_terminator(@name[..], "domain", false, false));
@@ -142,8 +142,8 @@ public machine test_domain_access_policy()
     assert_true(|rules|::classify_domain_access_policy(@body[..], "", true, false) in |rules|::DomainAccess::BodyBlock);
     assert_true(|rules|::classify_domain_access_policy(@name[..], "access", true, false) in |rules|::DomainAccess::Policy);
     assert_true(|rules|::classify_domain_access_policy(@name[..], "satisfies", true, false) in |rules|::DomainAccess::LateSatisfies);
-    assert_true(|rules|::classify_domain_access_policy(@name[..], "established", true, false) in |rules|::DomainAccess::RetiredEstablished);
-    assert_true(|rules|::classify_domain_access_policy(@name[..], "dropped", true, false) in |rules|::DomainAccess::RetiredDroppedBy);
+    assert_true(|rules|::classify_domain_access_policy(@name[..], "established", true, false) in |rules|::DomainAccess::ExpectedSemicolon);
+    assert_true(|rules|::classify_domain_access_policy(@name[..], "dropped", true, false) in |rules|::DomainAccess::ExpectedSemicolon);
     assert_true(|rules|::classify_domain_access_policy(@declaration[..], "machine", true, false) in |rules|::DomainAccess::NextDeclaration);
     assert_true(|rules|::classify_domain_access_policy(@declaration[..], "machine", false, false) in |rules|::DomainAccess::ExpectedSemicolon);
     assert_true(|rules|::classify_domain_access_policy(@name[..0u64], "", true, false) in |rules|::DomainAccess::NextDeclaration);
@@ -292,9 +292,9 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
     // domain_and_import_rules through facade
     let brace_kinds: [u8; 1] = [|delimiters|::LEFT_BRACE];
     let semi_kinds: [u8; 1] = [|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON];
-    assert_true(|ep|::domain_requires_terminator(@brace_kinds[..], "", false, false));
-    assert_true(!|ep|::domain_requires_terminator(@semi_kinds[..], "", false, false));
-    let access_semi: bool8 = match |ep|::classify_domain_access_policy(@semi_kinds[..], "", true, false) {
+    assert_true(|rules|::domain_requires_terminator(@brace_kinds[..], "", false, false));
+    assert_true(!|rules|::domain_requires_terminator(@semi_kinds[..], "", false, false));
+    let access_semi: bool8 = match |rules|::classify_domain_access_policy(@semi_kinds[..], "", true, false) {
         |rules|::DomainAccess::Semicolon -> true,
         _ -> false
     };

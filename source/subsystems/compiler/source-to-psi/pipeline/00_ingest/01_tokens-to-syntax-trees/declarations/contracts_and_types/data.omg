@@ -110,7 +110,7 @@ public machine parse_data_definition(
                     );
                     finish_carrier(source, stream, owner, target, storage, stack)
                 },
-                code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) || (code == |tokens|::KIND_IDENTIFIER && (|keywords|::lexeme_equals(word, "access") || |keywords|::lexeme_equals(word, "dropped"))) ->
+                code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "access")) ->
                     parse_default_domain(source, stream, rest, generation, owner, clauses.fact_count, clauses, storage, stack, |tokens|::COMPACT_MAX_TOKENS),
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
@@ -309,10 +309,6 @@ machine parse_default_domain(
         },
         |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "access") ->
             refused(stream, cursor, |expected|::DataError::DuplicateAccess),
-        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "dropped") ->
-            DataResult::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
-            },
         _ -> DataResult::Refused {
                 error: |expected|::token(stream, cursor, |input|::PUNCT_LEFT_BRACE)
             }

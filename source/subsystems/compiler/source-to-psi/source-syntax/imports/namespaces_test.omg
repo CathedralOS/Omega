@@ -1,9 +1,8 @@
-// Exercise the Rust declarations/namespaces.rs and domains.rs rules on
+// Exercise the Rust declarations/namespaces.rs rules on
 // admitted bytes, including the trivia that the cursor steps over.
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
-use {stage01_domain_propositions_and_namespaces}/domain_propositions_and_namespaces.omg as domains;
 use {stage01_domain_propositions_and_namespaces}/namespaces.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 
@@ -141,26 +140,4 @@ public machine test_missing_members_and_page_capacity()
             crash Trap;
         }
     }
-}
-
-machine route(
-    source: @[u8]
-) -> bool8
-    crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
-    let head: |input|::ParserCursor = lex(source, @mutable stream);
-    |domains|::is_legacy_authored_route(@stream, head)
-}
-
-public machine test_route_requires_an_identifier_head_and_semicolon()
-    satisfies NamespaceTests::run
-    crashes? Trap {
-    check(route("pkg::route;"));
-    check(route(" /*x*/ pkg /* y */ :: public :: route ;"));
-    check(!route("public::route;"));
-    check(!route("pkg::self;"));
-    check(!route("pkg.route;"));
-    check(!route("pkg::route"));
-    check(!route("single;"));
-    check(!route(";"));
 }
