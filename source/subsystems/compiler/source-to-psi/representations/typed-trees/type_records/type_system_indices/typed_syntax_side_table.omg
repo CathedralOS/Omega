@@ -474,6 +474,9 @@ public const SEALED_RUN_INIT_ZEROED_BYTES: u8 = 3u8;
 public const SEALED_RUN_RETIRE_BYTE_RUN: u8 = 4u8;
 public const SEALED_RUN_RETIRE_PLAIN: u8 = 5u8;
 public const SEALED_RUN_INIT_ZEROED: u8 = 6u8;
+public const SEALED_RUN_RETIRE_EMPTY: u8 = 7u8;
+public const SEALED_RUN_SPLIT: u8 = 8u8;
+public const SEALED_RUN_MERGE: u8 = 9u8;
 
 public data SealedRunBindings [copy] {
     as_slice: u32;
@@ -482,6 +485,9 @@ public data SealedRunBindings [copy] {
     retire_byte_run: u32;
     retire_plain: u32;
     initialize_zeroed: u32;
+    retire_empty: u32;
+    split: u32;
+    merge: u32;
 }
 
 public machine sealed_run_kind(
@@ -496,6 +502,9 @@ public machine sealed_run_kind(
         symbol == typed.sealed_run.retire_byte_run -> SEALED_RUN_RETIRE_BYTE_RUN,
         symbol == typed.sealed_run.retire_plain -> SEALED_RUN_RETIRE_PLAIN,
         symbol == typed.sealed_run.initialize_zeroed -> SEALED_RUN_INIT_ZEROED,
+        symbol == typed.sealed_run.retire_empty -> SEALED_RUN_RETIRE_EMPTY,
+        symbol == typed.sealed_run.split -> SEALED_RUN_SPLIT,
+        symbol == typed.sealed_run.merge -> SEALED_RUN_MERGE,
         _ -> SEALED_RUN_NONE
     }
 }
