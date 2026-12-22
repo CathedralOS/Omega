@@ -385,67 +385,79 @@ public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
     require_ok(!|lf|::check_bridge_hoist_operands_ok(true, @used_l1_body[..], 10u64, 11u64, 12u64, 13u64, 2u64, 3u64, @hoist_map[..], @defs_map[..]));
 
     // 4. Same-index SSA producer-consumer forwarding across B1 -> B2.
-    mutable b1_ops: [|lf|::BodyOpForwardingRow; 16];
+    mutable b1_ops: [|lf|::BodyOpForwardingRow; 1];
     b1_ops[0u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_WRITE_IV,
-        defined_value: 0u64,
+        defined_value: |lf|::ScalarDefinition::None,
         root_place: 5u64,
         scalar_type_tag: 1u64,
         written_value: 42u64,
         has_scalar_write_value: true,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
 
-    mutable b2_ops: [|lf|::BodyOpForwardingRow; 16];
+    mutable b2_ops: [|lf|::BodyOpForwardingRow; 4];
     // Op 0: read tmp[i] (same root 5, type 1) -> forwarded to 42 and skipped!
     b2_ops[0u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_READ_IV,
-        defined_value: 80u64,
+        defined_value: |lf|::ScalarDefinition::Value { id: 80u64 },
         root_place: 5u64,
         scalar_type_tag: 1u64,
         written_value: 0u64,
         has_scalar_write_value: false,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
     // Op 1: write tmp[i] in B2 -> invalidates forwarding for subsequent reads.
     b2_ops[1u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_WRITE_IV,
-        defined_value: 0u64,
+        defined_value: |lf|::ScalarDefinition::None,
         root_place: 5u64,
         scalar_type_tag: 1u64,
         written_value: 81u64,
         has_scalar_write_value: true,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
     // Op 2: second read tmp[i] after B2 write -> NOT forwarded.
     b2_ops[2u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_READ_IV,
-        defined_value: 82u64,
+        defined_value: |lf|::ScalarDefinition::Value { id: 82u64 },
         root_place: 5u64,
         scalar_type_tag: 1u64,
         written_value: 0u64,
         has_scalar_write_value: false,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
     // Op 3: iv2_next definition (value 99) -> skipped.
     b2_ops[3u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_OTHER,
-        defined_value: 99u64,
+        defined_value: |lf|::ScalarDefinition::Value { id: 99u64 },
         root_place: 0u64,
         scalar_type_tag: 0u64,
         written_value: 0u64,
         has_scalar_write_value: false,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
 
-    let fwd: |lf|::SsaForwardingPlan = |lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 4u64, 99u64);
+    mutable live: [|lf|::LiveForwardEntry; 1];
+    mutable pairs: [|lf|::ForwardedPair; 1];
+    mutable skipped: [u64; 2];
+    // A replaced read consumes no operands in the fused loop.
+    b2_ops[0].uses_unavailable_value = true;
+    let fwd: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
+        @b1_ops[..],
+        @b2_ops[..],
+        99u64,
+        @mutable live[..],
+        @mutable pairs[..],
+        @mutable skipped[..]
+    );
     require_ok(fwd.valid && fwd.forwarded_count == 1u64 && fwd.skipped_count == 2u64);
-    require_ok(fwd.forwarded[0u64].read_value == 80u64 && fwd.forwarded[0u64].forwarded_value == 42u64);
-    require_ok(fwd.skipped_indices[0u64] == 0u64 && fwd.skipped_indices[1u64] == 3u64);
+    require_ok(pairs[0u64].read_value == 80u64 && pairs[0u64].forwarded_value == 42u64);
+    require_ok(skipped[0u64] == 0u64 && skipped[1u64] == 3u64);
 
     // Non-skipped op using iv2_next invalidates the plan.
-    b2_ops[2u64].uses_iv2_next = true;
-    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 4u64, 99u64).valid);
+    b2_ops[2u64].uses_unavailable_value = true;
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], @b2_ops[..], 99u64, @mutable live[..], @mutable pairs[..], @mutable skipped[..]).valid);
 }
 
 public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
@@ -536,33 +548,45 @@ public machine test_admit_lowering_fail_closed()
     require_ok(|lf|::check_cross_loop_dependence_flat_map(@ok_access[..], @bad_idx_kind[..], @mutable scratch[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
 
     // loop_fusion: unknown op_kind in b1_ops or b2_ops must invalidate plan_body2_ssa_forwarding.
-    mutable b1_ops: [|lf|::BodyOpForwardingRow; 16];
-    mutable b2_ops: [|lf|::BodyOpForwardingRow; 16];
+    mutable b1_ops: [|lf|::BodyOpForwardingRow; 1];
+    mutable b2_ops: [|lf|::BodyOpForwardingRow; 1];
     b1_ops[0u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_WRITE_IV,
-        defined_value: 0u64,
+        defined_value: |lf|::ScalarDefinition::None,
         root_place: 1u64,
         scalar_type_tag: 1u64,
         written_value: 10u64,
         has_scalar_write_value: true,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
     b2_ops[0u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_READ_IV,
-        defined_value: 20u64,
+        defined_value: |lf|::ScalarDefinition::Value { id: 20u64 },
         root_place: 1u64,
         scalar_type_tag: 1u64,
         written_value: 0u64,
         has_scalar_write_value: false,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
-    require_ok(|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 1u64, 99u64).valid);
-    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[0u64..0u64], 1u64, @b2_ops[..], 1u64, 99u64).valid);
+    mutable live: [|lf|::LiveForwardEntry; 1];
+    mutable pairs: [|lf|::ForwardedPair; 1];
+    mutable skipped: [u64; 1];
+    require_ok(|lf|::plan_body2_ssa_forwarding(@b1_ops[..], @b2_ops[..], 99, @mutable live[..], @mutable pairs[..], @mutable skipped[..]).valid);
+    // An empty producer cannot satisfy a read from stale scratch.
+    let empty: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
+        @b1_ops[..0],
+        @b2_ops[..],
+        99,
+        @mutable live[..],
+        @mutable pairs[..],
+        @mutable skipped[..]
+    );
+    require_ok(empty.valid && empty.forwarded_count == 0 && empty.skipped_count == 0);
     b1_ops[0u64].op_kind = 99u8;
-    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 1u64, 99u64).valid);
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], @b2_ops[..], 99u64, @mutable live[..], @mutable pairs[..], @mutable skipped[..]).valid);
     b1_ops[0u64].op_kind = |lf|::BODY_OP_WRITE_IV;
     b2_ops[0u64].op_kind = 99u8;
-    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], 1u64, @b2_ops[..], 1u64, 99u64).valid);
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops[..], @b2_ops[..], 99u64, @mutable live[..], @mutable pairs[..], @mutable skipped[..]).valid);
 
     // component_suppliers: unknown AssumptionRow.kind must fail closed with CS_ERR_INVALID_ASSUMPTION_KIND.
     let ok_assumptions: [|cs|::AssumptionRow; 2] = [
@@ -1158,71 +1182,71 @@ machine fill_unbounded_b1_b2_ops(
     b2_ops: @mutable [|lf|::BodyOpForwardingRow],
     index: u64
 )
-    requires b1_ops.length == 24u64 && b2_ops.length == 26u64 && index <= 24u64
+    requires b1_ops.length == 24u64 && b2_ops.length == 27u64 && index <= 24u64
     terminates by 24u64 - index {
     transition index < 24u64 {
         false -> {},
         true -> {
             b1_ops[index] = |lf|::BodyOpForwardingRow {
                 op_kind: |lf|::BODY_OP_WRITE_IV,
-                defined_value: 0u64,
+                defined_value: |lf|::ScalarDefinition::None,
                 root_place: 100u64 + index,
                 scalar_type_tag: 1u64,
                 written_value: 1000u64 + index,
                 has_scalar_write_value: true,
-                uses_iv2_next: false
+                uses_unavailable_value: false
             };
             b2_ops[index] = |lf|::BodyOpForwardingRow {
                 op_kind: |lf|::BODY_OP_READ_IV,
-                defined_value: 2000u64 + index,
+                defined_value: |lf|::ScalarDefinition::Value { id: 2000u64 + index },
                 root_place: 100u64 + index,
                 scalar_type_tag: 1u64,
                 written_value: 0u64,
                 has_scalar_write_value: false,
-                uses_iv2_next: false
+                uses_unavailable_value: false
             };
             fill_unbounded_b1_b2_ops(b1_ops, b2_ops, index + 1u64)
         }
     }
 }
 
-public machine test_unbounded_body2_ssa_forwarding_into()
+public machine test_unbounded_body2_ssa_forwarding()
     satisfies AdmitLoweringTests::run
     crashes? Trap {
-    // 24 distinct root places exceed both MAX_LOOP_OPS (16) and MAX_LIVE_FORWARDS (16).
     mutable b1_ops: [|lf|::BodyOpForwardingRow; 24];
-    mutable b2_ops: [|lf|::BodyOpForwardingRow; 26];
+    mutable b2_ops: [|lf|::BodyOpForwardingRow; 27];
     fill_unbounded_b1_b2_ops(@mutable b1_ops[..], @mutable b2_ops[..], 0u64);
     // Append an iv2_next definition (skipped, not forwarded) and a write that invalidates place 100.
     b2_ops[24u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_OTHER,
-        defined_value: 9999u64,
+        defined_value: |lf|::ScalarDefinition::Value { id: 9999u64 },
         root_place: 0u64,
         scalar_type_tag: 0u64,
         written_value: 0u64,
         has_scalar_write_value: false,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
     b2_ops[25u64] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_WRITE_OTHER,
-        defined_value: 0u64,
+        defined_value: |lf|::ScalarDefinition::None,
         root_place: 100u64,
         scalar_type_tag: 0u64,
         written_value: 0u64,
         has_scalar_write_value: false,
-        uses_iv2_next: false
+        uses_unavailable_value: false
     };
 
+    // The later read cannot forward after the intervening write.
+    b2_ops[26] = b2_ops[0];
+    b2_ops[26].defined_value = |lf|::ScalarDefinition::Value { id: 3000 };
     mutable live_scratch: [|lf|::LiveForwardEntry; 24];
     mutable out_fwd: [|lf|::ForwardedPair; 24];
     mutable out_skip: [u64; 25];
 
     // Positive twin: all 24 reads forward and 25 ops (24 reads + iv2_next) are skipped.
-    let ok: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+    let ok: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
         @b1_ops[..],
-        24u64,
         @b2_ops[..],
-        26u64,
         9999u64,
         @mutable live_scratch[..],
         @mutable out_fwd[..],
@@ -1233,58 +1257,95 @@ public machine test_unbounded_body2_ssa_forwarding_into()
     require_ok(ok.skipped_count == 25u64);
     require_ok(out_fwd[23u64].read_value == 2023u64 && out_fwd[23u64].forwarded_value == 1023u64 && out_fwd[23u64].op_index == 23u64);
     require_ok(out_skip[24u64] == 24u64);
-    require_ok(!live_scratch[0u64].active);
 
     // Negative twin 1: undersized live_entries_scratch fails closed.
-    let short_live: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+    let short_live: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
         @b1_ops[..],
-        24u64,
         @b2_ops[..],
-        26u64,
         9999u64,
         @mutable live_scratch[0u64..23u64],
         @mutable out_fwd[..],
         @mutable out_skip[..]
     );
-    require_ok(!short_live.valid);
+    require_ok(!short_live.valid && short_live.forwarded_count == 0 && short_live.skipped_count == 0);
 
     // Negative twin 2: undersized out_forwarded fails closed.
-    let short_fwd: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+    let short_fwd: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
         @b1_ops[..],
-        24u64,
         @b2_ops[..],
-        26u64,
         9999u64,
         @mutable live_scratch[..],
         @mutable out_fwd[0u64..23u64],
         @mutable out_skip[..]
     );
-    require_ok(!short_fwd.valid);
+    require_ok(!short_fwd.valid && short_fwd.forwarded_count == 0 && short_fwd.skipped_count == 0);
 
     // Negative twin 3: undersized out_skipped_indices fails closed.
-    let short_skip: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+    let short_skip: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
         @b1_ops[..],
-        24u64,
         @b2_ops[..],
-        26u64,
         9999u64,
         @mutable live_scratch[..],
         @mutable out_fwd[..],
         @mutable out_skip[0u64..24u64]
     );
-    require_ok(!short_skip.valid);
+    require_ok(!short_skip.valid && short_skip.forwarded_count == 0 && short_skip.skipped_count == 0);
 
     // Negative twin 4: non-skipped use of iv2_next fails closed.
-    b2_ops[25u64].uses_iv2_next = true;
-    let bad_iv2: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+    b2_ops[25u64].uses_unavailable_value = true;
+    let bad_iv2: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
         @b1_ops[..],
-        24u64,
         @b2_ops[..],
-        26u64,
         9999u64,
         @mutable live_scratch[..],
         @mutable out_fwd[..],
         @mutable out_skip[..]
     );
-    require_ok(!bad_iv2.valid);
+    require_ok(!bad_iv2.valid && bad_iv2.forwarded_count == 0 && bad_iv2.skipped_count == 0);
+}
+
+public machine test_forwarding_reuses_invalidated_places_and_keeps_scalar_zero()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap {
+    mutable producer: [|lf|::BodyOpForwardingRow; 3];
+    producer[0] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_WRITE_IV,
+        defined_value: |lf|::ScalarDefinition::None,
+        root_place: 1,
+        written_value: 10,
+        has_scalar_write_value: true,
+        ..
+    };
+    producer[1] = producer[0];
+    producer[1].has_scalar_write_value = false;
+    producer[2] = producer[0];
+    producer[2].root_place = 2;
+    producer[2].written_value = 20;
+    mutable consumer: [|lf|::BodyOpForwardingRow; 3];
+    consumer[0] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_READ_IV,
+        defined_value: |lf|::ScalarDefinition::Value { id: 30 },
+        root_place: 2,
+        ..
+    };
+    consumer[1] = producer[2];
+    consumer[2] = consumer[0];
+    consumer[2].defined_value = |lf|::ScalarDefinition::Value { id: 31 };
+    mutable live: [|lf|::LiveForwardEntry; 1];
+    mutable pairs: [|lf|::ForwardedPair; 1];
+    mutable skipped: [u64; 1];
+    // The write defines no scalar. It must invalidate even if iv_next is zero.
+    let plan: |lf|::SsaForwardingSummary = |lf|::plan_body2_ssa_forwarding(
+        @producer[..],
+        @consumer[..],
+        0,
+        @mutable live[..],
+        @mutable pairs[..],
+        @mutable skipped[..]
+    );
+    require_ok(plan.valid && plan.skipped_count == 1 && skipped[0] == 0);
+    require_ok(plan.forwarded_count == 1 && pairs[0].forwarded_value == 20 && pairs[0].read_value == 30);
+    consumer[0].scalar_type_tag = 9;
+    consumer[0].uses_unavailable_value = true;
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@producer[..], @consumer[..], 0, @mutable live[..], @mutable pairs[..], @mutable skipped[..]).valid);
 }
