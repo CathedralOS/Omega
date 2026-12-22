@@ -97,7 +97,15 @@ machine translate_machine_blocks(
                     let output_block_slot: u64 = workspace.input.blocks.count;
                     match inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM {
                         true -> {
-                            workspace.join_moved = zero_value::<[bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
+                            let dirty_joins: u64 = match workspace.dirty_join_place_count <= workspace.join_moved.length {
+                                true -> workspace.dirty_join_place_count,
+                                false -> workspace.join_moved.length
+                            };
+                            clear_join_moved(@mutable workspace.join_moved[..dirty_joins], 0);
+                            workspace.dirty_join_place_count = match workspace.input.structural_place_count <= workspace.join_moved.length {
+                                true -> workspace.input.structural_place_count,
+                                false -> workspace.join_moved.length
+                            };
                         },
                         false -> {}
                     };
@@ -467,5 +475,20 @@ machine translate_machine_blocks(
                 }
             }
         }
+    }
+}
+
+machine clear_join_moved(
+    slots: @mutable [bool8],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
+        true -> {
+            slots[index] = false;
+            clear_join_moved(slots, index + 1)
+        },
+        false -> {}
     }
 }

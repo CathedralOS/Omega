@@ -20,7 +20,7 @@ Follow [machine numbering and signatures](production/publication/machines.omg) i
 
 ## Program size
 
-[Publication tables](../../../../psi/artifact/codec/publication/canonical_publish.omg) hold one whole program. A program with no machines returns `CANONICAL_PUB_EMPTY`. A valid program that outgrows a table returns `CANONICAL_PUB_CAPACITY`. An emitter that finds its table full sets `exhausted` on the input, so the final status does not blame the operand it could not store. `CANONICAL_PUB_INVALID_OPERAND` means the operand itself was refused.
+[Publication tables](../../../../psi/artifact/codec/publication/canonical_publish.omg) hold one whole program, writing semantic bytes directly into the caller's output buffer at the fixed 35-byte envelope header offset without a duplicate 128 MiB buffer, and clearing Stage 07 scratch arrays O(dirty) so untouched demand-zero pages stay unfaulted. A program with no machines returns `CANONICAL_PUB_EMPTY`. A valid program that outgrows a table returns `CANONICAL_PUB_CAPACITY`. An emitter that finds its table full sets `exhausted` on the input, so the final status does not blame the operand it could not store. `CANONICAL_PUB_INVALID_OPERAND` means the operand itself was refused.
 
 [Scalar inspection](../../../../psi/artifact/codec/inspection/scalar_inspection.omg) reads the program back. It finds recursive calls with [one pass over the call graph](../../../../psi/artifact/codec/inspection/call_components.omg). The [program size tests](../../../../../../../tests/compiler/program_size/build.omg) publish and read back programs up to the machine limit.
 

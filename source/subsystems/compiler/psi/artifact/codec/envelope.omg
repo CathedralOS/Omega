@@ -5,6 +5,8 @@ use {wire}/cursor.omg as cur;
 use publication/closed_module.omg as cm;
 
 public const ARTIFACT_FORMAT_MARKER: u16 = 4u16;
+// Fixed header prefix when has_debug == false: magic (8) + marker (2) + semantic_len (8) + opt_len (8) + has_debug (1) + pub_len (8).
+public const ENVELOPE_HEADER_BYTES_NO_DEBUG: u64 = 35u64;
 public const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = ARTIFACT_FORMAT_MARKER;
 
 public const ENV_OK: u8 = 0u8;
@@ -293,6 +295,56 @@ public machine envelope_encode(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Seals a PSIART v4 envelope in place when semantic_len bytes have already been
+// written into out[ENVELOPE_HEADER_BYTES_NO_DEBUG..ENVELOPE_HEADER_BYTES_NO_DEBUG + semantic_len].
+public machine envelope_seal_no_debug(
+    semantic_len: u64,
+    optimization_bytes: @[u8],
+    publication_bytes: @[u8],
+    out: @mutable [u8]
+) -> EnvelopeEncodeResult {
+    transition out.length < ENVELOPE_HEADER_BYTES_NO_DEBUG || semantic_len > out.length - ENVELOPE_HEADER_BYTES_NO_DEBUG {
+        true -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
+        _ -> {
+            let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
+            let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @magic[..]);
+            let w1: |cb|::WriteResult = match w0.ok {
+                true -> |cb|::write_u16(out, w0.next_pos, ARTIFACT_FORMAT_MARKER),
+                _ -> w0
+            };
+            let w2: |cb|::WriteResult = match w1.ok {
+                true -> |cb|::write_u64(out, w1.next_pos, semantic_len),
+                _ -> w1
+            };
+            let w3: |cb|::WriteResult = match w2.ok {
+                true -> |cb|::write_u64(out, w2.next_pos, optimization_bytes.length),
+                _ -> w2
+            };
+            let w4: |cb|::WriteResult = match w3.ok {
+                true -> |cb|::write_byte(out, w3.next_pos, 0u8),
+                _ -> w3
+            };
+            let w5: |cb|::WriteResult = match w4.ok {
+                true -> |cb|::write_u64(out, w4.next_pos, publication_bytes.length),
+                _ -> w4
+            };
+            let tail_start: u64 = ENVELOPE_HEADER_BYTES_NO_DEBUG + semantic_len;
+            let w6: |cb|::WriteResult = match w5.ok && w5.next_pos == ENVELOPE_HEADER_BYTES_NO_DEBUG {
+                true -> |cb|::write_bytes(out, tail_start, optimization_bytes),
+                _ -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+            };
+            let w7: |cb|::WriteResult = match w6.ok {
+                true -> |cb|::write_bytes(out, w6.next_pos, publication_bytes),
+                _ -> w6
+            };
+            match w7.ok {
+                true -> EnvelopeEncodeResult { status: ENV_OK, written: w7.next_pos },
+                _ -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 }
             }
         }
     }

@@ -19,6 +19,7 @@ use publication/structural_arguments.omg;
 machine write_machine_signature(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64,
     machine_index: u64,
     spec: |canon|::PublishedMachineSpec
@@ -26,33 +27,35 @@ machine write_machine_signature(
     requires machine_index < |canon|::CANONICAL_MAX_MACHINES {
     let ds: u64 = scratch.decl_start[machine_index];
     let de: u64 = scratch.decl_end[machine_index];
-    transition !(ds < de && de <= offset && offset <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES) || spec.param_count > |canon|::CANONICAL_MAX_PARAMS {
+    transition !(ds < de && de <= offset && offset <= semantic_out.length) || spec.param_count > |canon|::CANONICAL_MAX_PARAMS {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             let decl_len: u64 = de - ds;
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], offset, spec.id);
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
             let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w0.next_pos, 1u8),
+                true -> |codec_bytes|::write_byte(semantic_out, w0.next_pos, 1u8),
                 _ -> w0
             };
-            let w2: |codec_bytes|::WriteResult = match w1.ok && w1.next_pos <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES && decl_len <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES - w1.next_pos
-                    && ds <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES && decl_len <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES - ds {
+            let cap: u64 = semantic_out.length;
+            let p1: u64 = w1.next_pos;
+            let w2: |codec_bytes|::WriteResult = match w1.ok && p1 <= cap && decl_len <= cap - p1 && decl_len <= 18446744073709551615u64 - p1
+                    && ds <= cap && decl_len <= cap - ds {
                 true -> {
-                    copy_self_bytes(@mutable scratch.semantic_bytes[..], w1.next_pos, ds, decl_len, 0u64);
-                    |codec_bytes|::WriteResult { ok: true, next_pos: w1.next_pos + decl_len }
+                    copy_self_bytes(semantic_out, p1, ds, decl_len, 0u64);
+                    |codec_bytes|::WriteResult { ok: true, next_pos: p1 + decl_len }
                 },
                 _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             };
             let w3: |codec_bytes|::WriteResult = match w2.ok {
-                true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w2.next_pos, 0u8),
+                true -> |codec_bytes|::write_byte(semantic_out, w2.next_pos, 0u8),
                 _ -> w2
             };
             let w4: |codec_bytes|::WriteResult = match w3.ok {
-                true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w3.next_pos, spec.param_count as u32),
+                true -> |codec_bytes|::write_u32(semantic_out, w3.next_pos, spec.param_count as u32),
                 _ -> w3
             };
             let w5: |codec_bytes|::WriteResult = match w4.ok && spec.first_param <= |canon|::CANONICAL_MAX_PARAMS && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param {
-                true -> write_sig_params(input, @mutable scratch.semantic_bytes[..], w4.next_pos, spec.first_param, spec.param_count, 0u64),
+                true -> write_sig_params(input, semantic_out, w4.next_pos, spec.first_param, spec.param_count, 0u64),
                 _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             };
             let w67: |codec_bytes|::WriteResult = match w5.ok {
@@ -60,13 +63,9 @@ machine write_machine_signature(
                 true ->
                     match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
                         true -> {
-                            let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
-                                @mutable scratch.semantic_bytes[..],
-                                w5.next_pos,
-                                spec.param_count as u32
-                            );
+                            let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, w5.next_pos, spec.param_count as u32);
                             match w6.ok {
-                                true -> write_param_order(@mutable scratch.semantic_bytes[..], w6.next_pos, spec.param_count),
+                                true -> write_param_order(semantic_out, w6.next_pos, spec.param_count),
                                 _ -> w6
                             }
                         },
@@ -77,14 +76,9 @@ machine write_machine_signature(
                                     && poc <= input.machine_param_order_count - pof && pof <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && poc <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER - pof {
                                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                                 true -> {
-                                    let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w5.next_pos, poc as u32);
+                                    let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, w5.next_pos, poc as u32);
                                     match w6.ok {
-                                        true ->
-                                            |codec_bytes|::write_bytes(
-                                                @mutable scratch.semantic_bytes[..],
-                                                w6.next_pos,
-                                                @input.machine_param_order[pof..pof + poc]
-                                            ),
+                                        true -> |codec_bytes|::write_bytes(semantic_out, w6.next_pos, @input.machine_param_order[pof..pof + poc]),
                                         _ -> w6
                                     }
                                 }
@@ -96,7 +90,7 @@ machine write_machine_signature(
                 true ->
                     |structural_arguments|::write_structural_param_list(
                         input,
-                        @mutable scratch.semantic_bytes[..],
+                        semantic_out,
                         w67.next_pos,
                         spec.first_structural_param as u64,
                         spec.structural_param_count as u64
@@ -111,12 +105,12 @@ machine write_machine_signature(
                         },
                         false -> {}
                     };
-                    write_sig_result(input, @mutable scratch.semantic_bytes[..], w8.next_pos, spec, @mutable scratch.ref_origin_cache)
+                    write_sig_result(input, semantic_out, w8.next_pos, spec, @mutable scratch.ref_origin_cache)
                 },
                 _ -> w8
             };
             match w9.ok {
-                true -> write_contract_tail(input, @mutable scratch.semantic_bytes[..], w9.next_pos, spec),
+                true -> write_contract_tail(input, semantic_out, w9.next_pos, spec),
                 _ -> w9
             }
         }

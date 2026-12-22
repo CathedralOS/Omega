@@ -11,6 +11,7 @@ use publication/publication_lists.omg;
 machine write_services(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     transition input.service_count <= |canon|::CANONICAL_MAX_SERVICES && input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
@@ -19,9 +20,9 @@ machine write_services(
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
-            let s0: u8 = |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.service_count);
+            let s0: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.service_count);
             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> walk_services_out(input, scratch, @mutable writer, 0u64),
+                true -> walk_services_out(input, scratch, semantic_out, @mutable writer, 0u64),
                 false -> s0
             };
             match s1 == |decl_err|::CODEC_OK {
@@ -33,28 +34,29 @@ machine write_services(
 
     machine walk_services_out(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @mutable |canon|::CanonicalPublishScratch,
+        scratch: @|canon|::CanonicalPublishScratch,
+        semantic_out: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         svc_index: u64
     ) -> u8
         requires svc_index <= input.service_count, input.service_count <= |canon|::CANONICAL_MAX_SERVICES, input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
         terminates by input.service_count - svc_index {
-        transition svc_index == input.service_count {
-            true -> |decl_err|::CODEC_OK,
-            _ -> {
+        transition svc_index < input.service_count {
+            false -> |decl_err|::CODEC_OK,
+            true -> {
                 let spec: |canon|::PublishedServiceSpec = input.services[svc_index];
                 transition spec.first_parent <= input.service_parent_count && spec.parent_count <= input.service_parent_count - spec.first_parent {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
                         let s: u8 = |sreach|::encode_service(
                             writer,
-                            @mutable scratch.semantic_bytes[..],
+                            semantic_out,
                             spec.id,
                             scratch.service_id_idx[svc_index],
                             @input.service_parents[spec.first_parent..spec.first_parent + spec.parent_count]
                         );
                         match s == |decl_err|::CODEC_OK {
-                            true -> walk_services_out(input, scratch, writer, svc_index + 1u64),
+                            true -> walk_services_out(input, scratch, semantic_out, writer, svc_index + 1u64),
                             false -> s
                         }
                     }
@@ -67,6 +69,7 @@ machine write_services(
 machine write_root_service_reach(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     transition input.root_service_reach_concrete_count <= |canon|::CANONICAL_MAX_ROOT_REACH && input.root_reach_dep_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEPS
@@ -77,12 +80,12 @@ machine write_root_service_reach(
             writer.offset = offset;
             let s0: u8 = |sreach|::encode_root_service_reach_with_deps(
                 @mutable writer,
-                @mutable scratch.semantic_bytes[..],
+                semantic_out,
                 @input.root_service_reach_concrete[0u64..input.root_service_reach_concrete_count],
                 input.root_reach_dep_count
             );
             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                true -> walk_reach_deps_out(input, scratch, @mutable writer, 0u64),
+                true -> walk_reach_deps_out(input, scratch, semantic_out, @mutable writer, 0u64),
                 false -> s0
             };
             match s1 == |decl_err|::CODEC_OK {
@@ -94,27 +97,28 @@ machine write_root_service_reach(
 
     machine walk_reach_deps_out(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @mutable |canon|::CanonicalPublishScratch,
+        scratch: @|canon|::CanonicalPublishScratch,
+        semantic_out: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         dep_index: u64
     ) -> u8
         requires dep_index <= input.root_reach_dep_count, input.root_reach_dep_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEPS, input.root_reach_dep_bound_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS
         terminates by input.root_reach_dep_count - dep_index {
-        transition dep_index == input.root_reach_dep_count {
-            true -> |decl_err|::CODEC_OK,
-            _ -> {
+        transition dep_index < input.root_reach_dep_count {
+            false -> |decl_err|::CODEC_OK,
+            true -> {
                 let dep: |canon|::PublishedRootReachDependencySpec = input.root_reach_deps[dep_index];
                 transition dep.first_bound <= input.root_reach_dep_bound_count && dep.bound_count <= input.root_reach_dep_bound_count - dep.first_bound {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
                         let st: u8 = |sreach|::encode_reach_dependency(
                             writer,
-                            @mutable scratch.semantic_bytes[..],
+                            semantic_out,
                             scratch.root_reach_dep_id_idx[dep_index],
                             @input.root_reach_dep_bounds[dep.first_bound..dep.first_bound + dep.bound_count]
                         );
                         match st == |decl_err|::CODEC_OK {
-                            true -> walk_reach_deps_out(input, scratch, writer, dep_index + 1u64),
+                            true -> walk_reach_deps_out(input, scratch, semantic_out, writer, dep_index + 1u64),
                             false -> st
                         }
                     }
@@ -173,22 +177,23 @@ machine collect_boundary_requires(
 machine write_provider_catalog(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
     writer.offset = offset;
     transition {
-        |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], 0) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
-        |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.candidate_count) != |decl_err|::CODEC_OK ->
-            |codec_bytes|::WriteResult { .. },
-        !write_candidates(input, scratch, @mutable writer, 0) -> |codec_bytes|::WriteResult { .. },
-        _ -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], writer.offset, 3)
+        |decl_wire|::write_len(@mutable writer, semantic_out, 0) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
+        |decl_wire|::write_len(@mutable writer, semantic_out, input.candidate_count) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
+        !write_candidates(input, scratch, semantic_out, @mutable writer, 0) -> |codec_bytes|::WriteResult { .. },
+        _ -> |publication_lists|::write_zero_u32s(semantic_out, writer.offset, 3)
     }
 }
 
 machine write_candidates(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     index: u64
 ) -> bool8
@@ -226,7 +231,7 @@ machine write_candidates(
                             collect_boundary_requires(input, d, m, 0, @mutable domains[..]);
                             transition |candidates|::write(
                                     writer,
-                                    @mutable scratch.semantic_bytes[..],
+                                    semantic_out,
                                     row,
                                     keys,
                                     @body.package_key,
@@ -235,7 +240,7 @@ machine write_candidates(
                                     @input.machine_service_ids[s..s + k]
                                 ) {
                                 false -> false,
-                                true -> write_candidates(input, scratch, writer, index + 1)
+                                true -> write_candidates(input, scratch, semantic_out, writer, index + 1)
                             }
                         }
                     }
@@ -248,6 +253,7 @@ machine write_candidates(
 machine write_boundary_machines(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     transition input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES && input.boundary_param_order_count <= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER
@@ -260,9 +266,9 @@ machine write_boundary_machines(
                 _ -> {
                     mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
                     writer.offset = offset;
-                    let s0: u8 = |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.boundary_machine_count);
+                    let s0: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.boundary_machine_count);
                     let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                        true -> walk_boundary_machines_out(input, scratch, @mutable writer, 0u64),
+                        true -> walk_boundary_machines_out(input, scratch, semantic_out, @mutable writer, 0u64),
                         false -> s0
                     };
                     match s1 == |decl_err|::CODEC_OK {
@@ -277,6 +283,7 @@ machine write_boundary_machines(
     machine walk_boundary_machines_out(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
+        semantic_out: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         bm_index: u64
     ) -> u8
@@ -357,7 +364,7 @@ machine write_boundary_machines(
                                             true ->
                                                 |acall|::encode_boundary_machine_with_scalar_requires(
                                                     writer,
-                                                    @mutable scratch.semantic_bytes[..],
+                                                    semantic_out,
                                                     @hdr,
                                                     @scratch.boundary_sources[bm_index],
                                                     @scratch.boundary_parameter_types[fpo..fpo + poc],
@@ -372,7 +379,7 @@ machine write_boundary_machines(
                                                 )
                                         };
                                         match st == |decl_err|::CODEC_OK {
-                                            true -> walk_boundary_machines_out(input, scratch, writer, bm_index + 1u64),
+                                            true -> walk_boundary_machines_out(input, scratch, semantic_out, writer, bm_index + 1u64),
                                             false -> st
                                         }
                                     }

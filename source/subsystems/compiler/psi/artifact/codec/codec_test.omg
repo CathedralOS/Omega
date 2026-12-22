@@ -1353,8 +1353,8 @@ public machine test_public_contracts(
         requires header <= 32
         crashes? Trap {
         let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-        require_ok(result.ok && bufs.scratch.decl_start[0] <= 65472);
-        same(@bufs.scratch.semantic_bytes[..], bufs.scratch.decl_start[0] + header, expected, 0)
+        require_ok(result.ok && bufs.scratch.decl_start[0] <= 16285);
+        same(@bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], bufs.scratch.decl_start[0] + header, expected, 0)
     }
 
     machine same(
@@ -1363,7 +1363,7 @@ public machine test_public_contracts(
         expected: @[u8; 32],
         offset: u64
     ) -> bool8
-        requires start <= 65504, 65536 <= encoded.length, offset <= 32
+        requires start <= 16317, 16349 <= encoded.length, offset <= 32
         terminates by 32 - offset {
         transition {
             offset == 32 -> true,
@@ -1565,23 +1565,84 @@ public machine test_published_boolean_storage_widths(
 // The published system Build needs 1,468,673 semantic bytes. Its native
 // commits carry two scalar arguments. Write that operand span at the end
 // of the actual semantic buffer and reject a one-byte shortfall atomically.
+// Sealing in place after writing semantic bytes at ENVELOPE_HEADER_BYTES_NO_DEBUG
+// must match envelope_encode byte for byte and reject a one-byte shortfall.
+public machine test_envelope_seal_no_debug_matches_envelope_encode(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap {
+    let semantic_payload: [u8; 7] = [11u8, 22u8, 33u8, 44u8, 55u8, 66u8, 77u8];
+    let optimization_payload: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    let publication_payload: [u8; 4] = [9u8, 8u8, 7u8, 6u8];
+    let empty_debug: [u8; 0] = [];
+    mutable expected_buf: [u8; 64];
+    let encoded: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
+        @semantic_payload[..],
+        @optimization_payload[..],
+        false,
+        @empty_debug[..],
+        true,
+        @publication_payload[..],
+        @mutable expected_buf[..]
+    );
+    require_ok(encoded.status == |env|::ENV_OK && encoded.written == |env|::ENVELOPE_HEADER_BYTES_NO_DEBUG + 7u64 + 5u64 + 4u64);
+
+    mutable sealed_buf: [u8; 64];
+    copy_payload(@mutable sealed_buf[..], |env|::ENVELOPE_HEADER_BYTES_NO_DEBUG, @semantic_payload[..], 0u64);
+    let short_res: |env|::EnvelopeEncodeResult = |env|::envelope_seal_no_debug(
+        semantic_payload.length,
+        @optimization_payload[..],
+        @publication_payload[..],
+        @mutable sealed_buf[..encoded.written - 1u64]
+    );
+    require_ok(short_res.status == |env|::ENV_BUFFER_TOO_SMALL && short_res.written == 0u64);
+
+    let sealed: |env|::EnvelopeEncodeResult = |env|::envelope_seal_no_debug(
+        semantic_payload.length,
+        @optimization_payload[..],
+        @publication_payload[..],
+        @mutable sealed_buf[..]
+    );
+    require_ok(sealed.status == |env|::ENV_OK && sealed.written == encoded.written);
+    require_ok(slices_eq(@expected_buf[..encoded.written], @sealed_buf[..sealed.written]));
+
+    machine copy_payload(
+        destination: @mutable [u8],
+        start: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && start <= destination.length && source.length <= destination.length - start
+        terminates by source.length - index {
+        transition index < source.length {
+            true -> {
+                destination[start + index] = source[index];
+                copy_payload(destination, start, source, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_system_build_semantic_writer_capacity(
     bufs: @mutable PublishTestBufs
 )
     satisfies PublishTests::constructor_limits
     crashes? Trap {
-    let limit: u64 = bufs.scratch.semantic_bytes.length;
-    require_ok(limit == |canon|::CANONICAL_MAX_SEMANTIC_BYTES && limit == 134217728);
+    let limit: u64 = |canon|::CANONICAL_MAX_SEMANTIC_BYTES;
+    require_ok(limit == 134217728);
     mutable optimization: |loading|::OptExecEncodeResult;
     require_ok(|env|::envelope_encoded_len(limit, optimization.bytes.length, false, 0, true, bufs.scratch.pub_bytes.length) <= |canon|::CANONICAL_MAX_ARTIFACT_BYTES);
     // Tag, boundary ID, four list lengths and the two scalar IDs.
-    let start: u64 = limit - 41;
+    let art_len: u64 = bufs.artifact.length;
+    let start: u64 = art_len - 41;
     mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { role: |decl_wire|::ROLE_CLOSED_PUBLICATION, offset: start };
-    bufs.scratch.semantic_bytes[start] = 0;
-    require_ok(write_call(@mutable writer, @mutable bufs.scratch.semantic_bytes[..limit - 1]) == |decl_err|::CODEC_ERR_UNEXPECTED_END);
-    require_ok(writer.offset == start && bufs.scratch.semantic_bytes[start] == 0);
-    require_ok(write_call(@mutable writer, @mutable bufs.scratch.semantic_bytes[..]) == |decl_err|::CODEC_OK);
-    require_ok(writer.offset == limit && bufs.scratch.semantic_bytes[start] == |sop_enc|::OP_BOUNDARY_CALL);
+    bufs.artifact[start] = 0;
+    require_ok(write_call(@mutable writer, @mutable bufs.artifact[..art_len - 1]) == |decl_err|::CODEC_ERR_UNEXPECTED_END);
+    require_ok(writer.offset == start && bufs.artifact[start] == 0);
+    require_ok(write_call(@mutable writer, @mutable bufs.artifact[..]) == |decl_err|::CODEC_OK);
+    require_ok(writer.offset == art_len && bufs.artifact[start] == |sop_enc|::OP_BOUNDARY_CALL);
 
     machine write_call(
         writer: @mutable |decl_wire|::WireWriter,
@@ -6773,10 +6834,10 @@ public machine test_canonical_publish_machine_effects_and_reaches(
 
     let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let art_len: u64 = pub_res.written;
-    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64 && bufs.scratch.decl_start[0] <= 65472u64);
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64 && bufs.scratch.decl_start[0] <= 16285u64);
 
     mutable base_digest: [u8; 32];
-    copy_digest_32(@mutable base_digest, @bufs.scratch.semantic_bytes[..], bufs.scratch.decl_start[0] + 24u64, 0u64);
+    copy_digest_32(@mutable base_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], bufs.scratch.decl_start[0] + 24u64, 0u64);
 
     let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
     require_ok(decoded_env.status == |env|::ENV_OK);
@@ -6808,10 +6869,10 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     check_entries(bufs, @mutable tables, false, 1);
     let inferred: u64 = bufs.scratch.decl_start[0];
     mutable inferred_digest: [u8; 32];
-    match inferred <= 65472u64 {
+    match inferred <= 16285u64 {
         true -> {
-            require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], inferred + 24, 0));
-            copy_digest_32(@mutable inferred_digest, @bufs.scratch.semantic_bytes[..], inferred + 24, 0);
+            require_ok(!digest_eq_32(@base_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], inferred + 24, 0));
+            copy_digest_32(@mutable inferred_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], inferred + 24, 0);
         },
         _ -> require_ok(false)
     };
@@ -6819,9 +6880,9 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     bufs.input.machines[0].promises.authored_invokes = true;
     check_entries(bufs, @mutable tables, true, 1);
     let authored: u64 = bufs.scratch.decl_start[0];
-    match authored <= 65472u64 {
+    match authored <= 16285u64 {
         true -> {
-            require_ok(!digest_eq_32(@inferred_digest, @bufs.scratch.semantic_bytes[..], authored + 24, 0));
+            require_ok(!digest_eq_32(@inferred_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], authored + 24, 0));
         },
         _ -> require_ok(false)
     };
@@ -6830,9 +6891,9 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     check_entries(bufs, @mutable tables, true, 2);
     let both: u64 = bufs.scratch.decl_start[0];
     mutable entries_digest: [u8; 32];
-    match both <= 65472u64 {
+    match both <= 16285u64 {
         true -> {
-            copy_digest_32(@mutable entries_digest, @bufs.scratch.semantic_bytes[..], both + 24, 0);
+            copy_digest_32(@mutable entries_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], both + 24, 0);
         },
         _ -> require_ok(false)
     };
@@ -6843,8 +6904,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     bufs.input.machines[0].may_suspend = false;
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     let d_susp: u64 = bufs.scratch.decl_start[0];
-    match d_susp <= 65472u64 {
-        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], d_susp + 24u64, 0u64)),
+    match d_susp <= 16285u64 {
+        true -> require_ok(!digest_eq_32(@base_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], d_susp + 24u64, 0u64)),
         _ -> require_ok(false)
     };
     bufs.input.machines[0].may_suspend = true;
@@ -6852,8 +6913,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     bufs.input.machines[0].may_block = false;
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     let d_blk: u64 = bufs.scratch.decl_start[0];
-    match d_blk <= 65472u64 {
-        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], d_blk + 24u64, 0u64)),
+    match d_blk <= 16285u64 {
+        true -> require_ok(!digest_eq_32(@base_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], d_blk + 24u64, 0u64)),
         _ -> require_ok(false)
     };
     bufs.input.machines[0].may_block = true;
@@ -6877,8 +6938,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     };
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     let d_swap: u64 = bufs.scratch.decl_start[0];
-    match d_swap <= 65472u64 {
-        true -> require_ok(digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], d_swap + 24u64, 0u64)),
+    match d_swap <= 16285u64 {
+        true -> require_ok(digest_eq_32(@base_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], d_swap + 24u64, 0u64)),
         _ -> require_ok(false)
     };
 
@@ -6886,9 +6947,9 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     bufs.input.machines[0].synchronous_entry_count = 2;
     check_entries(bufs, @mutable tables, true, 2);
     let swapped: u64 = bufs.scratch.decl_start[0];
-    match swapped <= 65472u64 {
+    match swapped <= 16285u64 {
         true -> {
-            require_ok(digest_eq_32(@entries_digest, @bufs.scratch.semantic_bytes[..], swapped + 24, 0));
+            require_ok(digest_eq_32(@entries_digest, @bufs.artifact[|env|::ENVELOPE_HEADER_BYTES_NO_DEBUG..], swapped + 24, 0));
         },
         _ -> require_ok(false)
     };
@@ -6982,7 +7043,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         start: u64,
         idx: u64
     )
-        requires start <= 65504u64, 65536u64 <= src.length, idx <= 32u64
+        requires start <= 16317u64, 16349u64 <= src.length, idx <= 32u64
         terminates by 32u64 - idx {
         transition idx < 32u64 {
             true -> {
@@ -6999,7 +7060,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         start: u64,
         idx: u64
     ) -> bool8
-        requires start <= 65504u64, 65536u64 <= src.length, idx <= 32u64
+        requires start <= 16317u64, 16349u64 <= src.length, idx <= 32u64
         terminates by 32u64 - idx {
         transition {
             idx == 32u64 -> true,

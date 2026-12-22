@@ -878,7 +878,6 @@ public data CanonicalPublishScratch {
     ref_origin_cache: [ReferenceOriginList; CANONICAL_MAX_MACHINES];
     bfs_visited: [bool8; CANONICAL_MAX_MACHINES];
     bfs_queue: [u64; CANONICAL_MAX_MACHINES];
-    semantic_bytes: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
     meta_bytes: [u8; CANONICAL_MAX_META_BYTES];
     evidence_bytes: [u8; CANONICAL_MAX_EVIDENCE_BYTES];
     pub_bytes: [u8; CANONICAL_MAX_PUB_BYTES];
@@ -3838,19 +3837,20 @@ machine encode_publication(
         fingerprint: zero_fp,
         optimization_mask: 0
     };
-    transition !prepared {
+    let header_len: u64 = |envelope|::ENVELOPE_HEADER_BYTES_NO_DEBUG;
+    transition !prepared || out.length < header_len {
         true -> fail,
         _ -> {
             scratch.calls.count = 0;
             |publication_provenance|::clear_seen(@mutable scratch.calls.seen[..], 0);
-            let sem_res: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(input, scratch);
-            transition !sem_res.ok || sem_res.next_pos > CANONICAL_MAX_SEMANTIC_BYTES {
+            let sem_res: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(input, scratch, @mutable out[header_len..]);
+            transition !sem_res.ok || sem_res.next_pos > out.length - header_len {
                 true -> fail,
                 _ -> {
                     let sem_len: u64 = sem_res.next_pos;
                     mutable enc: |digest|::DomainDigestEncoder;
                     |digest|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
-                    |digest|::dde_bytes(@mutable enc, @scratch.semantic_bytes[0u64..sem_len]);
+                    |digest|::dde_bytes(@mutable enc, @out[header_len..header_len + sem_len]);
                     let fp: [u8; 32] = |digest|::dde_finish(@enc);
                     let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fp };
                     mutable opt: |loading|::PsiOptimizationExecutionRecord = |loading|::opt_exec_record_empty();
@@ -3896,13 +3896,9 @@ machine encode_publication(
                                                     transition pub_enc.status != |envelope|::ENV_OK || pub_enc.written > CANONICAL_MAX_PUB_BYTES {
                                                         true -> fail,
                                                         _ -> {
-                                                            let empty: @[u8] = @scratch.evidence_bytes[0u64..0u64];
-                                                            let art: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_encode(
-                                                                @scratch.semantic_bytes[0u64..sem_len],
+                                                            let art: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_seal_no_debug(
+                                                                sem_len,
                                                                 @opt_enc.bytes[0u64..opt_enc.len],
-                                                                false,
-                                                                empty,
-                                                                true,
                                                                 @scratch.pub_bytes[0u64..pub_enc.written],
                                                                 out
                                                             );

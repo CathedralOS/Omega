@@ -9,6 +9,57 @@ public data Bindings {
     entry: u64;
     target: [u32; |ir|::MAX_LOWERED_LOCALS];
     selected: [bool8; |ir|::MAX_LOWERED_MACHINES];
+    dirty_locals: u64;
+    dirty_machines: u64;
+}
+
+public machine reset(
+    bindings: @mutable Bindings,
+    entry: u64
+) {
+    let local_limit: u64 = match bindings.dirty_locals <= bindings.target.length {
+        true -> bindings.dirty_locals,
+        false -> bindings.target.length
+    };
+    let machine_limit: u64 = match bindings.dirty_machines <= bindings.selected.length {
+        true -> bindings.dirty_machines,
+        false -> bindings.selected.length
+    };
+    clear_u32(@mutable bindings.target [..local_limit], 0);
+    clear_bool(@mutable bindings.selected[..machine_limit], 0);
+    bindings.entry = entry;
+    bindings.dirty_locals = 0;
+    bindings.dirty_machines = 0;
+
+    machine clear_u32(
+        slots: @mutable [u32],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            true -> {
+                slots[index] = 0;
+                clear_u32(slots, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_bool(
+        slots: @mutable [bool8],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            true -> {
+                slots[index] = false;
+                clear_bool(slots, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine signature(
@@ -105,6 +156,12 @@ public machine collect(
                     match id > 0 && id <= bindings.selected.length && named(typed, program, inst) != 0 {
                         true -> {
                             bindings.selected[id - 1] = true;
+                            match id > bindings.dirty_machines {
+                                true -> {
+                                    bindings.dirty_machines = id;
+                                },
+                                false -> {}
+                            };
                             true
                         },
                         false -> false
@@ -120,6 +177,12 @@ public machine collect(
                         _ -> {
                             let target: u32 = named(typed, program, program.insts[value - 1]);
                             bindings.target [local - 1] = target;
+                            match local > bindings.dirty_locals {
+                                true -> {
+                                    bindings.dirty_locals = local;
+                                },
+                                false -> {}
+                            };
                             target != 0 && accepts_target(typed, program, program.locals[local - 1], target)
                         }
                     }

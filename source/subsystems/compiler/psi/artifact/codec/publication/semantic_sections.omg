@@ -14,7 +14,8 @@ use publication/target_records.omg;
 
 machine encode_semantic_module(
     input: @|canon|::CanonicalPublishInput,
-    scratch: @mutable |canon|::CanonicalPublishScratch
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8]
 ) -> |codec_bytes|::WriteResult {
     let id_count: u64 = scratch.identity_count;
     let id_text_len: u64 = scratch.identity_text_len;
@@ -22,14 +23,14 @@ machine encode_semantic_module(
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
             let w_prefix: |codec_bytes|::WriteResult = |prefix|::encode_semantic_prefix(
-                @mutable scratch.semantic_bytes[..],
+                semantic_out,
                 input.entry,
                 @scratch.identity_text[0u64..id_text_len],
                 @scratch.identity_slots[0u64..id_count]
             );
             transition !w_prefix.ok {
                 true -> w_prefix,
-                _ -> write_after_prefix(input, scratch, w_prefix.next_pos)
+                _ -> write_after_prefix(input, scratch, semantic_out, w_prefix.next_pos)
             }
         }
     }
@@ -38,17 +39,18 @@ machine encode_semantic_module(
 machine write_after_prefix(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
     // Prelude: 18 empty lists, 0u8 (absent folded-constant target), 5 empty lists.
-    let w0: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], offset, 18u64);
+    let w0: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(semantic_out, offset, 18u64);
     let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w0.next_pos, 0u8),
+        true -> |codec_bytes|::write_byte(semantic_out, w0.next_pos, 0u8),
         _ -> w0
     };
     let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], w1.next_pos, 5u64),
+        true -> |publication_lists|::write_zero_u32s(semantic_out, w1.next_pos, 5u64),
         _ -> w1
     };
     // Checked declarations count + rows.
@@ -57,42 +59,34 @@ machine write_after_prefix(
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let w3: |codec_bytes|::WriteResult = match w2.ok {
-                true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w2.next_pos, total as u32),
+                true -> |codec_bytes|::write_u32(semantic_out, w2.next_pos, total as u32),
                 _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             };
             let w4: |codec_bytes|::WriteResult = match w3.ok {
-                true -> |callable_sections|::write_checked_decls(input, scratch, w3.next_pos, 0u64),
+                true -> |callable_sections|::write_checked_decls(input, scratch, semantic_out, w3.next_pos, 0u64),
                 _ -> w3
             };
             // Proof-scope callable headers.
             let w5: |codec_bytes|::WriteResult = match w4.ok {
-                true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w4.next_pos, total as u32),
+                true -> |codec_bytes|::write_u32(semantic_out, w4.next_pos, total as u32),
                 _ -> w4
             };
             let w6: |codec_bytes|::WriteResult = match w5.ok {
-                true -> |callable_sections|::write_callable_headers(input, scratch, w5.next_pos, total, 0u64),
+                true -> |callable_sections|::write_callable_headers(input, scratch, semantic_out, w5.next_pos, total, 0u64),
                 _ -> w5
             };
             // Proof-scope associations.
             let w7: |codec_bytes|::WriteResult = match w6.ok {
-                true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w6.next_pos, total as u32),
+                true -> |codec_bytes|::write_u32(semantic_out, w6.next_pos, total as u32),
                 _ -> w6
             };
             let w8: |codec_bytes|::WriteResult = match w7.ok {
-                true ->
-                    |callable_sections|::write_associations(
-                        input,
-                        @scratch.checked_boundaries[..],
-                        @mutable scratch.semantic_bytes[..],
-                        w7.next_pos,
-                        total,
-                        0u64
-                    ),
+                true -> |callable_sections|::write_associations(input, @scratch.checked_boundaries[..], semantic_out, w7.next_pos, total, 0u64),
                 _ -> w7
             };
             // Plans, ordinals, summaries, catalogs, behaviors, envelopes, bodies, tail.
             transition w8.ok {
-                true -> write_scope_rest(input, scratch, w8.next_pos),
+                true -> write_scope_rest(input, scratch, semantic_out, w8.next_pos),
                 _ -> w8
             }
         }
@@ -102,6 +96,7 @@ machine write_after_prefix(
 machine write_scope_rest(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
@@ -112,107 +107,107 @@ machine write_scope_rest(
         false -> 0u8
     };
     let flags: [u8; 2] = [has_owners, 0u8];
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], offset, @flags[..]);
+    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(semantic_out, offset, @flags[..]);
     let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, input.machine_count as u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w0.next_pos, input.machine_count as u32),
         _ -> w0
     };
     let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |proof_plan|::write_plans(@mutable scratch.semantic_bytes[..], w1.next_pos, input.machine_count, 0u64),
+        true -> |proof_plan|::write_plans(semantic_out, w1.next_pos, input.machine_count, 0u64),
         _ -> w1
     };
     let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w2.next_pos, 0u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w2.next_pos, 0u32),
         _ -> w2
     };
     let w4: |codec_bytes|::WriteResult = match w3.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w3.next_pos, input.machine_count as u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w3.next_pos, input.machine_count as u32),
         _ -> w3
     };
     let w5: |codec_bytes|::WriteResult = match w4.ok {
-        true -> |proof_plan|::write_ordinals(@mutable scratch.semantic_bytes[..], w4.next_pos, owner_flags, false, 0),
+        true -> |proof_plan|::write_ordinals(semantic_out, w4.next_pos, owner_flags, false, 0),
         _ -> w4
     };
     let size: |codec_bytes|::WriteResult = match w5.ok && owners <= |canon|::CANONICAL_MAX_MACHINES {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w5.next_pos, owners as u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w5.next_pos, owners as u32),
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: w5.next_pos }
     };
     let roster: |codec_bytes|::WriteResult = match size.ok {
-        true -> |proof_plan|::write_ordinals(@mutable scratch.semantic_bytes[..], size.next_pos, owner_flags, true, 0),
+        true -> |proof_plan|::write_ordinals(semantic_out, size.next_pos, owner_flags, true, 0),
         _ -> size
     };
     let w6: |codec_bytes|::WriteResult = match roster.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], roster.next_pos, 0),
+        true -> |codec_bytes|::write_u32(semantic_out, roster.next_pos, 0),
         _ -> roster
     };
     let w7: |codec_bytes|::WriteResult = match w6.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w6.next_pos, input.machine_count as u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w6.next_pos, input.machine_count as u32),
         _ -> w6
     };
     let w8: |codec_bytes|::WriteResult = match w7.ok {
-        true -> |proof_plan|::write_summaries(input, scratch, w7.next_pos, 0u64),
+        true -> |proof_plan|::write_summaries(input, scratch, semantic_out, w7.next_pos, 0u64),
         _ -> w7
     };
     let w8a: |codec_bytes|::WriteResult = match w8.ok {
-        true -> |recursive_calls|::write(@input.recursion, @scratch.calls.progress, @mutable scratch.semantic_bytes[..], w8.next_pos, input.machine_count),
+        true -> |recursive_calls|::write(@input.recursion, @scratch.calls.progress, semantic_out, w8.next_pos, input.machine_count),
         _ -> w8
     };
     let w8b: |codec_bytes|::WriteResult = match w8a.ok {
-        true -> |structural_sections|::write_structural_types(input, scratch, w8a.next_pos),
+        true -> |structural_sections|::write_structural_types(input, scratch, semantic_out, w8a.next_pos),
         _ -> w8a
     };
     let w8c: |codec_bytes|::WriteResult = match w8b.ok {
-        true -> write_scope_declarations(input, scratch, w8b.next_pos),
+        true -> write_scope_declarations(input, scratch, semantic_out, w8b.next_pos),
         _ -> w8b
     };
     let w10: |codec_bytes|::WriteResult = match w8c.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w8c.next_pos, input.machine_count as u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w8c.next_pos, input.machine_count as u32),
         _ -> w8c
     };
     let w11: |codec_bytes|::WriteResult = match w10.ok {
-        true -> |proof_plan|::write_behaviors(input, scratch, w10.next_pos, 0u64),
+        true -> |proof_plan|::write_behaviors(input, scratch, semantic_out, w10.next_pos, 0u64),
         _ -> w10
     };
     let w12: |codec_bytes|::WriteResult = match w11.ok {
-        true -> |service_sections|::write_provider_catalog(input, scratch, w11.next_pos),
+        true -> |service_sections|::write_provider_catalog(input, scratch, semantic_out, w11.next_pos),
         false -> w11
     };
     let w13: |codec_bytes|::WriteResult = match w12.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w12.next_pos, input.machine_count as u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w12.next_pos, input.machine_count as u32),
         _ -> w12
     };
     let w14: |codec_bytes|::WriteResult = match w13.ok {
-        true -> |proof_plan|::write_envelopes(input, @mutable scratch.semantic_bytes[..], w13.next_pos, 0u64),
+        true -> |proof_plan|::write_envelopes(input, semantic_out, w13.next_pos, 0u64),
         _ -> w13
     };
     let boundary_count: u64 = scratch.checked_boundary_count;
     let envelopes: |codec_bytes|::WriteResult = match {
         !w14.ok -> w14,
         boundary_count > scratch.checked_boundaries.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-        _ -> |proof_plan|::write_boundary_envelopes(input, @scratch.checked_boundaries[..boundary_count], @mutable scratch.semantic_bytes[..], w14.next_pos)
+        _ -> |proof_plan|::write_boundary_envelopes(input, @scratch.checked_boundaries[..boundary_count], semantic_out, w14.next_pos)
     };
     let w15: |codec_bytes|::WriteResult = match envelopes.ok {
-        true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], envelopes.next_pos, 17u64),
+        true -> |publication_lists|::write_zero_u32s(semantic_out, envelopes.next_pos, 17u64),
         false -> envelopes
     };
     let w16: |codec_bytes|::WriteResult = match w15.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w15.next_pos, input.machine_count as u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w15.next_pos, input.machine_count as u32),
         _ -> w15
     };
     let w17: |codec_bytes|::WriteResult = match w16.ok {
-        true -> |machine_bodies|::write_machine_bodies(input, scratch, w16.next_pos, 0u64),
+        true -> |machine_bodies|::write_machine_bodies(input, scratch, semantic_out, w16.next_pos, 0u64),
         _ -> w16
     };
     let w18: |codec_bytes|::WriteResult = match w17.ok {
-        true -> |target_records|::write_applications(input, scratch, w17.next_pos),
+        true -> |target_records|::write_applications(input, scratch, semantic_out, w17.next_pos),
         _ -> w17
     };
     let w19: |codec_bytes|::WriteResult = match w18.ok {
-        true -> |structural_sections|::write_native_layouts(input, scratch, w18.next_pos),
+        true -> |structural_sections|::write_native_layouts(input, scratch, semantic_out, w18.next_pos),
         _ -> w18
     };
     match w19.ok {
-        true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], w19.next_pos, 9u64),
+        true -> |publication_lists|::write_zero_u32s(semantic_out, w19.next_pos, 9u64),
         _ -> w19
     }
 }
@@ -220,43 +215,44 @@ machine write_scope_rest(
 machine write_scope_declarations(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |structural_sections|::write_structural_referents(input, scratch, offset);
+    let w0: |codec_bytes|::WriteResult = |structural_sections|::write_structural_referents(input, scratch, semantic_out, offset);
     let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |structural_sections|::write_structural_domains(input, scratch, w0.next_pos),
+        true -> |structural_sections|::write_structural_domains(input, scratch, semantic_out, w0.next_pos),
         _ -> w0
     };
     let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], w1.next_pos, 1u64),
+        true -> |publication_lists|::write_zero_u32s(semantic_out, w1.next_pos, 1u64),
         _ -> w1
     };
     let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |service_sections|::write_services(input, scratch, w2.next_pos),
+        true -> |service_sections|::write_services(input, scratch, semantic_out, w2.next_pos),
         _ -> w2
     };
     let w4: |codec_bytes|::WriteResult = match w3.ok {
-        true -> |service_sections|::write_root_service_reach(input, scratch, w3.next_pos),
+        true -> |service_sections|::write_root_service_reach(input, scratch, semantic_out, w3.next_pos),
         _ -> w3
     };
     let w5: |codec_bytes|::WriteResult = match w4.ok {
-        true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], w4.next_pos, 4u64),
+        true -> |publication_lists|::write_zero_u32s(semantic_out, w4.next_pos, 4u64),
         _ -> w4
     };
     let w6: |codec_bytes|::WriteResult = match w5.ok {
-        true -> |service_sections|::write_boundary_machines(input, scratch, w5.next_pos),
+        true -> |service_sections|::write_boundary_machines(input, scratch, semantic_out, w5.next_pos),
         _ -> w5
     };
     // Boundary signature bindings are separate from the declaration
     // ABI applications retained by a policy instance.
     let bindings: |codec_bytes|::WriteResult = match w6.ok {
-        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w6.next_pos, 0u32),
+        true -> |codec_bytes|::write_u32(semantic_out, w6.next_pos, 0u32),
         false -> w6
     };
     let calling: |codec_bytes|::WriteResult = match bindings.ok && input.name_len <= input.name_pool.length {
         true ->
             |policies|::write(
-                @mutable scratch.semantic_bytes[..],
+                semantic_out,
                 bindings.next_pos,
                 @input.name_pool[..input.name_len],
                 @input.interfaces.calling,
@@ -269,7 +265,7 @@ machine write_scope_declarations(
         !calling.ok || input.name_len > input.name_pool.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             let rows: |codec_bytes|::WriteResult = |interfaces|::write(
-                @mutable scratch.semantic_bytes[..],
+                semantic_out,
                 calling.next_pos,
                 @input.name_pool[..input.name_len],
                 @input.interfaces,
@@ -278,7 +274,7 @@ machine write_scope_declarations(
             );
             // Exports and opaque representations.
             match rows.ok {
-                true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], rows.next_pos, 2),
+                true -> |publication_lists|::write_zero_u32s(semantic_out, rows.next_pos, 2),
                 false -> rows
             }
         }

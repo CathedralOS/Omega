@@ -38,6 +38,39 @@ public data Catalog {
     owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
 }
 
+// Reset only live counters and previously dirtied pending preparation slots so
+// cold OS demand-zero pages stay unfaulted on non-Build and small publications.
+public machine reset(
+    catalog: @mutable Catalog,
+    package_key: [u8; 32],
+    collect_requests: bool8
+) {
+    catalog.package_key = package_key;
+    catalog.collect_requests = collect_requests;
+    catalog.requests.entry_id = 0;
+    mutable zero_fp: [u8; 32];
+    catalog.requests.fingerprint = zero_fp;
+    catalog.requests.roots.count = 0;
+    catalog.requests.roots.names.count = 0;
+    catalog.requests.roots.names.byte_len = 0;
+    catalog.requests.providers.count = 0;
+    catalog.requests.providers.names.count = 0;
+    catalog.requests.providers.names.byte_len = 0;
+    catalog.requests.groups.count = 0;
+    catalog.requests.groups.names.count = 0;
+    catalog.requests.groups.names.byte_len = 0;
+    catalog.requests.service_names.count = 0;
+    catalog.requests.service_names.byte_len = 0;
+    catalog.requests.native_names.count = 0;
+    catalog.requests.native_names.byte_len = 0;
+    catalog.requests.count = 0;
+    catalog.requests.refused = false;
+    |roots|::reset(@mutable catalog.pending_roots);
+    |roots|::reset(@mutable catalog.pending_providers);
+    |roots|::reset(@mutable catalog.pending_groups);
+    |roots|::reset(@mutable catalog.pending_native);
+}
+
 machine find(
     rows: @[u32],
     key: u32,
