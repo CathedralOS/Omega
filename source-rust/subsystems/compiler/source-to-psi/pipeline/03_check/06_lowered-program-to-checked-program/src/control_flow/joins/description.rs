@@ -623,11 +623,82 @@ pub(super) fn describe(
         )
         .ok()
     });
-    let names_fixed = |inputs: &[ValueId]| {
-        fixed.iter().any(|equation| {
-            matches!(equation, Proposition::Equal(ScalarTerm::Value { id, .. }, _)
-                if inputs.binary_search(id).is_ok())
+    let mut fixed_values: Vec<ValueId> = fixed
+        .iter()
+        .filter_map(|equation| match equation {
+            Proposition::Equal(ScalarTerm::Value { id, .. }, _) => Some(*id),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
         })
+        .collect();
+    if fixed_values.len() > 1 {
+        if !fixed_values.is_sorted() {
+            fixed_values.sort_unstable();
+        }
+        fixed_values.dedup();
+    }
+    let names_fixed = |inputs: &[ValueId]| {
+        fixed_values
+            .iter()
+            .any(|value| inputs.binary_search(value).is_ok())
+    };
+    let hash_builder = arena::BuildIndexHasher;
+    // Top-level conjuncts that already dominate this join (`!path`) do not need
+    // to be re-stated when denoting a dominating block invariant under `fixed`.
+    let dominating_conjuncts = LazyLock::new(|| {
+        use std::hash::BuildHasher;
+        let mut entries = Vec::new();
+        let mut stack = Vec::new();
+        for &(_, proposition, path, _) in &available {
+            if path {
+                continue;
+            }
+            stack.push(proposition);
+            while let Some(part) = stack.pop() {
+                if let Proposition::Conjunction(conjuncts) = part {
+                    stack.extend(conjuncts.iter().rev());
+                } else {
+                    entries.push((hash_builder.hash_one(part), part));
+                }
+            }
+        }
+        entries.sort_unstable_by_key(|&(hash, _)| hash);
+        entries
+    });
+    let already_dominates = |fact: &Proposition| -> bool {
+        use std::hash::BuildHasher;
+        let entries = dominating_conjuncts.as_slice();
+        let hash = hash_builder.hash_one(fact);
+        let start = entries.partition_point(|&(entry_hash, _)| entry_hash < hash);
+        entries[start..]
+            .iter()
+            .take_while(|&&(entry_hash, _)| entry_hash == hash)
+            .any(|&(_, existing)| existing == fact)
     };
     let mut parts = bounds;
     parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
@@ -709,17 +780,31 @@ pub(super) fn describe(
             }
             if !path {
                 // Known at the join too, so it is restated only for what this
-                // edge adds to it: a preceding join's predicate, read with that
-                // join's result fixed, is the one alternative that produced it.
+                // edge adds to it: denote only top-level conjuncts that name a
+                // value fixed on this edge, and drop output conjuncts that
+                // already dominate this join.
                 if matches!(justification, Justification::BlockInvariant { .. })
                     && names_fixed(inputs)
                     && let Some(definitions) = fixed_definitions.as_ref()
-                    && let Ok(denotation) = definitions.denotation(proposition)
                 {
-                    let denotation = rename(denotation, &renaming).map_err(rename_error)?;
-                    parts.push(project(denotation, &mut |atom| {
-                        in_scope(&atom).then_some(atom)
-                    }));
+                    let mut pending = vec![proposition];
+                    while let Some(part) = pending.pop() {
+                        if let Proposition::Conjunction(conjuncts) = part {
+                            pending.extend(conjuncts.iter().rev());
+                            continue;
+                        }
+                        if !part.any_value_id(|value| fixed_values.binary_search(&value).is_ok()) {
+                            continue;
+                        }
+                        if let Ok(denotation) = definitions.denotation(part)
+                            && denotation != *part
+                        {
+                            let denotation = rename(denotation, &renaming).map_err(rename_error)?;
+                            parts.push(project(denotation, &mut |atom| {
+                                in_scope(&atom).then_some(atom)
+                            }));
+                        }
+                    }
                 }
                 continue;
             }
@@ -898,6 +983,21 @@ pub(super) fn describe(
     // from the same contradiction, or the whole predicate is discarded.
     if parts.contains(&Proposition::Falsehood) {
         return Ok(Proposition::Falsehood);
+    }
+    if dominating_bindings.is_some() {
+        let mut filtered = Vec::with_capacity(parts.len());
+        let mut stack = Vec::new();
+        for part in parts {
+            stack.push(part);
+            while let Some(mut fact) = stack.pop() {
+                if let Proposition::Conjunction(conjuncts) = &mut fact {
+                    stack.extend(std::mem::take(conjuncts).into_iter().rev());
+                } else if fact != Proposition::Truth && !already_dominates(&fact) {
+                    filtered.push(fact);
+                }
+            }
+        }
+        parts = filtered;
     }
     Ok(super::inference::fit_inferred_predicate(
         None,
