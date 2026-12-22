@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/assumptions.omg;
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
@@ -464,8 +465,7 @@ public machine test_assumption_closure_and_binding_position()
 
     mutable term_marks: [u64; 1];
     mutable decl_marks: [u64; 1];
-    mutable pending_terms: [u32; 16];
-    mutable pending_decls: [u32; 8];
+    mutable closure_work: [|assumptions|::Root; 24];
     mutable memo_slots: [|rm|::RemapSlot; 16];
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable arena: [|tw|::TermNode; 64];
@@ -594,32 +594,37 @@ public machine test_assumption_closure_and_binding_position()
     require_true(whnf_c1.status == |tw|::KERNEL_OK && whnf_c1.handle == c0.handle);
 
     // Assumption closure of pair(c0, c1) finds exactly 1 assumption (decl 0).
-    let roots_a: [u32; 1] = [pair_01.handle];
-    require_true(|tw|::assumption_closure_count_slice(
+    let roots_a: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: pair_01.handle }];
+    let first_closure: |assumptions|::Result = |assumptions|::count(
         @arena[..],
         len,
         @decls[..],
+        |assumptions|::Prefix { .. },
         @roots_a[..],
         @mutable term_marks[..],
         @mutable decl_marks[..],
-        @mutable pending_terms[..],
-        @mutable pending_decls[..],
+        @mutable closure_work[..],
         4096
-    ) == 1u64);
+    );
+    require_true(first_closure.status == |tw|::KERNEL_OK && first_closure.count == 1u64);
 
     // Assumption closure of [c1, c2] finds 2 assumptions (decl 0 and decl 2).
-    let roots_b: [u32; 2] = [c1.handle, c2.handle];
-    require_true(|tw|::assumption_closure_count_slice(
+    let roots_b: [|assumptions|::Root; 2] = [
+        |assumptions|::Root::Term { handle: c1.handle },
+        |assumptions|::Root::Term { handle: c2.handle }
+    ];
+    let both_closures: |assumptions|::Result = |assumptions|::count(
         @arena[..],
         len,
         @decls[..],
+        |assumptions|::Prefix { .. },
         @roots_b[..],
         @mutable term_marks[..],
         @mutable decl_marks[..],
-        @mutable pending_terms[..],
-        @mutable pending_decls[..],
+        @mutable closure_work[..],
         4096
-    ) == 2u64);
+    );
+    require_true(both_closures.status == |tw|::KERNEL_OK && both_closures.count == 2u64);
 
     // Relocate constants shifts c0 -> Constant(5).
     let reloc: |tw|::TermOpResult = |tw|::relocate(
@@ -3320,8 +3325,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
 
     mutable term_marks: [u64; 1];
     mutable decl_marks: [u64; 1];
-    mutable pending_terms: [u32; 16];
-    mutable pending_decls: [u32; 8];
+    mutable closure_work: [|assumptions|::Root; 24];
     mutable memo_slots: [|rm|::RemapSlot; 16];
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable arena: [|tw|::TermNode; 32];
@@ -3424,56 +3428,56 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let rel_idx: u64 = rel_lv.handle as u64;
     require_true(rel_idx < 32u64 && arena[rel_idx].tag == |tw|::TERM_CONSTANT && arena[rel_idx].payload == 3u32 && arena[rel_idx].c0 == 7u32 && arena[rel_idx].c1 == 11u32);
 
-    // 3. `assumption_closure_count` fails closed with `ASSUMPTION_CLOSURE_ERR` on OOB root, dummy, unknown tag, and unknown decl.
+    // Reject bad term and declaration roots before reporting a count.
     let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Ordinary }];
-    let root_oob: [u32; 1] = [29u32];
-    let root_dummy: [u32; 1] = [r_dummy.handle];
-    let root_bad_tag: [u32; 1] = [r_bad_tag.handle];
-    let root_bad_decl: [u32; 1] = [r_c_oob.handle];
-    require_true(|tw|::assumption_closure_count_slice(
+    let root_oob: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: 29u32 }];
+    let root_dummy: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: r_dummy.handle }];
+    let root_bad_tag: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: r_bad_tag.handle }];
+    let root_bad_decl: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: r_c_oob.handle }];
+    require_true(|assumptions|::count(
         @arena[..],
         len,
         @decls[..],
+        |assumptions|::Prefix { .. },
         @root_oob[..],
         @mutable term_marks[..],
         @mutable decl_marks[..],
-        @mutable pending_terms[..],
-        @mutable pending_decls[..],
+        @mutable closure_work[..],
         4096
-    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
-    require_true(|tw|::assumption_closure_count_slice(
+    ).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    require_true(|assumptions|::count(
         @arena[..],
         len,
         @decls[..],
+        |assumptions|::Prefix { .. },
         @root_dummy[..],
         @mutable term_marks[..],
         @mutable decl_marks[..],
-        @mutable pending_terms[..],
-        @mutable pending_decls[..],
+        @mutable closure_work[..],
         4096
-    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
-    require_true(|tw|::assumption_closure_count_slice(
+    ).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    require_true(|assumptions|::count(
         @arena[..],
         len,
         @decls[..],
+        |assumptions|::Prefix { .. },
         @root_bad_tag[..],
         @mutable term_marks[..],
         @mutable decl_marks[..],
-        @mutable pending_terms[..],
-        @mutable pending_decls[..],
+        @mutable closure_work[..],
         4096
-    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
-    require_true(|tw|::assumption_closure_count_slice(
+    ).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    require_true(|assumptions|::count(
         @arena[..],
         len,
         @decls[..],
+        |assumptions|::Prefix { .. },
         @root_bad_decl[..],
         @mutable term_marks[..],
         @mutable decl_marks[..],
-        @mutable pending_terms[..],
-        @mutable pending_decls[..],
+        @mutable closure_work[..],
         4096
-    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    ).status == |tw|::KERNEL_ERR_UNKNOWN_DECL);
 
     // 4. `rewrite_abstracted_term` preserves `c0`/`c1` on `BINDING_GLOBAL` and rejects unknown tags and unknown binding kinds.
     let global_bind: [|abstraction|::AbsBinding; 1] = [|abstraction|::AbsBinding { kind: |abstraction|::BINDING_GLOBAL, value: 5u32, level_arity: 0u32 }];

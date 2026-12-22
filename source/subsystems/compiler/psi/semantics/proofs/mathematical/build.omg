@@ -6,7 +6,7 @@ use {omega}/build/dependency.omg;
 use term/quotient_and_levels/quotient_and_levels_test.omg as quotient_tests;
 use term_remap_test.omg as remap_tests;
 use mathematical_test.omg as mtest;
-use proof_evidence/signature_tables_test.omg as sttest;
+use proof_evidence/signature_and_proof_evidence_test.omg as evidence_tests;
 use term/structural_equality_test.omg as seqtest;
 use typing/inferred_types_test.omg as ittest;
 use term/remap_memo_and_intern_test.omg as rmitest;
@@ -26,7 +26,7 @@ machine build(
     _ = builder.tests.group::<|block_tests|::InductiveBlockTests::run>();
     _ = builder.tests.group::<|integer_tests|::IntegerSignatureTests::run>();
     _ = builder.tests.group::<|mtest|::PsiMathematicalKernelTests::run>();
-    _ = builder.tests.group::<|sttest|::SignatureTablesTests::run>();
+    _ = builder.tests.group::<|evidence_tests|::ProofEvidenceTests::run>();
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run>();
     _ = builder.tests.group::<|ittest|::InferredTypesTests::run>();
     _ = builder.tests.group::<|rmitest|::RemapMemoInternTests::run>();
