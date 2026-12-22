@@ -38,7 +38,8 @@ use build_recheck::BuildRecheck;
 #[doc(hidden)]
 pub use build_recheck::test_support as build_recheck_test_support;
 pub use build_recheck::{
-    OwedBuildRecheck, PendingProduct, rechecks_outlive_caller, with_build_rechecks,
+    OwedBuildRecheck, PendingProduct, SpeculativeBuildRecheck, rechecks_outlive_caller,
+    with_build_rechecks,
 };
 use diagnostics::Diagnostic;
 use package_compilation::source_assembly::{
@@ -1026,6 +1027,66 @@ impl PlanningSource {
                 product.settle_recheck(Some(owed), Some(checked))
             }
         }
+    }
+
+    /// Start a speculative `BuildRecheck` from `Build`-scope sources only so it
+    /// runs concurrently with dependency handoff waves. Returns `None` if no
+    /// recheck is required or Build-scope assembly cannot proceed early.
+    pub(crate) fn start_speculative_build_recheck(
+        mut self,
+        evaluated: EvaluatedBuild,
+        inputs: Option<&PackageCompilationInputs>,
+    ) -> Option<SpeculativeBuildRecheck> {
+        if !BuildRecheck::required(&evaluated) {
+            return None;
+        }
+        self.preparation = self.preparation.fork_catalogue().ok()?;
+        let mut catalogue = self.preparation.catalogue().ok()?;
+        let stage = self
+            .deferred
+            .assemble_build_scope_only(
+                inputs,
+                &evaluated.interpreter_providers,
+                &mut self.timings,
+                &mut catalogue,
+            )
+            .ok()?;
+        drop(catalogue);
+        let (recheck, token, fingerprint) = BuildRecheck::from_stage_inputs(
+            stage,
+            &evaluated,
+            inputs.cloned(),
+            self.timings.is_enabled(),
+        );
+        let validation = recheck.subject_validation();
+        let pending = recheck.start();
+        Some(SpeculativeBuildRecheck::new(
+            fingerprint,
+            validation,
+            token,
+            pending,
+        ))
+    }
+
+    /// Open the Product and adopt `speculative` if its canonical Build-scope
+    /// fingerprint matches the opened Product's `BuildScopeStageInputs`;
+    /// otherwise discard it and start a fresh recheck fail-closed.
+    pub(crate) fn open_pending_with_speculative(
+        self,
+        evaluated: EvaluatedBuild,
+        inputs: Option<&PackageCompilationInputs>,
+        speculative: Option<SpeculativeBuildRecheck>,
+    ) -> Result<PendingProduct, CompileFailure> {
+        let product = self.open_unchecked(evaluated, inputs, false)?;
+        let owed = BuildRecheck::owed_by(&product).map(|(recheck, owed)| {
+            if let Some(adopted) = speculative.and_then(|spec| spec.into_owed_if_matches(&recheck))
+            {
+                adopted
+            } else {
+                (owed, recheck.start())
+            }
+        });
+        Ok(PendingProduct::new(product, owed))
     }
 
     /// Open the Product and start checking its returned Build again on the

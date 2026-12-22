@@ -59,6 +59,23 @@ impl DeferredProductSources {
             catalogue,
         )
     }
+
+    /// Assemble only the `Build`-scope sources of this deferred Product so a
+    /// Build recheck can run concurrently with dependency handoff waves.
+    /// Callers MUST verify `BuildScopeStageInputs::canonical_fingerprint()`
+    /// against the full Product assembly before adopting any recheck result.
+    pub fn assemble_build_scope_only(
+        self,
+        package_inputs: Option<&PackageCompilationInputs>,
+        build_providers: &crate::InterpretedProviderSelections,
+        timings: &mut CompileTimings,
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> Result<super::BuildScopeStageInputs, Vec<Diagnostic>> {
+        let mut checkpoint = self.checkpoint;
+        checkpoint.join_product_inputs(package_inputs, timings, catalogue)?;
+        let _ = checkpoint.product_roots.take();
+        checkpoint.assemble_build_scope_sources(package_inputs, build_providers, timings, catalogue)
+    }
 }
 
 /// Roots whose target entry contracts must be available when checking a Product.

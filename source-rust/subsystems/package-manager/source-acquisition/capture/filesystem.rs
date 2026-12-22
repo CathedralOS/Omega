@@ -42,12 +42,32 @@ fn is_clean_posix_path(bytes: &[u8]) -> bool {
     true
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 #[inline]
-fn is_clean_posix_path(_bytes: &[u8]) -> bool {
+fn is_clean_indexable_path(bytes: &[u8]) -> bool {
+    let drive = bytes.strip_prefix(br"\\?\").unwrap_or(bytes);
+    matches!(drive, [b'A'..=b'Z', b':', b'\\', ..])
+        && !drive.contains(&b'/')
+        && (drive.len() == 3
+            || (drive[drive.len() - 1] != b'\\'
+                && drive[3..]
+                    .split(|&byte| byte == b'\\')
+                    .all(|component| !matches!(component, b"" | b"." | b".."))))
+}
+
+#[cfg(unix)]
+#[inline]
+fn is_clean_indexable_path(bytes: &[u8]) -> bool {
+    is_clean_posix_path(bytes)
+}
+
+#[cfg(not(any(unix, windows)))]
+#[inline]
+fn is_clean_indexable_path(_bytes: &[u8]) -> bool {
     false
 }
 
+#[cfg(unix)]
 #[inline]
 fn clean_posix_starts_with(path: &[u8], root: &[u8]) -> bool {
     path.starts_with(root)
@@ -86,12 +106,13 @@ fn hash_path_bytes(bytes: &[u8]) -> u32 {
 }
 
 #[inline]
-fn rfind_slash(bytes: &[u8]) -> Option<usize> {
-    let mut i = bytes.len();
-    while i > 0 {
-        i -= 1;
-        if bytes[i] == b'/' {
-            return Some(i);
+fn rfind_sep(bytes: &[u8]) -> Option<usize> {
+    let sep = std::path::MAIN_SEPARATOR as u8;
+    let mut index = bytes.len();
+    while index > 0 {
+        index -= 1;
+        if bytes[index] == sep {
+            return Some(index);
         }
     }
     None
@@ -99,7 +120,7 @@ fn rfind_slash(bytes: &[u8]) -> Option<usize> {
 
 #[derive(Clone, Debug, Default)]
 struct CaptureRootIndex {
-    all_clean: bool, // True only when every mounted root is a clean POSIX path (no `.`, `..`, `\\`, or trailing `/`).
+    all_clean: bool, // True only when every mounted root is a clean indexable path.
     /// Open-addressed power-of-2 buckets storing `(hash_low, one_based_capture_slot)`.
     buckets: Vec<(u32, u32)>, // `one_based_capture_slot == 0` is the empty-slot sentinel.
 }
@@ -113,7 +134,7 @@ impl CaptureRootIndex {
         }
         let all_clean = captures
             .iter()
-            .all(|(root, _)| is_clean_posix_path(root.as_os_str().as_encoded_bytes()));
+            .all(|(root, _)| is_clean_indexable_path(root.as_os_str().as_encoded_bytes()));
         self.all_clean = all_clean;
         if !all_clean {
             return;
@@ -174,38 +195,60 @@ impl CaptureRootIndex {
         if let Some(index) = self.lookup_exact(captures, clean_abs) {
             return Some(index);
         }
+        #[cfg(windows)]
+        let min_prefix = if clean_abs.starts_with(br"\\?\") {
+            7usize
+        } else {
+            3usize
+        };
+        #[cfg(not(windows))]
+        let min_prefix = 1usize;
+
         let mut end = clean_abs.len();
-        while let Some(slash) = rfind_slash(&clean_abs[..end]) {
-            let prefix = if slash == 0 {
-                &clean_abs[..1]
-            } else {
-                &clean_abs[..slash]
+        while end > min_prefix {
+            let Some(sep) = rfind_sep(&clean_abs[..end]) else {
+                break;
             };
-            if let Some(index) = self.lookup_exact(captures, prefix) {
-                return Some(index);
-            }
-            if slash == 0 {
+            if sep + 1 == min_prefix {
+                if let Some(index) = self.lookup_exact(captures, &clean_abs[..min_prefix]) {
+                    return Some(index);
+                }
                 break;
             }
-            end = slash;
+            if sep < min_prefix {
+                break;
+            }
+            if let Some(index) = self.lookup_exact(captures, &clean_abs[..sep]) {
+                return Some(index);
+            }
+            end = sep;
         }
         None
     }
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct SourceFileSystem {
+struct SourceFileSystemInner {
     captures: Vec<(PathBuf, Arc<CapturedSourceTree>)>, // Strictly sorted by `PathBuf`; every root is canonical and absolute.
-    root_index: CaptureRootIndex, // Rebuilt on every mount/join to mirror `captures` for O(1) Unix prefix lookup.
+    root_index: CaptureRootIndex, // Rebuilt on every mount/join to mirror `captures` for O(1) prefix lookup.
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SourceFileSystem {
+    inner: Arc<SourceFileSystemInner>,
 }
 
 impl PartialEq for SourceFileSystem {
     fn eq(&self, other: &Self) -> bool {
-        self.captures.len() == other.captures.len()
+        if Arc::ptr_eq(&self.inner, &other.inner) {
+            return true;
+        }
+        self.inner.captures.len() == other.inner.captures.len()
             && self
+                .inner
                 .captures
                 .iter()
-                .zip(&other.captures)
+                .zip(&other.inner.captures)
                 .all(|((lr, lt), (rr, rt))| {
                     (lr.as_os_str() == rr.as_os_str() || lr == rr)
                         && (Arc::ptr_eq(lt, rt) || lt == rt)
@@ -220,8 +263,8 @@ impl record_storage::Record for SourceFileSystem {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        output.sequence(self.captures.len())?;
-        for (root, tree) in &self.captures {
+        output.sequence(self.inner.captures.len())?;
+        for (root, tree) in &self.inner.captures {
             root.write(output)?;
             tree.write(output)?;
         }
@@ -254,8 +297,10 @@ impl record_storage::Record for SourceFileSystem {
         let mut root_index = CaptureRootIndex::default();
         root_index.rebuild(&captures);
         Ok(Self {
-            captures,
-            root_index,
+            inner: Arc::new(SourceFileSystemInner {
+                captures,
+                root_index,
+            }),
         })
     }
 }
@@ -293,27 +338,29 @@ fn find_capture_slot(
 impl SourceFileSystem {
     fn get_capture(&self, root: &Path) -> Option<(&PathBuf, &Arc<CapturedSourceTree>)> {
         let root_bytes = root.as_os_str().as_encoded_bytes();
-        if self.root_index.all_clean && is_clean_posix_path(root_bytes) {
+        if self.inner.root_index.all_clean && is_clean_indexable_path(root_bytes) {
             return self
+                .inner
                 .root_index
-                .lookup_exact(&self.captures, root_bytes)
-                .map(|slot| (&self.captures[slot].0, &self.captures[slot].1));
+                .lookup_exact(&self.inner.captures, root_bytes)
+                .map(|slot| (&self.inner.captures[slot].0, &self.inner.captures[slot].1));
         }
-        find_capture_slot(&self.captures, root)
+        find_capture_slot(&self.inner.captures, root)
             .ok()
-            .map(|slot| (&self.captures[slot].0, &self.captures[slot].1))
+            .map(|slot| (&self.inner.captures[slot].0, &self.inner.captures[slot].1))
     }
 
     #[inline]
     fn deepest_capture_for(&self, absolute: &Path) -> Option<(&PathBuf, &Arc<CapturedSourceTree>)> {
         let abs_bytes = absolute.as_os_str().as_encoded_bytes();
-        if self.root_index.all_clean && is_clean_posix_path(abs_bytes) {
+        if self.inner.root_index.all_clean && is_clean_indexable_path(abs_bytes) {
             return self
+                .inner
                 .root_index
-                .deepest_match(&self.captures, abs_bytes)
-                .map(|slot| (&self.captures[slot].0, &self.captures[slot].1));
+                .deepest_match(&self.inner.captures, abs_bytes)
+                .map(|slot| (&self.inner.captures[slot].0, &self.inner.captures[slot].1));
         }
-        Self::deepest_capture_in(&self.captures, absolute)
+        Self::deepest_capture_in(&self.inner.captures, absolute)
     }
 
     fn deepest_capture_in<'a>(
@@ -374,17 +421,18 @@ impl SourceFileSystem {
                 ),
             ));
         }
-        let lookup = find_capture_slot(&self.captures, root.as_path());
+        let lookup = find_capture_slot(&self.inner.captures, root.as_path());
         let (before_end, after_start) = match lookup {
             Ok(slot) => (slot, slot + 1),
             Err(slot) => (slot, slot),
         };
         let has_descendant_overlap = self
+            .inner
             .captures
             .get(after_start)
             .is_some_and(|(mount, _)| mount.starts_with(&root));
         let has_ancestor_overlap =
-            Self::deepest_capture_in(&self.captures[..before_end], &root).is_some();
+            Self::deepest_capture_in(&self.inner.captures[..before_end], &root).is_some();
         if has_descendant_overlap || has_ancestor_overlap {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -392,7 +440,7 @@ impl SourceFileSystem {
             ));
         }
         if let Ok(slot) = lookup {
-            return if self.captures[slot].1 == tree {
+            return if self.inner.captures[slot].1 == tree {
                 Ok(())
             } else {
                 Err(io::Error::new(
@@ -405,15 +453,15 @@ impl SourceFileSystem {
     }
 
     pub fn join_captures(&mut self, other: &Self) -> io::Result<()> {
-        if other.captures.is_empty() {
+        if other.inner.captures.is_empty() || Arc::ptr_eq(&self.inner, &other.inner) {
             return Ok(());
         }
         let mut added_count = 0usize;
         let (mut left_index, mut right_index) = (0usize, 0usize);
-        while left_index < self.captures.len() && right_index < other.captures.len() {
-            match self.captures[left_index]
+        while left_index < self.inner.captures.len() && right_index < other.inner.captures.len() {
+            match self.inner.captures[left_index]
                 .0
-                .cmp(&other.captures[right_index].0)
+                .cmp(&other.inner.captures[right_index].0)
             {
                 std::cmp::Ordering::Less => left_index += 1,
                 std::cmp::Ordering::Greater => {
@@ -421,12 +469,12 @@ impl SourceFileSystem {
                     right_index += 1;
                 }
                 std::cmp::Ordering::Equal => {
-                    if self.captures[left_index].1 != other.captures[right_index].1 {
+                    if self.inner.captures[left_index].1 != other.inner.captures[right_index].1 {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
                             format!(
                                 "source captures disagree at {}",
-                                other.captures[right_index].0.display()
+                                other.inner.captures[right_index].0.display()
                             ),
                         ));
                     }
@@ -435,14 +483,15 @@ impl SourceFileSystem {
                 }
             }
         }
-        added_count += other.captures.len() - right_index;
+        added_count += other.inner.captures.len() - right_index;
         if added_count == 0 {
             return Ok(());
         }
-        let existing = std::mem::take(&mut self.captures);
+        let inner = Arc::make_mut(&mut self.inner);
+        let existing = std::mem::take(&mut inner.captures);
         let mut merged = Vec::with_capacity(existing.len() + added_count);
         let mut left = existing.into_iter().peekable();
-        let mut right = other.captures.iter().peekable();
+        let mut right = other.inner.captures.iter().peekable();
         while let (Some((left_root, _)), Some((right_root, _))) = (left.peek(), right.peek()) {
             match left_root.cmp(right_root) {
                 std::cmp::Ordering::Less => {
@@ -460,13 +509,49 @@ impl SourceFileSystem {
         }
         merged.extend(left);
         merged.extend(right.map(|(root, tree)| (root.clone(), Arc::clone(tree))));
-        self.captures = merged;
-        self.root_index.rebuild(&self.captures);
+        inner.captures = merged;
+        inner.root_index.rebuild(&inner.captures);
         Ok(())
     }
 
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Build a `SourceFileSystem` from a batch of `(root, tree)` captures in
+    /// `O(N log N)` time, sorting and building `CaptureRootIndex` once instead
+    /// of rebuilding the index on every insertion.
+    pub fn from_captures(
+        mut captures: Vec<(PathBuf, Arc<CapturedSourceTree>)>,
+    ) -> io::Result<Self> {
+        for (root, _) in &captures {
+            if !is_canonical_absolute_capture_root(root) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "capture root must be canonical and absolute: {}",
+                        root.display()
+                    ),
+                ));
+            }
+        }
+        if captures.len() > 1 && !captures.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            captures.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if let Some(pair) = captures.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("capture root is already mounted: {}", pair[0].0.display()),
+                ));
+            }
+        }
+        let mut root_index = CaptureRootIndex::default();
+        root_index.rebuild(&captures);
+        Ok(Self {
+            inner: Arc::new(SourceFileSystemInner {
+                captures,
+                root_index,
+            }),
+        })
     }
 
     pub fn add_capture(&mut self, root: PathBuf, tree: Arc<CapturedSourceTree>) -> io::Result<()> {
@@ -479,16 +564,17 @@ impl SourceFileSystem {
                 ),
             ));
         }
-        match self.captures.last() {
+        let inner = Arc::make_mut(&mut self.inner);
+        match inner.captures.last() {
             None => {
-                self.captures.push((root, tree));
-                self.root_index.rebuild(&self.captures);
+                inner.captures.push((root, tree));
+                inner.root_index.rebuild(&inner.captures);
                 return Ok(());
             }
             Some((existing, _)) => match existing.cmp(&root) {
                 std::cmp::Ordering::Less => {
-                    self.captures.push((root, tree));
-                    self.root_index.rebuild(&self.captures);
+                    inner.captures.push((root, tree));
+                    inner.root_index.rebuild(&inner.captures);
                     return Ok(());
                 }
                 std::cmp::Ordering::Equal => {
@@ -500,16 +586,16 @@ impl SourceFileSystem {
                 std::cmp::Ordering::Greater => {}
             },
         }
-        match find_capture_slot(&self.captures, root.as_path()) {
+        match find_capture_slot(&inner.captures, root.as_path()) {
             Ok(_) => {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!("capture root is already mounted: {}", root.display()),
                 ));
             }
-            Err(slot) => self.captures.insert(slot, (root, tree)),
+            Err(slot) => inner.captures.insert(slot, (root, tree)),
         }
-        self.root_index.rebuild(&self.captures);
+        inner.root_index.rebuild(&inner.captures);
         Ok(())
     }
 
@@ -633,37 +719,22 @@ impl SourceFileSystem {
     ) -> io::Result<Option<(PathBuf, Arc<CapturedSourceTree>)>> {
         match self.route(directory)? {
             SourcePath::Captured { root, .. } => {
-                let has_nested = if self.captures.len() <= 1 {
+                let captures = &self.inner.captures;
+                let has_nested = if captures.len() <= 1 {
                     false
                 } else {
-                    let dir_bytes = directory.as_os_str().as_encoded_bytes();
-                    let dir_clean = is_clean_posix_path(dir_bytes);
-                    let root_bytes = root.as_os_str().as_encoded_bytes();
-                    self.captures.iter().any(|(mount, _)| {
-                        let mount_bytes = mount.as_os_str().as_encoded_bytes();
-                        let same_root = if self.root_index.all_clean && dir_clean {
-                            mount_bytes == root_bytes
-                        } else {
-                            mount.as_path() == root
-                        };
-                        if same_root {
-                            return false;
-                        }
-                        let under_dir = if self.root_index.all_clean && dir_clean {
-                            clean_posix_starts_with(mount_bytes, dir_bytes)
-                        } else {
-                            mount.starts_with(directory)
-                        };
-                        under_dir
-                            && !excluded_paths.iter().any(|excluded| {
-                                let excl_bytes = excluded.as_os_str().as_encoded_bytes();
-                                if self.root_index.all_clean && is_clean_posix_path(excl_bytes) {
-                                    clean_posix_starts_with(mount_bytes, excl_bytes)
-                                } else {
-                                    mount.starts_with(excluded)
-                                }
-                            })
-                    })
+                    // `captures` is strictly sorted by `Path::cmp` (component-lexicographical),
+                    // so all mounts starting with `directory` form one contiguous range.
+                    let start = captures.partition_point(|(mount, _)| mount.as_path() < directory);
+                    captures[start..]
+                        .iter()
+                        .take_while(|(mount, _)| mount.starts_with(directory))
+                        .any(|(mount, _)| {
+                            mount.as_path() != root
+                                && !excluded_paths
+                                    .iter()
+                                    .any(|excluded| mount.starts_with(excluded))
+                        })
                 };
                 if has_nested {
                     Ok(None)
@@ -709,7 +780,7 @@ impl SourceFileSystem {
     }
 
     fn route<'a>(&'a self, path: &'a Path) -> io::Result<SourcePath<'a>> {
-        if self.captures.is_empty() {
+        if self.inner.captures.is_empty() {
             return Ok(SourcePath::Physical(Cow::Borrowed(path)));
         }
         if path.is_absolute()
@@ -775,12 +846,16 @@ impl SourceFileSystem {
         &'a self,
         absolute: &'a Path,
     ) -> io::Result<Option<SourcePath<'a>>> {
-        #[cfg(unix)]
-        {
-            let abs_bytes = absolute.as_os_str().as_encoded_bytes();
-            if self.root_index.all_clean && is_clean_posix_path(abs_bytes) {
-                if let Some(slot) = self.root_index.deepest_match(&self.captures, abs_bytes) {
-                    let (root, tree) = &self.captures[slot];
+        let abs_bytes = absolute.as_os_str().as_encoded_bytes();
+        if self.inner.root_index.all_clean && is_clean_indexable_path(abs_bytes) {
+            if let Some(slot) = self
+                .inner
+                .root_index
+                .deepest_match(&self.inner.captures, abs_bytes)
+            {
+                let (root, tree) = &self.inner.captures[slot];
+                #[cfg(unix)]
+                let relative = {
                     let root_bytes = root.as_os_str().as_encoded_bytes();
                     let rel_bytes = if abs_bytes.len() == root_bytes.len() {
                         &b""[..]
@@ -789,14 +864,27 @@ impl SourceFileSystem {
                     } else {
                         &abs_bytes[root_bytes.len() + 1..]
                     };
-                    return Ok(Some(SourcePath::Captured {
-                        root,
-                        tree,
-                        relative: Cow::Borrowed(Path::new(OsStr::from_bytes(rel_bytes))),
-                    }));
-                }
-                return Ok(None);
+                    Cow::Borrowed(Path::new(OsStr::from_bytes(rel_bytes)))
+                };
+                #[cfg(not(unix))]
+                let relative = Cow::Borrowed(
+                    absolute
+                        .strip_prefix(root)
+                        .expect("indexed capture root prefixes path"),
+                );
+                return Ok(Some(SourcePath::Captured {
+                    root,
+                    tree,
+                    relative,
+                }));
             }
+            #[cfg(unix)]
+            return Ok(None);
+            #[cfg(not(unix))]
+            return match alternate_prefix_spelling(absolute) {
+                Some(prefix) => self.route_capture_spelling(absolute, Some(&prefix)),
+                None => Ok(None),
+            };
         }
         let has_dot = absolute
             .components()
@@ -815,12 +903,16 @@ impl SourceFileSystem {
     }
 
     fn route_capture_owned(&self, absolute: &Path) -> io::Result<Option<SourcePath<'_>>> {
-        #[cfg(unix)]
-        {
-            let abs_bytes = absolute.as_os_str().as_encoded_bytes();
-            if self.root_index.all_clean && is_clean_posix_path(abs_bytes) {
-                if let Some(slot) = self.root_index.deepest_match(&self.captures, abs_bytes) {
-                    let (root, tree) = &self.captures[slot];
+        let abs_bytes = absolute.as_os_str().as_encoded_bytes();
+        if self.inner.root_index.all_clean && is_clean_indexable_path(abs_bytes) {
+            if let Some(slot) = self
+                .inner
+                .root_index
+                .deepest_match(&self.inner.captures, abs_bytes)
+            {
+                let (root, tree) = &self.inner.captures[slot];
+                #[cfg(unix)]
+                let relative = {
                     let root_bytes = root.as_os_str().as_encoded_bytes();
                     let rel_bytes = if abs_bytes.len() == root_bytes.len() {
                         &b""[..]
@@ -829,14 +921,28 @@ impl SourceFileSystem {
                     } else {
                         &abs_bytes[root_bytes.len() + 1..]
                     };
-                    return Ok(Some(SourcePath::Captured {
-                        root,
-                        tree,
-                        relative: Cow::Owned(PathBuf::from(OsStr::from_bytes(rel_bytes))),
-                    }));
-                }
-                return Ok(None);
+                    Cow::Owned(PathBuf::from(OsStr::from_bytes(rel_bytes)))
+                };
+                #[cfg(not(unix))]
+                let relative = Cow::Owned(
+                    absolute
+                        .strip_prefix(root)
+                        .expect("indexed capture root prefixes path")
+                        .to_path_buf(),
+                );
+                return Ok(Some(SourcePath::Captured {
+                    root,
+                    tree,
+                    relative,
+                }));
             }
+            #[cfg(unix)]
+            return Ok(None);
+            #[cfg(not(unix))]
+            return match alternate_prefix_spelling(absolute) {
+                Some(prefix) => self.route_capture_spelling(absolute, Some(&prefix)),
+                None => Ok(None),
+            };
         }
         let has_dot = absolute
             .components()
@@ -1138,6 +1244,63 @@ mod unit_tests {
         assert!(clean_posix_starts_with(b"/a/b", b"/a/b"));
         assert!(clean_posix_starts_with(b"/a/b/c", b"/a/b"));
         assert!(!clean_posix_starts_with(b"/a/bc", b"/a/b"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_indexable_path_and_from_captures_route_cleanly() {
+        assert!(is_clean_indexable_path(br"C:\workspace\pkg"));
+        assert!(is_clean_indexable_path(br"\\?\C:\workspace\pkg"));
+        assert!(is_clean_indexable_path(br"C:\"));
+        assert!(!is_clean_indexable_path(br"C:\workspace\pkg\"));
+        assert!(!is_clean_indexable_path(br"C:\workspace\..\pkg"));
+        assert!(!is_clean_indexable_path(br"C:/workspace/pkg"));
+
+        let tree_a = Arc::new(
+            CapturedSourceTree::new([(
+                PathBuf::from("main.omg"),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(b"a".as_slice()),
+                    executable: false,
+                },
+            )])
+            .unwrap(),
+        );
+        let tree_b = Arc::new(
+            CapturedSourceTree::new([(
+                PathBuf::from("lib.omg"),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(b"b".as_slice()),
+                    executable: false,
+                },
+            )])
+            .unwrap(),
+        );
+        let fs = SourceFileSystem::from_captures(vec![
+            (PathBuf::from(r"C:\workspace\b"), Arc::clone(&tree_b)),
+            (PathBuf::from(r"C:\workspace\a"), Arc::clone(&tree_a)),
+        ])
+        .unwrap();
+        assert_eq!(
+            fs.read_to_string(Path::new(r"C:\workspace\a\main.omg"))
+                .unwrap()
+                .as_ref(),
+            "a"
+        );
+        assert_eq!(
+            fs.read_to_string(Path::new(r"\\?\C:\workspace\b\lib.omg"))
+                .unwrap()
+                .as_ref(),
+            "b"
+        );
+        assert_eq!(fs.clone(), fs);
+        assert!(
+            SourceFileSystem::from_captures(vec![
+                (PathBuf::from(r"C:\workspace\a"), Arc::clone(&tree_a)),
+                (PathBuf::from(r"C:\workspace\a"), Arc::clone(&tree_b)),
+            ])
+            .is_err()
+        );
     }
 }
 
