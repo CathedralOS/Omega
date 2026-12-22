@@ -1,0 +1,3 @@
+public data M<T, n: u64> [linear, erased] {}
+public data Cert<T> [linear] { len: u8; proof [erased]: M<T,len>; }
+machine main() -> u8 { 42 }

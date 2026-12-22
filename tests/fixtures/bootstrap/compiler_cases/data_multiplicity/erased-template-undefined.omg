@@ -1,0 +1,2 @@
+data Cert<T> { proof [erased]: Unknown; }
+machine main() -> u8 { 42 }

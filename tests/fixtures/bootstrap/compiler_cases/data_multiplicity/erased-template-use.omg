@@ -1,0 +1,3 @@
+data Wrapper<T> [copy] { value: u8; proof [erased]: u8; }
+machine read(x: @Wrapper<u8>) -> u8 { x.proof }
+machine main() -> u8 { 42 }

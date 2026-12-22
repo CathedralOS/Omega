@@ -363,8 +363,9 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
         }
     }
     machine array_field(length: OmegaRelativeSpan) {
-        transition true {
-            true -> array(length, self.parser.type_references[self.parser.data_fields[row.first_field].type_reference])
+        transition self.parser.data_fields[row.first_field].is_erased {
+            0 -> array(length, self.parser.type_references[self.parser.data_fields[row.first_field].type_reference])
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine array(length: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
@@ -457,8 +458,15 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
     }
     machine field(offset: i32) {
         transition offset < row.field_count {
-            true -> shape(offset, self.parser.type_references[self.parser.data_fields[row.first_field + offset].type_reference])
+            true -> relevance(offset, self.parser.data_fields[row.first_field + offset])
             _ -> OmegaRecordTemplate::Independent
+        }
+    }
+    // A field can be independent of every binder and still have no storage.
+    machine relevance(offset: i32, item: OmegaDataFieldSyntax) {
+        transition item.is_erased {
+            0 -> shape(offset, self.parser.type_references[item.type_reference])
+            _ -> OmegaRecordTemplate::None
         }
     }
     // Template sharing proves only independence. Keep the original qualified

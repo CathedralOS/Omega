@@ -1,0 +1,3 @@
+data Block<T, const N: u64> [copy] { bytes [erased]: [T; N]; }
+machine read(x: @Block<u8, 2>) -> u8 { x.bytes[1] }
+machine main() -> u8 { 42 }

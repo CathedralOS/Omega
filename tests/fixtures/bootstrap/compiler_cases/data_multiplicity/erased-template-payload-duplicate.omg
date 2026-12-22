@@ -1,0 +1,2 @@
+data Cert<T> { case Proof(w [erased]: T, w: u8); case Empty; }
+machine main() -> u8 { 42 }

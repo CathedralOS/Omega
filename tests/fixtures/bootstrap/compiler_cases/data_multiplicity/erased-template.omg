@@ -1,0 +1,3 @@
+public data Token<T> [linear, erased] {}
+public data Wrapper<T> [linear] { value: u8; proof [erased]: Token<T>; }
+machine main() -> u8 { 42 }
