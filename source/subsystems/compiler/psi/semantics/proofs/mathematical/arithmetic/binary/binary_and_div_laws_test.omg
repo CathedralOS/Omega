@@ -7,7 +7,6 @@
 
 use binary_numerals.omg as bn;
 use binary_and_div_laws.omg as badl;
-use binary_arithmetic_and_whnf_entrypoints.omg as entry;
 
 public data BinaryAndDivTestBufs {
     terms: [|badl|::ProofTermNode; 16384];
@@ -471,20 +470,14 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     mutable b1: [u8; 256];
     mutable b2: [u8; 256];
     mutable b3: [u8; 256];
-    let succ_res: |badl|::BinPosOpResult = |entry|::binary_arithmetic_pos_succ_into(
-        @mutable wide_nodes[..],
-        all_ones_140,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..]
-    );
+    let succ_res: |badl|::BinPosOpResult = |badl|::pos_succ_into(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable b0[..], @mutable b1[..]);
     require_true(succ_res.succeeded);
     let pow2_140: u32 = succ_res.root;
     next_slot = succ_res.next_slot;
     require_true(count_pos_bits(@wide_nodes[..], pow2_140, 0u64, 256u64) == 141u64);
 
     // `pos_add_into((2^140 - 1), 1) == 2^140` (agrees with `succ_res`).
-    let add_res: |badl|::BinPosOpResult = |entry|::binary_arithmetic_pos_add_into(
+    let add_res: |badl|::BinPosOpResult = |badl|::pos_add_into(
         @mutable wide_nodes[..],
         all_ones_140,
         one_root,
@@ -498,7 +491,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     next_slot = add_res.next_slot;
 
     // `pos_add_carry_into((2^140 - 1), 1) == 2^140 + 1` (> 2^140) through entrypoint facade.
-    let add_carry_res: |badl|::BinPosOpResult = |entry|::binary_arithmetic_pos_add_carry_into(
+    let add_carry_res: |badl|::BinPosOpResult = |badl|::pos_add_carry_into(
         @mutable wide_nodes[..],
         all_ones_140,
         one_root,
@@ -511,7 +504,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     next_slot = add_carry_res.next_slot;
 
     // `pos_sub_nonneg_into(2^140, 1) == 2^140 - 1`.
-    let sub_res: |badl|::BinIntOpResult = |entry|::binary_arithmetic_pos_sub_nonneg_into(
+    let sub_res: |badl|::BinIntOpResult = |badl|::pos_sub_nonneg_into(
         @mutable wide_nodes[..],
         pow2_140,
         one_root,
@@ -526,7 +519,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     next_slot = sub_res.next_slot;
 
     // `pos_mul_into(3, 2^140) == 2^141 + 2^140` (142 bits > 128!).
-    let mul_res: |badl|::BinPosOpResult = |entry|::binary_arithmetic_pos_mul_into(
+    let mul_res: |badl|::BinPosOpResult = |badl|::pos_mul_into(
         @mutable wide_nodes[..],
         three_root,
         pow2_140,
@@ -541,8 +534,9 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
 
     // Negative twin: undersized 64-bit scratch fails closed on 140-bit inputs.
     mutable tiny_bits: [u8; 64];
-    require_true(!|entry|::binary_arithmetic_pos_succ_into(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable tiny_bits[..], @mutable b1[..]).succeeded);
-    require_true(!|entry|::binary_arithmetic_pos_add_into(
+    require_true(!|badl|::pos_succ_into(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable tiny_bits[..], @mutable b1[..]).succeeded);
+    require_true(!|badl|::pos_add_into(@mutable wide_nodes[..], all_ones_140, one_root, next_slot, @mutable b0[..], @mutable b1[..], @mutable tiny_bits[..]).succeeded);
+    require_true(!|badl|::pos_add_carry_into(
         @mutable wide_nodes[..],
         all_ones_140,
         one_root,
@@ -551,16 +545,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
         @mutable b1[..],
         @mutable tiny_bits[..]
     ).succeeded);
-    require_true(!|entry|::binary_arithmetic_pos_add_carry_into(
-        @mutable wide_nodes[..],
-        all_ones_140,
-        one_root,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..],
-        @mutable tiny_bits[..]
-    ).succeeded);
-    require_true(!|entry|::binary_arithmetic_pos_mul_into(
+    require_true(!|badl|::pos_mul_into(
         @mutable wide_nodes[..],
         three_root,
         pow2_140,
@@ -586,7 +571,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     // Caller-owned 512-slot scratch shifts the 150-deep tree cleanly (`Var(0)` -> `Var(3)`).
     mutable work_stack: [|badl|::ShiftWorkFrame; 512];
     mutable result_stack: [u32; 512];
-    let shifted_root: u32 = |entry|::binary_arithmetic_proof_shift_into(
+    let shifted_root: u32 = |badl|::proof_shift_into(
         @mutable bufs.terms[..],
         @mutable state,
         deep_term,
@@ -604,7 +589,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     // Negative twin: undersized work_stack fails closed (`state.succeeded = false`).
     mutable tiny_work: [|badl|::ShiftWorkFrame; 16];
     mutable fail_state: |badl|::ProofArenaState = state;
-    _ = |entry|::binary_arithmetic_proof_shift_into(
+    _ = |badl|::proof_shift_into(
         @mutable bufs.terms[..],
         @mutable fail_state,
         deep_term,
@@ -618,14 +603,14 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
 
     // 3. Direct proof_apply_slice positive and undersized-arena fail-closed twins through entrypoint facade.
     let slice_args: [u32; 3] = [var0, type0, var0];
-    let applied_root: u32 = |entry|::binary_arithmetic_proof_apply_slice(@mutable bufs.terms[..], @mutable state, type0, @slice_args[..]);
+    let applied_root: u32 = |badl|::proof_apply_slice(@mutable bufs.terms[..], @mutable state, type0, @slice_args[..]);
     require_true(state.succeeded && (applied_root as u64) < state.term_count && (applied_root as u64) < 16384u64);
     require_true(bufs.terms[applied_root as u64].tag == |badl|::PROOF_TERM_APPLY && bufs.terms[applied_root as u64].child_one == var0);
     mutable tiny_terms: [|badl|::ProofTermNode; 2];
     mutable tiny_state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
     let tiny_head: u32 = |badl|::proof_type_n(@mutable tiny_terms[..], @mutable tiny_state, 0u32);
     let tiny_args: [u32; 2] = [tiny_head, tiny_head];
-    _ = |entry|::binary_arithmetic_proof_apply_slice(@mutable tiny_terms[..], @mutable tiny_state, tiny_head, @tiny_args[..]);
+    _ = |badl|::proof_apply_slice(@mutable tiny_terms[..], @mutable tiny_state, tiny_head, @tiny_args[..]);
     require_true(!tiny_state.succeeded);
 
     machine count_pos_bits(

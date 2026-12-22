@@ -1,5 +1,5 @@
 // Mathematical-kernel flat Term arena, de Bruijn shifting/substitution/relocation,
-// weak-head normalization (`Budget` + `FrameStack`), signature declarations,
+// weak-head normalization, signature declarations,
 // assumption-closure traversal, and context binding positions.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // {term/term.rs, term/substitution.rs, conversion.rs, signature.rs, typing/typing.rs}` 1:1.
@@ -538,23 +538,24 @@ public machine remap_term(
     }
 }
 
-machine weak_head_focus_slot(
+data HeadFocus [copy] {
+    case None;
+    case Child(slot: u64);
+}
+
+machine weak_head_focus(
     tag: u8
-) -> u64 {
-    match tag {
-        5u8 -> 0u64,
-        8u8 -> 0u64,
-        9u8 -> 0u64,
-        13u8 -> 3u64,
-        16u8 -> 3u64,
-        18u8 -> 1u64,
-        21u8 -> 2u64,
-        24u8 -> 2u64,
-        _ -> 99u64
+) -> HeadFocus {
+    transition {
+        tag == TERM_APPLY || tag == TERM_FST || tag == TERM_SND -> HeadFocus::Child { slot: 0 },
+        tag == TERM_EMPTY_ELIM -> HeadFocus::Child { slot: 1 },
+        tag == TERM_SQUASH_ELIM || tag == TERM_BOX_ELIM -> HeadFocus::Child { slot: 2 },
+        tag == TERM_CASE_TWO || tag == TERM_ID_ELIM -> HeadFocus::Child { slot: 3 },
+        _ -> HeadFocus::None
     }
 }
 
-// The active prefix holds suspended parent handles. Beta reduction
+// Each suspended parent saves its handle and focus slot. Beta reduction
 // borrows the rest of the same stack, including the popped application.
 public machine weak_head_normalize(
     nodes: @mutable [TermNode],
@@ -597,8 +598,14 @@ public machine weak_head_normalize(
                 match cur < len && ci < nodes.length {
                     true -> {
                         let n: TermNode = nodes[ci];
-                        match n.tag == TERM_CONSTANT {
-                            true -> {
+                        transition {
+                            n.tag == TERM_DUMMY || n.tag > TERM_CONSTANT -> TermOpResult {
+                                    status: KERNEL_ERR_INVALID_HANDLE,
+                                    next_len: len,
+                                    budget: budget,
+                                    ..
+                                },
+                            n.tag == TERM_CONSTANT -> {
                                 let di: u64 = n.payload as u64;
                                 match di < decls.length {
                                     true -> {
@@ -638,12 +645,12 @@ public machine weak_head_normalize(
                                 }
                             },
                             _ -> {
-                                let slot: u64 = weak_head_focus_slot(n.tag);
-                                match slot < 4u64 {
-                                    true ->
+                                match weak_head_focus(n.tag) {
+                                    HeadFocus::Child { slot } ->
                                         match fsp < work.length {
                                             true -> {
                                                 work[fsp].term = cur;
+                                                work[fsp].next = slot;
                                                 focus_loop(
                                                     nodes,
                                                     len,
@@ -664,7 +671,7 @@ public machine weak_head_normalize(
                                                     budget: budget
                                                 }
                                         },
-                                    _ -> unwind_loop(nodes, len, decls, cur, budget, fsp, slots, work, max_subst_steps, remaining_work - 1u64)
+                                    HeadFocus::None -> unwind_loop(nodes, len, decls, cur, budget, fsp, slots, work, max_subst_steps, remaining_work - 1u64)
                                 }
                             }
                         }
@@ -711,7 +718,7 @@ public machine weak_head_normalize(
                         match ph < len && pi < nodes.length && cur < len && ci < nodes.length {
                             true -> {
                                 let p: TermNode = nodes[pi];
-                                let slot: u64 = weak_head_focus_slot(p.tag);
+                                let slot: u64 = work[nfsp].next;
                                 let c: TermNode = nodes[ci];
                                 match p.tag == TERM_APPLY && c.tag == TERM_LAMBDA {
                                     true ->

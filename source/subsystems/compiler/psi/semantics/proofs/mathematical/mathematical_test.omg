@@ -9,8 +9,7 @@ use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
 use typing/plain_and_indexed_data.omg as plain_idx;
 use typing/inferred_types.omg as it;
-use {psi_mathematical_binary_arithmetic_and_whnf}/binary_numerals.omg as bin_num;
-use {psi_mathematical_binary_arithmetic_and_whnf}/whnf_budget_and_focus.omg as whnf_bf;
+use {psi_mathematical_binary_arithmetic}/binary_numerals.omg as bin_num;
 use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
 use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_rem;
 use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
@@ -898,7 +897,7 @@ public machine test_inductive_head_match_and_iota_reduction()
     require_true(o.handle != z.handle);
 }
 
-public machine test_strict_proof_evidence_lift_and_focus_replace()
+public machine test_strict_proof_evidence_lift()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
     mutable strict_visits: [|sc|::ContextVisit; 64];
@@ -1032,27 +1031,6 @@ public machine test_strict_proof_evidence_lift_and_focus_replace()
         @mutable strict_visits[..]
     );
     require_true(lift_dep_c.status == |sc|::STRICT_ERR_DEPENDENT_CONCLUSION);
-
-    // `replace_head_focus` returns parent unchanged on no-op, and allocates updated node on change.
-    let app: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_APPLY,
-            payload: 0u32,
-            c0: z.handle,
-            c1: o.handle,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = app.next_len;
-    let noop: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, app.handle, z.handle);
-    require_true(noop.status == |tw|::KERNEL_OK && noop.handle == app.handle && noop.next_len == len);
-    let upd: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, app.handle, o.handle);
-    require_true(upd.status == |tw|::KERNEL_OK && upd.handle != app.handle && (upd.next_len as u64) == (len as u64) + 1u64);
-    let uh: u64 = upd.handle as u64;
-    require_true(uh < 64u64 && arena[uh].tag == |tw|::TERM_APPLY && arena[uh].c0 == o.handle && arena[uh].c1 == o.handle);
 }
 
 public machine test_batch_sharing_import_and_abstraction()
@@ -3341,16 +3319,11 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     );
     require_true(rw_into_oom.status == |ba|::ABS_ERR_STACK_OVERFLOW);
 
-    // 5. `context_independent` and `replace_head_focus` reject dummy/unknown tags and OOB `head`.
+    // 5. `context_independent` rejects dummy and unknown tags.
     let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_dummy.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_dummy.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_dummy.independent);
     let ci_bad_tag: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_bad_tag.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_bad_tag.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_bad_tag.independent);
-    let rhf_oob_head: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, r_two.handle, 29u32);
-    require_true(rhf_oob_head.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
-    let rhf_dummy: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, r_dummy.handle, r_two.handle);
-    require_true(rhf_dummy.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
-
     // 6. `contains_any_inductive`, `unwind_app`, and `reduce_recursor_first_order` fail closed on dummy, unknown tags, and OOB handles.
     mutable visited: [bool8; 32];
     mutable pending: [u32; 32];
@@ -3401,7 +3374,7 @@ public machine test_arithmetic_and_term_operations()
     crashes? Trap {
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
-    // 1. arithmetic/binary_arithmetic_and_whnf
+    // 1. arithmetic/binary
     require_true(|bin_num|::cmp3_flip(0u8) == 2u8);
     require_true(|bin_num|::cmp3_flip(2u8) == 0u8);
     require_true(|bin_num|::cmp3_flip(1u8) == 1u8);
@@ -3447,9 +3420,7 @@ public machine test_arithmetic_and_term_operations()
     let ic: |plain_idx|::PlainIndexResult = |plain_idx|::indexed_constructor_decl(10u32, 1u32, 2u32);
     require_true(ic.ok && ic.index == 12u32);
 
-    // 9. whnf_budget_and_focus, term_syntax_table, inductive, strict_and_conversion
-    require_true(|whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: 3u8, a: 1u32, b: 2u32, c: 0u32, d: 0u32 }).has_focus);
-    require_true(!|whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: 0u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32 }).has_focus);
+    // 9. term_syntax_table, inductive, strict_and_conversion
     require_true(|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 2u32,.. }, 3u32));
     require_true(!|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 4u32,.. }, 3u32));
     let n_two: |tw|::TermNode = |tw|::TermNode {
@@ -5731,4 +5702,51 @@ public machine test_strict_extent_shared_child_and_cycle()
     arena[1].c1 = 2;
     let bad: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], 2, 1, |tw|::budget_default(), @mutable visits[..]);
     require_true(bad.status == |sc|::STRICT_ERR_INVALID_HANDLE);
+}
+
+public machine test_weak_head_focus_and_rebuild()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable nodes: [|tw|::TermNode; 12];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 1, .. };
+    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_SND, c0: 2, .. };
+    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 7, .. };
+    nodes[5] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 9, .. };
+    nodes[6] = |tw|::TermNode { tag: |tw|::TERM_CASE_TWO, c1: 4, c2: 5, c3: 3, .. };
+    nodes[7] = |tw|::TermNode { tag: |tw|::TERM_REFL, .. };
+    nodes[8] = |tw|::TermNode { tag: |tw|::TERM_ID_ELIM, c1: 6, c3: 7, .. };
+    nodes[9] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 5, c1: 1, .. };
+    nodes[10] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 8, c1: 1, .. };
+    let leaf: |tw|::TermOpResult = normalize(@mutable nodes[..], 5, 0);
+    require_true(leaf.status == |tw|::KERNEL_OK && leaf.handle == 5 && leaf.budget.remaining_steps == 0);
+    // IdElim, Snd and CaseTwo each spend exactly one step.
+    let exact: |tw|::TermOpResult = normalize(@mutable nodes[..], 8, 3);
+    require_true(exact.status == |tw|::KERNEL_OK && exact.handle == 5 && exact.budget.remaining_steps == 0);
+    let short: |tw|::TermOpResult = normalize(@mutable nodes[..], 8, 2);
+    require_true(short.status == |tw|::KERNEL_ERR_STEP_CEILING && short.budget.remaining_steps == 0);
+    let same: |tw|::TermOpResult = normalize(@mutable nodes[..11], 9, 0);
+    require_true(same.status == |tw|::KERNEL_OK && same.handle == 9 && same.next_len == 11);
+    let rebuilt: |tw|::TermOpResult = normalize(@mutable nodes[..], 10, 3);
+    require_true(rebuilt.status == |tw|::KERNEL_OK && rebuilt.handle == 11 && rebuilt.next_len == 12);
+    require_true(nodes[11].tag == |tw|::TERM_APPLY && nodes[11].c0 == 5 && nodes[11].c1 == 1 && nodes[10].c0 == 8);
+    nodes[10].c0 = 11;
+    require_true(normalize(@mutable nodes[..], 10, 3).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    nodes[10].c0 = 8;
+    nodes[8].tag = |tw|::TERM_DUMMY;
+    require_true(normalize(@mutable nodes[..], 10, 3).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    nodes[8].tag = 255;
+    require_true(normalize(@mutable nodes[..], 10, 3).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+
+    machine normalize(
+        nodes: @mutable [|tw|::TermNode],
+        root: u32,
+        steps: u32
+    ) -> |tw|::TermOpResult {
+        let decls: [|tw|::Declaration; 0] = [];
+        mutable slots: [|rm|::RemapSlot; 3];
+        mutable work: [|tw|::RemapFrame; 3];
+        |tw|::weak_head_normalize(nodes, 11, @decls[..], root, |tw|::Budget { remaining_steps: steps }, @mutable slots[..], @mutable work[..], 256)
+    }
 }
