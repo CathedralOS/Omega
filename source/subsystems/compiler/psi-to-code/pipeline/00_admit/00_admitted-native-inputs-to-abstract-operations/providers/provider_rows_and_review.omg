@@ -181,26 +181,48 @@ machine find_duplicate_identifier(
     identifiers: @[u64],
     outer_index: u64
 ) -> DuplicateCheck
-    requires outer_index <= identifiers.length
-    terminates by (identifiers.length - outer_index) -> |nat|::Nat::Descending {
-    transition outer_index >= identifiers.length {
-        true -> {
-            DuplicateCheck { found: false, identifier: 0u64 }
-        },
-        false -> {
-            let next_index: u64 = outer_index + 1u64;
-            transition next_index >= identifiers.length {
-                true -> {
-                    DuplicateCheck { found: false, identifier: 0u64 }
-                },
-                false -> {
-                    let duplicate_found: DuplicateCheck = find_duplicate_identifier_from(identifiers, outer_index, next_index);
-                    transition duplicate_found.found {
-                        true -> {
-                            duplicate_found
-                        },
-                        false -> {
-                            find_duplicate_identifier(identifiers, next_index)
+    requires outer_index <= identifiers.length {
+    transition outer_index == 0u64 && strictly_increasing(identifiers, 0u64, 0u64) {
+        true -> DuplicateCheck { found: false, identifier: 0u64 },
+        false -> scan_outer(identifiers, outer_index)
+    }
+
+    machine strictly_increasing(
+        items: @[u64],
+        cur: u64,
+        prev: u64
+    ) -> bool8
+        requires cur <= items.length
+        terminates by (items.length - cur) -> |nat|::Nat::Descending {
+        transition cur < items.length {
+            false -> true,
+            true -> {
+                let id: u64 = items[cur];
+                match cur == 0u64 || id > prev {
+                    true -> strictly_increasing(items, cur + 1u64, id),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine scan_outer(
+        items: @[u64],
+        cur: u64
+    ) -> DuplicateCheck
+        requires cur <= items.length
+        terminates by (items.length - cur) -> |nat|::Nat::Descending {
+        transition cur >= items.length {
+            true -> DuplicateCheck { found: false, identifier: 0u64 },
+            false -> {
+                let next_index: u64 = cur + 1u64;
+                transition next_index >= items.length {
+                    true -> DuplicateCheck { found: false, identifier: 0u64 },
+                    false -> {
+                        let duplicate_found: DuplicateCheck = find_duplicate_identifier_from(items, cur, next_index);
+                        transition duplicate_found.found {
+                            true -> duplicate_found,
+                            false -> scan_outer(items, next_index)
                         }
                     }
                 }
@@ -214,19 +236,25 @@ machine lookup_boundary_index(
     boundary_identifier: u64,
     boundary_index: u64
 ) -> u64
-    requires boundary_index <= boundaries.length
-    terminates by (boundaries.length - boundary_index) -> |nat|::Nat::Descending {
-    transition boundary_index >= boundaries.length {
-        true -> {
-            boundaries.length
-        },
-        false -> {
-            transition boundaries[boundary_index].boundary_identifier == boundary_identifier {
-                true -> {
-                    boundary_index
-                },
-                false -> {
-                    lookup_boundary_index(boundaries, boundary_identifier, boundary_index + 1u64)
+    requires boundary_index <= boundaries.length {
+    transition boundary_index == 0u64 && boundary_identifier > 0u64 && boundary_identifier <= boundaries.length && boundaries[boundary_identifier - 1u64].boundary_identifier == boundary_identifier {
+        true -> boundary_identifier - 1u64,
+        false -> scan(boundaries, boundary_identifier, boundary_index)
+    }
+
+    machine scan(
+        boundaries: @[DirectBoundaryRecord],
+        boundary_identifier: u64,
+        cur: u64
+    ) -> u64
+        requires cur <= boundaries.length
+        terminates by (boundaries.length - cur) -> |nat|::Nat::Descending {
+        transition cur >= boundaries.length {
+            true -> boundaries.length,
+            false -> {
+                transition boundaries[cur].boundary_identifier == boundary_identifier {
+                    true -> cur,
+                    false -> scan(boundaries, boundary_identifier, cur + 1u64)
                 }
             }
         }
@@ -526,20 +554,27 @@ machine find_retained_numeric_leaf(
     callable_identifier: u64,
     leaf_index: u64
 ) -> u64
-    requires leaf_index <= retained_leaves.length
-    terminates by (retained_leaves.length - leaf_index) -> |nat|::Nat::Descending {
-    transition leaf_index >= retained_leaves.length {
-        true -> {
-            retained_leaves.length
-        },
-        false -> {
-            let leaf: NumericLeafRecord = retained_leaves[leaf_index];
-            transition leaf.has_target_realization && leaf.callable_identifier == callable_identifier {
-                true -> {
-                    leaf_index
-                },
-                false -> {
-                    find_retained_numeric_leaf(retained_leaves, callable_identifier, leaf_index + 1u64)
+    requires leaf_index <= retained_leaves.length {
+    transition leaf_index == 0u64 && callable_identifier > 0u64 && callable_identifier <= retained_leaves.length && retained_leaves[callable_identifier - 1u64].has_target_realization
+            && retained_leaves[callable_identifier - 1u64].callable_identifier == callable_identifier {
+        true -> callable_identifier - 1u64,
+        false -> scan(retained_leaves, callable_identifier, leaf_index)
+    }
+
+    machine scan(
+        retained_leaves: @[NumericLeafRecord],
+        callable_identifier: u64,
+        cur: u64
+    ) -> u64
+        requires cur <= retained_leaves.length
+        terminates by (retained_leaves.length - cur) -> |nat|::Nat::Descending {
+        transition cur >= retained_leaves.length {
+            true -> retained_leaves.length,
+            false -> {
+                let leaf: NumericLeafRecord = retained_leaves[cur];
+                transition leaf.has_target_realization && leaf.callable_identifier == callable_identifier {
+                    true -> cur,
+                    false -> scan(retained_leaves, callable_identifier, cur + 1u64)
                 }
             }
         }
