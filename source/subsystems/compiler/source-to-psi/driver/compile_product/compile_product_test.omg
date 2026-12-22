@@ -277,8 +277,10 @@ public machine test_wired_compile_product_subpackages()
     require_true(|op_rep|::copy_disposition_for_opaque(0u8) == 0u8);
     require_true(|op_rep|::copy_disposition_for_opaque(1u8) == 1u8);
 
-    require_true(|ret_app|::origin_is_toolchain(1u8));
-    require_true(!|ret_app|::origin_is_toolchain(0u8));
+    let build_scope: u8 = |provenance|::DEP_SCOPE_BUILD;
+    let product_scope: u8 = |provenance|::DEP_SCOPE_PRODUCT;
+    require_true(|ret_app|::receiving_scope(0, true, build_scope, product_scope) == product_scope);
+    require_true(|ret_app|::receiving_scope(0, false, build_scope, product_scope) == build_scope);
 
     require_true(|prod_decl|::operation_admitted_here(0u8));
     require_true(!|prod_decl|::operation_admitted_here(99u8));
