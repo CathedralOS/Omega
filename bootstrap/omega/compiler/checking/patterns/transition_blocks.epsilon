@@ -393,7 +393,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     }
     machine after_statement_value(index: i32, ok: i32) {
         transition ok {
-            1 -> advance(index, self.expire_volatile_facts_at(state, index - base + 1), 1)
+            1 -> advance(index, self.expire_volatile_facts_at(source, state, index - base + 1, -1), 1)
             _ -> 0
         }
     }
@@ -423,7 +423,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine after_call(index: i32, stable: i32) {
         transition stable {
             1 -> statement(index + 1, 1)
-            _ -> statement(index + 1, self.expire_volatile_facts_at(state, index - base + 1))
+            _ -> statement(index + 1, self.expire_volatile_facts_at(source, state, index - base + 1, -1))
         }
     }
     machine advance(index: i32, stable: i32, ok: i32) {
@@ -440,7 +440,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine test_post(index: i32, next_stable: i32) {
         transition next_stable {
             1 -> test_match(index, 1, self.parser.match_ends[index])
-            _ -> test_match(index, self.expire_volatile_facts_at(state, index - base + 1), self.parser.match_ends[index])
+            _ -> test_match(index, self.expire_volatile_facts_at(source, state, index - base + 1, -1), self.parser.match_ends[index])
         }
     }
     machine test_match(index: i32, post_stable: i32, mend: i32) {
@@ -509,7 +509,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine test_rejoin(mend: i32, post_stable: i32) {
         transition post_stable {
             1 -> statement(mend + 1, 1)
-            _ -> statement(mend + 1, self.expire_volatile_facts_at(state, mend - base + 1))
+            _ -> statement(mend + 1, self.expire_volatile_facts_at(source, state, mend - base + 1, -1))
         }
     }
     machine result(index: i32, stable: i32, expression: i32) {
@@ -569,7 +569,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     }
     machine wrote(index: i32, ok: i32) {
         transition ok {
-            1 -> advance(index, self.expire_volatile_facts_at(state, index - base + 1), 1)
+            1 -> advance(index, self.expire_volatile_facts_at(source, state, index - base + 1, -1), 1)
             _ -> 0
         }
     }
@@ -623,7 +623,7 @@ machine OmegaScalarCompiler::retain_statement_fact_at(
         }
     }
     machine expires() {
-        return self.expire_volatile_facts_after_expr(source, state, before, expression);
+        return self.expire_volatile_facts_at(source, state, before, expression);
     }
 }
 
