@@ -76,6 +76,11 @@ uses the canonical root and returned project name to
 Its selected local Product inherits that identity before resolution. The
 original Build page stays unchanged.
 
+When a Package imports dependencies, the [Build host](project_build/entry/host/package_closure.omg)
+checks the child graph against the issuing Package. The [returned groups](project_build/entry/activation/returned_groups.omg)
+keep the parent activation, checked root, dependency count and final child
+activation together. Only the parent contributes tests to this run.
+
 [Group imports](project_build/entry/product/group_imports.omg) assign a file
 slot to each returned registration in execution order. The first distinct
 file is the Product entry. Each further local file gets one slot even if
@@ -104,8 +109,11 @@ An unavailable engine leaves its test in the roster. When no engine can
 run, the runner records an incomplete result without publishing an artifact
 and continues to the next test. A failed test blocks build publication.
 The [report](project_build/test_groups/results.omg) retains one row per test,
-including its group ordinal, symbol and engine verdict. The command resolves
-names and writes those rows before reusing the checked Product workspace.
+including its group ordinal, symbol and engine verdict.
+[Result reporting](project_build/test_report.omg) checks the runner's totals,
+resolves names and writes each row before the command reuses the checked
+Product workspace. Discovery failures go directly to the same reporter
+before either runner starts.
 [Registered sources](project_build/test_groups/registered_sources.omg) uses
 each test symbol to recover its checked file for publication. Two files may
 declare the same machine name. The selected requirement and test symbol

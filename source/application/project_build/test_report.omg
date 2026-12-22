@@ -1,0 +1,176 @@
+// Build and run share one reporting path. Discovery failures end planning.
+// Once a runner finishes, resolve its rows while the checked Product is live.
+use {application_test_groups}/comparison_diagnostic.omg;
+use {application_test_groups}/counts.omg;
+use project_build/source_diagnostics.omg as diagnostics;
+use {system}/console/stderr.omg as err;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {application_test_groups}/results.omg as outcomes;
+use {application_test_groups}/preflight.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {build_entry}/activation/returned_groups.omg as registrations;
+use {backend_target}/target_profile.omg as targets;
+use {application_test_groups}/entries.omg as test_entries;
+use project_build/test_notes.omg;
+
+public data Outcome [copy] {
+    case Empty;
+    case Disabled;
+    case Completed(admitted_groups: u64, totals: |counts|::Totals);
+    case Failed;
+}
+
+public machine discovery_failure(
+    discovery: |test_entries|::DiscoveryOutcome,
+    command: |diagnostics|::SourceCommand,
+    display_path: @[u8],
+    groups: @|registrations|::Executed,
+    target: u8
+)
+    reaches |process|::StandardError {
+    transition discovery {
+        |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> {
+            |diagnostics|::source_error(command, "", display_path, "", ": ", |test_entries|::admission_message(status));
+        },
+        |test_entries|::DiscoveryOutcome::AdapterRefused -> {
+            |diagnostics|::source_error(
+                command,
+                "",
+                display_path,
+                "",
+                ": ",
+                "could not verify the fixture adapter signature and invocation of the selected test on every normal return"
+            );
+        },
+        |test_entries|::DiscoveryOutcome::DiscoveryFailed -> {
+            |diagnostics|::source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
+        },
+        |test_entries|::DiscoveryOutcome::Incomplete { group, reason } ->
+            test_group_failure(command, display_path, groups, group, target, "", |preflight|::message(reason)),
+        |test_entries|::DiscoveryOutcome::Ready -> {}
+    }
+}
+
+machine test_group_failure(
+    command: |diagnostics|::SourceCommand,
+    path: @[u8],
+    groups: @|registrations|::Executed,
+    ordinal: u64,
+    target: u8,
+    test_name: @[u8],
+    reason: @[u8]
+)
+    reaches |process|::StandardError {
+    mutable context: [u8; 2048];
+    let length: u64 = |test_notes|::failure_context(groups, ordinal, test_name, |targets|::profile_target_name(target), @mutable context[..]);
+    match length <= context.length {
+        true -> |diagnostics|::source_error(command, "", path, @context[..length], ": ", reason),
+        false -> |diagnostics|::source_error(command, "", path, "", ": ", reason)
+    }
+}
+
+// Check the runner's totals before reading rows or printing any verdicts.
+public machine finish(
+    report: @|outcomes|::Report,
+    command: |diagnostics|::SourceCommand,
+    display_path: @[u8],
+    groups: @|registrations|::Executed,
+    product: @|frontend|::Stage06Workspace,
+    target: u8,
+    outcome: |test_entries|::GroupRunResult
+) -> Outcome
+    reaches |process|::StandardError {
+    transition outcome {
+        |test_entries|::GroupRunResult::DiscoveryFailed -> {
+            |diagnostics|::source_error(command, "", display_path, "", ": ", "could not execute the prepared test plan");
+            Outcome::Failed
+        },
+        |test_entries|::GroupRunResult::Completed { admitted_groups, totals,.. } -> {
+            transition {
+                // Skipped and empty registrations still have roster rows.
+                // An unprepared roster must never report a successful run.
+                admitted_groups == 0 || admitted_groups != groups.count || report.count != totals.executed || report.count > report.rows.length -> {
+                    |diagnostics|::source_error(command, "", display_path, "", ": ", "incomplete registered test report");
+                    Outcome::Failed
+                },
+                _ -> {
+                    write_test_results(command, display_path, groups, product, target, @report.rows[..report.count], 0);
+                    let completed: Outcome = Outcome::Completed { admitted_groups: admitted_groups, totals: totals };
+                    match totals.failed == 0 {
+                        true -> completed,
+                        false -> {
+                            // Failure ends the command here. Preserve notes for
+                            // empty groups alongside the individual verdicts.
+                            notes(completed, groups, target, false, "");
+                            Outcome::Failed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Both runners have finished with their capture buffers. Resolve names
+// before the command reuses the Product workspace for another target.
+machine write_test_results(
+    command: |diagnostics|::SourceCommand,
+    path: @[u8],
+    groups: @|registrations|::Executed,
+    product: @|frontend|::Stage06Workspace,
+    target: u8,
+    rows: @[|outcomes|::Row],
+    index: u64
+)
+    reaches |process|::StandardError
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition {
+        index == rows.length -> {},
+        _ -> {
+            let row: |outcomes|::Row = rows[index];
+            let name: @[u8] = |diagnostics|::symbol_name(product, row.symbol);
+            match row.verdict {
+                |outcomes|::Verdict::Passed { on } ->
+                    |test_notes|::write_pass(groups, row.registration, name, |targets|::profile_target_name(target), |outcomes|::message(on)),
+                |outcomes|::Verdict::Failed { reason } -> {
+                    mutable message: [u8; 768];
+                    let length: u64 = |comparison_diagnostic|::write(reason, @mutable message[..]);
+                    test_group_failure(command, path, groups, row.registration, target, name, @message[..length]);
+                }
+            };
+            write_test_results(command, path, groups, product, target, rows, index + 1)
+        }
+    }
+}
+
+// Build and run publish the same notes in plan and result order. The
+// comparison header also covers a Build that disables its entire suite.
+public machine notes(
+    outcome: Outcome,
+    groups: @|registrations|::Executed,
+    target: u8,
+    compare: bool8,
+    prefix: @[u8]
+)
+    reaches |process|::StandardError {
+    let empty: bool8 = match outcome {
+        Outcome::Empty -> true,
+        Outcome::Disabled -> true,
+        Outcome::Completed { totals,.. } -> totals.executed == 0,
+        Outcome::Failed -> false
+    };
+    match compare && empty {
+        true -> {
+            |err|::ErrorConsole::write(prefix);
+            |test_notes|::write_empty_comparison(target);
+        },
+        false -> {}
+    };
+    match outcome {
+        Outcome::Disabled -> |test_notes|::write_disabled(|targets|::profile_target_name(target), prefix),
+        Outcome::Completed { totals,.. } -> |test_notes|::write(groups, @totals.unmatched[..], |targets|::profile_target_name(target), prefix),
+        Outcome::Empty -> {},
+        Outcome::Failed -> {}
+    };
+}
