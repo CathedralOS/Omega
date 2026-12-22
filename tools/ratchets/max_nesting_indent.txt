@@ -765,7 +765,6 @@
 92 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/order_and_domains/proposition_order_and_crash_routes.omg
 84 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/quotients.omg
 64 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/term_tables_and_access/postorder_term_table.omg
-84 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/terms_table_and_fields.omg
 76 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
 52 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
 76 source/subsystems/compiler/psi/artifact/publication/checked_program_entry.omg

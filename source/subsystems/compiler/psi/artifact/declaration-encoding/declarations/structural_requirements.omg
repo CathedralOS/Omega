@@ -251,11 +251,11 @@ machine read_row(
         },
         tag == 8 -> |table|::term_table_take_n(stack, reader, bytes, 2),
         tag == 11 || tag == 17 -> {
-            let kind: |w|::ReadU8Result = |table|::decode_ieee_float_comparison_kind(reader, bytes);
+            let kind: |w|::ReadU8Result = |sf|::decode_ieee_float_comparison_kind(reader, bytes);
             transition {
                 kind.status != |err|::CODEC_OK -> kind.status,
                 _ -> {
-                    let format: |w|::ReadU8Result = |table|::decode_ieee_float_format(reader, bytes);
+                    let format: |w|::ReadU8Result = |sf|::decode_ieee_float_format(reader, bytes);
                     let operands: |terms|::OperandKind = match tag == 11 {
                         true -> |terms|::OperandKind::FloatField,
                         false -> |terms|::OperandKind::Scalar

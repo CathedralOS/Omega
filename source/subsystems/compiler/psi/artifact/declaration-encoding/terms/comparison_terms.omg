@@ -283,7 +283,7 @@ machine scalar_row(
             let fp: u8 = scalar_field_path(reader, bytes, scratch, false);
             match fp == |err|::CODEC_OK {
                 false -> fp,
-                true -> |table|::decode_ieee_float_format(reader, bytes).status
+                true -> |fields|::decode_ieee_float_format(reader, bytes).status
             }
         },
         tag.value == 39u8 -> {
@@ -348,7 +348,7 @@ machine scalar_row(
             }
         },
         tag.value == 46u8 -> {
-            let fmt: |w|::ReadU8Result = |table|::decode_ieee_float_format(reader, bytes);
+            let fmt: |w|::ReadU8Result = |fields|::decode_ieee_float_format(reader, bytes);
             match fmt.status == |err|::CODEC_OK {
                 false -> fmt.status,
                 true -> |table|::term_table_take_one(stack, reader, bytes).status
