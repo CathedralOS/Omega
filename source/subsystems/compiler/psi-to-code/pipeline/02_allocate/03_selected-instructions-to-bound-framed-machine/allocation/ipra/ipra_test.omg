@@ -604,3 +604,63 @@ public machine test_compute_call_graph_order_into_exceeding_128_functions()
     );
     require_ok(short_stack == 0u64);
 }
+
+public machine test_callee_clobber_lookup_sorted_sparse_and_unsorted_tables()
+    satisfies AllocateIpraTests::run
+    crashes? Trap {
+    let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
+    let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(
+        |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16),
+        3u16
+    );
+    let raw_all: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(alloc, 70u16);
+
+    // Strictly increasing sparse callee IDs (0, 10, 25, 100):
+    // - 0 hits O(1) direct index,
+    // - 25 hits O(log F) binary search,
+    // - 50 misses and falls back conservatively to raw_all.
+    let sorted_table: [|ipra|::CalleeClobberRow; 4] = [
+        |ipra|::CalleeClobberRow { callee_id: 0u32, clobbers: |ipra|::unit_mask_single(0u16) },
+        |ipra|::CalleeClobberRow { callee_id: 10u32, clobbers: |ipra|::unit_mask_single(1u16) },
+        |ipra|::CalleeClobberRow { callee_id: 25u32, clobbers: |ipra|::unit_mask_single(2u16) },
+        |ipra|::CalleeClobberRow { callee_id: 100u32, clobbers: |ipra|::unit_mask_single(3u16) }
+    ];
+    let hit_insts: [|ipra|::InstClobberDesc; 2] = [
+        |ipra|::InstClobberDesc {
+            operand_write_units: empty,
+            implicit_def_units: empty,
+            raw_clobber_units: raw_all,
+            direct_callee: 0u32
+        },
+        |ipra|::InstClobberDesc {
+            operand_write_units: empty,
+            implicit_def_units: empty,
+            raw_clobber_units: raw_all,
+            direct_callee: 25u32
+        }
+    ];
+    let hit_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@hit_insts[..], @sorted_table[..], alloc, empty, empty);
+    require_ok(|ipra|::unit_mask_contains(hit_clobbers, 0u16) && !|ipra|::unit_mask_contains(hit_clobbers, 1u16) && |ipra|::unit_mask_contains(
+        hit_clobbers,
+        2u16
+    ) && !|ipra|::unit_mask_contains(hit_clobbers, 3u16) && |ipra|::unit_mask_contains(hit_clobbers, 70u16));
+
+    let miss_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: empty, implicit_def_units: empty, raw_clobber_units: raw_all, direct_callee: 50u32 }];
+    let miss_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@miss_insts[..], @sorted_table[..], alloc, empty, empty);
+    require_ok(|ipra|::unit_mask_contains(miss_clobbers, 0u16) && |ipra|::unit_mask_contains(miss_clobbers, 1u16) && |ipra|::unit_mask_contains(
+        miss_clobbers,
+        2u16
+    ) && |ipra|::unit_mask_contains(miss_clobbers, 3u16) && |ipra|::unit_mask_contains(miss_clobbers, 70u16));
+
+    // Unsorted table falls back to linear scan while still rejecting duplicate IDs conservatively.
+    let unsorted_table: [|ipra|::CalleeClobberRow; 3] = [
+        |ipra|::CalleeClobberRow { callee_id: 25u32, clobbers: |ipra|::unit_mask_single(2u16) },
+        |ipra|::CalleeClobberRow { callee_id: 0u32, clobbers: |ipra|::unit_mask_single(0u16) },
+        |ipra|::CalleeClobberRow { callee_id: 10u32, clobbers: |ipra|::unit_mask_single(1u16) }
+    ];
+    let unsorted_clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(@hit_insts[..], @unsorted_table[..], alloc, empty, empty);
+    require_ok(|ipra|::unit_mask_contains(unsorted_clobbers, 0u16) && !|ipra|::unit_mask_contains(unsorted_clobbers, 1u16) && |ipra|::unit_mask_contains(
+        unsorted_clobbers,
+        2u16
+    ) && !|ipra|::unit_mask_contains(unsorted_clobbers, 3u16) && |ipra|::unit_mask_contains(unsorted_clobbers, 70u16));
+}
