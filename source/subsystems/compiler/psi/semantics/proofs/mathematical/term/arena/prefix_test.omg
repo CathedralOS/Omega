@@ -1,0 +1,83 @@
+use builder.omg;
+use terms_and_whnf.omg as tw;
+use prefix.omg;
+
+public trait TermPrefixTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition {
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_nested_binders_and_closure_storage()
+    satisfies TermPrefixTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 512];
+    mutable work: [|prefix|::PendingTerm; 152];
+    mutable arena: |builder|::State = |builder|::State { .. };
+    let type0: u32 = |builder|::type_at(@mutable arena, @mutable terms[..], 0u32);
+    let two: u32 = |builder|::two(@mutable arena, @mutable terms[..]);
+
+    let pi_300: u32 = push_pi_chain(@mutable arena, @mutable terms[..], type0, two, 300u64);
+    let peeled: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@terms[..], arena.term_count, pi_300);
+    require_true(peeled.valid && peeled.binder_count == 300u64 && peeled.conclusion_term == two);
+
+    // One Pi and 150 applications require 152 pending occurrences.
+    let v0: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 0u32);
+    let deep_apply_v0: u32 = push_apply_chain(@mutable arena, @mutable terms[..], two, v0, 150u64);
+    let closed_root: u32 = |builder|::pi(@mutable arena, @mutable terms[..], type0, deep_apply_v0);
+
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..152], 303) == |tw|::KERNEL_OK);
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, deep_apply_v0, 0, @mutable work[..], 4096) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..151], 303) == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..152], 302) == |tw|::KERNEL_ERR_STEP_CEILING);
+
+    let count: u64 = arena.term_count;
+    _ = |builder|::two(@mutable arena, @mutable terms[..1]);
+    require_true(arena.status == |tw|::KERNEL_ERR_ARENA_FULL && arena.term_count == count);
+
+    machine push_pi_chain(
+        arena: @mutable |builder|::State,
+        terms: @mutable [|tw|::TermNode],
+        dom: u32,
+        cur: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem {
+        transition rem == 0u64 {
+            true -> cur,
+            false -> {
+                let next: u32 = |builder|::pi(arena, terms, dom, cur);
+                push_pi_chain(arena, terms, dom, next, rem - 1u64)
+            }
+        }
+    }
+
+    machine push_apply_chain(
+        arena: @mutable |builder|::State,
+        terms: @mutable [|tw|::TermNode],
+        fn_term: u32,
+        cur: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem {
+        transition rem == 0u64 {
+            true -> cur,
+            false -> {
+                let next: u32 = |builder|::apply(arena, terms, fn_term, cur);
+                push_apply_chain(arena, terms, fn_term, next, rem - 1u64)
+            }
+        }
+    }
+}

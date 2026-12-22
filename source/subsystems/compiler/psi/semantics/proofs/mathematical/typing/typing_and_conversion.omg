@@ -8,7 +8,6 @@ use {psi_mathematical_term_arena}/syntax.omg;
 // inferred_frames.rs, compared.rs, comparison.rs}}` 1:1 with zero heap allocation.
 
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use {psi_mathematical_term_arena}/builder.omg;
 use typing/elimination.omg as elim;
 use typing/delta_congruence.omg as delta;
@@ -722,7 +721,7 @@ machine compare_cases(
 ) -> DriverStep
     requires top <= frames.length
     ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
-    mutable arena: |shape|::State = |shape|::State { term_count: len as u64, .. };
+    mutable arena: |builder|::State = |builder|::State { term_count: len as u64, .. };
     let two: u32 = |builder|::two(@mutable arena, terms);
     let branches: |elim|::Cases = |elim|::cases(@mutable arena, terms, left.c0);
     let count: u64 = arena.term_count;

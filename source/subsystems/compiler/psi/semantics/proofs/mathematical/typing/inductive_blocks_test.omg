@@ -1,7 +1,6 @@
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/builder.omg as b;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as ints;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
@@ -573,7 +572,7 @@ public machine test_indexed_mutual_recursion_under_a_function()
     satisfies InductiveBlockTests::run
     crashes? Trap {
     mutable terms: [|tw|::TermNode; 4096];
-    mutable arena: |shape|::State = |shape|::State { .. };
+    mutable arena: |b|::State = |b|::State { .. };
     mutable levels: [|lv|::LevelNode; 512];
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, .. };
     levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, .. };

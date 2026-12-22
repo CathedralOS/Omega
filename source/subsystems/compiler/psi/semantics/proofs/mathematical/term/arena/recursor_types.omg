@@ -5,7 +5,6 @@ use inductive_rules.omg as rules;
 use terms_and_whnf.omg as tw;
 use levels.omg as lv;
 use builder.omg as build;
-use signature_shape.omg as shape;
 use remap_memo.omg as rm;
 
 public data Layout [copy] {
@@ -17,7 +16,7 @@ public data Layout [copy] {
 }
 
 machine fail(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     status: u8
 ) -> u32 {
     match arena.status == |tw|::KERNEL_OK {
@@ -30,7 +29,7 @@ machine fail(
 }
 
 machine variable(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     index: u64
 ) -> u32 {
@@ -42,7 +41,7 @@ machine variable(
 
 // Apply a consecutive group of binders in telescope order.
 machine variables(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     root: u32,
     count: u64,
@@ -61,7 +60,7 @@ machine variables(
 
 // The head of a major premise or a constructor in a minor conclusion.
 machine instance(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     layout: Layout,
     offset: u64,
@@ -90,7 +89,7 @@ data Insertion [copy] {
 }
 
 machine shift(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -113,7 +112,7 @@ machine shift(
 }
 
 machine lift(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -132,7 +131,7 @@ data Binder [copy] {
 }
 
 machine bind(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -158,7 +157,7 @@ machine bind(
 }
 
 machine apply_indices(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -183,7 +182,7 @@ machine apply_indices(
 
 // Place the target motive under the subsequent motives and local binders.
 machine motive(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     layout: Layout,
     target: u32,
@@ -202,7 +201,7 @@ data Minor [copy] {
 }
 
 machine recursive_prefix(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     minor: Minor,
     field: |rules|::RecursiveField,
@@ -227,7 +226,7 @@ machine recursive_prefix(
 // The same recursive child occurs in a branch's type and computation.
 // Its arguments and indices are lifted through exactly the same gaps.
 machine hypothesis(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -268,7 +267,7 @@ machine hypothesis(
 }
 
 machine hypotheses(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -294,7 +293,7 @@ machine hypotheses(
 }
 
 machine minors(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -345,7 +344,7 @@ machine minors(
 // A motive domain and the final major premise share the same relative
 // telescope. Only their surrounding context and result differ.
 machine major(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -362,7 +361,7 @@ machine major(
 }
 
 machine motives(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -394,7 +393,7 @@ machine motives(
 }
 
 public machine derive(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -437,7 +436,7 @@ public machine derive(
 // Instantiation at an elimination site supplies these variables together.
 // Recursive calls name the child's recursor, including across a mutual block.
 public machine branch(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
@@ -460,7 +459,7 @@ public machine branch(
     }
 
     machine append(
-        arena: @mutable |shape|::State,
+        arena: @mutable |build|::State,
         terms: @mutable [|tw|::TermNode],
         slots: @mutable [|rm|::RemapSlot],
         work: @mutable [|tw|::RemapFrame],

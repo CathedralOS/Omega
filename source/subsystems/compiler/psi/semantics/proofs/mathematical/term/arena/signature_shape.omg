@@ -1,17 +1,5 @@
-// Structural checks on generated declarations. These check publication order,
-// scope and the declared conclusion shape. Typing uses kernel judgments.
+// Expected conclusions for arithmetic declarations at publication.
 use terms_and_whnf.omg as tw;
-use levels.omg;
-use prefix.omg;
-
-public const DECL_FULL: u8 = 16;
-public const SHAPE_MISMATCH: u8 = 17;
-
-public data State [copy] {
-    term_count: u64;
-    declaration_count: u64;
-    status: u8;
-}
 
 public data Conclusion [copy] {
     case Value;
@@ -23,62 +11,6 @@ public data Conclusion [copy] {
     case Variable(index: u32);
     case Identity(declaration: u32);
     case Application(declaration: u32, arguments: u32);
-}
-
-public data Entry [copy] {
-    declaration: |tw|::Declaration;
-    binders: u64;
-    conclusion: Conclusion;
-}
-
-public data Report [copy] {
-    status: u8;
-    checked_declarations: u64;
-    failing_declaration: u32;
-}
-
-public machine push_term(
-    state: @mutable State,
-    terms: @mutable [|tw|::TermNode],
-    node: |tw|::TermNode
-) -> u32 {
-    let len: u64 = state.term_count;
-    transition {
-        state.status != |tw|::KERNEL_OK -> |levels|::U32_MAX,
-        len >= (|levels|::U32_MAX as u64) -> {
-            state.status = |tw|::KERNEL_ERR_ARENA_FULL;
-            |levels|::U32_MAX
-        },
-        _ -> {
-            let pushed: |tw|::TermOpResult = |tw|::term_push(terms, len as u32, node);
-            state.status = pushed.status;
-            state.term_count = pushed.next_len as u64;
-            match pushed.status == |tw|::KERNEL_OK {
-                true -> pushed.handle,
-                false -> |levels|::U32_MAX
-            }
-        }
-    }
-}
-
-public machine push(
-    state: @mutable State,
-    declarations: @mutable [Entry],
-    entry: Entry
-) -> u32 {
-    let slot: u64 = state.declaration_count;
-    transition {
-        state.status != |tw|::KERNEL_OK -> |levels|::U32_MAX,
-        slot >= declarations.length || slot >= (|levels|::U32_MAX as u64) -> {
-            state.status = DECL_FULL;
-            |levels|::U32_MAX
-        },
-        _ -> {
-            declarations[slot] = entry;
-            state.declaration_count = slot + 1;
-            slot as u32
-        }
-    }
 }
 
 machine constant(
@@ -147,90 +79,6 @@ public machine matches_conclusion(
                     },
                 Conclusion::Identity { declaration } -> node.tag == |tw|::TERM_ID && constant(terms, node.c0, declaration),
                 Conclusion::Application { declaration, arguments } -> application_of(terms, handle, declaration, arguments)
-            }
-        }
-    }
-}
-
-machine check_entry(
-    terms: @[|tw|::TermNode],
-    entry: Entry,
-    index: u32,
-    work: @mutable [|prefix|::PendingTerm],
-    steps: u64
-) -> u8 {
-    let decl: |tw|::Declaration = entry.declaration;
-    let bad_kind: bool8 = |tw|::declaration_is_assumption(decl) || (decl.has_body && !(decl.kind in |tw|::DeclarationKind::Ordinary));
-    let ty: u8 = |prefix|::verify_term_closed_before(terms, terms.length, decl.ty, index, work, steps);
-    transition {
-        bad_kind -> SHAPE_MISMATCH,
-        ty != |tw|::KERNEL_OK -> ty,
-        _ -> {
-            let body: u8 = match decl.has_body {
-                true -> |prefix|::verify_term_closed_before(terms, terms.length, decl.body, index, work, steps),
-                false -> |tw|::KERNEL_OK
-            };
-            let stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(terms, terms.length, decl.ty);
-            transition {
-                body != |tw|::KERNEL_OK -> body,
-                !stripped.valid || stripped.binder_count != entry.binders -> SHAPE_MISMATCH,
-                matches_conclusion(terms, stripped.conclusion_term, entry.conclusion) -> |tw|::KERNEL_OK,
-                _ -> SHAPE_MISMATCH
-            }
-        }
-    }
-}
-
-public machine check(
-    state: State,
-    terms: @[|tw|::TermNode],
-    declarations: @[Entry],
-    work: @mutable [|prefix|::PendingTerm],
-    steps: u64
-) -> Report {
-    let count: u64 = state.declaration_count;
-    let len: u64 = state.term_count;
-    transition {
-        state.status != |tw|::KERNEL_OK -> Report {
-                status: state.status,
-                failing_declaration: |levels|::U32_MAX,
-                ..
-            },
-        count > declarations.length || count >(|levels|::U32_MAX as u64) -> Report { status: DECL_FULL, failing_declaration: |levels|::U32_MAX, .. },
-        len > terms.length || len >(|levels|::U32_MAX as u64) -> Report {
-                status: |tw|::KERNEL_ERR_ARENA_FULL,
-                failing_declaration: |levels|::U32_MAX,
-                ..
-            },
-        _ -> walk(@terms[..len], @declarations[..count], work, steps, 0)
-    }
-
-    machine walk(
-        terms: @[|tw|::TermNode],
-        declarations: @[Entry],
-        work: @mutable [|prefix|::PendingTerm],
-        steps: u64,
-        cursor: u64
-    ) -> Report
-        requires declarations.length <= 4294967295u64
-        requires cursor <= declarations.length
-        terminates by declarations.length - cursor {
-        transition cursor == declarations.length {
-            true -> Report {
-                    status: |tw|::KERNEL_OK,
-                    checked_declarations: cursor,
-                    failing_declaration: |levels|::U32_MAX
-                },
-            false -> {
-                let status: u8 = check_entry(terms, declarations[cursor], cursor as u32, work, steps);
-                transition status == |tw|::KERNEL_OK {
-                    true -> walk(terms, declarations, work, steps, cursor + 1),
-                    false -> Report {
-                            status: status,
-                            checked_declarations: cursor,
-                            failing_declaration: cursor as u32
-                        }
-                }
             }
         }
     }

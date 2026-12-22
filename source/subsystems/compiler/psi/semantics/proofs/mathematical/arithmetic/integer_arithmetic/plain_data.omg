@@ -5,6 +5,7 @@ use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/recursor_types.omg as rec;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/builder.omg;
 use integer_core_and_order.omg as ico;
 
 public data Field [copy] {
@@ -51,7 +52,7 @@ public machine emit(
             let members: [|rules|::Member; 1] = [|rules|::Member { .. }];
             let motive: u32 = |ico|::term_sort_type(arena, terms, |ico|::MOTIVE_LEVEL);
             let layout: |rec|::Layout = |rec|::Layout { base: base, members: 1, motive_sort: motive, .. };
-            mutable state: |shape|::State = |shape|::State { term_count: arena.term_count, .. };
+            mutable state: |builder|::State = |builder|::State { term_count: arena.term_count, .. };
             let ty: u32 = |rec|::derive(@mutable state, terms, memo, work, arena.shift_steps, layout, @members[..], @ctors[..], @recursive[..], @domains[..], 0);
             transition state.status == |tw|::KERNEL_OK {
                 false -> {
