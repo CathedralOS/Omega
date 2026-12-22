@@ -99,8 +99,8 @@ machine project(
                                 true ->
                                     implementation_image(
                                         resolved,
-                                        @typed.pool,
-                                        @prepared.specs,
+                                        typed,
+                                        prepared,
                                         spec,
                                         destination,
                                         slot,
@@ -168,8 +168,8 @@ machine boolean_image(
 // and every closed index agree. No result annotation is consulted.
 machine implementation_image(
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
-    specs: @|pside|::SpecializationTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     spec: u64,
     destination: u64,
     source: u64,
@@ -181,21 +181,99 @@ machine implementation_image(
     transition candidate < limit {
         false -> |tside|::TYPE_NONE,
         true -> {
-            let same: bool8 = pool.kind[candidate] == pool.kind[source] && pool.data_a[candidate] == pool.data_a[source] && pool.data_c[candidate] == pool.data_c[source];
+            let same: bool8 = typed.pool.kind[candidate] == typed.pool.kind[source] && typed.pool.data_a[candidate] == typed.pool.data_a[source]
+                && typed.pool.data_c[candidate] == typed.pool.data_c[source];
             transition {
-                same && matching_indices(resolved, pool, specs, spec, destination, pool.data_b[source] as u64, pool.data_b[candidate] as u64, pool.data_c[source] as u64) ->
+                same && matching_indices(resolved, typed, prepared, spec, destination, typed.pool.data_b[source] as u64, typed.pool.data_b[candidate] as u64, typed.pool.data_c[source] as u64) ->
                     (candidate + 1) as u32,
                 spec == destination -> |tside|::TYPE_NONE,
-                _ -> implementation_image(resolved, pool, specs, spec, destination, source, candidate + 1, limit)
+                _ -> implementation_image(resolved, typed, prepared, spec, destination, source, candidate + 1, limit)
             }
         }
     }
 }
 
-machine matching_indices(
+// A type argument is identified by its canonical type. A value needs
+// both its declared carrier and its bits, even if the carrier is itself
+// one of the provider's other arguments.
+data ProviderArgument [copy] {
+    ty: u32;
+    integer: bool8;
+    value: u64;
+}
+
+machine provider_argument(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    spec: u64,
+    argument: u32
+) -> ProviderArgument
+    requires spec < |pside|::MAX_SPECS {
+    transition |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
+        false -> closed_argument(resolved, @typed.pool, argument),
+        true -> {
+            let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
+            let slot: u64 = binder as u64;
+            let index: u64 = argument_position(resolved, @prepared.specs, spec, binder);
+            transition {
+                slot == 0 || slot > typed.sym_types.length || slot > resolved.parameter_role.length || index >= |pside|::MAX_SPEC_ARGS || index >= prepared.specs.type_args_count as u64 ->
+                    ProviderArgument { .. },
+                resolved.parameter_role[slot - 1] == |rside|::PARAMETER_VALUE && prepared.specs.structured_types[index] != 0 -> {
+                    let actual: ProviderArgument = closed_argument(resolved, @typed.pool, prepared.specs.structured_types[index]);
+                    transition actual.integer && actual.ty == typed.sym_types[slot - 1] && (!prepared.specs.has_const_value[index] || actual.value == prepared.specs.const_values[index]) {
+                        true -> actual,
+                        false -> ProviderArgument { .. }
+                    }
+                },
+                resolved.parameter_role[slot - 1] == |rside|::PARAMETER_VALUE -> {
+                    let value: |pside|::ConstValue = argument_constant(@typed.pool, prepared, index);
+                    transition value.kind == |pside|::CONST_UINT {
+                        true -> ProviderArgument {
+                                ty: typed.sym_types[slot - 1],
+                                integer: true,
+                                value: value.u64_val
+                            },
+                        false -> ProviderArgument { .. }
+                    }
+                },
+                prepared.specs.has_const_value[index] || resolved.parameter_role[slot - 1] != |rside|::PARAMETER_TYPE -> ProviderArgument { .. },
+                _ -> {
+                    let ty: u32 = |pside|::argument_type(@prepared.specs, index, @typed.sym_types[..]);
+                    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_CONST_INTEGER {
+                        true -> ProviderArgument { .. },
+                        false -> closed_argument(resolved, @typed.pool, ty)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine closed_argument(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
-    specs: @|pside|::SpecializationTable,
+    id: u32
+) -> ProviderArgument {
+    let kind: u8 = |tside|::type_kind(pool, id);
+    transition {
+        kind == |tside|::TY_KIND_CONST_INTEGER ->
+            ProviderArgument {
+                integer: true,
+                ty: |tside|::type_data_a(pool, id),
+                value: (|tside|::type_data_b(pool, id) as u64) | ((|tside|::type_data_c(pool, id) as u64) << 32u64)
+            },
+        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA ->
+            ProviderArgument { ty: id, .. },
+        id != |tside|::TYPE_NONE && |tside|::structured_argument(resolved, pool, id) == id -> ProviderArgument { ty: id, .. },
+        _ -> ProviderArgument { .. }
+    }
+}
+
+machine matching_indices(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     spec: u64,
     destination: u64,
     left: u64,
@@ -206,23 +284,13 @@ machine matching_indices(
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        left >= pool.args.length || left >= pool.args_count as u64 || right >= pool.args.length || right >= pool.args_count as u64 -> false,
+        left >= typed.pool.args.length || left >= typed.pool.args_count as u64 || right >= typed.pool.args.length || right >= typed.pool.args_count as u64 ->
+            false,
         _ -> {
-            let argument: u32 = pool.args[left];
-            let candidate: u32 = pool.args[right];
-            let same: bool8 = match {
-                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_CONST_INTEGER -> argument == candidate,
-                |tside|::type_kind(pool, argument) == |tside|::TY_KIND_GENERIC_PARAM && |tside|::type_kind(pool, candidate) == |tside|::TY_KIND_GENERIC_PARAM -> {
-                    let from_index: u64 = argument_position(resolved, specs, spec, |tside|::type_data_a(pool, argument));
-                    let to_index: u64 = argument_position(resolved, specs, destination, |tside|::type_data_a(pool, candidate));
-                    let original: |pside|::ConstValue = |pside|::argument_const_value(specs, from_index);
-                    let image: |pside|::ConstValue = |pside|::argument_const_value(specs, to_index);
-                    original.kind == |pside|::CONST_UINT && image.kind == |pside|::CONST_UINT && original.u64_val == image.u64_val
-                },
-                _ -> false
-            };
-            transition same {
-                true -> matching_indices(resolved, pool, specs, spec, destination, left + 1, right + 1, remaining - 1),
+            let original: ProviderArgument = provider_argument(resolved, typed, prepared, spec, typed.pool.args[left]);
+            let image: ProviderArgument = provider_argument(resolved, typed, prepared, destination, typed.pool.args[right]);
+            transition original.ty != |tside|::TYPE_NONE && original.ty == image.ty && original.integer == image.integer && original.value == image.value {
+                true -> matching_indices(resolved, typed, prepared, spec, destination, left + 1, right + 1, remaining - 1),
                 false -> false
             }
         }
