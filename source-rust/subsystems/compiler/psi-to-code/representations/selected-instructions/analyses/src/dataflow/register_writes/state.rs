@@ -112,6 +112,16 @@ impl ModifiedUnitWitnesses {
     }
 }
 
+pub struct FunctionWriteWalk {
+    pub(crate) requirements: FunctionAllocatedCalleeSavedRequirements,
+    pub(crate) function_count: u64,
+    pub(crate) block_count: u64,
+    pub(crate) instruction_count: u64,
+    pub(crate) operand_count: u64,
+    pub(crate) write_count: u64,
+    pub(crate) witness_count: u64,
+}
+
 pub struct DirectTraversal<'model> {
     // Target model and callee-saved membership filter.
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,
@@ -162,6 +172,65 @@ impl<'model> DirectTraversal<'model> {
 
     pub fn into_functions(self) -> Vec<FunctionAllocatedCalleeSavedRequirements> {
         self.functions
+    }
+
+    pub fn reserve_functions(&mut self, additional: usize) {
+        self.functions.reserve(additional);
+    }
+
+    pub fn physical(&self) -> &'model ValidatedPhysicalRegisterModel {
+        self.physical
+    }
+
+    pub fn native_saved(&self) -> &'model [RegisterUnitId] {
+        self.native_saved
+    }
+
+    /// Walk one function in isolation (for parallel per-function traversal) and
+    /// return its requirements and exact work counters for deterministic merging.
+    pub fn walk_function_isolated(
+        physical: &'model ValidatedPhysicalRegisterModel,
+        native_saved: &'model [RegisterUnitId],
+        function: &selected_instructions::SelectedFunction,
+        homes: &register_homes::FunctionRegisterHomes,
+        hardware_entry: bool,
+        private_windows_x64: bool,
+    ) -> Result<FunctionWriteWalk, AllocatedCalleeSavedRequirementError> {
+        let mut local = Self::new(physical, native_saved);
+        if hardware_entry {
+            local.walk_hardware_entry_function(function, homes)?;
+        } else {
+            local.walk_function(function, homes, private_windows_x64)?;
+        }
+        let requirements = local
+            .functions
+            .pop()
+            .expect("single-function walk produces one requirement row");
+        Ok(FunctionWriteWalk {
+            requirements,
+            function_count: local.function_count,
+            block_count: local.block_count,
+            instruction_count: local.instruction_count,
+            operand_count: local.operand_count,
+            write_count: local.write_count,
+            witness_count: local.witness_count,
+        })
+    }
+
+    /// Merge one isolated function walk in exact function order with checked
+    /// work-accounting arithmetic.
+    pub fn merge_walk(
+        &mut self,
+        walk: FunctionWriteWalk,
+    ) -> Result<(), AllocatedCalleeSavedRequirementError> {
+        self.function_count = add(self.function_count, walk.function_count)?;
+        self.block_count = add(self.block_count, walk.block_count)?;
+        self.instruction_count = add(self.instruction_count, walk.instruction_count)?;
+        self.operand_count = add(self.operand_count, walk.operand_count)?;
+        self.write_count = add(self.write_count, walk.write_count)?;
+        self.witness_count = add(self.witness_count, walk.witness_count)?;
+        self.functions.push(walk.requirements);
+        Ok(())
     }
 
     fn finish(

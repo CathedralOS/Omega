@@ -124,6 +124,10 @@ pub enum PreparedAllocationLegality {
     NoCandidateViews {
         ranges: StagedOptimizedLiveRanges,
         availability: ValidatedAllocatorAvailability,
+        /// Per-function legalities already computed before `NoCandidateViews`
+        /// was observed, so pre-legality recovery can reuse unchanged functions
+        /// in O(1) instead of recomputing legality across the entire program.
+        cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     },
 }
 
@@ -136,6 +140,15 @@ pub struct StagedOptimizedAllocationLegality {
 }
 
 impl StagedOptimizedAllocationLegality {
+    /// Drop retained legality, live ranges, and upstream liveness in parallel.
+    pub fn parallel_drop(self) {
+        let Self {
+            ranges, legality, ..
+        } = self;
+        legality.parallel_drop();
+        ranges.parallel_drop();
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (

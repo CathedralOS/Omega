@@ -48,6 +48,29 @@ impl PartialLegalityRecoveryFacts {
         physical: &register_model::ValidatedPhysicalRegisterModel,
         reservations: &register_model::ValidatedRegisterReservationProfile,
     ) -> Result<Self, RecoveryReanalysisError> {
+        Self::analyze_from_live_ranges_reusing(
+            base_liveness,
+            base_ranges,
+            previous,
+            selected,
+            availability,
+            physical,
+            reservations,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn analyze_from_live_ranges_reusing(
+        base_liveness: &ValidatedLiveness,
+        base_ranges: &ValidatedLiveRanges,
+        previous: &impl SelectedProgramView,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        physical: &register_model::ValidatedPhysicalRegisterModel,
+        reservations: &register_model::ValidatedRegisterReservationProfile,
+        cached_legality: &[Option<Arc<register_homes::FunctionAllocationLegality>>],
+    ) -> Result<Self, RecoveryReanalysisError> {
         let prev_plan = previous.selected_plan();
         let next_plan = selected.selected_plan();
         let prev_shared = previous.shared_selected_plan();
@@ -66,6 +89,8 @@ impl PartialLegalityRecoveryFacts {
         let count = next_plan.functions.len();
         let base_liveness_functions = &base_liveness.plan().functions;
         let base_range_functions = &base_ranges.plan().functions;
+        let previous_evex = (!cached_legality.is_empty())
+            .then(|| allocation_legality::compute::EvexVl::new(prev_plan));
         let evex = allocation_legality::compute::EvexVl::new(next_plan);
         let analyze = |index: usize| {
             let function = &next_plan.functions[index];
@@ -96,36 +121,48 @@ impl PartialLegalityRecoveryFacts {
                 };
                 (Arc::new(placeholder), false, Arc::new(ranges))
             };
-            let legality = match allocation_legality::compute::compute_function_reusing(
-                index,
-                &ranges,
-                &function.blocks,
-                &evex.eligible(index),
-                availability,
-                physical,
-                reservations,
-                None,
-            ) {
-                Ok(legality) => {
-                    allocation_legality::validate::count_function(&legality, index)
-                        .map_err(RecoveryReanalysisError::Legality)?;
-                    (Some(Arc::new(legality)), None)
-                }
-                Err(AllocationLegalityError::NoCandidateViews {
-                    function: func_index,
-                    register,
-                    block,
-                    point,
-                }) => (
+            let evex_unchanged = previous_evex.as_ref().is_some_and(|prev_evex| {
+                evex.entry_features(index) == prev_evex.entry_features(index)
+            });
+            let legality = if function_unchanged
+                && evex_unchanged
+                && let Some(cached) = cached_legality.get(index).and_then(Option::as_ref)
+            {
+                allocation_legality::validate::count_function(cached, index)
+                    .map_err(RecoveryReanalysisError::Legality)?;
+                (Some(Arc::clone(cached)), None)
+            } else {
+                match allocation_legality::compute::compute_function_reusing(
+                    index,
+                    &ranges,
+                    &function.blocks,
+                    &evex.eligible(index),
+                    availability,
+                    physical,
+                    reservations,
                     None,
-                    Some(NoCandidateViewsSite {
+                ) {
+                    Ok(legality) => {
+                        allocation_legality::validate::count_function(&legality, index)
+                            .map_err(RecoveryReanalysisError::Legality)?;
+                        (Some(Arc::new(legality)), None)
+                    }
+                    Err(AllocationLegalityError::NoCandidateViews {
                         function: func_index,
                         register,
                         block,
                         point,
-                    }),
-                ),
-                Err(error) => return Err(RecoveryReanalysisError::Legality(error)),
+                    }) => (
+                        None,
+                        Some(NoCandidateViewsSite {
+                            function: func_index,
+                            register,
+                            block,
+                            point,
+                        }),
+                    ),
+                    Err(error) => return Err(RecoveryReanalysisError::Legality(error)),
+                }
             };
             Ok::<_, RecoveryReanalysisError>((liveness, materialized, ranges, legality))
         };

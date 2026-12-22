@@ -68,6 +68,15 @@ pub struct StagedOptimizedLiveRanges {
 }
 
 impl StagedOptimizedLiveRanges {
+    /// Drop retained live ranges and upstream liveness in parallel.
+    pub fn parallel_drop(self) {
+        let Self {
+            liveness, ranges, ..
+        } = self;
+        ranges.parallel_drop();
+        liveness.parallel_drop();
+    }
+
     pub(crate) fn into_parts(self) -> (StagedOptimizedLiveness, ValidatedLiveRanges) {
         (self.liveness, self.ranges)
     }

@@ -44,7 +44,7 @@ pub(super) fn compute_allocation_legality_for_recovery(
     availability: ValidatedAllocatorAvailability,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let environment = ranges.register_environment();
-    match analyze_allocation_legality(
+    match crate::admission::allocation_legality::analyze_allocation_legality_partial(
         ranges.ranges(),
         &availability,
         environment.identity(),
@@ -53,7 +53,7 @@ pub(super) fn compute_allocation_legality_for_recovery(
         environment.reservations(),
         &environment.allocation_constraint_keys(),
     ) {
-        Ok(legality) => {
+        Ok(Ok(legality)) => {
             let custody = custody_receipt(ranges.custody(), availability.receipt().identity());
             Ok(PreparedAllocationLegality::Ready(
                 StagedOptimizedAllocationLegality {
@@ -64,10 +64,16 @@ pub(super) fn compute_allocation_legality_for_recovery(
                 },
             ))
         }
+        Ok(Err(cached_legality)) => Ok(PreparedAllocationLegality::NoCandidateViews {
+            ranges,
+            availability,
+            cached_legality,
+        }),
         Err(AllocationLegalityError::NoCandidateViews { .. }) => {
             Ok(PreparedAllocationLegality::NoCandidateViews {
                 ranges,
                 availability,
+                cached_legality: Vec::new(),
             })
         }
         Err(error) => Err(OptimizedAllocationLegalityCustodyError::Analysis(error)),

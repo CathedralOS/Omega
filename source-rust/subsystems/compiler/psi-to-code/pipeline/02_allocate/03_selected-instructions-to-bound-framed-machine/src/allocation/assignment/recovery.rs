@@ -18,12 +18,14 @@ use selected_instruction_analyses::{
 pub(crate) fn recover_without_candidate_views(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
+    cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<StagedAllocation, RegisterAllocationError> {
     Ok(StagedAllocation::RuntimeSpill(
         crate::allocation::assignment::runtime_spill::recover_before_legality(
             ranges,
             availability,
+            cached_legality,
             search,
         )
         .map_err(RegisterAllocationError::RuntimeSpill)?,
@@ -157,7 +159,8 @@ pub(crate) fn pressure_rematerialization_allocation(
                 selected_instruction_analyses::PreparedAllocationLegality::NoCandidateViews {
                     ranges,
                     availability,
-                } => recover_without_candidate_views(ranges, availability, search),
+                    cached_legality,
+                } => recover_without_candidate_views(ranges, availability, cached_legality, search),
             };
         }
     };

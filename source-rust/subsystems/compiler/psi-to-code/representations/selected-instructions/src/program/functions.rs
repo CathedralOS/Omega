@@ -85,6 +85,21 @@ impl SelectedFunctions {
         self.len == 0
     }
 
+    /// Extract uniquely-owned function entries so callers can drop them in
+    /// parallel without traversing still-shared pages.
+    pub fn take_owned_entries(&mut self) -> Vec<Arc<SelectedFunction>> {
+        self.machine_positions.take();
+        self.len = 0;
+        let pages = std::mem::take(&mut self.pages);
+        let mut owned = Vec::new();
+        for page in pages {
+            if let Ok(page) = Arc::try_unwrap(page) {
+                owned.extend(page.entries);
+            }
+        }
+        owned
+    }
+
     pub fn get(&self, index: usize) -> Option<&SelectedFunction> {
         self.entry(index).map(Arc::as_ref)
     }

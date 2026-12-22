@@ -58,6 +58,193 @@ pub fn measure(
     }
 }
 
+#[derive(Default)]
+struct CompactIdSet {
+    words: [u64; 4],
+    overflow: Vec<u16>,
+}
+
+impl CompactIdSet {
+    #[inline]
+    fn insert(&mut self, id: u16) {
+        let index = usize::from(id);
+        if index < 256 {
+            self.words[index >> 6] |= 1u64 << (index & 63);
+        } else if !self.overflow.contains(&id) {
+            self.overflow.push(id);
+        }
+    }
+
+    fn union_with(&mut self, other: &Self) {
+        for (dst, src) in self.words.iter_mut().zip(&other.words) {
+            *dst |= *src;
+        }
+        for &id in &other.overflow {
+            if !self.overflow.contains(&id) {
+                self.overflow.push(id);
+            }
+        }
+    }
+
+    fn for_each(&self, mut visit: impl FnMut(u16) -> Result<(), Error>) -> Result<(), Error> {
+        for (word_index, &word) in self.words.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let tz = bits.trailing_zeros() as usize;
+                let id = ((word_index << 6) + tz) as u16;
+                visit(id)?;
+                bits &= bits - 1;
+            }
+        }
+        for &id in &self.overflow {
+            visit(id)?;
+        }
+        Ok(())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.words == [0; 4] && self.overflow.is_empty()
+    }
+}
+
+struct LocalCpuFootprint {
+    read_views: CompactIdSet,
+    write_views: CompactIdSet,
+    implicit_read_units: CompactIdSet,
+    implicit_write_units: CompactIdSet,
+    implicit_read_family: Option<MachineAlternativeFamily>,
+    states: MachineStateSet,
+    clobbered: MachineStateSet,
+}
+
+impl Default for LocalCpuFootprint {
+    fn default() -> Self {
+        Self {
+            read_views: CompactIdSet::default(),
+            write_views: CompactIdSet::default(),
+            implicit_read_units: CompactIdSet::default(),
+            implicit_write_units: CompactIdSet::default(),
+            implicit_read_family: None,
+            states: MachineStateSet::empty(),
+            clobbered: MachineStateSet::empty(),
+        }
+    }
+}
+
+impl LocalCpuFootprint {
+    #[inline]
+    fn add_states(&mut self, used: MachineStateSet, clobbered: MachineStateSet) {
+        self.states = self.states.union(used);
+        self.clobbered = self.clobbered.union(clobbered);
+    }
+
+    #[inline]
+    fn record_encoded_effects(
+        &mut self,
+        architecture: target::Architecture,
+        family: MachineAlternativeFamily,
+        effects: &selected_instructions::MachineEncodedEffects,
+    ) -> Result<(), Error> {
+        if effects.implicit_state != family.implicit_state(architecture) {
+            return Err(Error::Mismatch(
+                "instruction implicit state disagrees with its family",
+            ));
+        }
+        let (used, clobbered) = effects.implicit_state.effects();
+        self.add_states(used, clobbered);
+        if !effects.implicit_unit_uses.is_empty() {
+            self.implicit_read_family.get_or_insert(family);
+            for unit in &effects.implicit_unit_uses {
+                self.implicit_read_units.insert(unit.0);
+            }
+        }
+        for unit in &effects.implicit_unit_defs {
+            self.implicit_write_units.insert(unit.0);
+        }
+        for unit in &effects.implicit_unit_clobbers {
+            self.implicit_write_units.insert(unit.0);
+        }
+        match effects.stack {
+            selected_instructions::MachineEncodedStackEffect::UnchangedV1 => {}
+            selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
+                stack_pointer,
+                ..
+            }
+            | selected_instructions::MachineEncodedStackEffect::PopBytesV1 {
+                stack_pointer, ..
+            }
+            | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                stack_pointer,
+                ..
+            } => {
+                self.write_views.insert(stack_pointer.0);
+                let sp = MachineStateSet::new([MachineState::StackPointer]);
+                self.add_states(sp, sp);
+            }
+        }
+        if effects.control != selected_instructions::MachineEncodedControlEffect::FallThroughV1 {
+            let ip = MachineStateSet::new([MachineState::InstructionPointer]);
+            self.add_states(ip, ip);
+        }
+        Ok(())
+    }
+
+    fn union_with(&mut self, other: &Self) {
+        self.read_views.union_with(&other.read_views);
+        self.write_views.union_with(&other.write_views);
+        self.implicit_read_units
+            .union_with(&other.implicit_read_units);
+        self.implicit_write_units
+            .union_with(&other.implicit_write_units);
+        if self.implicit_read_family.is_none() {
+            self.implicit_read_family = other.implicit_read_family;
+        }
+        self.states = self.states.union(other.states);
+        self.clobbered = self.clobbered.union(other.clobbered);
+    }
+
+    fn into_footprint(
+        self,
+        model: &register_model::PhysicalRegisterModel,
+    ) -> Result<Footprint, Error> {
+        let mut footprint = Footprint::default();
+        footprint.add_states(self.states, self.clobbered);
+        self.read_views
+            .for_each(|id| footprint.read_view(model, register_model::RegisterViewId(id)))?;
+        self.write_views
+            .for_each(|id| footprint.view(model, register_model::RegisterViewId(id)))?;
+        self.implicit_write_units.for_each(|id| {
+            footprint.write_unit(register_model::RegisterUnitId(id));
+            Ok(())
+        })?;
+        if !self.implicit_read_units.is_empty()
+            && let Some(family) = self.implicit_read_family
+        {
+            let mut uses = Vec::new();
+            let _ = self.implicit_read_units.for_each(|id| {
+                uses.push(register_model::RegisterUnitId(id));
+                Ok(())
+            });
+            let mut synthetic = selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                Vec::new(),
+                Vec::new(),
+            );
+            synthetic.implicit_state = family.implicit_state(model.architecture);
+            synthetic.implicit_unit_uses = uses;
+            footprint.effects(model, family, &synthetic)?;
+        }
+        Ok(footprint)
+    }
+}
+
+struct FunctionCpuSummary {
+    footprint: LocalCpuFootprint,
+    generated_effects: StateEffectsEvidence,
+    frame_floating_control: bool,
+    opaque_control: bool,
+    masked_refusal: Option<&'static str>,
+}
+
 fn collect(
     source: &post_allocation_machine::PostAllocationMachineProgram,
     layout: &machine_code::TargetFrameLayoutPlan,
@@ -75,43 +262,32 @@ fn collect(
         ))?;
     let model = source.physical().model();
     let call_effects = planned_call_effects(target.architecture);
-    let mut footprint = Footprint::default();
-    let mut generated_effects = StateEffectsEvidence::new(
-        RegisterSet::default(),
-        RegisterSet::default(),
-        MachineStateSet::empty(),
-        MachineStateSet::empty(),
-    );
-    let frame_layouts = &layout.functions;
-    let mut visited = arena::IdSet::<MachineId>::default();
-    let mut pending = vec![entry];
-    pending.extend(callable_invocations.roots.iter().copied());
-    let mut frame_floating_control = false;
-    let mut opaque_control = false;
-    while let Some(machine) = pending.pop() {
-        if !visited.insert(machine) {
-            continue;
-        }
-        // Post-allocation, layout and protocol planning preserve selected
-        // roster order. Resolve the machine once and check each parallel row.
-        let function_index = source
-            .functions
-            .function_index(machine)
-            .ok_or(Error::Mismatch("interrupt callee lacks selected contract"))?;
+
+    let measure_function = |function_index: usize| -> Result<FunctionCpuSummary, Error> {
         let selected = &source.functions[function_index];
+        let machine = selected.machine;
         let function = source
             .machine
             .functions
             .get(function_index)
             .filter(|row| row.machine == machine)
             .ok_or(Error::Mismatch("interrupt callee lacks final native body"))?;
-        let frame_layout = frame_layouts
+        let frame_layout = layout
+            .functions
             .get(function_index)
             .filter(|frame| frame.machine == machine)
             .ok_or(Error::Mismatch(
                 "entry callee lacks its actual frame layout",
             ))?;
-        let roster = SelectedInstructionRoster::new(selected.blocks.iter());
+        let protocol = protocols
+            .functions()
+            .get(function_index)
+            .filter(|row| row.machine == machine)
+            .ok_or(Error::Mismatch(
+                "entry callee lacks its planned frame effects",
+            ))?;
+
+        let mut frame_floating_control = false;
         for restore in &frame_layout.unwind.restores {
             let view = model
                 .view(restore.view)
@@ -123,14 +299,9 @@ fn collect(
                 frame_floating_control |= unit.kind == RegisterUnitKind::FloatingControl;
             }
         }
-        let protocol = protocols
-            .functions()
-            .get(function_index)
-            .filter(|row| row.machine == machine)
-            .ok_or(Error::Mismatch(
-                "entry callee lacks its planned frame effects",
-            ))?;
-        generated_effects = generated_effects.compose(&protocol.effects);
+
+        let mut generated_effects = protocol.effects.clone();
+        let mut masked_refusal = None;
         for instruction in selected.instructions_and_terminators() {
             if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
                 instruction.kind
@@ -144,47 +315,62 @@ fn collect(
                 }
             }
         }
+
+        let mut footprint = LocalCpuFootprint::default();
+        let mut opaque_control = false;
+        let mut selected_cursor = selected.instructions_and_terminators();
+        let mut lazy_roster: Option<SelectedInstructionRoster<'_>> = None;
+
         for row in function.instructions() {
-            let instruction =
+            let instruction = if let Some(roster) = &lazy_roster {
                 roster
                     .instruction_or_terminator(row.instruction)
                     .ok_or(Error::Mismatch(
                         "physical instruction has no exact selected contract",
-                    ))?;
-            if let Some(callee) = instruction
+                    ))?
+            } else {
+                match selected_cursor.next() {
+                    Some(inst) if inst.id == row.instruction => inst,
+                    _ => {
+                        let roster = lazy_roster.get_or_insert_with(|| {
+                            SelectedInstructionRoster::new(selected.blocks.iter())
+                        });
+                        roster
+                            .instruction_or_terminator(row.instruction)
+                            .ok_or(Error::Mismatch(
+                                "physical instruction has no exact selected contract",
+                            ))?
+                    }
+                }
+            };
+            if instruction
                 .kind
                 .call_target()
                 .and_then(|target| target.machine())
+                .is_some()
             {
                 generated_effects = generated_effects.compose(&call_effects);
-                pending.push(callee);
                 continue;
             }
             let effects = &row.alternative.encoded;
-            for ordinal in &effects.external_operand_reads {
-                if row.operand_footprint(*ordinal).is_none() {
-                    return Err(Error::Mismatch("physical effect has no exact operand"));
-                }
-            }
-            for ordinal in &effects.external_operand_writes {
-                if row.operand_footprint(*ordinal).is_none() {
-                    return Err(Error::Mismatch("physical effect has no exact operand"));
-                }
-            }
-            let record_row_effects = |footprint: &mut Footprint| -> Result<(), Error> {
+            let record_row_effects = |footprint: &mut LocalCpuFootprint| -> Result<(), Error> {
                 for ordinal in &effects.external_operand_reads {
                     let operand = row
                         .operand_footprint(*ordinal)
                         .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
-                    footprint.read_view(model, operand.view)?;
+                    footprint.read_views.insert(operand.view.0);
                 }
                 for ordinal in &effects.external_operand_writes {
                     let operand = row
                         .operand_footprint(*ordinal)
                         .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
-                    footprint.view(model, operand.view)?;
+                    footprint.write_views.insert(operand.view.0);
                 }
-                footprint.effects(model, row.alternative.key.family, effects)
+                footprint.record_encoded_effects(
+                    model.architecture,
+                    row.alternative.key.family,
+                    effects,
+                )
             };
             if is_call(effects.control) {
                 if matches!(
@@ -196,17 +382,25 @@ fn collect(
                             .ok_or(Error::Mismatch(
                             "callable CPU footprint lost its selected call contract",
                         ))?;
-                    if let Some(callees) = callable_cpu_targets(
+                    let _ = callable_cpu_targets(
                         &source.contracts,
                         callable_invocations,
                         machine,
                         call.owner,
                         call.call.target,
-                    )? {
-                        pending.extend(callees.iter().copied());
-                    }
+                    )?;
                     record_row_effects(&mut footprint)?;
                     continue;
+                }
+                for ordinal in &effects.external_operand_reads {
+                    if row.operand_footprint(*ordinal).is_none() {
+                        return Err(Error::Mismatch("physical effect has no exact operand"));
+                    }
+                }
+                for ordinal in &effects.external_operand_writes {
+                    if row.operand_footprint(*ordinal).is_none() {
+                        return Err(Error::Mismatch("physical effect has no exact operand"));
+                    }
                 }
                 let call = selected
                     .normalized_foreign_calls
@@ -249,6 +443,8 @@ fn collect(
                         "MSR architectural state requires x86-64",
                     ));
                 }
+                let roster = lazy_roster
+                    .get_or_insert_with(|| SelectedInstructionRoster::new(selected.blocks.iter()));
                 let instruction =
                     roster
                         .body_instruction(row.instruction)
@@ -283,7 +479,91 @@ fn collect(
                 );
             }
         }
+
+        Ok(FunctionCpuSummary {
+            footprint,
+            generated_effects,
+            frame_floating_control,
+            opaque_control,
+            masked_refusal,
+        })
+    };
+
+    // Phase 1: Collect reachable function indices in deterministic DFS order.
+    let mut visited = arena::IdSet::<MachineId>::default();
+    let mut pending = vec![entry];
+    pending.extend(callable_invocations.roots.iter().copied());
+    let mut reachable = Vec::new();
+    while let Some(machine) = pending.pop() {
+        if !visited.insert(machine) {
+            continue;
+        }
+        let function_index = source
+            .functions
+            .function_index(machine)
+            .ok_or(Error::Mismatch("interrupt callee lacks selected contract"))?;
+        let selected = &source.functions[function_index];
+        reachable.push(function_index);
+        for instruction in selected.instructions_and_terminators() {
+            if let Some(call_target) = instruction.kind.call_target() {
+                if let Some(callee) = call_target.machine() {
+                    pending.push(callee);
+                } else if matches!(
+                    call_target,
+                    selected_instructions::SelectedCallTarget::Callable { .. }
+                ) && let Some(call) =
+                    selected_instructions::calls::dynamic::call_record(selected, instruction)
+                    && let Ok(Some(callees)) = callable_cpu_targets(
+                        &source.contracts,
+                        callable_invocations,
+                        machine,
+                        call.owner,
+                        call.call.target,
+                    )
+                {
+                    pending.extend(callees.iter().copied());
+                }
+            }
+        }
     }
+
+    // Phase 2: Measure per-function footprints in parallel across workers.
+    let summaries: Vec<Result<FunctionCpuSummary, Error>> =
+        if reachable.len() >= 2 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            reachable
+                .par_iter()
+                .map(|&function_index| measure_function(function_index))
+                .collect()
+        } else {
+            reachable
+                .iter()
+                .map(|&function_index| measure_function(function_index))
+                .collect()
+        };
+
+    // Phase 3: Merge per-function summaries in exact deterministic DFS order.
+    let mut merged_footprint = LocalCpuFootprint::default();
+    let mut generated_effects = StateEffectsEvidence::new(
+        RegisterSet::default(),
+        RegisterSet::default(),
+        MachineStateSet::empty(),
+        MachineStateSet::empty(),
+    );
+    let mut frame_floating_control = false;
+    let mut opaque_control = false;
+    for summary in summaries {
+        let summary = summary?;
+        merged_footprint.union_with(&summary.footprint);
+        generated_effects = generated_effects.compose(&summary.generated_effects);
+        frame_floating_control |= summary.frame_floating_control;
+        opaque_control |= summary.opaque_control;
+        if masked_refusal.is_none() {
+            *masked_refusal = summary.masked_refusal;
+        }
+    }
+
+    let footprint = merged_footprint.into_footprint(model)?;
     let effects = footprint.finish(model)?.with_generated_effects(
         generated_effects,
         frame_floating_control,

@@ -19,21 +19,27 @@ impl<'a> EvexVl<'a> {
     pub(crate) fn new(plan: &'a SelectedInstructionPlan) -> Self {
         let deployment = plan.contracts.x86_deployment_features().with_implied();
         let mut entry = Vec::new();
-        if plan.target.architecture == Architecture::X86_64
+        let has_probe = |function: &selected_instructions::SelectedFunction| {
+            function.instructions().any(|row| {
+                matches!(
+                    row.kind,
+                    Kind::RegisterAccess {
+                        operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(Avx512vl))
+                    }
+                )
+            })
+        };
+        let needs_evex_scan = plan.target.architecture == Architecture::X86_64
             && (deployment.contains(Avx512vl)
-                || plan.functions.iter().any(|function| {
-                    function.instructions().any(|row| {
-                        matches!(
-                            row.kind,
-                            Kind::RegisterAccess {
-                                operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(
-                                    Avx512vl
-                                ))
-                            }
-                        )
-                    })
-                }))
-        {
+                || if plan.functions.len() >= 2 && worker_budget::current_workers() > 1 {
+                    use worker_budget::prelude::*;
+                    (0..plan.functions.len())
+                        .into_par_iter()
+                        .any(|index| has_probe(&plan.functions[index]))
+                } else {
+                    plan.functions.iter().any(has_probe)
+                });
+        if needs_evex_scan {
             let functions: Vec<_> = plan.functions.iter().collect();
             let vl = compute_x86_entry_feature(&functions, &plan.contracts, Avx512vl);
             let bw = compute_x86_entry_feature(&functions, &plan.contracts, Avx512bw);

@@ -65,6 +65,17 @@ pub struct AssignedRegisterHomes {
 }
 
 impl AssignedRegisterHomes {
+    /// Drop the underlying per-function home assignments in parallel when this
+    /// handle is the sole owner and multiple workers are available.
+    pub(crate) fn parallel_drop(self) {
+        if worker_budget::current_workers() > 1
+            && let Ok(plan) = std::sync::Arc::try_unwrap(self.plan)
+        {
+            use worker_budget::prelude::*;
+            plan.functions.into_par_iter().for_each(drop);
+        }
+    }
+
     pub fn shared_plan(&self) -> std::sync::Arc<RegisterHomePlan> {
         std::sync::Arc::clone(&self.plan)
     }

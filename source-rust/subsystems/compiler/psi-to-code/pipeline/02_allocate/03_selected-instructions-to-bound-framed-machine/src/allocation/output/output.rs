@@ -73,6 +73,13 @@ pub(crate) enum StagedAllocation {
 }
 
 impl StagedAllocation {
+    pub(crate) fn parallel_drop(self) {
+        match self {
+            Self::RuntimeSpill(staged) => staged.parallel_drop(),
+            Self::Homes(_) | Self::FixedViewHomes(_) | Self::Rematerialized(_) => {}
+        }
+    }
+
     fn project(&self) -> AllocationOutput<'_> {
         match self {
             Self::Homes(staged) => staged.project_allocation(),
