@@ -43,16 +43,49 @@ use register_homes::{
     PostAllocationOptimizationManifestError, PostAllocationSelectedTransformation,
 };
 use selected_instruction_analyses::{
-    AllocationLegalityError, LiveRangeError, LivenessError, SelectedOptimizationRecord,
-    SelectedProgramRef, StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges,
-    ValidatedAllocationLegality, ValidatedAllocatorAvailability, ValidatedLiveRanges,
-    ValidatedLiveness,
+    AllocationLegalityAnchorCounts, AllocationLegalityError, LiveRangeAnchorCounts, LiveRangeError,
+    LivenessError, SelectedOptimizationRecord, SelectedProgramRef,
+    StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges, ValidatedAllocationLegality,
+    ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
 };
 use selected_instructions::{SelectedInstructionPlan, StagedOptimizedCustodyCore};
 
+/// Lightweight metadata retained after the dead pre-recovery selected program,
+/// liveness, live ranges, and legality tables have been released.
+#[derive(Debug)]
+pub(crate) struct ReleasedSpillSource {
+    pub(crate) environment: register_environment::ValidatedTargetRegisterEnvironment,
+    pub(crate) availability: ValidatedAllocatorAvailability,
+    pub(crate) selections: optimization_core::OptimizationSelections,
+    pub(crate) budget: optimization_core::OptimizationWorkBudget,
+    pub(crate) manifest: RuntimeSpillManifestBase,
+    pub(crate) anchor_range_counts: LiveRangeAnchorCounts,
+    pub(crate) anchor_legality_counts: Option<AllocationLegalityAnchorCounts>,
+}
+
+impl ReleasedSpillSource {
+    pub(crate) fn register_environment(
+        &self,
+    ) -> &register_environment::ValidatedTargetRegisterEnvironment {
+        &self.environment
+    }
+
+    pub(crate) fn selections(&self) -> &optimization_core::OptimizationSelections {
+        &self.selections
+    }
+
+    pub(crate) fn budget_per_pass(&self) -> optimization_core::OptimizationWorkBudget {
+        self.budget
+    }
+
+    pub(crate) fn history(&self) -> &SelectedOptimizationRecord {
+        &self.manifest.history
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RuntimeSpillAllocation {
-    pub(crate) source: RuntimeSpillSource,
+    pub(crate) source: ReleasedSpillSource,
     pub(crate) last: RuntimeSpillStep, // Final rewritten selected program that achieved valid homes.
     pub(crate) facts: RuntimeSpillFacts, // Reanalyzed liveness, live ranges, and legality matching `last`.
     pub(crate) homes: AssignedRegisterHomes,
@@ -80,7 +113,7 @@ impl RuntimeSpillAllocation {
         worker_budget::join(
             || {
                 worker_budget::join(
-                    || source.parallel_drop(),
+                    || drop(source),
                     || match last.rewrite {
                         RuntimeSpillStepRewrite::Merged(program) => {
                             if let Ok(mut plan) = std::sync::Arc::try_unwrap(program.plan) {
@@ -159,6 +192,29 @@ pub(crate) struct ResolvedSpillSource<'source> {
 }
 
 impl RuntimeSpillSource {
+    /// Extract the lightweight metadata and anchor validation counts needed to
+    /// seal recovery, then immediately drop the dead pre-recovery IR and
+    /// analysis tables in parallel so peak memory stays bounded during recovery
+    /// and machine-effect admission.
+    pub(crate) fn into_released(self) -> ReleasedSpillSource {
+        let released = {
+            let resolved = self.resolve();
+            ReleasedSpillSource {
+                environment: resolved.environment.clone(),
+                availability: resolved.availability.clone(),
+                selections: self.selections().clone(),
+                budget: resolved.budget,
+                manifest: resolved.manifest,
+                anchor_range_counts: resolved.ranges.anchor_counts(),
+                anchor_legality_counts: resolved
+                    .legality
+                    .map(ValidatedAllocationLegality::anchor_counts),
+            }
+        };
+        self.parallel_drop();
+        released
+    }
+
     pub(crate) fn parallel_drop(self) {
         match self {
             Self::Legality(legality) | Self::DeclinedFixedView(legality) => {
@@ -182,21 +238,6 @@ impl RuntimeSpillSource {
         }
     }
 
-    pub(crate) fn register_environment(
-        &self,
-    ) -> &register_environment::ValidatedTargetRegisterEnvironment {
-        match self {
-            Self::PreLegalityLiveRanges { ranges, .. } => ranges.register_environment(),
-            Self::Legality(_)
-            | Self::DeclinedFixedView(_)
-            | Self::FixedViewCopies(_)
-            | Self::ActiveResidentRematerialization(_) => self
-                .legality_stage()
-                .expect("legality-backed spill source")
-                .register_environment(),
-        }
-    }
-
     pub(crate) fn selections(&self) -> &optimization_core::OptimizationSelections {
         match self {
             Self::PreLegalityLiveRanges { ranges, .. } => ranges.selections(),
@@ -207,32 +248,6 @@ impl RuntimeSpillSource {
                 .legality_stage()
                 .expect("legality-backed spill source")
                 .selections(),
-        }
-    }
-
-    pub(crate) fn budget_per_pass(&self) -> optimization_core::OptimizationWorkBudget {
-        match self {
-            Self::PreLegalityLiveRanges { ranges, .. } => ranges.budget_per_pass(),
-            Self::Legality(_)
-            | Self::DeclinedFixedView(_)
-            | Self::FixedViewCopies(_)
-            | Self::ActiveResidentRematerialization(_) => self
-                .legality_stage()
-                .expect("legality-backed spill source")
-                .budget_per_pass(),
-        }
-    }
-
-    pub(crate) fn history(&self) -> &SelectedOptimizationRecord {
-        match self {
-            Self::PreLegalityLiveRanges { ranges, .. } => ranges.record(),
-            Self::Legality(_)
-            | Self::DeclinedFixedView(_)
-            | Self::FixedViewCopies(_)
-            | Self::ActiveResidentRematerialization(_) => self
-                .legality_stage()
-                .expect("legality-backed spill source")
-                .record(),
         }
     }
 

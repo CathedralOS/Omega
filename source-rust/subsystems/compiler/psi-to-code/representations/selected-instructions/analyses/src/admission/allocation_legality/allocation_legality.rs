@@ -87,6 +87,12 @@ pub(crate) fn analyze_allocation_legality_partial(
 
 pub use selected_analysis_facts::AllocationLegalityValidationReceipt;
 
+/// Retained per-function validation counts from an anchor `ValidatedAllocationLegality`,
+/// allowing callers to release the anchor's full legality tables early while
+/// preserving O(1) count carry-forward for untouched functions during sealing.
+#[derive(Debug, Clone)]
+pub struct AllocationLegalityAnchorCounts(pub(crate) std::sync::Arc<[validate::FunctionCounts]>);
+
 shared_plan_carrier!(
     ValidatedAllocationLegality: AllocationLegalityPlan, AllocationLegalityValidationReceipt {
         pub(crate) function_counts: std::sync::Arc<[validate::FunctionCounts]>,
@@ -158,5 +164,9 @@ impl ValidatedAllocationLegality {
 
     pub fn shared_plan(&self) -> std::sync::Arc<AllocationLegalityPlan> {
         std::sync::Arc::clone(&self.plan)
+    }
+
+    pub fn anchor_counts(&self) -> AllocationLegalityAnchorCounts {
+        AllocationLegalityAnchorCounts(std::sync::Arc::clone(&self.function_counts))
     }
 }

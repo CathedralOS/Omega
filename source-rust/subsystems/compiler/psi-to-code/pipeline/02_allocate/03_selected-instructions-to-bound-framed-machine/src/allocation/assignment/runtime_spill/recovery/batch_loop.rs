@@ -110,6 +110,7 @@ pub(super) fn recover_before_legality(
         }
         (rewrite, partial, recorded)
     };
+    let source = source.into_released();
     let sites = partial.no_candidate_views();
     if sites.is_empty() {
         let initial_facts = partial
@@ -128,9 +129,9 @@ pub(super) fn recover_before_legality(
             retain_liveness,
         );
     }
-    let environment = source.register_environment();
-    let availability = source.resolve().availability;
-    let budget = source.budget_per_pass();
+    let environment = &source.environment;
+    let availability = &source.availability;
+    let budget = source.budget;
     let base_selected = rewrite.selected();
     let base_plan = base_selected.selected_plan();
     let opt_unit = base_selected.optimization_unit_identity();
@@ -236,6 +237,7 @@ pub(super) fn recover_over(
         let recorded = vec![rewrite.transformation()];
         (rewrite, initial_facts, recorded, fixed_changed)
     };
+    let source = source.into_released();
     let mut home_reuse = home_reuse;
     if fixed_changed {
         home_reuse.clear_all();
@@ -252,7 +254,7 @@ pub(super) fn recover_over(
 }
 
 fn recover_over_unsealed(
-    source: RuntimeSpillSource,
+    source: ReleasedSpillSource,
     rewrite: RuntimeSpillStepRewrite,
     initial_facts: UnsealedRecoveryFacts,
     mut home_reuse: FunctionHomeReuse,
@@ -260,10 +262,9 @@ fn recover_over_unsealed(
     search: selected_instruction_analyses::RecoverySearch,
     retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    let (environment, availability, budget) = {
-        let resolved = source.resolve();
-        (resolved.environment, resolved.availability, resolved.budget)
-    };
+    let environment = &source.environment;
+    let availability = &source.availability;
+    let budget = source.budget;
     let count = initial_facts.legality_functions().len();
     if count >= 2 {
         let legality_functions = initial_facts.legality_functions();

@@ -66,8 +66,8 @@ pub use analyses::{
     ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
 };
 pub(crate) use analyses::{
-    OptimizedLiveRangeCustodyError, OptimizedLivenessCustodyError, stage_optimized_live_ranges,
-    stage_optimized_liveness,
+    CompactLiveRangeStageError, OptimizedLiveRangeCustodyError, OptimizedLivenessCustodyError,
+    stage_optimized_live_ranges, stage_optimized_live_ranges_compact, stage_optimized_liveness,
 };
 
 pub(crate) use rewrites::{

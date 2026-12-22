@@ -77,8 +77,8 @@ pub(crate) use precolored::fixed_precolored_segment_homes;
 pub(crate) use recovery::{allocation_recovery_catalog, recovery_reanalysis};
 
 pub use allocation_legality::{
-    AllocationLegalityError, AllocationLegalityValidationReceipt, ValidatedAllocationLegality,
-    analyze_allocation_legality,
+    AllocationLegalityAnchorCounts, AllocationLegalityError, AllocationLegalityValidationReceipt,
+    ValidatedAllocationLegality, analyze_allocation_legality,
 };
 pub use allocation_recovery_catalog::{
     ALLOCATION_RECOVERY_RULE_CATALOG, AllocationRecoveryRule, AllocationRecoveryRuleCatalogEntry,
@@ -110,9 +110,10 @@ pub use legality::{
     stage_optimized_allocation_legality, stage_optimized_allocation_legality_for_recovery,
 };
 pub use live_ranges::{
-    LiveRangeError, LiveRangeValidationReceipt, OptimizedLiveRangeCustodyError,
-    StagedOptimizedLiveRangeCustodyReceipt, StagedOptimizedLiveRanges, ValidatedLiveRanges,
-    admit_optimized_live_ranges, analyze_live_ranges, stage_optimized_live_ranges,
+    CompactLiveRangeStageError, LiveRangeAnchorCounts, LiveRangeError, LiveRangeValidationReceipt,
+    OptimizedLiveRangeCustodyError, StagedOptimizedLiveRangeCustodyReceipt,
+    StagedOptimizedLiveRanges, ValidatedLiveRanges, admit_optimized_live_ranges,
+    analyze_live_ranges, stage_optimized_live_ranges, stage_optimized_live_ranges_compact,
 };
 pub use liveness::{
     LivenessError, LivenessValidationReceipt, OptimizedLivenessCustodyError,
