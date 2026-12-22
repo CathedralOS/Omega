@@ -899,11 +899,21 @@ machine OmegaScalarCompiler::qualified_loan_domain(@mutable self, source: @[u8],
     }
 }
 
+// No scalar width, integer operations or copy right accompany this marker.
+// Atomic storage remains unbound until an execution layout is available.
+machine omega_atomic_storage() -> i32 { return 69; }
+
 machine OmegaScalarCompiler::stored_field_type(@mutable self, source: @[u8], index: i32) -> i32 {
     let plain: i32 = self.scalar_type(source, index);
     transition plain == 0 {
-        true -> field(self.parser.type_references[index])
+        true -> storage()
         _ -> plain
+    }
+    machine storage() {
+        transition self.atomic_cell(source, index) {
+            1 -> omega_atomic_storage()
+            _ -> field(self.parser.type_references[index])
+        }
     }
     machine field(row: OmegaTypeReferenceSyntax) {
         transition row.kind {

@@ -1,0 +1,3 @@
+data Counter [copy] { count: AtomicU64; }
+
+machine main() -> u8 { 42 }
