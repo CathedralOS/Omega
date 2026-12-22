@@ -119,13 +119,12 @@ machine find_machine_index(
 ) -> LookupIndex
     requires idx <= machines.length
     terminates by machines.length - idx {
-    transition idx < machines.length {
-        false -> LookupIndex { found: false, index: 0u64 },
-        true ->
-            match machines[idx].body.machine_id == machine_id {
-                true -> LookupIndex { found: true, index: idx },
-                false -> find_machine_index(machines, machine_id, idx + 1u64)
-            }
+    transition {
+        idx == 0u64 && machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].body.machine_id == machine_id ->
+            LookupIndex { found: true, index: machine_id - 1u64 },
+        idx >= machines.length -> LookupIndex { found: false, index: 0u64 },
+        machines[idx].body.machine_id == machine_id -> LookupIndex { found: true, index: idx },
+        _ -> find_machine_index(machines, machine_id, idx + 1u64)
     }
 }
 
@@ -136,13 +135,12 @@ machine find_boundary_index(
 ) -> LookupIndex
     requires idx <= boundaries.length
     terminates by boundaries.length - idx {
-    transition idx < boundaries.length {
-        false -> LookupIndex { found: false, index: 0u64 },
-        true ->
-            match boundaries[idx].boundary_id == boundary_id {
-                true -> LookupIndex { found: true, index: idx },
-                false -> find_boundary_index(boundaries, boundary_id, idx + 1u64)
-            }
+    transition {
+        idx == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id ->
+            LookupIndex { found: true, index: boundary_id - 1u64 },
+        idx >= boundaries.length -> LookupIndex { found: false, index: 0u64 },
+        boundaries[idx].boundary_id == boundary_id -> LookupIndex { found: true, index: idx },
+        _ -> find_boundary_index(boundaries, boundary_id, idx + 1u64)
     }
 }
 
@@ -153,13 +151,12 @@ machine find_service_index(
 ) -> LookupIndex
     requires idx <= services.length
     terminates by services.length - idx {
-    transition idx < services.length {
-        false -> LookupIndex { found: false, index: 0u64 },
-        true ->
-            match services[idx].service_id == service_id {
-                true -> LookupIndex { found: true, index: idx },
-                false -> find_service_index(services, service_id, idx + 1u64)
-            }
+    transition {
+        idx == 0u64 && service_id > 0u64 && service_id <= services.length && services[service_id - 1u64].service_id == service_id ->
+            LookupIndex { found: true, index: service_id - 1u64 },
+        idx >= services.length -> LookupIndex { found: false, index: 0u64 },
+        services[idx].service_id == service_id -> LookupIndex { found: true, index: idx },
+        _ -> find_service_index(services, service_id, idx + 1u64)
     }
 }
 

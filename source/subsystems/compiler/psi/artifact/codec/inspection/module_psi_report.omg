@@ -37,7 +37,6 @@ use envelope.omg;
 use {psi_publication_records}/published_entry.omg as publication;
 
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
-const MAX_U64: u64 = 18446744073709551615u64;
 const PATH_MODE_OPERAND: u8 = 0u8;
 const PATH_MODE_DECLARED_LIFETIME: u8 = 1u8;
 const PATH_MODE_QUALIFICATION: u8 = 2u8;
@@ -385,6 +384,7 @@ machine find_structural_type_identity(
     ensures result <= types_table.length
     terminates by types_table.length - idx {
     transition {
+        idx == 0u64 && target_id > 0u64 && target_id <= types_table.length && types_table[target_id - 1u64].header.type_id == target_id -> target_id - 1u64,
         idx == types_table.length -> types_table.length,
         types_table[idx].header.type_id == target_id -> idx,
         _ -> find_structural_type_identity(types_table, idx + 1u64, target_id)
@@ -1807,6 +1807,7 @@ machine find_service_identity(
     ensures result <= services.length
     terminates by services.length - idx {
     transition {
+        idx == 0u64 && target_id > 0u64 && target_id <= services.length && services[target_id - 1u64].service_id == target_id -> target_id - 1u64,
         idx == services.length -> services.length,
         services[idx].service_id == target_id -> idx,
         _ -> find_service_identity(services, idx + 1u64, target_id)
@@ -4927,6 +4928,7 @@ machine find_boundary_identity(
     ensures result <= boundaries.length
     terminates by boundaries.length - idx {
     transition {
+        idx == 0u64 && target_id > 0u64 && target_id <= boundaries.length && boundaries[target_id - 1u64].boundary_id == target_id -> target_id - 1u64,
         idx == boundaries.length -> boundaries.length,
         boundaries[idx].boundary_id == target_id -> idx,
         _ -> find_boundary_identity(boundaries, idx + 1u64, target_id)
@@ -4957,6 +4959,7 @@ machine find_machine_index(
     ensures result <= machines.length
     terminates by machines.length - idx {
     transition {
+        idx == 0u64 && target_id > 0u64 && target_id <= machines.length && machines[target_id - 1u64].body.machine_id == target_id -> target_id - 1u64,
         idx == machines.length -> machines.length,
         machines[idx].body.machine_id == target_id -> idx,
         _ -> find_machine_index(machines, idx + 1u64, target_id)
