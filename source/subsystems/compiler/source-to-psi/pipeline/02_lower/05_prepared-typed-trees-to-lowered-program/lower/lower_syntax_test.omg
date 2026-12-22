@@ -70,7 +70,7 @@ machine make_span(
     slot: u64,
     count: u64
 ) -> |rel|::PageHandleSpan
-    requires slot < 4096u64 && count < 4096u64 {
+    requires slot < |exprs|::EXPRESSION_CAPACITY && count <= 4294967295u64 {
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
@@ -1371,12 +1371,14 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
     |trees|::clear(@mutable tables);
     mutable parameters: |machines|::ParameterPage;
     mutable clauses: |machines|::ClausePage;
+    // Expanding and finishing each element alone takes 8,192 pops.
+    // The parent and return still have to drain in the same shallow stack.
     elements(@mutable tables, @mutable typed, 0);
-    tables.expressions.count = 1025;
-    tables.expressions.handle_count = 1024;
-    tables.expressions.nodes[1024] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 1024) };
-    typed.expr_types[1024] = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 1024 });
-    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1024) };
+    tables.expressions.count = 4097;
+    tables.expressions.handle_count = 4096;
+    tables.expressions.nodes[4096] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 4096) };
+    typed.expr_types[4096] = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4096 });
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(4096) };
     tables.statements.handles[0] = make_handle(0);
     tables.statements.count = 1;
     tables.statements.handle_count = 1;
@@ -1385,18 +1387,18 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, "");
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
-    require_ok(|lowerer|::is_ok(@program) && program.arg_count == 1024);
-    require_ok(program.insts[1024].op == |lpir|::OP_ARRAY_INIT && program.insts[1024].arg_b == 1024);
-    require_ok(program.args[0] == 1 && program.args[511] == 512 && program.args[1023] == 1024);
+    require_ok(|lowerer|::is_ok(@program) && program.arg_count == 4096);
+    require_ok(program.insts[4096].op == |lpir|::OP_ARRAY_INIT && program.insts[4096].arg_b == 4096);
+    require_ok(program.args[0] == 1 && program.args[511] == 512 && program.args[4095] == 4096);
 
     machine elements(
         tables: @mutable |trees|::SyntaxTreeTables,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         index: u64
     )
-        requires index <= 1024
-        terminates by 1024 - index {
-        transition index < 1024 {
+        requires index <= 4096
+        terminates by 4096 - index {
+        transition index < 4096 {
             false -> {},
             true -> {
                 tables.expressions.nodes[index] = |exprs|::ExpressionNode::ZeroValue { type_reference: |rel|::PageHandle { .. } };

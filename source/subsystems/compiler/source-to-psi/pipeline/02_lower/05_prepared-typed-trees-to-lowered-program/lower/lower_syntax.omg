@@ -52,7 +52,11 @@ use {stage05_statements_and_transitions}/statements.omg as s5_stmt;
 use {stage05_lower_conditions_content_joins}/conditions.omg as s5_cond;
 
 public const WORKLIST_CAP: u64 = 512u64;
-const WORKLIST_FUEL: u64 = 8192u64;
+// Pending depth and total work are independent. A flat body can visit
+// the whole page with a shallow stack. Budget expansion and completion
+// for each expression, statement visits and the materialized output
+// (including arguments expanded from another page's prepared arrays).
+const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2 + |flow|::STATEMENT_CAPACITY + |lpir|::MAX_LOWERED_INSTS + |lpir|::MAX_LOWERED_BLOCKS + |lpir|::MAX_LOWERED_ARGS;
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
