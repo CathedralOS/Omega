@@ -2983,53 +2983,161 @@ fn group_two_immediate_shifts_and_rotations_match_assembler_for_all_register_pai
                         )
                     };
                     assert_eq!(validate(bytes).unwrap(), encoded);
-                    let mut wrong_count = bytes.to_vec();
-                    if shift == 1 {
-                        assert_eq!(bytes[bytes.len() - 2], 0xd1);
-                        wrong_count[bytes.len() - 2] = 0xc1;
-                        wrong_count.push(1);
+                    let is_lea_shift_left = family == Family::ShiftLeftI64Immediate
+                        && (1..=3).contains(&shift)
+                        && source != destination;
+                    if is_lea_shift_left {
+                        assert_eq!(bytes[1], 0x8d, "{kind:?} {source} -> {destination}");
+                        let expected_len = match shift {
+                            1 if source == "rbp" || source == "r13" => 5,
+                            1 => 4,
+                            _ => 8,
+                        };
+                        assert_eq!(bytes.len(), expected_len);
+                        for index in [2usize, 3] {
+                            let mut changed = bytes.to_vec();
+                            changed[index] ^= 0x08;
+                            assert!(validate(&changed).is_err());
+                        }
+                        if shift >= 2 {
+                            assert_eq!(&bytes[4..8], &[0, 0, 0, 0]);
+                            let mut nonzero_disp = bytes.to_vec();
+                            nonzero_disp[4] = 1;
+                            assert!(validate(&nonzero_disp).is_err());
+                        }
                     } else {
-                        assert_eq!(bytes[bytes.len() - 3], 0xc1);
-                        wrong_count[bytes.len() - 1] = 1;
-                    }
-                    assert!(validate(&wrong_count).is_err());
-                    // Change only the operation or the destination in ModRM.
-                    // A same-size instruction can compute a different result.
-                    let operand = bytes.len() - if shift == 1 { 1 } else { 2 };
-                    for mask in [0x08, 0x01] {
-                        let mut changed = bytes.to_vec();
-                        changed[operand] ^= mask;
-                        assert!(validate(&changed).is_err());
-                    }
-                    if source != destination {
-                        let mut wrong_source = bytes.to_vec();
-                        let copy_operand = if bytes[0] == 0x89 { 1 } else { 2 };
-                        assert_eq!(bytes[copy_operand - 1], 0x89);
-                        wrong_source[copy_operand] ^= 0x08;
-                        assert!(validate(&wrong_source).is_err());
+                        let mut wrong_count = bytes.to_vec();
+                        if shift == 1 {
+                            assert_eq!(bytes[bytes.len() - 2], 0xd1);
+                            wrong_count[bytes.len() - 2] = 0xc1;
+                            wrong_count.push(1);
+                        } else {
+                            assert_eq!(bytes[bytes.len() - 3], 0xc1);
+                            wrong_count[bytes.len() - 1] = 1;
+                        }
+                        assert!(validate(&wrong_count).is_err());
+                        // Change only the operation or the destination in ModRM.
+                        // A same-size instruction can compute a different result.
+                        let operand = bytes.len() - if shift == 1 { 1 } else { 2 };
+                        for mask in [0x08, 0x01] {
+                            let mut changed = bytes.to_vec();
+                            changed[operand] ^= mask;
+                            assert!(validate(&changed).is_err());
+                        }
+                        if source != destination {
+                            let mut wrong_source = bytes.to_vec();
+                            let copy_operand = if bytes[0] == 0x89 { 1 } else { 2 };
+                            assert_eq!(bytes[copy_operand - 1], 0x89);
+                            wrong_source[copy_operand] ^= 0x08;
+                            assert!(validate(&wrong_source).is_err());
+                        }
                     }
                 }
             }
         }
         if shift == 2 {
-            // Retain the original Clang reference for counts one and two.
+            // Retain the original reference for counts one and two, with three-operand
+            // `lea` encodings for distinct-register `ShiftLeftI64Immediate` counts 1..=2.
             assert_assembler_bytes(
                 "OMEGA_X86_SHIFT_REFERENCE",
                 &actual,
-                13_881,
-                0x5f30_9508_3784_b081,
+                13_699,
+                0x53b2_5314_44ea_1faf,
             );
         }
     }
-    // GNU as 2.44 --64, AT&T order. For each count, assemble shlq, shrq,
-    // sarq, rorq and (through 31) rorl in GENERAL_REGISTERS pair order,
-    // excluding rsp. Emit movq or movl before distinct-register cases.
+    // GNU as 2.44 --64, AT&T order. For each count, assemble shlq (using three-operand
+    // leaq for distinct-register counts 1..=3), shrq, sarq, rorq and (through 31) rorl
+    // in GENERAL_REGISTERS pair order, excluding rsp.
     // (4 * 63 + 31) * 15 * 15 = 63,675 admitted encodings.
     assert_assembler_bytes(
         "OMEGA_X86_ALL_SHIFT_REFERENCE",
         &actual,
-        427_308,
-        0x9262_9624_44c8_a55d,
+        427_336,
+        0x3187_43e1_750b_c419,
+    );
+}
+
+#[test]
+fn shift_left_immediate_uses_three_operand_lea_for_shifts_one_to_three() {
+    let physical = phys();
+    let key = Key {
+        family: Family::ShiftLeftI64Immediate,
+        variant: 0,
+    };
+
+    // Distinct registers with shift in 1..=3 emit three-operand `lea` without a `mov`.
+    let lea_cases: &[(u8, &str, &str, &[u8])] = &[
+        // lea rcx, [rax + rax]
+        (1, "rax", "rcx", &[0x48, 0x8d, 0x0c, 0x00]),
+        // lea rax, [rbp + rbp + 0] (rbp requires disp8 = 0)
+        (1, "rbp", "rax", &[0x48, 0x8d, 0x44, 0x2d, 0x00]),
+        // lea r8, [r12 + r12] (r12 has REX.X=1, REX.B=1)
+        (1, "r12", "r8", &[0x4f, 0x8d, 0x04, 0x24]),
+        // lea r9, [r13 + r13 + 0] (r13 requires disp8 = 0)
+        (1, "r13", "r9", &[0x4f, 0x8d, 0x4c, 0x2d, 0x00]),
+        // lea rcx, [0 + rax*4]
+        (2, "rax", "rcx", &[0x48, 0x8d, 0x0c, 0x85, 0, 0, 0, 0]),
+        // lea rax, [0 + rbp*4]
+        (2, "rbp", "rax", &[0x48, 0x8d, 0x04, 0xad, 0, 0, 0, 0]),
+        // lea r10, [0 + r8*4]
+        (2, "r8", "r10", &[0x4e, 0x8d, 0x14, 0x85, 0, 0, 0, 0]),
+        // lea r15, [0 + r12*8]
+        (3, "r12", "r15", &[0x4e, 0x8d, 0x3c, 0xe5, 0, 0, 0, 0]),
+        // lea r8, [0 + r13*8]
+        (3, "r13", "r8", &[0x4e, 0x8d, 0x04, 0xed, 0, 0, 0, 0]),
+        // lea rdx, [0 + r15*8]
+        (3, "r15", "rdx", &[0x4a, 0x8d, 0x14, 0xfd, 0, 0, 0, 0]),
+    ];
+    for &(shift, source, destination, expected) in lea_cases {
+        let operands = views(physical, &[source, destination]);
+        let encoded = encode_x86_64_selected_form(
+            physical,
+            Kind::ShiftLeftI64Immediate { shift },
+            key,
+            &operands,
+        )
+        .unwrap();
+        assert_eq!(
+            encoded.bytes(),
+            expected,
+            "shift={shift} {source} -> {destination}"
+        );
+    }
+
+    // Same register with shift in 1..=3 keeps compact in-place `shl`.
+    let in_place_cases: &[(u8, &str, &[u8])] = &[
+        (1, "rax", &[0x48, 0xd1, 0xe0]),
+        (2, "rcx", &[0x48, 0xc1, 0xe1, 0x02]),
+        (3, "r12", &[0x49, 0xc1, 0xe4, 0x03]),
+    ];
+    for &(shift, register, expected) in in_place_cases {
+        let operands = views(physical, &[register, register]);
+        let encoded = encode_x86_64_selected_form(
+            physical,
+            Kind::ShiftLeftI64Immediate { shift },
+            key,
+            &operands,
+        )
+        .unwrap();
+        assert_eq!(
+            encoded.bytes(),
+            expected,
+            "in-place shift={shift} {register}"
+        );
+    }
+
+    // Shift >= 4 with distinct registers still emits `mov dst, src; shl dst, shift`.
+    let shift_four = encode_x86_64_selected_form(
+        physical,
+        Kind::ShiftLeftI64Immediate { shift: 4 },
+        key,
+        &views(physical, &["r8", "r11"]),
+    )
+    .unwrap();
+    assert_eq!(
+        shift_four.bytes(),
+        &[0x4d, 0x89, 0xc3, 0x49, 0xc1, 0xe3, 0x04]
     );
 }
 

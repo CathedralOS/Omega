@@ -192,6 +192,31 @@ fn append_lea_scaled(
     Ok(())
 }
 
+/// Encodes `lea destination, [0 + index * (1 << shift)]` (8 bytes) using SIB
+/// `base = 5` with `mod = 00` and a zero `disp32`. Rejects `rsp` (`index == 4`)
+/// because SIB index `4` encodes "no index register".
+fn append_lea_scaled_no_base(
+    bytes: &mut Vec<u8>,
+    index: u8,
+    shift: u8,
+    destination: u8,
+) -> Result<(), Error> {
+    if !(1..=3).contains(&shift) || index == 4 {
+        return Err(Error::EncodedFormMismatch);
+    }
+    bytes.extend([
+        rex64(destination, index, 0),
+        0x8d,
+        modrm(0, destination, 4),
+        (shift << 6) | ((index & 7) << 3) | 5,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    Ok(())
+}
+
 /// Which end of the operand a baseline bit scan counts from.
 #[derive(Clone, Copy)]
 enum BitScan {
@@ -896,8 +921,29 @@ pub(crate) fn encode_unchecked(
         Kind::WrappingAddI64Immediate { offset } => {
             append_lea_imm(&mut bytes, regs[0], regs[1], offset);
         }
-        Kind::ShiftLeftI64Immediate { shift }
-        | Kind::ShiftRightU64Immediate { shift }
+        Kind::ShiftLeftI64Immediate { shift } => {
+            let (source, destination) = (regs[0], regs[1]);
+            match shift {
+                1..=3 if destination == source => {
+                    append_immediate_shift(&mut bytes, true, destination, 4, shift);
+                }
+                1 => {
+                    if source == 4 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    append_lea_reg(&mut bytes, source, source, destination);
+                }
+                2 | 3 => {
+                    append_lea_scaled_no_base(&mut bytes, source, shift, destination)?;
+                }
+                4..=63 => {
+                    append_input_copy(&mut bytes, true, source, destination);
+                    append_immediate_shift(&mut bytes, true, destination, 4, shift);
+                }
+                0 | 64..=u8::MAX => return Err(Error::EncodedFormMismatch),
+            }
+        }
+        Kind::ShiftRightU64Immediate { shift }
         | Kind::ShiftRightI64Immediate { shift }
         | Kind::RotateRightI64Immediate { shift } => {
             if !(1..=63).contains(&shift) {
@@ -907,7 +953,6 @@ pub(crate) fn encode_unchecked(
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
             let ext = match kind {
-                Kind::ShiftLeftI64Immediate { .. } => 4,
                 Kind::ShiftRightU64Immediate { .. } => 5,
                 Kind::ShiftRightI64Immediate { .. } => 7,
                 _ => 1,

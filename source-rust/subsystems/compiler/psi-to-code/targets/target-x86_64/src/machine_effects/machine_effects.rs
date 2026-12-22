@@ -1514,8 +1514,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::WrappingAddI64Immediate
         | Semantic::ExactSubtractI64Immediate
         | Semantic::WrappingSubtractI64Immediate => crate::encoder_resolved(4, Some(8)),
-        Semantic::ShiftLeftI64Immediate
-        | Semantic::ShiftRightU64Immediate
+        // `shl dst, 1` is 3 bytes when `dst == src`; `lea dst, [0 + src*4|8]` is 8 bytes
+        // when `dst != src` and `shift` is 2 or 3.
+        Semantic::ShiftLeftI64Immediate => crate::encoder_resolved(3, Some(8)),
+        Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate
         | Semantic::RotateRightI64Immediate => crate::encoder_resolved(3, Some(7)),
         Semantic::ExactMultiplyI64Immediate | Semantic::WrappingMultiplyI64Immediate => {

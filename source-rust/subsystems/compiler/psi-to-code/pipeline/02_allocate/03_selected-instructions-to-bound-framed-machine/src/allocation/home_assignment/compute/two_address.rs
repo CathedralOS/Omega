@@ -131,10 +131,13 @@ impl PreparedTwoAddressPreferences {
                             reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
                         )]
                         match instruction.kind {
+                            // `ShiftLeftI64Immediate` with `shift` in `1..=3` lowers to a
+                            // 3-operand `lea` when `dst != src` (and compact `shl` when
+                            // `dst == src`), so only `shift >= 4` needs a two-address tie.
                             SelectedInstructionKind::BitwiseNotI64
                             | SelectedInstructionKind::SwapBytesU64
                             | SelectedInstructionKind::SwapBytesU32
-                            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                            | SelectedInstructionKind::ShiftLeftI64Immediate { shift: 4.. }
                             | SelectedInstructionKind::ShiftRightU64Immediate { .. }
                             | SelectedInstructionKind::ShiftRightI64Immediate { .. }
                             | SelectedInstructionKind::RotateRightI64Immediate { .. }

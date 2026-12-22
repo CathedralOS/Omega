@@ -732,9 +732,9 @@ fn expanded_corpus() {
             assert_eq!(stages, [5505, 11019, 436]);
             (838_368, 4690, 22_368)
         } else if literals[1] == 11 {
-            (1_052_494, 1044, 1800)
+            (1_049_724, 4259, 15_272)
         } else {
-            (1_080_491, 675, 1352)
+            (1_079_022, 1864, 6014)
         };
         assert_eq!(totals[0], expected);
         assert!(counts[2] + counts[3] <= miss_limit && totals[1] - totals[0] <= excess_limit);

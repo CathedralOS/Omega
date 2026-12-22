@@ -484,15 +484,21 @@ fn untied_x86_left_shifts_can_avoid_a_copy_without_clobbering_live_flags() {
             [1, 1, 0],
             [None; 3],
         );
-        assert_eq!(before, if shift == 1 { 6 } else { 7 });
-        assert_eq!(after, if shift == 1 { 4 } else { 7 }, "shift {shift}");
+        let expected = match shift {
+            1 => 4,
+            2 | 3 => 8,
+            _ => 7,
+        };
+        assert_eq!(before, expected, "shift {shift}");
+        assert_eq!(after, expected, "shift {shift}");
     }
 }
 
 #[test]
 fn a_shared_shift_can_be_cheaper_than_folding_it_twice() {
-    // Shift-by-1 reuses `lea [x + x]` (4 bytes); shifts 2..=3 stay 1-cycle shifts
-    // rather than lowering to 3-cycle `imul`.
+    // Shift-by-1 lowers directly to `lea [x + x]` (4 bytes); shifts 2..=3 lower
+    // to 3-operand `lea [0 + x*4|8]` (8 bytes) rather than 3-cycle `imul`, and
+    // fold into `Const + AddShiftedLeft` (5 + 4 + 4 = 13 bytes) when profitable.
     for shift in 1..=3 {
         for offset in [1, 3, 19] {
             let nodes = [
@@ -507,7 +513,7 @@ fn a_shared_shift_can_be_cheaper_than_folding_it_twice() {
                 [None; 4],
                 None,
             );
-            assert_eq!(before, if shift == 1 { 14 } else { 15 });
+            assert_eq!(before, if shift == 1 { 12 } else { 16 });
             assert_eq!(
                 after,
                 if shift == 1 { 12 } else { 13 },
