@@ -302,12 +302,14 @@ public machine test_every_seal_binds_parts_and_all_digest_bytes()
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     require_true(intact(@data [..], 2));
-    data [231] = 0;
+    let last: u8 = data [231];
+    let first: u8 = data [108];
+    data [231] = last ^ 1;
     require_true(invalid(@data [..]));
-    data [231] = 0x7e;
-    data [108] = 0;
+    data [231] = last;
+    data [108] = first ^ 1;
     require_true(invalid(@data [..]));
-    data [108] = 0x9d;
+    data [108] = first;
     require_true(intact(@data [..], 2));
     data [148] = 5;
     require_true(invalid(@data [..]));
