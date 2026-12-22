@@ -29,6 +29,17 @@ pub enum Instruction {
         left_zmm: u8,
         right_zmm: u8,
     },
+    CompareZmmToMask {
+        operation: ZmmCompare,
+        destination_k: u8,
+        left_zmm: u8,
+        right_zmm: u8,
+    },
+    MaskToZmm {
+        lane: ZmmLane,
+        destination_zmm: u8,
+        source_k: u8,
+    },
     UnaryZmm {
         operation: ZmmUnary,
         destination_zmm: u8,
@@ -1609,4 +1620,4 @@ mod vex_encode;
 mod tests;
 
 mod evex;
-pub use evex::{ZmmBinary, ZmmLane, ZmmShift, ZmmUnary};
+pub use evex::{ZmmBinary, ZmmCompare, ZmmLane, ZmmShift, ZmmUnary};

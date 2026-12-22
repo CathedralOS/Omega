@@ -100,11 +100,18 @@ pub(super) fn plan(
             keys.packed_binary_128_tied_left_reg?;
         }
     }
+    let needs_avx512dq = candidate.dag.iter().any(|node| {
+        matches!(
+            node,
+            VecDagNode::Select { compare, .. } if compare.zmm_operation().requires_avx512dq()
+        )
+    });
     // Use guarantees at the loop header. A VNNI or VL contract alone does
     // not authorize byte and word operations. Keep reductions, mixed widths
     // and unsupported expressions on their existing paths.
     if features.contains(X86TargetFeature::Avx512f)
         && (candidate.domain.elem_size() == 4 || features.contains(X86TargetFeature::Avx512bw))
+        && (!needs_avx512dq || features.contains(X86TargetFeature::Avx512dq))
         && !has_reduce
         && !candidate.widening
         && candidate.narrow.is_none()
@@ -125,7 +132,8 @@ pub(super) fn plan(
             }
             VecDagNode::Binary { op, .. } => op.zmm_operation().is_some(),
             VecDagNode::Broadcast(UniformScalar::Gpr(_) | UniformScalar::Literal(_))
-            | VecDagNode::SignExtend { .. } => true,
+            | VecDagNode::SignExtend { .. }
+            | VecDagNode::Select { .. } => true,
             VecDagNode::Load {
                 lane_bytes,
                 tap_elements,
@@ -136,9 +144,7 @@ pub(super) fn plan(
                         .checked_mul(u32::from(*lane_bytes))
                         .is_some_and(|bytes| i32::try_from(bytes).is_ok())
             }
-            VecDagNode::Widening(_)
-            | VecDagNode::Broadcast(UniformScalar::Float32(_))
-            | VecDagNode::Select { .. } => false,
+            VecDagNode::Widening(_) | VecDagNode::Broadcast(UniformScalar::Float32(_)) => false,
         })
         && let (Some(load), Some(store)) = (keys.packed_load_512, keys.packed_store_512)
         && let Some(row) = catalog.constraint(load)

@@ -1530,6 +1530,7 @@ fn explicit_ymm_pairs_require_zmm_features_and_lane_equivalence() {
     let avx2 = X86FeatureSet::from_feature(X86TargetFeature::Avx2);
     let foundation = avx2.with(X86TargetFeature::Avx512f);
     let both = foundation.with(X86TargetFeature::Avx512bw);
+    let both_with_dq = both.with(X86TargetFeature::Avx512dq);
     for (features, limit, step, operation, expected) in [
         (
             both,
@@ -1557,7 +1558,53 @@ fn explicit_ymm_pairs_require_zmm_features_and_lane_equivalence() {
         (both, Some(8), 8, Kind::PackedAddU8x32Reg, None),
         (both, Some(40), 4, Kind::PackedAddU8x32Reg, None),
         (both, Some(48), 12, Kind::PackedAddU8x32Reg, None),
-        (both, Some(40), 8, Kind::PackedEqualU8x32Reg, None),
+        // 8- and 16-bit vector compares widen with AVX512BW and fail closed without it.
+        (
+            both,
+            Some(40),
+            8,
+            Kind::PackedEqualU8x32Reg,
+            Some(Binary::CmpEqByte),
+        ),
+        (foundation, Some(40), 8, Kind::PackedEqualU8x32Reg, None),
+        (
+            both,
+            Some(40),
+            8,
+            Kind::PackedCmpGtI8x32Reg,
+            Some(Binary::CmpGtSignedByte),
+        ),
+        (
+            both,
+            Some(40),
+            8,
+            Kind::PackedCmpEqI16x16Reg,
+            Some(Binary::CmpEqWord),
+        ),
+        (
+            both,
+            Some(40),
+            8,
+            Kind::PackedCmpGtI16x16Reg,
+            Some(Binary::CmpGtSignedWord),
+        ),
+        // 64-bit vector compares widen with AVX512DQ (`vpmovm2q`) and fail closed without it.
+        (
+            both_with_dq,
+            Some(40),
+            8,
+            Kind::PackedCmpEqI64x4Reg,
+            Some(Binary::CmpEqQword),
+        ),
+        (both, Some(40), 8, Kind::PackedCmpEqI64x4Reg, None),
+        (
+            both_with_dq,
+            Some(40),
+            8,
+            Kind::PackedCmpGtI64x4Reg,
+            Some(Binary::CmpGtSignedQword),
+        ),
+        (both, Some(40), 8, Kind::PackedCmpGtI64x4Reg, None),
         (both, Some(40), 8, Kind::PackedShuffleBytesU8x32Reg, None),
     ] {
         let mut function = build_vector_loop_function(

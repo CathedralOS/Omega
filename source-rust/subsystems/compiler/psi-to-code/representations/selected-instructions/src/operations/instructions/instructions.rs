@@ -479,6 +479,25 @@ pub enum IntegerBinary512 {
     AndNot,
     Or,
     Xor,
+    CmpEqByte,
+    CmpGtSignedByte,
+    CmpEqWord,
+    CmpGtSignedWord,
+    CmpEqDword,
+    CmpGtSignedDword,
+    CmpEqQword,
+    CmpGtSignedQword,
+}
+
+impl IntegerBinary512 {
+    /// Whether lowering this 512-bit operation requires `AVX512DQ`
+    /// (`vpmovm2d` / `vpmovm2q`).
+    pub const fn requires_avx512dq(self) -> bool {
+        matches!(
+            self,
+            Self::CmpEqDword | Self::CmpGtSignedDword | Self::CmpEqQword | Self::CmpGtSignedQword
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

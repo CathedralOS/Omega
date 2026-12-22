@@ -221,6 +221,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             X86TargetFeature::Avx512vl,
             X86TargetFeature::Avx512f,
             X86TargetFeature::Avx512bw,
+            X86TargetFeature::Avx512dq,
             X86TargetFeature::Avx2,
         ],
     );

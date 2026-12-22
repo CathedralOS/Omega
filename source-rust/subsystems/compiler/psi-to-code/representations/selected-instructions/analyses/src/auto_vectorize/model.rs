@@ -316,6 +316,18 @@ impl VectorCompareOp {
             Self::EqU8 | Self::EqU32 | Self::GtI32 => None,
         }
     }
+
+    pub(super) fn zmm_operation(self) -> selected_instructions::instructions::IntegerBinary512 {
+        use selected_instructions::instructions::IntegerBinary512 as Binary;
+        match self {
+            Self::EqU8 => Binary::CmpEqByte,
+            Self::GtI8 => Binary::CmpGtSignedByte,
+            Self::EqI16 => Binary::CmpEqWord,
+            Self::GtI16 => Binary::CmpGtSignedWord,
+            Self::EqU32 => Binary::CmpEqDword,
+            Self::GtI32 => Binary::CmpGtSignedDword,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

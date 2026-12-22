@@ -72,6 +72,70 @@ fn zmm_half_views_and_extrema_select_single_instructions() {
             &["zmm16", "zmm17", "zmm16"],
             &[0x62, 0xa1, 0x7d, 0x40, 0xde, 0xc1],
         ),
+        (
+            binary(Binary::CmpEqByte),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm18"],
+            &[
+                0x62, 0xb1, 0x7d, 0x40, 0x74, 0xc9, 0x62, 0xe2, 0x7e, 0x48, 0x28, 0xd1,
+            ],
+        ),
+        (
+            binary(Binary::CmpGtSignedByte),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm18"],
+            &[
+                0x62, 0xb1, 0x7d, 0x40, 0x64, 0xc9, 0x62, 0xe2, 0x7e, 0x48, 0x28, 0xd1,
+            ],
+        ),
+        (
+            binary(Binary::CmpEqWord),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm18"],
+            &[
+                0x62, 0xb1, 0x7d, 0x40, 0x75, 0xc9, 0x62, 0xe2, 0xfe, 0x48, 0x28, 0xd1,
+            ],
+        ),
+        (
+            binary(Binary::CmpGtSignedWord),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm18"],
+            &[
+                0x62, 0xb1, 0x7d, 0x40, 0x65, 0xc9, 0x62, 0xe2, 0xfe, 0x48, 0x28, 0xd1,
+            ],
+        ),
+        (
+            binary(Binary::CmpEqDword),
+            Family::PackedIntegerBinary512,
+            &["zmm24", "zmm31", "zmm25"],
+            &[
+                0x62, 0x91, 0x3d, 0x40, 0x76, 0xcf, 0x62, 0x62, 0x7e, 0x48, 0x38, 0xc9,
+            ],
+        ),
+        (
+            binary(Binary::CmpGtSignedDword),
+            Family::PackedIntegerBinary512,
+            &["zmm24", "zmm31", "zmm25"],
+            &[
+                0x62, 0x91, 0x3d, 0x40, 0x66, 0xcf, 0x62, 0x62, 0x7e, 0x48, 0x38, 0xc9,
+            ],
+        ),
+        (
+            binary(Binary::CmpEqQword),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm25"],
+            &[
+                0x62, 0xb2, 0xfd, 0x40, 0x29, 0xc9, 0x62, 0x62, 0xfe, 0x48, 0x38, 0xc9,
+            ],
+        ),
+        (
+            binary(Binary::CmpGtSignedQword),
+            Family::PackedIntegerBinary512,
+            &["zmm16", "zmm17", "zmm25"],
+            &[
+                0x62, 0xb2, 0xfd, 0x40, 0x37, 0xc9, 0x62, 0x62, 0xfe, 0x48, 0x38, 0xc9,
+            ],
+        ),
     ];
     for &(kind, family, names, expected) in cases {
         let operands: Vec<_> = names

@@ -242,7 +242,15 @@ const fn classify_integer_binary_512(operation: IntegerBinary512) -> Instruction
         | IntegerBinary512::And
         | IntegerBinary512::AndNot
         | IntegerBinary512::Or
-        | IntegerBinary512::Xor => InstructionSchedClass::VecIntAlu,
+        | IntegerBinary512::Xor
+        | IntegerBinary512::CmpEqByte
+        | IntegerBinary512::CmpGtSignedByte
+        | IntegerBinary512::CmpEqWord
+        | IntegerBinary512::CmpGtSignedWord
+        | IntegerBinary512::CmpEqDword
+        | IntegerBinary512::CmpGtSignedDword
+        | IntegerBinary512::CmpEqQword
+        | IntegerBinary512::CmpGtSignedQword => InstructionSchedClass::VecIntAlu,
         IntegerBinary512::AddUnsignedWordSaturating
         | IntegerBinary512::SubUnsignedWordSaturating
         | IntegerBinary512::AddSignedByteSaturating

@@ -2734,3 +2734,86 @@ fn vpternlogd_round_trips_every_table() {
         }
     }
 }
+
+#[test]
+fn zmm_compare_to_mask_and_mask_to_zmm_encode_exact_evex_bytes() {
+    for (operation, p0, p1, opcode) in [
+        (ZmmCompare::EqualByte, 0xb1, 0x7d, 0x74),
+        (ZmmCompare::GreaterSignedByte, 0xb1, 0x7d, 0x64),
+        (ZmmCompare::EqualWord, 0xb1, 0x7d, 0x75),
+        (ZmmCompare::GreaterSignedWord, 0xb1, 0x7d, 0x65),
+        (ZmmCompare::EqualDword, 0xb1, 0x7d, 0x76),
+        (ZmmCompare::GreaterSignedDword, 0xb1, 0x7d, 0x66),
+        (ZmmCompare::EqualQword, 0xb2, 0xfd, 0x29),
+        (ZmmCompare::GreaterSignedQword, 0xb2, 0xfd, 0x37),
+    ] {
+        let instruction = CompareZmmToMask {
+            operation,
+            destination_k: 1,
+            left_zmm: 16,
+            right_zmm: 17,
+        };
+        let bytes = encode_check(instruction);
+        assert_eq!(bytes, [0x62, p0, p1, 0x40, opcode, 0xc9], "{operation:?}");
+    }
+
+    // High registers zmm24, zmm31 -> k1.
+    assert_eq!(
+        encode_check(CompareZmmToMask {
+            operation: ZmmCompare::EqualDword,
+            destination_k: 1,
+            left_zmm: 24,
+            right_zmm: 31,
+        }),
+        [0x62, 0x91, 0x3d, 0x40, 0x76, 0xcf]
+    );
+
+    // Mask-to-ZMM expansion (`vpmovm2b/w/d/q`) for high destination registers.
+    for (lane, destination_zmm, p0, p1, opcode, modrm) in [
+        (ZmmLane::Byte, 18, 0xe2, 0x7e, 0x28, 0xd1),
+        (ZmmLane::Word, 18, 0xe2, 0xfe, 0x28, 0xd1),
+        (ZmmLane::Dword, 25, 0x62, 0x7e, 0x38, 0xc9),
+        (ZmmLane::Qword, 25, 0x62, 0xfe, 0x38, 0xc9),
+    ] {
+        let instruction = MaskToZmm {
+            lane,
+            destination_zmm,
+            source_k: 1,
+        };
+        let bytes = encode_check(instruction);
+        assert_eq!(bytes, [0x62, p0, p1, 0x48, opcode, modrm], "{lane:?}");
+    }
+
+    for &operation in ZmmCompare::ALL {
+        for destination_k in 0..8 {
+            encode_check(CompareZmmToMask {
+                operation,
+                destination_k,
+                left_zmm: 24,
+                right_zmm: 31,
+            });
+        }
+    }
+
+    // Fail closed on out-of-range opmask register numbers (k8+).
+    let mut scratch = Vec::new();
+    assert!(
+        CompareZmmToMask {
+            operation: ZmmCompare::EqualByte,
+            destination_k: 8,
+            left_zmm: 0,
+            right_zmm: 1,
+        }
+        .encode(&mut scratch)
+        .is_none()
+    );
+    assert!(
+        MaskToZmm {
+            lane: ZmmLane::Byte,
+            destination_zmm: 0,
+            source_k: 8,
+        }
+        .encode(&mut scratch)
+        .is_none()
+    );
+}

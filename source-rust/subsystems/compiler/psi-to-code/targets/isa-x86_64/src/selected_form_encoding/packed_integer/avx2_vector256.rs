@@ -493,59 +493,88 @@ fn spec(
             ))
         }
         Kind::PackedIntegerBinary512 { operation } => {
-            use crate::x86_64_encoding::packed_integer::ZmmBinary;
+            use crate::x86_64_encoding::packed_integer::{ZmmBinary, ZmmCompare, ZmmLane};
             use selected_instructions::instructions::IntegerBinary512 as Binary;
             check_alt(physical, alternative, Family::PackedIntegerBinary512)?;
             let &[left, right, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let instruction = Insn::BinaryZmm {
-                operation: match operation {
-                    Binary::AddByte => ZmmBinary::AddByte,
-                    Binary::SubByte => ZmmBinary::SubByte,
-                    Binary::AddWord => ZmmBinary::AddWord,
-                    Binary::SubWord => ZmmBinary::SubWord,
-                    Binary::AddDword => ZmmBinary::AddDword,
-                    Binary::SubDword => ZmmBinary::SubDword,
-                    Binary::AddUnsignedWordSaturating => ZmmBinary::AddUnsignedWordSaturating,
-                    Binary::SubUnsignedWordSaturating => ZmmBinary::SubUnsignedWordSaturating,
-                    Binary::MinUnsignedWord => ZmmBinary::MinUnsignedWord,
-                    Binary::MaxUnsignedWord => ZmmBinary::MaxUnsignedWord,
-                    Binary::AddQword => ZmmBinary::AddQword,
-                    Binary::SubQword => ZmmBinary::SubQword,
-                    Binary::AddSignedByteSaturating => ZmmBinary::AddSignedByteSaturating,
-                    Binary::SubSignedByteSaturating => ZmmBinary::SubSignedByteSaturating,
-                    Binary::MinSignedByte => ZmmBinary::MinSignedByte,
-                    Binary::MaxSignedByte => ZmmBinary::MaxSignedByte,
-                    Binary::AddUnsignedByteSaturating => ZmmBinary::AddUnsignedByteSaturating,
-                    Binary::SubUnsignedByteSaturating => ZmmBinary::SubUnsignedByteSaturating,
-                    Binary::AddSignedWordSaturating => ZmmBinary::AddSignedWordSaturating,
-                    Binary::SubSignedWordSaturating => ZmmBinary::SubSignedWordSaturating,
-                    Binary::MinUnsignedByte => ZmmBinary::MinUnsignedByte,
-                    Binary::MaxUnsignedByte => ZmmBinary::MaxUnsignedByte,
-                    Binary::AverageUnsignedByte => ZmmBinary::AverageUnsignedByte,
-                    Binary::MinSignedWord => ZmmBinary::MinSignedWord,
-                    Binary::MaxSignedWord => ZmmBinary::MaxSignedWord,
-                    Binary::MinSignedDword => ZmmBinary::MinSignedDword,
-                    Binary::MaxSignedDword => ZmmBinary::MaxSignedDword,
-                    Binary::MulLowWord => ZmmBinary::MulLowWord,
-                    Binary::MulLowDword => ZmmBinary::MulLowDword,
-                    Binary::MulHighRoundScaleWord => ZmmBinary::MulHighRoundScaleWord,
-                    Binary::MulAddWords => ZmmBinary::MulAddWords,
-                    Binary::MulAddBytesSaturating => ZmmBinary::MulAddBytesSaturating,
-                    Binary::PackUnsignedBytes => ZmmBinary::PackUnsignedBytes,
-                    Binary::PackSignedWords => ZmmBinary::PackSignedWords,
-                    Binary::And => ZmmBinary::And,
-                    Binary::AndNot => ZmmBinary::AndNot,
-                    Binary::Or => ZmmBinary::Or,
-                    Binary::Xor => ZmmBinary::Xor,
-                },
-                left_zmm: resolve_zmm(physical, left)?,
-                right_zmm: resolve_zmm(physical, right)?,
-                destination_zmm: resolve_zmm(physical, destination)?,
+            let left_zmm = resolve_zmm(physical, left)?;
+            let right_zmm = resolve_zmm(physical, right)?;
+            let destination_zmm = resolve_zmm(physical, destination)?;
+            let binary = |operation| {
+                vec![Insn::BinaryZmm {
+                    operation,
+                    left_zmm,
+                    right_zmm,
+                    destination_zmm,
+                }]
+            };
+            let compare = |operation, lane| {
+                vec![
+                    Insn::CompareZmmToMask {
+                        operation,
+                        destination_k: 1,
+                        left_zmm,
+                        right_zmm,
+                    },
+                    Insn::MaskToZmm {
+                        lane,
+                        destination_zmm,
+                        source_k: 1,
+                    },
+                ]
+            };
+            let instructions = match operation {
+                Binary::AddByte => binary(ZmmBinary::AddByte),
+                Binary::SubByte => binary(ZmmBinary::SubByte),
+                Binary::AddWord => binary(ZmmBinary::AddWord),
+                Binary::SubWord => binary(ZmmBinary::SubWord),
+                Binary::AddDword => binary(ZmmBinary::AddDword),
+                Binary::SubDword => binary(ZmmBinary::SubDword),
+                Binary::AddUnsignedWordSaturating => binary(ZmmBinary::AddUnsignedWordSaturating),
+                Binary::SubUnsignedWordSaturating => binary(ZmmBinary::SubUnsignedWordSaturating),
+                Binary::MinUnsignedWord => binary(ZmmBinary::MinUnsignedWord),
+                Binary::MaxUnsignedWord => binary(ZmmBinary::MaxUnsignedWord),
+                Binary::AddQword => binary(ZmmBinary::AddQword),
+                Binary::SubQword => binary(ZmmBinary::SubQword),
+                Binary::AddSignedByteSaturating => binary(ZmmBinary::AddSignedByteSaturating),
+                Binary::SubSignedByteSaturating => binary(ZmmBinary::SubSignedByteSaturating),
+                Binary::MinSignedByte => binary(ZmmBinary::MinSignedByte),
+                Binary::MaxSignedByte => binary(ZmmBinary::MaxSignedByte),
+                Binary::AddUnsignedByteSaturating => binary(ZmmBinary::AddUnsignedByteSaturating),
+                Binary::SubUnsignedByteSaturating => binary(ZmmBinary::SubUnsignedByteSaturating),
+                Binary::AddSignedWordSaturating => binary(ZmmBinary::AddSignedWordSaturating),
+                Binary::SubSignedWordSaturating => binary(ZmmBinary::SubSignedWordSaturating),
+                Binary::MinUnsignedByte => binary(ZmmBinary::MinUnsignedByte),
+                Binary::MaxUnsignedByte => binary(ZmmBinary::MaxUnsignedByte),
+                Binary::AverageUnsignedByte => binary(ZmmBinary::AverageUnsignedByte),
+                Binary::MinSignedWord => binary(ZmmBinary::MinSignedWord),
+                Binary::MaxSignedWord => binary(ZmmBinary::MaxSignedWord),
+                Binary::MinSignedDword => binary(ZmmBinary::MinSignedDword),
+                Binary::MaxSignedDword => binary(ZmmBinary::MaxSignedDword),
+                Binary::MulLowWord => binary(ZmmBinary::MulLowWord),
+                Binary::MulLowDword => binary(ZmmBinary::MulLowDword),
+                Binary::MulHighRoundScaleWord => binary(ZmmBinary::MulHighRoundScaleWord),
+                Binary::MulAddWords => binary(ZmmBinary::MulAddWords),
+                Binary::MulAddBytesSaturating => binary(ZmmBinary::MulAddBytesSaturating),
+                Binary::PackUnsignedBytes => binary(ZmmBinary::PackUnsignedBytes),
+                Binary::PackSignedWords => binary(ZmmBinary::PackSignedWords),
+                Binary::And => binary(ZmmBinary::And),
+                Binary::AndNot => binary(ZmmBinary::AndNot),
+                Binary::Or => binary(ZmmBinary::Or),
+                Binary::Xor => binary(ZmmBinary::Xor),
+                Binary::CmpEqByte => compare(ZmmCompare::EqualByte, ZmmLane::Byte),
+                Binary::CmpGtSignedByte => compare(ZmmCompare::GreaterSignedByte, ZmmLane::Byte),
+                Binary::CmpEqWord => compare(ZmmCompare::EqualWord, ZmmLane::Word),
+                Binary::CmpGtSignedWord => compare(ZmmCompare::GreaterSignedWord, ZmmLane::Word),
+                Binary::CmpEqDword => compare(ZmmCompare::EqualDword, ZmmLane::Dword),
+                Binary::CmpGtSignedDword => compare(ZmmCompare::GreaterSignedDword, ZmmLane::Dword),
+                Binary::CmpEqQword => compare(ZmmCompare::EqualQword, ZmmLane::Qword),
+                Binary::CmpGtSignedQword => compare(ZmmCompare::GreaterSignedQword, ZmmLane::Qword),
             };
             Ok(pure(
-                vec![instruction],
+                instructions,
                 vec![left, right],
                 vec![destination],
                 vec![0, 1],

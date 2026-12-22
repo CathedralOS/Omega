@@ -1182,4 +1182,54 @@ fn branchless_general_select_vectorizes_on_x86_and_neon_and_rejects_unproved_hig
         poisoned_fn, before_poisoned,
         "comparing unextended 64-bit wrapping sum must fail closed"
     );
+
+    // 6. x86-64 AVX-512F + AVX-512DQ i32 select emits 512-bit ZMM compare + blend.
+    let (mut zmm_i32_fn, structural, constraints, catalog) =
+        build_general_select_fixture(NativeTarget::linux_x64(), 4, false);
+    run_autovec(
+        &mut zmm_i32_fn,
+        &structural,
+        LoopIsa::for_target(
+            Some(TargetProfile::LinuxX64),
+            X86FeatureSet::from_feature(X86TargetFeature::Avx512f).with(X86TargetFeature::Avx512dq),
+        ),
+        NativeTarget::linux_x64(),
+        &constraints,
+        &catalog,
+    );
+    let zmm_i32_kinds: Vec<Kind> = zmm_i32_fn.instructions().map(|inst| inst.kind).collect();
+    assert!(zmm_i32_kinds.contains(&Kind::PackedIntegerBinary512 {
+        operation: selected_instructions::instructions::IntegerBinary512::CmpGtSignedDword,
+    }));
+    assert!(zmm_i32_kinds.contains(&Kind::PackedIntegerBinary512 {
+        operation: selected_instructions::instructions::IntegerBinary512::And,
+    }));
+    assert!(zmm_i32_kinds.contains(&Kind::PackedIntegerBinary512 {
+        operation: selected_instructions::instructions::IntegerBinary512::AndNot,
+    }));
+    assert!(zmm_i32_kinds.contains(&Kind::PackedIntegerBinary512 {
+        operation: selected_instructions::instructions::IntegerBinary512::Or,
+    }));
+
+    // 7. x86-64 AVX-512BW i16 select emits 512-bit ZMM compare + blend without requiring AVX-512DQ.
+    let (mut zmm_i16_fn, structural, constraints, catalog) =
+        build_general_select_fixture(NativeTarget::linux_x64(), 2, false);
+    run_autovec(
+        &mut zmm_i16_fn,
+        &structural,
+        LoopIsa::for_target(
+            Some(TargetProfile::LinuxX64),
+            X86FeatureSet::from_feature(X86TargetFeature::Avx512bw),
+        ),
+        NativeTarget::linux_x64(),
+        &constraints,
+        &catalog,
+    );
+    let zmm_i16_kinds: Vec<Kind> = zmm_i16_fn.instructions().map(|inst| inst.kind).collect();
+    assert!(zmm_i16_kinds.contains(&Kind::PackedIntegerBinary512 {
+        operation: selected_instructions::instructions::IntegerBinary512::CmpGtSignedWord,
+    }));
+    assert!(zmm_i16_kinds.contains(&Kind::PackedIntegerBinary512 {
+        operation: selected_instructions::instructions::IntegerBinary512::And,
+    }));
 }
