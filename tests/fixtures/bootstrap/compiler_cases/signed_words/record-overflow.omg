@@ -1,0 +1,11 @@
+data Packet [copy]
+    requires word >= 0 && word <= 63, word >= 0 && word <= 64 {
+    word: i32;
+}
+
+machine main(
+) -> u8 {
+    mutable packet: Packet;
+    packet.word = 64;
+    42
+}
