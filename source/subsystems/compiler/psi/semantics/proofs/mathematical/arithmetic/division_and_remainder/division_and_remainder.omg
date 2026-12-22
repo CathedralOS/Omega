@@ -10,6 +10,7 @@
 // - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/arithmetic.rs`
 //   (`CheckedIntegerPrefix`, `IntegerTheoryTier`, `verify_proof_evidence_with_assumption_count`)
 
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use div_proof_arena.omg as dpa;
 
 const SAFE_I64_LIMIT: i64 = 4611686018427387903i64;
@@ -1280,7 +1281,9 @@ machine verify_decl_range_step(
     end_index: u64,
     assumption_count: u64,
     steps_spent: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    work: @mutable [|dpa|::PendingTerm],
+    term_steps: u64
 ) -> |dpa|::DivVerificationReport
     requires assumption_count <= 1000000u64 && steps_spent <= 1000000u64
     terminates by remaining_steps {
@@ -1319,7 +1322,7 @@ machine verify_decl_range_step(
                         true -> steps_spent + 1u64,
                         false -> steps_spent
                     };
-                    let type_status: u8 = |dpa|::verify_term_closed_before(arena, entry.type_term, decl_index);
+                    let type_status: u8 = |dpa|::verify_term_closed_before(arena, entry.type_term, decl_index, work, term_steps);
                     match type_status != |dpa|::DIV_STATUS_OK {
                         true ->
                             |dpa|::DivVerificationReport {
@@ -1332,7 +1335,7 @@ machine verify_decl_range_step(
                             },
                         false -> {
                             let body_status: u8 = match entry.has_body {
-                                true -> |dpa|::verify_term_closed_before(arena, entry.body_term, decl_index),
+                                true -> |dpa|::verify_term_closed_before(arena, entry.body_term, decl_index, work, term_steps),
                                 false -> |dpa|::DIV_STATUS_OK
                             };
                             match body_status != |dpa|::DIV_STATUS_OK {
@@ -1370,7 +1373,9 @@ machine verify_decl_range_step(
                                                 end_index,
                                                 next_assumptions,
                                                 next_steps,
-                                                remaining_steps - 1u64
+                                                remaining_steps - 1u64,
+                                                work,
+                                                term_steps
                                             )
                                     }
                                 }
@@ -1384,9 +1389,11 @@ machine verify_decl_range_step(
 
 public machine verify_div_signature_full(
     arena: @|dpa|::DivProofArena,
-    base: |dpa|::DivBaseHandles
+    base: |dpa|::DivBaseHandles,
+    work: @mutable [|dpa|::PendingTerm],
+    term_steps: u64
 ) -> |dpa|::DivVerificationReport {
-    verify_decl_range_step(arena, base, 0u64, arena.declaration_count, 0u64, 0u64, |dpa|::DIV_DECL_CAPACITY)
+    verify_decl_range_step(arena, base, 0u64, arena.declaration_count, 0u64, 0u64, |dpa|::DIV_DECL_CAPACITY, work, term_steps)
 }
 
 machine verify_prefix_matches_snapshot_step(
@@ -1426,10 +1433,9 @@ machine verify_prefix_terms_match_step(
         true -> cursor >= term_limit,
         false -> {
             let h: u32 = cursor as u32;
-            let ct: |dpa|::ProofTermNode = |dpa|::div_get_term(candidate, h);
-            let rt: |dpa|::ProofTermNode = |dpa|::div_get_term(sealed_reference, h);
-            let eq_term: bool8 = ct.tag == rt.tag && ct.payload == rt.payload && ct.first_child == rt.first_child && ct.second_child == rt.second_child
-                && ct.third_child == rt.third_child && ct.fourth_child == rt.fourth_child;
+            let ct: |tw|::TermNode = |dpa|::div_get_term(candidate, h);
+            let rt: |tw|::TermNode = |dpa|::div_get_term(sealed_reference, h);
+            let eq_term: bool8 = ct.tag == rt.tag && ct.payload == rt.payload && ct.c0 == rt.c0 && ct.c1 == rt.c1 && ct.c2 == rt.c2 && ct.c3 == rt.c3;
             match eq_term {
                 false -> false,
                 true -> verify_prefix_terms_match_step(candidate, sealed_reference, cursor + 1u64, term_limit, remaining_steps - 1u64)
@@ -1446,7 +1452,9 @@ public machine verify_div_prefix_extension(
     candidate: @|dpa|::DivProofArena,
     sealed_reference: @|dpa|::DivProofArena,
     seal: |dpa|::CheckedPrefixSeal,
-    base: |dpa|::DivBaseHandles
+    base: |dpa|::DivBaseHandles,
+    work: @mutable [|dpa|::PendingTerm],
+    term_steps: u64
 ) -> |dpa|::DivVerificationReport {
     let can_use_fast_path: bool8 = seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
         && candidate.term_count >= seal.frozen_term_count && verify_prefix_matches_snapshot_step(
@@ -1465,7 +1473,9 @@ public machine verify_div_prefix_extension(
                 candidate.declaration_count,
                 0u64,
                 0u64,
-                |dpa|::DIV_DECL_CAPACITY
+                |dpa|::DIV_DECL_CAPACITY,
+                work,
+                term_steps
             );
             |dpa|::DivVerificationReport {
                 status: delta_report.status,
@@ -1476,7 +1486,7 @@ public machine verify_div_prefix_extension(
                 steps_spent: delta_report.steps_spent
             }
         },
-        false -> verify_div_signature_full(candidate, base)
+        false -> verify_div_signature_full(candidate, base, work, term_steps)
     }
 }
 
@@ -1484,7 +1494,12 @@ public machine count_prefix_assumption_closure(
     candidate: @|dpa|::DivProofArena,
     sealed_reference: @|dpa|::DivProofArena,
     seal: |dpa|::CheckedPrefixSeal,
-    root_declaration: u32
+    root_declaration: u32,
+    seen: @mutable [bool8],
+    queue: @mutable [u32],
+    work: @mutable [|dpa|::PendingTerm],
+    term_steps: u64,
+    queue_steps: u64
 ) -> u64 {
     let can_skip_prefix: bool8 = seal.assumption_free_closed && seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
         && candidate.term_count >= seal.frozen_term_count && verify_prefix_matches_snapshot_step(
@@ -1495,7 +1510,18 @@ public machine count_prefix_assumption_closure(
         |dpa|::DIV_DECL_CAPACITY
     ) && verify_prefix_terms_match_step(candidate, sealed_reference, 0u64, seal.frozen_term_count, |dpa|::DIV_TERM_CAPACITY);
     match can_skip_prefix {
-        true -> |dpa|::count_reachable_assumptions_from_decl(candidate, root_declaration, seal.frozen_term_count, seal.frozen_declaration_count),
-        false -> |dpa|::count_reachable_assumptions_from_decl(candidate, root_declaration, 0u64, 0u64)
+        true ->
+            |dpa|::count_reachable_assumptions_from_decl(
+                candidate,
+                root_declaration,
+                seal.frozen_term_count,
+                seal.frozen_declaration_count,
+                seen,
+                queue,
+                work,
+                term_steps,
+                queue_steps
+            ),
+        false -> |dpa|::count_reachable_assumptions_from_decl(candidate, root_declaration, 0u64, 0u64, seen, queue, work, term_steps, queue_steps)
     }
 }

@@ -4,9 +4,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // inductive/{plain_data.rs, indexed_data.rs}` 1:1 with zero heap allocation.
 
-use remap_memo.omg as rm;
-use term/levels.omg as lv;
-use term/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 
 // PlainField variants matching `plain_data.rs::PlainField`.
 public const PLAIN_FIELD_RECURSIVE: u8 = 0u8;

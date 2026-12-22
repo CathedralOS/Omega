@@ -1,0 +1,5 @@
+// Term identity survives reuse of an arena index only within one generation.
+public data GenHandle [copy] {
+    index: u32;
+    generation: u32;
+}

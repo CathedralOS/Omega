@@ -1,6 +1,6 @@
 // Open-addressed remap memo. A query owns the occupied prefix length
 // and starts at zero, even when all supplied rows contain old results.
-use typing/inferred_types.omg as it;
+use handles.omg;
 
 public const RM_OK: u8 = 0;
 public const RM_ERR_FULL: u8 = 1;
@@ -11,9 +11,9 @@ public data Scope [copy] {
 }
 
 public data RemapSlot [copy] {
-    term: |it|::GenHandle;
+    term: |handles|::GenHandle;
     scope: Scope;
-    result: |it|::GenHandle;
+    result: |handles|::GenHandle;
     // Occupied slots point back into the current query's dense list of
     // slot indices. Both arrays share storage and have the same capacity.
     position: u64;
@@ -22,7 +22,7 @@ public data RemapSlot [copy] {
 
 public data RemapLookup [copy] {
     found: bool8;
-    result: |it|::GenHandle;
+    result: |handles|::GenHandle;
 }
 
 data Probe [copy] {
@@ -33,7 +33,7 @@ data Probe [copy] {
 machine probe(
     used: u64,
     slots: @[RemapSlot],
-    term: |it|::GenHandle,
+    term: |handles|::GenHandle,
     scope: Scope
 ) -> Probe {
     let hash: u32 = (term.index *% 2654435761u32) +% (scope.depth *% 2246822507u32) +% (scope.lift *% 3266489909u32) +% term.generation;
@@ -45,7 +45,7 @@ machine probe(
     machine search(
         used: u64,
         slots: @[RemapSlot],
-        term: |it|::GenHandle,
+        term: |handles|::GenHandle,
         scope: Scope,
         i: u64,
         remaining: u64
@@ -79,7 +79,7 @@ machine probe(
 public machine rm_get(
     used: u64,
     slots: @[RemapSlot],
-    term: |it|::GenHandle,
+    term: |handles|::GenHandle,
     scope: Scope
 ) -> RemapLookup {
     let hit: Probe = probe(used, slots, term, scope);
@@ -92,9 +92,9 @@ public machine rm_get(
 public machine rm_put(
     used: @mutable u64,
     slots: @mutable [RemapSlot],
-    term: |it|::GenHandle,
+    term: |handles|::GenHandle,
     scope: Scope,
-    result: |it|::GenHandle
+    result: |handles|::GenHandle
 ) -> u8 {
     let count: u64 = $used;
     let hit: Probe = probe(count, slots, term, scope);

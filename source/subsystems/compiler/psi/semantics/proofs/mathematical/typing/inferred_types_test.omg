@@ -1,6 +1,7 @@
 // Unit & parity tests for `inferred_types.omg`.
 
 use typing/inferred_types.omg as it;
+use {psi_mathematical_term_arena}/handles.omg;
 
 public trait InferredTypesTests {
     machine run()
@@ -25,12 +26,12 @@ public machine test_initial_bindings_and_scope_trie_sharing()
     satisfies InferredTypesTests::run
     crashes? Trap {
     mutable header: |it|::InferredTypes;
-    mutable bindings: [|it|::GenHandle; 4];
+    mutable bindings: [|handles|::GenHandle; 4];
     mutable scope_edges: [|it|::ScopeEdge; 2];
     mutable active: [|it|::ActiveBinding; 1];
     mutable dense: [|it|::ScopeZeroSlot; 0];
-    let two: |it|::GenHandle = |it|::GenHandle { index: 1u32, generation: 1u32 };
-    let empty: |it|::GenHandle = |it|::GenHandle { index: 2u32, generation: 1u32 };
+    let two: |handles|::GenHandle = |handles|::GenHandle { index: 1u32, generation: 1u32 };
+    let empty: |handles|::GenHandle = |handles|::GenHandle { index: 2u32, generation: 1u32 };
     bindings[0u64] = two;
     bindings[1u64] = two;
     bindings[2u64] = two;
@@ -63,17 +64,17 @@ public machine test_prefix_dense_generation_and_clear_scoped()
     satisfies InferredTypesTests::run
     crashes? Trap {
     mutable header: |it|::InferredTypes;
-    mutable bindings: [|it|::GenHandle; 1];
+    mutable bindings: [|handles|::GenHandle; 1];
     mutable scope_edges: [|it|::ScopeEdge; 1];
     mutable active: [|it|::ActiveBinding; 1];
     mutable dense: [|it|::ScopeZeroSlot; 2];
     mutable prefix: [|it|::PrefixEntry; 1];
     mutable scoped: [|it|::ScopedTypeEntry; 1];
-    let base_term: |it|::GenHandle = |it|::GenHandle { index: 5u32, generation: 1u32 };
-    let local_term_g1: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 1u32 };
-    let local_term_stale: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 2u32 };
-    let ty_a: |it|::GenHandle = |it|::GenHandle { index: 20u32, generation: 1u32 };
-    let ty_b: |it|::GenHandle = |it|::GenHandle { index: 21u32, generation: 1u32 };
+    let base_term: |handles|::GenHandle = |handles|::GenHandle { index: 5u32, generation: 1u32 };
+    let local_term_g1: |handles|::GenHandle = |handles|::GenHandle { index: 12u32, generation: 1u32 };
+    let local_term_stale: |handles|::GenHandle = |handles|::GenHandle { index: 12u32, generation: 2u32 };
+    let ty_a: |handles|::GenHandle = |handles|::GenHandle { index: 20u32, generation: 1u32 };
+    let ty_b: |handles|::GenHandle = |handles|::GenHandle { index: 21u32, generation: 1u32 };
 
     // base_len = 10: index 5 goes to prefix_scope_zero, index 12 goes to dense scope_zero[2].
     |it|::it_init(@mutable header, @mutable dense[..], 0u64, 10u32);
@@ -104,7 +105,7 @@ public machine test_prefix_dense_generation_and_clear_scoped()
 }
 
 machine fill_bindings(
-    bindings: @mutable [|it|::GenHandle],
+    bindings: @mutable [|handles|::GenHandle],
     count: u64,
     idx: u64
 )
@@ -112,7 +113,7 @@ machine fill_bindings(
     terminates by count - idx {
     transition idx < count {
         true -> {
-            bindings[idx] = |it|::GenHandle { index: (idx + 1u64) as u32, generation: 1u32 };
+            bindings[idx] = |handles|::GenHandle { index: (idx + 1u64) as u32, generation: 1u32 };
             fill_bindings(bindings, count, idx + 1u64)
         },
         _ -> {}
@@ -132,8 +133,8 @@ machine insert_prefix_range(
     crashes? Trap {
     transition idx < count {
         true -> {
-            let term: |it|::GenHandle = |it|::GenHandle { index: idx, generation: 1u32 };
-            let ty: |it|::GenHandle = |it|::GenHandle { index: idx + 1000u32, generation: 3u32 };
+            let term: |handles|::GenHandle = |handles|::GenHandle { index: idx, generation: 1u32 };
+            let ty: |handles|::GenHandle = |handles|::GenHandle { index: idx + 1000u32, generation: 3u32 };
             assert_check(|it|::it_insert(header, prefix, scope_zero, scoped, 0u32, term, ty) == |it|::IT_OK);
             insert_prefix_range(header, prefix, scope_zero, scoped, count, idx + 1u32)
         },
@@ -156,8 +157,8 @@ machine insert_dense_range(
     transition offset < count {
         true -> {
             let slot_idx: u32 = offset + 1u32;
-            let term: |it|::GenHandle = |it|::GenHandle { index: base_len + slot_idx, generation: 5u32 };
-            let ty: |it|::GenHandle = |it|::GenHandle { index: slot_idx + 2000u32, generation: 7u32 };
+            let term: |handles|::GenHandle = |handles|::GenHandle { index: base_len + slot_idx, generation: 5u32 };
+            let ty: |handles|::GenHandle = |handles|::GenHandle { index: slot_idx + 2000u32, generation: 7u32 };
             assert_check(|it|::it_insert(header, prefix, scope_zero, scoped, 0u32, term, ty) == |it|::IT_OK);
             insert_dense_range(header, prefix, scope_zero, scoped, base_len, count, offset + 1u32)
         },
@@ -179,8 +180,8 @@ machine insert_scoped_range(
     crashes? Trap {
     transition idx < count {
         true -> {
-            let term: |it|::GenHandle = |it|::GenHandle { index: idx + 500u32, generation: 2u32 };
-            let ty: |it|::GenHandle = |it|::GenHandle { index: idx + 3000u32, generation: 4u32 };
+            let term: |handles|::GenHandle = |handles|::GenHandle { index: idx + 500u32, generation: 2u32 };
+            let ty: |handles|::GenHandle = |handles|::GenHandle { index: idx + 3000u32, generation: 4u32 };
             assert_check(|it|::it_insert(header, prefix, scope_zero, scoped, scope, term, ty) == |it|::IT_OK);
             insert_scoped_range(header, prefix, scope_zero, scoped, scope, count, idx + 1u32)
         },
@@ -197,7 +198,7 @@ public machine test_inferred_types_exact_tables()
     mutable prefix_scope_zero: [|it|::PrefixEntry; 40];
     mutable scope_zero: [|it|::ScopeZeroSlot; 80];
     mutable scoped_types: [|it|::ScopedTypeEntry; 80];
-    mutable bindings: [|it|::GenHandle; 80];
+    mutable bindings: [|handles|::GenHandle; 80];
 
     fill_bindings(@mutable bindings[..], 80u64, 0u64);
     |it|::it_init(@mutable header, @mutable scope_zero[..], 2u64, 50u32);
@@ -225,7 +226,7 @@ public machine test_inferred_types_exact_tables()
     assert_check(active_full.status == |it|::IT_ERR_FULL);
 
     // Fail-closed negative twin: exhausted `scope_edges` slice refuses a new edge.
-    bindings[79u64] = |it|::GenHandle { index: 999u32, generation: 9u32 };
+    bindings[79u64] = |handles|::GenHandle { index: 999u32, generation: 9u32 };
     let edges_full: |it|::ScopeResult = |it|::it_scope(@mutable header, @mutable scope_edges[0u64..78u64], @mutable active_bindings[..], @bindings[..], 80u64);
     assert_check(edges_full.status == |it|::IT_ERR_FULL);
 
@@ -241,29 +242,29 @@ public machine test_inferred_types_exact_tables()
     insert_scoped_range(@mutable header, @mutable prefix_scope_zero[..], @mutable scope_zero[..], @mutable scoped_types[..], deep2.scope, 80u32, 0u32);
     assert_check(header.prefix_count == 40u64 && header.scoped_type_count == 80u64);
 
-    let p39_term: |it|::GenHandle = |it|::GenHandle { index: 39u32, generation: 1u32 };
+    let p39_term: |handles|::GenHandle = |handles|::GenHandle { index: 39u32, generation: 1u32 };
     let p39_hit: |it|::TypeLookup = |it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, p39_term);
     assert_check(p39_hit.found && p39_hit.ty.index == 1039u32);
 
-    let d80_term: |it|::GenHandle = |it|::GenHandle { index: 130u32, generation: 5u32 };
-    let d80_stale: |it|::GenHandle = |it|::GenHandle { index: 130u32, generation: 6u32 };
+    let d80_term: |handles|::GenHandle = |handles|::GenHandle { index: 130u32, generation: 5u32 };
+    let d80_stale: |handles|::GenHandle = |handles|::GenHandle { index: 130u32, generation: 6u32 };
     let d80_hit: |it|::TypeLookup = |it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, d80_term);
     assert_check(d80_hit.found && d80_hit.ty.index == 2080u32);
     assert_check(!|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0u32, d80_stale).found);
 
-    let s79_term: |it|::GenHandle = |it|::GenHandle { index: 579u32, generation: 2u32 };
+    let s79_term: |handles|::GenHandle = |handles|::GenHandle { index: 579u32, generation: 2u32 };
     let s79_hit: |it|::TypeLookup = |it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], deep2.scope, s79_term);
     assert_check(s79_hit.found && s79_hit.ty.index == 3079u32);
 
     // Fail-closed negative twins: full prefix slice, OOB dense slot, and full scoped slice.
-    let first: |it|::GenHandle = |it|::GenHandle { index: 51, generation: 5 };
+    let first: |handles|::GenHandle = |handles|::GenHandle { index: 51, generation: 5 };
     assert_check(|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..1], @scoped_types[..], 0, first).ty.index == 2001);
-    let prefix_first: |it|::GenHandle = |it|::GenHandle { index: 0, generation: 1 };
+    let prefix_first: |handles|::GenHandle = |handles|::GenHandle { index: 0, generation: 1 };
     assert_check(|it|::it_get(header, @prefix_scope_zero[..], @scope_zero[..], @scoped_types[..], 0, prefix_first).found);
     assert_check(!|it|::it_get(header, @prefix_scope_zero[..39], @scope_zero[..], @scoped_types[..], 0, prefix_first).found);
     assert_check(|it|::it_insert(@mutable header, @mutable prefix_scope_zero[..39], @mutable scope_zero[..], @mutable scoped_types[..], 0, prefix_first, first) == |it|::IT_ERR_FULL);
     assert_check(header.prefix_count == 40);
-    let p_extra: |it|::GenHandle = |it|::GenHandle { index: 45u32, generation: 1u32 };
+    let p_extra: |handles|::GenHandle = |handles|::GenHandle { index: 45u32, generation: 1u32 };
     assert_check(|it|::it_insert(
         @mutable header,
         @mutable prefix_scope_zero[0u64..40u64],
@@ -273,9 +274,9 @@ public machine test_inferred_types_exact_tables()
         p_extra,
         p_extra
     ) == |it|::IT_ERR_FULL);
-    let d_oob: |it|::GenHandle = |it|::GenHandle { index: 131u32, generation: 1u32 };
+    let d_oob: |handles|::GenHandle = |handles|::GenHandle { index: 131u32, generation: 1u32 };
     assert_check(|it|::it_insert(@mutable header, @mutable prefix_scope_zero[..], @mutable scope_zero[..], @mutable scoped_types[..], 0u32, d_oob, d_oob) == |it|::IT_ERR_FULL);
-    let s_extra: |it|::GenHandle = |it|::GenHandle { index: 900u32, generation: 2u32 };
+    let s_extra: |handles|::GenHandle = |handles|::GenHandle { index: 900u32, generation: 2u32 };
     assert_check(|it|::it_insert(
         @mutable header,
         @mutable prefix_scope_zero[..],
