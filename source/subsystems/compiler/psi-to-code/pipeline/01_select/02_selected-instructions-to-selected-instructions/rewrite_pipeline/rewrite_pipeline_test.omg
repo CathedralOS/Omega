@@ -164,6 +164,12 @@ public machine test_call_argument_aliases_and_last_use(
     bufs.selected_program.arguments.vregs[8] = 2;
     bufs.selected_program.arguments.vregs[9] = 3;
     bufs.selected_program.terminators[0].condition_vreg = 4;
+    let calls: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_COPIED_CALL_OPERAND_FOLD)
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, calls) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.arguments.vregs[0] == 2 && bufs.selected_program.arguments.vregs[1] == 1 && bufs.selected_program.arguments.vregs[8] == 1);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 4 && bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_COPY_I64);
     let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.blocks[0].instructions_len == 3);
     require_ok(bufs.selected_program.instructions[1].destination_vreg == 3);
@@ -1242,6 +1248,12 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
         condition_vreg: 3u64,
         ..
     };
+    let booleans: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD)
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, booleans) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 4 && bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_CMP_RR);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[3].immediate_value == 1);
     let mat_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(mat_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
@@ -7096,12 +7108,14 @@ public machine test_rewrite_empty_selections_is_identity(
 )
     crashes? Trap {
     check_unselected(bufs, |selections|::opt_selections_empty());
+    check_unselected(bufs, |selections|::OptimizationSelections { mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD) });
+    check_unselected(bufs, |selections|::OptimizationSelections { mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_INCOMING_U12_COMPARE_IMMEDIATE) });
     check_unselected(bufs, |selections|::opt_selections_for_phase(all_opt_selections(), |catalog|::OPT_PHASE_FUNCTION_RELATIVE_LAYOUT));
     check_unselected(bufs, |selections|::opt_selections_for_phase(all_opt_selections(), |catalog|::OPT_PHASE_TARGET_OPERATIONS));
 }
 
-// A self copy and an unused literal are deliberately profitable. Rules
-// owned by another phase must leave both instructions in the stream.
+// A self copy and an unused literal are deliberately profitable. Unrelated
+// rules in this stage and other phases must leave both in the stream.
 machine check_unselected(
     bufs: @mutable RewriteTestBufs,
     selected: |selections|::OptimizationSelections
@@ -7152,6 +7166,14 @@ machine check_unselected(
     require_ok(bufs.selected_program.address_mode_folds == 0u64);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_COPY_I64);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_MOV_IMM64);
+
+    let copies: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_SAME_BLOCK_COPY_I64_REMOVAL)
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, copies) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.redundant_copies_removed == 1);
+    require_ok(bufs.selected_program.instruction_count == 1 && bufs.selected_program.blocks[0].instructions_len == 1);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0].immediate_value == 99);
 }
 
 public machine test_reachability_across_word_boundary(
