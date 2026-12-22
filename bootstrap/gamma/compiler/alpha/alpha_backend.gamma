@@ -71,6 +71,8 @@
         (allocated Int (i_jmp (e_pair both) 14))
         (left Int (alpha_project allocated 17 18)))
     (alpha_project left 18 19)))
+(def e_primitive_imm ((s Int) (kind Int) (value Int)) Int
+  (e_primitive (e_push_imm s value) kind))
 (def e_primitive ((s Int) (kind Int)) Int
   (if (eq kind 14) (i_call s 17)
     (if (eq kind 17) (i_call s 18)

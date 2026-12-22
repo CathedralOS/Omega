@@ -21,6 +21,8 @@
 ; operations across call sites. These helpers use native return addresses
 ; without entering a Gamma frame. Host scratch registers rax/rbx pass
 ; immediate operands into the shared runtime helpers below.
+(def e_primitive_imm ((s Int) (kind Int) (value Int)) Int
+  (e_primitive (e_push_imm s value) kind))
 (def e_primitive ((s Int) (kind Int)) Int (i_call s (+ 20 kind)))
 
 ; Load unsigned 32-bit or signed/64-bit immediates into host scratch rax/rbx
