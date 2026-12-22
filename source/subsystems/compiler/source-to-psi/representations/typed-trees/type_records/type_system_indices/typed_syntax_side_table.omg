@@ -590,6 +590,8 @@ public data TypedSyntaxSideTable {
     empty_data: [u32; MAX_EMPTY_DATA];
     empty_data_count: u64;
     metrics: TypedMetrics;
+    // Largest symbol prefix exposed during this use, including extensions.
+    symbol_limit: u64;
     initialized: bool8;
 }
 
@@ -2596,33 +2598,15 @@ public machine append_type_arg(
     }
 }
 
-public machine init_typed_side_table(
-    typed: @mutable TypedSyntaxSideTable
+// A caller without a resolved table may use every slot. Keep the bulk
+// operation for those pages so interpreted resets need no per-slot walk.
+machine clear_symbol_rows(
+    typed: @mutable TypedSyntaxSideTable,
+    count: u64
 ) {
-    typed.projection = ProjectionSymbols { .. };
-    typed.sealed_run = SealedRunBindings { .. };
-    typed.pool.count = 0u32;
-    typed.pool.length_count = 0;
-    bump_length_epoch(@mutable typed.pool);
-    typed.pool.length_indexed_count = 0u32;
-    typed.pool.args_count = 0u32;
-    typed.refusal = TypeRefusal {
-        evidence: TypeEvidence::None,
-        body_symbol: 0,
-        binding_symbol: 0,
-        requirement_symbol: 0,
-        kind: TYPE_REFUSAL_NONE,
-        span_start: 0u64,
-        span_end: 0u64,
-        expected_type: TYPE_NONE,
-        found_type: TYPE_NONE
-    };
-    // Each page uses zero for absent IDs, unset flags and empty predicates.
-    // Domain indices and fact operands are written only for the current spans.
-    // A fresh ZII table is already zero-initialized; skip redundant full-table
-    // clears on first init while keeping reuse 100% fail-closed.
-    match typed.initialized {
-        true -> {
+    transition count < MAX_TYPED_SYMBOLS {
+        true -> remaining(typed, count),
+        false -> {
             typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
             typed.result_lifetime_deps = zero_value::<[ResultLifetimeDeps; MAX_TYPED_SYMBOLS]>();
             typed.numeric_policy_modules = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();
@@ -2647,6 +2631,94 @@ public machine init_typed_side_table(
             typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
             typed.access_policies = zero_value::<[AccessPolicySelection; MAX_TYPED_SYMBOLS]>();
             typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
+            typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
+        }
+    }
+
+    machine remaining(
+        typed: @mutable TypedSyntaxSideTable,
+        end: u64
+    )
+        requires end <= MAX_TYPED_SYMBOLS
+        terminates by end {
+        transition end > 0 {
+            false -> {},
+            true -> {
+                let row: u64 = end - 1;
+                typed.policy_operators[row] = PolicyOperator { .. };
+                typed.result_lifetime_deps[row] = ResultLifetimeDeps { .. };
+                typed.numeric_policy_modules[row] = false;
+                typed.sym_types[row] = 0;
+                typed.binding_domains[row] = 0;
+                typed.index_values[row] = IndexValue::Unknown;
+                typed.receiver_captures[row] = 0;
+                typed.scalar_alias_targets[row] = 0;
+                typed.provider_alias_targets[row] = 0;
+                typed.direct_provider_targets[row] = 0;
+                typed.byte_field_domains[row] = 0;
+                typed.atomic_domains[row] = 0;
+                typed.plain_scalar_fields[row] = false;
+                typed.waiting[row] = WaitingContract { .. };
+                typed.callable_contracts[row] = CallableContract { .. };
+                typed.boundary_types.methods[row] = DeclaredBoundary::Absent;
+                typed.boundary_owner[row] = 0;
+                typed.boundary_crashes[row] = 0;
+                typed.data_parameters[row] = DataParameters { .. };
+                typed.variant_owner[row] = 0;
+                typed.variant_arity[row] = 0;
+                typed.domain_predicates[row] = DomainPredicate { .. };
+                typed.access_policies[row] = AccessPolicySelection { .. };
+                typed.ranking_expression_custody[row] = RankingExpressionCustody { .. };
+                typed.sym_storage_usage[row] = 0;
+                remaining(typed, row)
+            }
+        }
+    }
+}
+
+public machine init_typed_side_table(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    init_for_symbols(typed, MAX_TYPED_SYMBOLS);
+}
+
+// Each new module owns rows up to its resolved symbol count. Release the
+// previous module's rows even when the next module is smaller or empty.
+public machine init_for_symbols(
+    typed: @mutable TypedSyntaxSideTable,
+    count: u64
+) {
+    match typed.initialized {
+        true -> clear_symbol_rows(typed, typed.symbol_limit),
+        false -> {}
+    };
+    typed.symbol_limit = match count <= MAX_TYPED_SYMBOLS {
+        true -> count,
+        false -> MAX_TYPED_SYMBOLS
+    };
+    typed.projection = ProjectionSymbols { .. };
+    typed.sealed_run = SealedRunBindings { .. };
+    typed.pool.count = 0u32;
+    typed.pool.length_count = 0;
+    bump_length_epoch(@mutable typed.pool);
+    typed.pool.length_indexed_count = 0u32;
+    typed.pool.args_count = 0u32;
+    typed.refusal = TypeRefusal {
+        evidence: TypeEvidence::None,
+        body_symbol: 0,
+        binding_symbol: 0,
+        requirement_symbol: 0,
+        kind: TYPE_REFUSAL_NONE,
+        span_start: 0u64,
+        span_end: 0u64,
+        expected_type: TYPE_NONE,
+        found_type: TYPE_NONE
+    };
+    // Each page uses zero for absent IDs, unset flags and empty predicates.
+    // Domain indices and fact operands are written only for the current spans.
+    // Non-symbol pages have independent extents and reset separately.
+    match typed.initialized {
+        true -> {
             typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
             typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
             typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
@@ -2658,7 +2730,6 @@ public machine init_typed_side_table(
             typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
             typed.inferred_calls = zero_value::<[u32; MAX_EXPR_TYPES]>();
             typed.default_trait_applications = zero_value::<[u32; MAX_EXPR_TYPES]>();
-            typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
             typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
             typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();
             typed.empty_data = zero_value::<[u32; MAX_EMPTY_DATA]>();

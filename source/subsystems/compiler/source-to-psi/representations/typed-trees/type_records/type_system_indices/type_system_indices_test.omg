@@ -328,6 +328,27 @@ public machine test_shared_type_arguments_preserve_signatures_at_capacity()
     }
 }
 
+public machine test_symbol_reset_uses_the_previous_extent()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_for_symbols(@mutable typed, 7);
+    typed.sym_types[6] = |side|::TYPE_U64;
+    typed.index_values[6] = |side|::IndexValue::Literal { value: 9 };
+    typed.policy_operators[6].owner = 7;
+    typed.result_lifetime_deps[6].has_binder = true;
+    typed.numeric_policy_modules[6] = true;
+    typed.sym_storage_usage[0] = 1;
+    |side|::init_for_symbols(@mutable typed, 1);
+    require_true(typed.sym_types[6] == |side|::TYPE_NONE && typed.sym_storage_usage[0] == 0);
+    require_true(typed.index_values[6] in |side|::IndexValue::Unknown);
+    require_true(typed.policy_operators[6].owner == 0 && !typed.result_lifetime_deps[6].has_binder && !typed.numeric_policy_modules[6]);
+    typed.variant_owner[0] = 1;
+    |side|::init_for_symbols(@mutable typed, 0);
+    |side|::init_for_symbols(@mutable typed, 7);
+    require_true(typed.variant_owner[0] == 0 && typed.symbol_limit == 7);
+}
+
 public machine test_reused_typed_workspace_clears_selections_and_types()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
@@ -761,8 +782,8 @@ public machine test_sealed_run_boundary_signature_and_applied_signature()
     require_true(|side|::boundary_signature(@typed, non_run_sym) == |side|::TYPE_NONE);
     require_true(|side|::retain_boundary_application(@mutable typed, non_run_sym, 0u32, 0u32, declared_sig, 0u64, 0u64) == 0u32);
 
-    // Positive twin: sealed Run::* machine accepts boundary_owner == 0 and instantiated return type.
-    typed.sealed_run.as_mut_slice = run_sym;
+    // Positive twin: sealed resident borrow accepts boundary_owner == 0 and instantiated return type.
+    typed.sealed_run.resident_borrow_slice_mut = run_sym;
     require_true(|side|::boundary_signature(@typed, run_sym) == declared_sig);
     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
     let member_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, run_sym, 0u32, 1u32);
