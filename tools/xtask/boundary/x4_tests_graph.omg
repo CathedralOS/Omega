@@ -1562,17 +1562,17 @@ public machine test_interpreter_facade_suite()
     |x4_tests_helpers|::require_true(clean_matched && bad_matched);
 }
 
-public machine test_psi_dataflow_and_cells_verifier_suite()
+public machine test_psi_semantics_descriptor_dependencies()
     satisfies GraphSuite::run
     crashes? Trap
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
     let empty_dependencies: [@[u8]; 0] = [];
-    let verifier_dependencies: [@[u8]; 3] = [
-        "../../descriptors/dataflow/engine",
-        "../../storage/synchronization/private_cells/engine",
-        "../../storage/synchronization/spin/conditions"
+    let semantic_dependencies: [@[u8]; 3] = [
+        "descriptors/dataflow/engine",
+        "descriptors/dataflow/transfer",
+        "descriptors/lifetimes/transport"
     ];
     let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
     let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
@@ -1591,41 +1591,41 @@ public machine test_psi_dataflow_and_cells_verifier_suite()
     let step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
         move step_two.graph,
         move step_two.violations,
-        "compiler/psi/semantics/storage/synchronization/private_cells/engine",
-        "private_cells_engine",
+        "compiler/psi/semantics/descriptors/dataflow/transfer",
+        "psi_descriptor_dataflow_transfer",
         @empty_dependencies[..]
     ));
     let step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
         move step_three.graph,
         move step_three.violations,
-        "compiler/psi/semantics/storage/synchronization/private_cells/engine/private_cells_engine.omg",
+        "compiler/psi/semantics/descriptors/dataflow/transfer/transfer_policy.omg",
         ""
     ));
     let step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
         move step_four.graph,
         move step_four.violations,
-        "compiler/psi/semantics/storage/synchronization/spin/conditions",
-        "spin_conditions",
+        "compiler/psi/semantics/descriptors/lifetimes/transport",
+        "psi_semantics_descriptor_lifetimes_transport",
         @empty_dependencies[..]
     ));
     let step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
         move step_five.graph,
         move step_five.violations,
-        "compiler/psi/semantics/storage/synchronization/spin/conditions/spin_conditions.omg",
+        "compiler/psi/semantics/descriptors/lifetimes/transport/authority_transport.omg",
         ""
     ));
     let step_seven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
         move step_six.graph,
         move step_six.violations,
-        "compiler/psi/semantics/verifiers/dataflow_and_cells_verifier",
-        "psi_dataflow_and_cells_verifier",
-        @verifier_dependencies[..]
+        "compiler/psi/semantics",
+        "psi_semantics",
+        @semantic_dependencies[..]
     ));
     let step_eight: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
         move step_seven.graph,
         move step_seven.violations,
-        "compiler/psi/semantics/verifiers/dataflow_and_cells_verifier/dataflow_and_cells_verifier.omg",
-        "use {psi_descriptor_dataflow_engine}/engine_dispatch.omg;\nuse {private_cells_engine}/private_cells_engine.omg;\nuse {spin_conditions}/spin_conditions.omg;\n"
+        "compiler/psi/semantics/psi_semantics_test.omg",
+        "use {psi_descriptor_dataflow_engine}/engine_dispatch.omg;\nuse {psi_descriptor_dataflow_transfer}/transfer_policy.omg;\nuse {psi_semantics_descriptor_lifetimes_transport}/authority_transport.omg;\n"
     ));
     let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move step_eight.graph, move step_eight.violations);
     let clean_matched: bool8 = clean_violations.entries.count == 0u64;
@@ -1635,12 +1635,12 @@ public machine test_psi_dataflow_and_cells_verifier_suite()
     let bad_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
         move bad_initial.graph,
         move bad_initial.violations,
-        "compiler/psi/semantics/verifiers/dataflow_and_cells_verifier/bad_verifier.omg",
+        "compiler/psi/semantics/bad_semantics.omg",
         "use {omega_source}/lexer.omg;\nuse {omega_interpreter}/interpreter.omg;\n"
     ));
     let bad_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move bad_step.graph, move bad_step.violations);
-    let bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_verifier.omg:1", "{omega_source}") == 1u64
-        && |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_verifier.omg:2", "{omega_interpreter}") == 1u64;
+    let bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_semantics.omg:1", "{omega_source}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_semantics.omg:2", "{omega_interpreter}") == 1u64;
     |dependencies|::violations_release(move bad_violations);
     |x4_tests_helpers|::require_true(clean_matched && bad_matched);
 }
