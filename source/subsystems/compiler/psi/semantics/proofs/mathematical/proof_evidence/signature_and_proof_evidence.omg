@@ -118,7 +118,7 @@ public machine check_signature(
     requires start_pos <= decls.length {
     // Every derivation extends this immutable prefix. Only generated
     // scratch above it can be rolled back between declarations.
-    let built: u64 = |summaries|::term_summaries_build(@terms[..], term_len, summary_storage);
+    let built: u64 = |summaries|::term_summaries_build(@terms[..], term_len, @levels[..], level_len, level_visits, summary_storage);
     transition |tw|::introduce(decls, signature, start_pos) {
         false ->
             SignatureCheckResult {

@@ -209,6 +209,8 @@ public data LevelVisit [copy] {
     // A path in an acyclic arena is shorter than its u32 node count.
     offset: u32;
     image: u32;
+    // Maximum parameter requirement of this node's reachable subgraph.
+    arity: u32;
     dispatched: u8;
     done: bool8;
 }
@@ -219,86 +221,154 @@ public machine index_level(
     root: u32,
     visits: @mutable [LevelVisit]
 ) -> LevelGraph {
+    argument_arity(nodes, len, Arguments { first: root, count: 1 }, visits)
+}
+
+// Index the level prefix once for a batch of terms. A failed walk leaves
+// its unfinished path unavailable, while unrelated roots remain usable.
+public machine index_arities(
+    nodes: @[LevelNode],
+    len: u32,
+    visits: @mutable [LevelVisit]
+) -> u8 {
+    index_range(nodes, len, Arguments { first: 0, count: len }, visits)
+}
+
+machine index_range(
+    nodes: @[LevelNode],
+    len: u32,
+    roots: Arguments,
+    visits: @mutable [LevelVisit]
+) -> u8 {
     let count: u64 = len as u64;
+    let start: u64 = roots.first as u64;
+    let end: u64 = start + (roots.count as u64);
     transition {
-        root >= len || count > nodes.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
-        count > visits.length -> LevelGraph { status: LEVEL_ERR_STACK_OVERFLOW, .. },
+        count > nodes.length || start > end || end > count -> LEVEL_ERR_INVALID_HANDLE,
+        roots.count == 0 -> LEVEL_OK,
+        count > visits.length -> LEVEL_ERR_STACK_OVERFLOW,
         _ -> {
-            clear(@mutable visits[..count], 0);
-            // Each node dispatches at most two children and finishes once.
-            walk(@nodes[..count], @mutable visits[..count], root, root, 0, U32_MAX, count * 3)
+            clear_level_visits(@mutable visits[..count], 0);
+            fill(@nodes[..count], @mutable visits[..count], start, end);
+            LEVEL_OK
         }
     }
 
-    machine clear(
+    machine fill(
+        nodes: @[LevelNode],
         visits: @mutable [LevelVisit],
-        i: u64
+        i: u64,
+        end: u64
     )
-        requires i <= visits.length
-        terminates by visits.length - i {
-        transition i < visits.length {
+        requires nodes.length == visits.length && nodes.length <= 4294967295u64 && i <= end && end <= nodes.length
+        terminates by end - i {
+        transition i < end {
             false -> {},
             true -> {
-                visits[i] = LevelVisit { .. };
-                clear(visits, i + 1)
+                match !visits[i].done && visits[i].dispatched == 0 {
+                    true -> {
+                        let root: u32 = i as u32;
+                        let result: LevelGraph = index_root(nodes, visits, root, root, U32_MAX, nodes.length * 3);
+                        visits[i].done = result.status == LEVEL_OK;
+                    },
+                    false -> {}
+                };
+                fill(nodes, visits, i + 1, end)
             }
         }
     }
+}
 
-    machine walk(
-        nodes: @[LevelNode],
-        visits: @mutable [LevelVisit],
-        root: u32,
-        current: u32,
-        arity: u32,
-        head: u32,
-        remaining: u64
-    ) -> LevelGraph
-        requires nodes.length == visits.length
-        terminates by remaining {
-        let i: u64 = current as u64;
-        transition {
-            remaining == 0 || i >= nodes.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
-            _ -> {
-                let node: LevelNode = nodes[i];
-                let row: LevelVisit = visits[i];
-                let children: u8 = match node.tag == LEVEL_MAXIMUM {
-                    true -> 2,
-                    false ->
-                        match node.tag == LEVEL_SUCCESSOR {
-                            true -> 1,
-                            false -> 0
+machine maximum_arity(
+    left: u32,
+    right: u32
+) -> u32 {
+    match left > right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine clear_level_visits(
+    visits: @mutable [LevelVisit],
+    i: u64
+)
+    requires i <= visits.length
+    terminates by visits.length - i {
+    transition i < visits.length {
+        false -> {},
+        true -> {
+            visits[i] = LevelVisit { .. };
+            clear_level_visits(visits, i + 1)
+        }
+    }
+}
+
+machine index_root(
+    nodes: @[LevelNode],
+    visits: @mutable [LevelVisit],
+    root: u32,
+    current: u32,
+    head: u32,
+    remaining: u64
+) -> LevelGraph
+    requires nodes.length == visits.length
+    terminates by remaining {
+    let i: u64 = current as u64;
+    transition {
+        remaining == 0 || i >= nodes.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+        _ -> {
+            let node: LevelNode = nodes[i];
+            let row: LevelVisit = visits[i];
+            let children: u8 = match node.tag == LEVEL_MAXIMUM {
+                true -> 2,
+                false ->
+                    match node.tag == LEVEL_SUCCESSOR {
+                        true -> 1,
+                        false -> 0
+                    }
+            };
+            transition {
+                node.tag > LEVEL_MAXIMUM -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                row.dispatched < children -> {
+                    let child: u32 = match row.dispatched == 0 {
+                        true -> node.left,
+                        false -> node.right
+                    };
+                    let index: u64 = child as u64;
+                    visits[i].dispatched = row.dispatched + 1;
+                    transition {
+                        index >= visits.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                        visits[index].done -> {
+                            visits[i].arity = maximum_arity(row.arity, visits[index].arity);
+                            index_root(nodes, visits, root, current, head, remaining - 1)
+                        },
+                        visits[index].dispatched != 0 -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+                        _ -> {
+                            visits[index].link = current;
+                            index_root(nodes, visits, root, child, head, remaining - 1)
                         }
-                };
-                transition {
-                    node.tag > LEVEL_MAXIMUM -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
-                    row.dispatched < children -> {
-                        let child: u32 = match row.dispatched == 0 {
-                            true -> node.left,
-                            false -> node.right
-                        };
-                        let index: u64 = child as u64;
-                        visits[i].dispatched = row.dispatched + 1;
-                        transition {
-                            index >= visits.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
-                            visits[index].done -> walk(nodes, visits, root, current, arity, head, remaining - 1),
-                            visits[index].dispatched != 0 -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
-                            _ -> {
-                                visits[index].link = current;
-                                walk(nodes, visits, root, child, arity, head, remaining - 1)
+                    }
+                },
+                _ -> {
+                    let needed: u32 = match node.tag == LEVEL_PARAMETER && node.payload >= row.arity {
+                        true -> node.payload +| 1u32,
+                        false -> row.arity
+                    };
+                    visits[i].arity = needed;
+                    visits[i].done = true;
+                    visits[i].link = head;
+                    transition current == root {
+                        true -> LevelGraph { status: LEVEL_OK, arity: needed },
+                        false -> {
+                            let parent: u64 = row.link as u64;
+                            transition parent < visits.length {
+                                true -> {
+                                    visits[parent].arity = maximum_arity(visits[parent].arity, needed);
+                                    index_root(nodes, visits, root, row.link, current, remaining - 1)
+                                },
+                                false -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. }
                             }
-                        }
-                    },
-                    _ -> {
-                        let needed: u32 = match node.tag == LEVEL_PARAMETER && node.payload >= arity {
-                            true -> node.payload +| 1u32,
-                            false -> arity
-                        };
-                        visits[i].done = true;
-                        visits[i].link = head;
-                        transition current == root {
-                            true -> LevelGraph { status: LEVEL_OK, arity: needed },
-                            false -> walk(nodes, visits, root, row.link, needed, current, remaining - 1)
                         }
                     }
                 }
@@ -724,6 +794,41 @@ public data Arguments [copy] {
     count: u32;
 }
 
+// An identity substitution stores its roots consecutively, even when
+// the level arena already contains the same parameters.
+public machine append_parameters(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    count: u32
+) -> LevelAllocResult {
+    let end: u64 = (len as u64) + (count as u64);
+    transition {
+        (len as u64) > nodes.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: len, .. },
+        end > nodes.length || end >(U32_MAX as u64) -> LevelAllocResult { status: LEVEL_ERR_ARENA_FULL, next_len: len, .. },
+        _ -> {
+            fill(nodes, len as u64, end, 0);
+            LevelAllocResult { status: LEVEL_OK, handle: len, next_len: end as u32, .. }
+        }
+    }
+
+    machine fill(
+        nodes: @mutable [LevelNode],
+        i: u64,
+        end: u64,
+        first: u32
+    )
+        requires i <= end && end <= nodes.length && end <= 4294967295u64 && (first as u64) <= i
+        terminates by end - i {
+        transition i < end {
+            false -> {},
+            true -> {
+                nodes[i] = LevelNode { tag: LEVEL_PARAMETER, payload: first, .. };
+                fill(nodes, i + 1, end, first + 1)
+            }
+        }
+    }
+}
+
 public machine valid_arguments(
     args: Arguments,
     len: u32
@@ -851,34 +956,37 @@ public machine argument_arity(
     args: Arguments,
     visits: @mutable [LevelVisit]
 ) -> LevelGraph {
+    let status: u8 = index_range(nodes, len, args, visits);
+    transition status == LEVEL_OK {
+        true -> indexed_arity(@visits[..], len, status, args),
+        false -> LevelGraph { status: status, .. }
+    }
+}
+
+// Query initialized visits for an argument vector in the indexed prefix.
+public machine indexed_arity(
+    levels: @[LevelVisit],
+    len: u32,
+    status: u8,
+    args: Arguments
+) -> LevelGraph {
     transition {
-        (len as u64) > nodes.length || !valid_arguments(args, len) -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
-        _ -> scan(nodes, len, args.first, args.count, visits, 0)
+        !valid_arguments(args, len) -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+        args.count > 0 && status != LEVEL_OK -> LevelGraph { status: status, .. },
+        _ -> scan(levels, args.first as u64, args.count, 0)
     }
 
     machine scan(
-        nodes: @[LevelNode],
-        len: u32,
-        first: u32,
+        levels: @[LevelVisit],
+        i: u64,
         count: u32,
-        visits: @mutable [LevelVisit],
         arity: u32
     ) -> LevelGraph
         terminates by count {
         transition {
             count == 0 -> LevelGraph { status: LEVEL_OK, arity: arity },
-            first >= len -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
-            _ -> {
-                let current: LevelGraph = index_level(nodes, len, first, visits);
-                let required: u32 = match current.arity > arity {
-                    true -> current.arity,
-                    false -> arity
-                };
-                transition current.status == LEVEL_OK {
-                    true -> scan(nodes, len, first + 1, count - 1, visits, required),
-                    false -> current
-                }
-            }
+            i >= levels.length || !levels[i].done -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+            _ -> scan(levels, i + 1, count - 1, maximum_arity(arity, levels[i].arity))
         }
     }
 }

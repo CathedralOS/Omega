@@ -1379,7 +1379,11 @@ machine verify_recursors(
                     let used: u64 = state.used;
                     let nr: u64 = state.recursive_count;
                     let first: u32 = state.level_len;
-                    let motive: |lv|::LevelAllocResult = identity(levels, first, row.level_arity, 0);
+                    let parameters: |lv|::LevelAllocResult = |lv|::append_parameters(levels, first, row.level_arity);
+                    let motive: |lv|::LevelAllocResult = match parameters.status == |lv|::LEVEL_OK {
+                        true -> |lv|::level_parameter(levels, parameters.next_len, row.level_arity),
+                        false -> parameters
+                    };
                     mutable arena: |build|::State = |build|::State { term_count: state.term_len as u64, .. };
                     transition {
                         motive.status != |lv|::LEVEL_OK -> |tc|::map_kernel_error(|tw|::level_error(motive.status)),
@@ -1454,21 +1458,6 @@ machine verify_recursors(
                 },
                 _ -> INVALID_BLOCK
             }
-        }
-    }
-
-    machine identity(
-        levels: @mutable [|lv|::LevelNode],
-        len: u32,
-        arity: u32,
-        i: u32
-    ) -> |lv|::LevelAllocResult
-        requires i <= arity
-        terminates by arity - i {
-        let level: |lv|::LevelAllocResult = |lv|::level_parameter(levels, len, i);
-        transition i < arity && level.status == |lv|::LEVEL_OK {
-            true -> identity(levels, level.next_len, arity, i + 1),
-            false -> level
         }
     }
 

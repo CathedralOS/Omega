@@ -1,9 +1,9 @@
 // Plain, mutual, generic, and value-indexed native inductive family descriptors,
 // validation, declaration layouts, de Bruijn branch indexing, and term builders
 // over the flat `TermNode` arena.
-// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
-// inductive/{plain_data.rs, indexed_data.rs}` 1:1 with zero heap allocation.
 
+use {psi_mathematical_term_arena}/builder.omg as build;
+use {psi_mathematical_term_arena}/term_summaries.omg as summary;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use {psi_mathematical_term_arena}/levels.omg as lv;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
@@ -1839,6 +1839,111 @@ public machine build_indexed_constructor_value(
                 next_len: len,
                 budget: |tw|::budget_default()
             }
+    }
+}
+
+public data DefinitionPrefix [copy] {
+    term_len: u32;
+    level_len: u32;
+    declarations: u32;
+}
+
+public data Retained [copy] {
+    status: u8;
+    constant: u32;
+}
+
+// Name the invariant before constructing the induction motive. Only the
+// completed definition and its identity application advance the prefix.
+public machine declare_indexed_invariant(
+    prefix: @mutable DefinitionPrefix,
+    terms: @mutable [|tw|::TermNode],
+    levels: @mutable [|lv|::LevelNode],
+    declarations: @mutable [|tw|::Declaration],
+    index_type: u32,
+    invariant: u32,
+    result_level: u32,
+    summaries: @mutable [|tw|::TermSummary],
+    visits: @mutable [|lv|::LevelVisit]
+) -> Retained {
+    transition {
+        index_type >= prefix.term_len || invariant >= prefix.term_len || result_level >= prefix.level_len || (prefix.term_len as u64) > terms.length || (prefix.level_len as u64) > levels.length ->
+            Retained { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
+        _ -> {
+            mutable state: |build|::State = |build|::State { term_count: prefix.term_len as u64, .. };
+            let sort: u32 = |build|::type_at(@mutable state, terms, result_level);
+            let ty: u32 = |build|::pi(@mutable state, terms, index_type, sort);
+            transition {
+                state.term_count >(|lv|::U32_MAX as u64) -> Retained { status: |tw|::KERNEL_ERR_OVERFLOW, .. },
+                state.status != |tw|::KERNEL_OK -> Retained { status: state.status, .. },
+                _ -> retain_closed(prefix, terms, levels, declarations, ty, invariant, @mutable state, summaries, visits)
+            }
+        }
+    }
+}
+
+// Quantify over the level parameters of both the type and its witness.
+// All references must resolve in the previously committed signature.
+machine retain_closed(
+    prefix: @mutable DefinitionPrefix,
+    terms: @mutable [|tw|::TermNode],
+    levels: @mutable [|lv|::LevelNode],
+    declarations: @mutable [|tw|::Declaration],
+    ty: u32,
+    body: u32,
+    state: @mutable |build|::State,
+    summaries: @mutable [|tw|::TermSummary],
+    visits: @mutable [|lv|::LevelVisit]
+) -> Retained
+    requires state.term_count <= 4294967295u64 {
+    let slot: u64 = prefix.declarations as u64;
+    let built: u64 = |summary|::term_summaries_build(@terms[..], state.term_count as u32, @levels[..], prefix.level_len, visits, summaries);
+    let t: u64 = ty as u64;
+    let b: u64 = body as u64;
+    transition {
+        slot >= declarations.length || prefix.declarations == |lv|::U32_MAX -> Retained { status: |tw|::KERNEL_ERR_ARENA_FULL, .. },
+        t >= built || b >= built -> Retained { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+        !|summary|::closed_in(@summaries[..built], ty, slot) || !|summary|::closed_in(@summaries[..built], body, slot) ->
+            Retained { status: |tw|::KERNEL_ERR_UNBOUND_REFERENCE, .. },
+        _ -> {
+            let roots: [u32; 2] = [ty, body];
+            let needed: |lv|::LevelGraph = |summary|::universe_parameter_arity(@summaries[..built], @roots[..]);
+            transition needed.status == |lv|::LEVEL_OK {
+                false -> Retained { status: |tw|::level_error(needed.status), .. },
+                true -> {
+                    let args: |lv|::LevelAllocResult = |lv|::append_parameters(levels, prefix.level_len, needed.arity);
+                    transition args.status != |lv|::LEVEL_OK {
+                        true -> Retained { status: |tw|::level_error(args.status), .. },
+                        false -> {
+                            let named: u32 = |build|::constant_with_levels(
+                                state,
+                                terms,
+                                prefix.declarations,
+                                |lv|::Arguments { first: args.handle, count: needed.arity }
+                            );
+                            transition {
+                                state.term_count >(|lv|::U32_MAX as u64) -> Retained { status: |tw|::KERNEL_ERR_OVERFLOW, .. },
+                                state.status != |tw|::KERNEL_OK -> Retained { status: state.status, .. },
+                                _ -> {
+                                    declarations[slot] = |tw|::Declaration {
+                                        level_arity: needed.arity,
+                                        ty: ty,
+                                        has_body: true,
+                                        body: body,
+                                        kind: |tw|::DeclarationKind::Ordinary,
+                                        ..
+                                    };
+                                    prefix.term_len = state.term_count as u32;
+                                    prefix.level_len = args.next_len;
+                                    prefix.declarations = prefix.declarations + 1;
+                                    Retained { status: |tw|::KERNEL_OK, constant: named }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
