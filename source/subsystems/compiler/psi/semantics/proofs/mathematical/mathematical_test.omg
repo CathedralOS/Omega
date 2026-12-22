@@ -6387,12 +6387,13 @@ public machine test_head_instantiation_and_uniform_parameters()
     }
 }
 
-machine check_closed(
+machine check_with_budget(
     terms: @mutable [|tw|::TermNode],
     length: u32,
     term: u32,
-    expected: u32
-) -> u8 {
+    expected: u32,
+    budget: |tw|::Budget
+) -> |tc|::JudgmentResult {
     mutable levels: [|lv|::LevelNode; 128];
     let decls: [|tw|::SignatureEntry; 0] = [];
     let empty: [u32; 0] = [];
@@ -6414,7 +6415,7 @@ machine check_closed(
         @empty[..],
         0,
         |tc|::Judgment::Check { term: term, expected: expected },
-        |tw|::budget_default(),
+        budget,
         @mutable ctx[..],
         @mutable frames[..],
         @mutable apps[..],
@@ -6426,7 +6427,30 @@ machine check_closed(
         @mutable levels_work[..],
         @mutable params[..]
     );
-    outcome.status
+    outcome
+}
+
+machine check_closed(
+    terms: @mutable [|tw|::TermNode],
+    length: u32,
+    term: u32,
+    expected: u32
+) -> u8 {
+    check_with_budget(terms, length, term, expected, |tw|::budget_default()).status
+}
+
+public machine test_checking_pays_for_judgments_once()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 16];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    // Check Zero, infer its type, then convert that type to Two.
+    // Returning through the two frames does not start new judgments.
+    let exact: |tc|::JudgmentResult = check_with_budget(@mutable terms[..], 2, 1, 0, |tw|::Budget { remaining_steps: 3 });
+    require_true(exact.status == |tc|::TYPE_OK && exact.budget.remaining_steps == 0);
+    let short: |tc|::JudgmentResult = check_with_budget(@mutable terms[..], 2, 1, 0, |tw|::Budget { remaining_steps: 2 });
+    require_true(short.status == |tc|::TYPE_ERR_STEP_CEILING);
 }
 
 public machine test_dependent_elimination_checks_the_whole_rule()
