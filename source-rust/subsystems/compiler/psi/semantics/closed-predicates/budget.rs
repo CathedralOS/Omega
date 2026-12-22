@@ -6,6 +6,7 @@ use semantic_vocabulary::{
 };
 
 /// One traversal budget shared by a group of predicates and any intermediate terms.
+#[derive(Clone, Copy)]
 pub struct PredicateBudget {
     remaining: usize, // Decremented monotonically from `NODE_LIMIT` (4096); never reset mid-group.
 }

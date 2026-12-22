@@ -69,13 +69,46 @@ fn push_block_entry_node(
     block_entry_tail[slot] = node_idx;
 }
 
+/// Precomputed 64-bit hashes of a decoded proposition's top-level conjuncts,
+/// aligned with the left-to-right DFS walk over nested `Conjunction` nodes.
+enum ConjunctHashes {
+    Single(u64),
+    Many(Vec<u64>),
+}
+
+impl ConjunctHashes {
+    fn of(proposition: &Proposition) -> Self {
+        use std::hash::BuildHasher;
+        let hash_builder = arena::BuildIndexHasher;
+        if !matches!(proposition, Proposition::Conjunction(_)) {
+            return Self::Single(hash_builder.hash_one(proposition));
+        }
+        let mut hashes = Vec::new();
+        let mut stack = vec![proposition];
+        while let Some(part) = stack.pop() {
+            if let Proposition::Conjunction(conjuncts) = part {
+                stack.extend(conjuncts.iter().rev());
+            } else {
+                hashes.push(hash_builder.hash_one(part));
+            }
+        }
+        Self::Many(hashes)
+    }
+}
+
+struct DecodedRow {
+    fact: FactId,
+    proposition: Proposition,
+    conjunct_hashes: ConjunctHashes,
+}
+
 /// Lightweight dominator-tree index of knowledge rows for `joins::describe`.
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
 pub(super) struct DominanceRowIndex {
-    decoded: Vec<Option<(FactId, Proposition)>>, // Dense KnowledgeId slots, local to this inference.
-    row_ids: Vec<KnowledgeId>,                   // Dense table of indexed KnowledgeId values.
-    row_points: Vec<ProgramPoint>, // Aligned 1:1 with row_ids; available_from point of each row.
+    decoded: Vec<Option<DecodedRow>>, // Dense KnowledgeId slots, local to this inference.
+    row_ids: Vec<KnowledgeId>,        // Dense table of indexed KnowledgeId values.
+    row_points: Vec<ProgramPoint>,    // Aligned 1:1 with row_ids; available_from point of each row.
     row_block: Vec<RowBlockLocation>, // Aligned 1:1 with row_ids; EMPTY for non-block/non-op rows.
     edge_target: Vec<u32>, // Aligned 1:1 with row_ids; 1-based target BlockId if edge dominates target, else 0.
     block_entry_head: Vec<u32>, // Per-block head into block_entry_nodes (EMPTY_ENTRY_NODE if empty); lazily sized.
@@ -252,10 +285,16 @@ impl DominanceRowIndex {
                 self.decoded.resize_with(position + 1, || None);
             }
             let slot = &mut self.decoded[position];
-            if matches!(slot, Some((previous, _)) if *previous == fact) {
+            if matches!(slot, Some(previous) if previous.fact == fact) {
                 continue;
             }
-            *slot = Some((fact, tables.propositions.get(fact)?));
+            let proposition = tables.propositions.get(fact)?;
+            let conjunct_hashes = ConjunctHashes::of(&proposition);
+            *slot = Some(DecodedRow {
+                fact,
+                proposition,
+                conjunct_hashes,
+            });
         }
         Some(())
     }
@@ -418,17 +457,25 @@ pub(super) fn describe(
             .knowledge
             .get(row_id)
             .expect("decoded dominating row");
-        let (fact, proposition) = dom_index.decoded[(row_id.get() - 1) as usize]
+        let decoded = dom_index.decoded[(row_id.get() - 1) as usize]
             .as_ref()
             .expect("decoded dominating proposition");
+        let fact = decoded.fact;
+        let proposition = &decoded.proposition;
         // Even a structural read records every explicit ValueId visited by
         // any_value_id. Only use this sorted set for occurrence queries.
         // The full proposition still goes through in_scope for place checks.
         let (inputs, _) = tables
             .propositions
-            .value_inputs(*fact)
+            .value_inputs(fact)
             .ok_or_else(|| rename_error("a dominating fact has no value input record"))?;
-        available.push((row.justification, proposition, path, inputs));
+        available.push((
+            row.justification,
+            proposition,
+            path,
+            inputs,
+            &decoded.conjunct_hashes,
+        ));
     }
     // Operation equations name immutable scalar results, including computed
     // integers. Storage-read equations come from the write log, so expanding
@@ -473,7 +520,7 @@ pub(super) fn describe(
     let mut equations: Vec<&Proposition> = available
         .iter()
         .copied()
-        .filter(|&(justification, proposition, _, _)| {
+        .filter(|&(justification, proposition, _, _, _)| {
             (matches!(justification, Justification::OperationSemantics(_))
                 || call_result_equation(&justification, proposition))
                 && matches!(
@@ -491,7 +538,7 @@ pub(super) fn describe(
                             && !visible_as_itself(subject, proposition)
                 )
         })
-        .map(|(_, proposition, _, _)| proposition)
+        .map(|(_, proposition, _, _, _)| proposition)
         .collect();
     let mut defined_values: Vec<ValueId> = equations
         .iter()
@@ -539,7 +586,7 @@ pub(super) fn describe(
     let fixed: Vec<&Proposition> = available
         .iter()
         .copied()
-        .filter(|&(justification, proposition, path, _)| {
+        .filter(|&(justification, proposition, path, _, _)| {
             path && !matches!(justification, Justification::OperationSemantics(_))
                 && matches!(
                     proposition,
@@ -549,7 +596,7 @@ pub(super) fn describe(
                     ) if defined_values.binary_search(id).is_err()
                 )
         })
-        .map(|(_, proposition, _, _)| proposition)
+        .map(|(_, proposition, _, _, _)| proposition)
         .collect();
     let operation_equations = equations.len();
     // A checked block predicate can also relate an earlier parameter to its
@@ -562,10 +609,10 @@ pub(super) fn describe(
     // an equality between that parameter and an incoming expression.
     let mut pending: Vec<&Proposition> = available
         .iter()
-        .filter(|(justification, _, _, _)| {
+        .filter(|(justification, _, _, _, _)| {
             matches!(justification, Justification::BlockInvariant { .. })
         })
-        .map(|&(_, proposition, _, _)| proposition)
+        .map(|&(_, proposition, _, _, _)| proposition)
         .collect();
     while let Some(proposition) = pending.pop() {
         match proposition {
@@ -671,19 +718,26 @@ pub(super) fn describe(
     // Top-level conjuncts that already dominate this join (`!path`) do not need
     // to be re-stated when denoting a dominating block invariant under `fixed`.
     let dominating_conjuncts = LazyLock::new(|| {
-        use std::hash::BuildHasher;
         let mut entries = Vec::new();
         let mut stack = Vec::new();
-        for &(_, proposition, path, _) in &available {
+        for &(_, proposition, path, _, conjunct_hashes) in &available {
             if path {
                 continue;
             }
-            stack.push(proposition);
-            while let Some(part) = stack.pop() {
-                if let Proposition::Conjunction(conjuncts) = part {
-                    stack.extend(conjuncts.iter().rev());
-                } else {
-                    entries.push((hash_builder.hash_one(part), part));
+            match conjunct_hashes {
+                ConjunctHashes::Single(hash) => entries.push((*hash, proposition)),
+                ConjunctHashes::Many(hashes) => {
+                    let mut hash_index = 0usize;
+                    stack.push(proposition);
+                    while let Some(part) = stack.pop() {
+                        if let Proposition::Conjunction(conjuncts) = part {
+                            stack.extend(conjuncts.iter().rev());
+                        } else {
+                            entries.push((hashes[hash_index], part));
+                            hash_index += 1;
+                        }
+                    }
+                    debug_assert_eq!(hash_index, hashes.len());
                 }
             }
         }
@@ -754,10 +808,16 @@ pub(super) fn describe(
     // The equation order and scope are fixed for this edge. Independent
     // previous invariants can each contain a full disjunction of path facts.
     // Project them concurrently and retain the original row and error order.
-    let project_rows = |rows: &[(Justification, &Proposition, bool, &[ValueId])],
+    let project_rows = |rows: &[(
+        Justification,
+        &Proposition,
+        bool,
+        &[ValueId],
+        &ConjunctHashes,
+    )],
                         parts: &mut Vec<Proposition>|
      -> Checked<()> {
-        for &(justification, proposition, path, inputs) in rows {
+        for &(justification, proposition, path, inputs, _) in rows {
             // A dominating fact about an argument is not yet a fact about the
             // destination's fresh parameter. Carry its exact renaming even when
             // the original fact dominates this join (including read premises
@@ -842,7 +902,7 @@ pub(super) fn describe(
     if worker_budget::current_workers() > 1
         && available
             .iter()
-            .filter(|(source, _, _, _)| matches!(source, Justification::BlockInvariant { .. }))
+            .filter(|(source, _, _, _, _)| matches!(source, Justification::BlockInvariant { .. }))
             .nth(PARALLEL_INVARIANTS - 1)
             .is_some()
     {
@@ -850,7 +910,7 @@ pub(super) fn describe(
         // Inferred rows are appended together, so equal-sized chunks of
         // knowledge rows put most of the expansion on the last worker.
         let batches: Vec<_> = available
-            .split_inclusive(|(source, _, _, _)| {
+            .split_inclusive(|(source, _, _, _, _)| {
                 matches!(source, Justification::BlockInvariant { .. })
             })
             .collect();
@@ -872,7 +932,7 @@ pub(super) fn describe(
     // The callee's guarantee states what that result implies, so the edge
     // also knows the conclusion. The result itself may not cross the join,
     // but the conclusion can once its operands are restated in scope.
-    for &(justification, proposition, path, _) in &available {
+    for &(justification, proposition, path, _, _) in &available {
         if !path {
             continue;
         }
@@ -884,7 +944,7 @@ pub(super) fn describe(
                 if in_scope(proposition)
                     || !available
                         .iter()
-                        .any(|&(_, known, _, _)| known == premise.as_ref())
+                        .any(|&(_, known, _, _, _)| known == premise.as_ref())
                 {
                     continue;
                 }
@@ -899,40 +959,42 @@ pub(super) fn describe(
                 if in_scope(proposition) {
                     continue;
                 }
-                let decided = available.iter().find_map(|&(_, known, _, _)| match known {
-                    Proposition::Equal(subject, literal @ ScalarTerm::Boolean(_))
-                        if subject == result =>
-                    {
-                        Some(literal)
-                    }
-                    Proposition::Truth
-                    | Proposition::Falsehood
-                    | Proposition::Atom(_)
-                    | Proposition::CpuSupports(_)
-                    | Proposition::Equal(..)
-                    | Proposition::LessThan(..)
-                    | Proposition::LessOrEqual(..)
-                    | Proposition::IntegerMathEqual(..)
-                    | Proposition::IntegerMathLessThan(..)
-                    | Proposition::IntegerMathLessOrEqual(..)
-                    | Proposition::IeeeFloatComparison { .. }
-                    | Proposition::ScalarIeeeFloatComparison { .. }
-                    | Proposition::StructuralCaseMembership { .. }
-                    | Proposition::Conjunction(_)
-                    | Proposition::Disjunction(_)
-                    | Proposition::Implication { .. }
-                    | Proposition::ContentConservation(_)
-                    | Proposition::FloatIntegerConversion(_)
-                    | Proposition::IeeeFloatIntegerExact { .. }
-                    | Proposition::IntegerIeeeFloatExact { .. }
-                    | Proposition::DeclarationIdentity(_)
-                    | Proposition::IsMere(_)
-                    | Proposition::Squash(_)
-                    | Proposition::Boxed(_)
-                    | Proposition::Universal { .. }
-                    | Proposition::PortWritten { .. }
-                    | Proposition::ModelSpecificWritten { .. } => None,
-                });
+                let decided = available
+                    .iter()
+                    .find_map(|&(_, known, _, _, _)| match known {
+                        Proposition::Equal(subject, literal @ ScalarTerm::Boolean(_))
+                            if subject == result =>
+                        {
+                            Some(literal)
+                        }
+                        Proposition::Truth
+                        | Proposition::Falsehood
+                        | Proposition::Atom(_)
+                        | Proposition::CpuSupports(_)
+                        | Proposition::Equal(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IeeeFloatComparison { .. }
+                        | Proposition::ScalarIeeeFloatComparison { .. }
+                        | Proposition::StructuralCaseMembership { .. }
+                        | Proposition::Conjunction(_)
+                        | Proposition::Disjunction(_)
+                        | Proposition::Implication { .. }
+                        | Proposition::ContentConservation(_)
+                        | Proposition::FloatIntegerConversion(_)
+                        | Proposition::IeeeFloatIntegerExact { .. }
+                        | Proposition::IntegerIeeeFloatExact { .. }
+                        | Proposition::DeclarationIdentity(_)
+                        | Proposition::IsMere(_)
+                        | Proposition::Squash(_)
+                        | Proposition::Boxed(_)
+                        | Proposition::Universal { .. }
+                        | Proposition::PortWritten { .. }
+                        | Proposition::ModelSpecificWritten { .. } => None,
+                    });
                 let Some(decided) = decided else {
                     continue;
                 };
@@ -981,28 +1043,120 @@ pub(super) fn describe(
     // `false && bump(@mutable counter)` it is the arrival that skipped `bump`.
     // This edge's own arrival obligation must then prove that description
     // from the same contradiction, or the whole predicate is discarded.
-    if parts.contains(&Proposition::Falsehood) {
-        return Ok(Proposition::Falsehood);
-    }
-    if dominating_bindings.is_some() {
-        let mut filtered = Vec::with_capacity(parts.len());
-        let mut stack = Vec::new();
-        for part in parts {
-            stack.push(part);
-            while let Some(mut fact) = stack.pop() {
-                if let Proposition::Conjunction(conjuncts) = &mut fact {
+    // Flatten top-level conjunctions once, checking for `Falsehood` before any
+    // budget trimming so unreachable arrivals still collapse to `Falsehood`.
+    let mut common = Vec::new();
+    let mut disjunctions = Vec::new();
+    let mut stack = Vec::new();
+    for part in parts {
+        stack.push(part);
+        while let Some(mut fact) = stack.pop() {
+            match &mut fact {
+                Proposition::Falsehood => return Ok(Proposition::Falsehood),
+                Proposition::Truth => {}
+                Proposition::Conjunction(conjuncts) => {
                     stack.extend(std::mem::take(conjuncts).into_iter().rev());
-                } else if fact != Proposition::Truth && !already_dominates(&fact) {
-                    filtered.push(fact);
                 }
+                Proposition::Disjunction(_) => disjunctions.push(fact),
+                Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => common.push(fact),
             }
         }
-        parts = filtered;
     }
-    Ok(super::inference::fit_inferred_predicate(
-        None,
-        connective(parts, true),
-    ))
+    if dominating_bindings.is_some() && !common.is_empty() {
+        common.retain(|fact| !already_dominates(fact));
+    }
+    if common.len() > 1 {
+        if !common.is_sorted() {
+            common.sort_unstable();
+        }
+        common.dedup();
+    }
+    // Charge two sentinel nodes for the outer `Conjunction` wrapper(s), then
+    // keep all fitting non-disjunction facts before considering disjunctions.
+    // Checking the remaining node budget before hashing or deduplicating a
+    // disjunction avoids spending O(N log N) comparisons and full-tree hashes
+    // on oversized disjunctions that would be dropped anyway.
+    let mut budget = proof_admission::PredicateBudget::default();
+    let mut kept = if budget.proposition(&Proposition::Truth, 0).is_ok()
+        && budget.proposition(&Proposition::Truth, 0).is_ok()
+    {
+        let mut all_common_fit = !common.is_empty();
+        if all_common_fit {
+            let mut trial = budget;
+            for part in &common {
+                if trial.proposition(part, 0).is_err() {
+                    all_common_fit = false;
+                    break;
+                }
+            }
+            if all_common_fit {
+                budget = trial;
+            }
+        }
+        let mut selected = if all_common_fit {
+            common
+        } else {
+            let mut fit_common = Vec::new();
+            for part in common {
+                let mut trial = budget;
+                if trial.proposition(&part, 0).is_ok() {
+                    budget = trial;
+                    fit_common.push(part);
+                }
+            }
+            fit_common
+        };
+        let disjunction_start = selected.len();
+        for choice in disjunctions {
+            let mut trial = budget;
+            if trial.proposition(&choice, 0).is_err() {
+                continue;
+            }
+            if dominating_bindings.is_some() && already_dominates(&choice) {
+                continue;
+            }
+            if selected[disjunction_start..].contains(&choice) {
+                continue;
+            }
+            budget = trial;
+            selected.push(choice);
+        }
+        selected
+    } else {
+        Vec::new()
+    };
+    let mut result = Proposition::Truth;
+    while !kept.is_empty() {
+        let candidate = connective(kept.clone(), true);
+        if proof_admission::check_predicate_evaluation_size(std::iter::once(&candidate)).is_ok() {
+            result = candidate;
+            break;
+        }
+        kept.pop();
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -1197,9 +1351,10 @@ mod dominance_row_index_tests {
         let strengthened = tables.propositions.intern_ref(&binding);
         tables.knowledge.get_mut(k_entry0).unwrap().proposition = strengthened;
         index.decode_rows(&tables, &out).unwrap();
-        let (fact, decoded) = index.decoded[0].as_ref().unwrap();
+        let row0 = index.decoded[0].as_ref().unwrap();
+        let (fact, decoded) = (row0.fact, &row0.proposition);
         assert_eq!(decoded, &binding);
-        let (inputs, complete) = tables.propositions.value_inputs(*fact).unwrap();
+        let (inputs, complete) = tables.propositions.value_inputs(fact).unwrap();
         assert!(complete);
         for renaming in [[(v1, v2)], [(v2, v1)], [(v1, v1)]] {
             let renamed = rename(binding.clone(), &renaming).unwrap();
@@ -1208,7 +1363,10 @@ mod dominance_row_index_tests {
                 (renamed != binding).then_some(renamed)
             );
         }
-        assert_eq!(index.decoded[1].as_ref().unwrap().1, Proposition::Truth);
+        assert_eq!(
+            index.decoded[1].as_ref().unwrap().proposition,
+            Proposition::Truth
+        );
 
         // At `BlockEntry(b2)`, all 4 rows in `b1` dominate `b2`.
         index

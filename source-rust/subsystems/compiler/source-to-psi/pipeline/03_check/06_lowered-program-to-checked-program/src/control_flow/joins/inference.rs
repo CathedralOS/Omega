@@ -506,68 +506,53 @@ pub(crate) fn fit_inferred_predicate(
             | Proposition::ModelSpecificWritten { .. } => common.push(part),
         }
     }
-    // Include two sentinel nodes for the outer `Conjunction` wrapper(s).
-    let slack = [Proposition::Truth, Proposition::Truth];
-    let slice_fits = |items: &[Proposition]| {
-        proof_admission::check_predicate_evaluation_size(
-            base.into_iter().chain(items.iter()).chain(slack.iter()),
-        )
-        .is_ok()
-    };
+    // Charge `base` and two sentinel nodes for the outer `Conjunction` wrapper(s)
+    // once, then accumulate each kept item incrementally in O(N * nodes) instead
+    // of re-walking the entire kept prefix for every candidate.
+    let mut base_budget = proof_admission::PredicateBudget::default();
+    if let Some(declared) = base
+        && base_budget.proposition(declared, 0).is_err()
+    {
+        return Proposition::Truth;
+    }
+    if base_budget.proposition(&Proposition::Truth, 0).is_err()
+        || base_budget.proposition(&Proposition::Truth, 0).is_err()
+    {
+        return Proposition::Truth;
+    }
     // Test shared non-disjunction facts together first so oversized disjunctions drop cleanly.
-    let mut kept = if !common.is_empty() && slice_fits(&common) {
+    let mut budget = base_budget;
+    let mut all_common_fit = !common.is_empty();
+    if all_common_fit {
+        let mut trial = budget;
+        for part in &common {
+            if trial.proposition(part, 0).is_err() {
+                all_common_fit = false;
+                break;
+            }
+        }
+        if all_common_fit {
+            budget = trial;
+        }
+    }
+    let mut kept = if all_common_fit {
         common
     } else {
         let mut selected = Vec::new();
         for part in common {
-            selected.push(part);
-            if !slice_fits(&selected) {
-                selected.pop();
+            let mut trial = budget;
+            if trial.proposition(&part, 0).is_ok() {
+                budget = trial;
+                selected.push(part);
             }
         }
         selected
     };
-    // With a reused argument, each preceding join can contribute a
-    // separate tree. Once the retained prefix fills the budget, almost
-    // every remaining tree fails against that same prefix. Check a batch
-    // against the frozen prefix and release rejected trees on the workers.
-    // A success must still fit after earlier successes in the batch.
-    let mut pending_choices = disjunctions.into_iter();
-    for choice in pending_choices.by_ref() {
-        kept.push(choice);
-        if slice_fits(&kept) {
-            break;
-        }
-        kept.pop();
-    }
-    if pending_choices.len() >= 8 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        let prefix = kept.len();
-        let possible: Vec<_> = pending_choices
-            .collect::<Vec<_>>()
-            .into_par_iter()
-            .filter(|choice| {
-                proof_admission::check_predicate_evaluation_size(
-                    base.into_iter()
-                        .chain(kept.iter())
-                        .chain(std::iter::once(choice))
-                        .chain(slack.iter()),
-                )
-                .is_ok()
-            })
-            .collect();
-        for choice in possible {
+    for choice in disjunctions {
+        let mut trial = budget;
+        if trial.proposition(&choice, 0).is_ok() {
+            budget = trial;
             kept.push(choice);
-            if kept.len() > prefix + 1 && !slice_fits(&kept) {
-                kept.pop();
-            }
-        }
-    } else {
-        for choice in pending_choices {
-            kept.push(choice);
-            if !slice_fits(&kept) {
-                kept.pop();
-            }
         }
     }
     // Verify exact final size and depth after wrapping in `Conjunction`.
