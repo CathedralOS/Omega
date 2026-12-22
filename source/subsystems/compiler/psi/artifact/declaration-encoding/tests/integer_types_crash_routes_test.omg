@@ -10,8 +10,6 @@ use terms/integer_values.omg as iv;
 public data IntCrashTestBufs {
     ints_a: |it|::EncodedIntegerTypesTable;
     ints_b: |it|::EncodedIntegerTypesTable;
-    routes: |cr|::CrashRouteTable;
-    decoded: |cr|::CrashRouteTable;
     bytes: [u8; 128];
 }
 
@@ -146,52 +144,69 @@ public machine test_closed_widths_and_address_identity()
     assert_ok(bufs.ints_a.len == 2);
 }
 
-public machine test_crash_routes_canonical_and_wire_roundtrip()
+public machine test_crash_routes_use_terminal_propositions()
     satisfies IntCrashTests::run
     crashes? Trap {
-    mutable bufs: IntCrashTestBufs;
-    // Positive: Trap -> [Predicate(10), Predicate(20)], Abort -> [Truth].
-    bufs.routes.guards[0] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 10u64 };
-    bufs.routes.guards[1] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 20u64 };
-    bufs.routes.guards[2] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_TRUTH, predicate_key: 0u64 };
-    bufs.routes.guards_len = 3u64;
-    bufs.routes.buckets[0] = |cr|::CrashBucketSpec {
-        cause: |cr|::CRASH_CAUSE_TRAP,
-        guards_start: 0u32,
-        guards_len: 2u32
-    };
-    bufs.routes.buckets[1] = |cr|::CrashBucketSpec {
-        cause: |cr|::CRASH_CAUSE_ABORT,
-        guards_start: 2u32,
-        guards_len: 1u32
-    };
-    bufs.routes.buckets_len = 2u64;
-    assert_ok(|cr|::crash_routes_are_canonical(@bufs.routes));
-
+    mutable buckets: [|cr|::Bucket; 2] = [
+        |cr|::Bucket {
+            cause: 1,
+            alternatives: |cr|::Alternatives::Predicates { count: 17 }
+        },
+        |cr|::Bucket { cause: 2, alternatives: |cr|::Alternatives::Truth }
+    ];
+    mutable predicates: [u8; 221];
+    mutable input: |w|::WireWriter = |w|::writer_new();
+    atoms(@mutable input, @mutable predicates[..], 0);
+    mutable bytes: [u8; 253];
     mutable writer: |w|::WireWriter = |w|::writer_new();
-    assert_ok(|cr|::encode_crash_route_buckets(@bufs.routes, @mutable writer, @mutable bufs.bytes[..]) == |err|::CODEC_OK);
-    let written: u64 = writer.offset;
-    assert_ok(written > 0u64 && written <= 128u64);
-    assert_ok(|cr|::decode_crash_route_buckets(@bufs.bytes[0u64..written], @mutable bufs.decoded) == |err|::CODEC_OK);
-    assert_ok(bufs.decoded.buckets_len == 2u64 && bufs.decoded.guards_len == 3u64);
-    assert_ok(bufs.decoded.guards[0].predicate_key == 10u64 && bufs.decoded.guards[1].predicate_key == 20u64 && bufs.decoded.guards[2].tag == |cr|::GUARD_TRUTH);
+    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_OK);
+    // Two causes. Each conditional guard carries a tag and a complete
+    // one-row Atom table (u32 length, u8 constructor, u64 identifier).
+    assert_ok(writer.offset == 253 && bytes[9] == 1 && bytes[10] == 1 && bytes[14] == 3 && bytes[15] == 255);
+    assert_ok(bytes[29] == 0 && bytes[30] == 1 && bytes[247] == 2 && bytes[252] == 0);
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    let result: |w|::ReadU64Result = |cr|::read(@mutable reader, @bytes[..]);
+    assert_ok(result.status == |err|::CODEC_OK && result.value == 2 && reader.offset == writer.offset);
+    reader = |w|::reader_new();
+    assert_ok(|cr|::read(@mutable reader, @bytes[..252]).status != |err|::CODEC_OK);
+    writer = |w|::writer_new();
+    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..252], @buckets[..], @predicates[..]) != |err|::CODEC_OK);
+    writer = |w|::writer_new();
+    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..220]) != |err|::CODEC_OK);
 
-    // Negative 1: Truth alongside another guard in same bucket refused.
-    bufs.routes.guards[0].tag = |cr|::GUARD_TRUTH;
-    assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
-    mutable w2: |w|::WireWriter = |w|::writer_new();
-    assert_ok(|cr|::encode_crash_route_buckets(@bufs.routes, @mutable w2, @mutable bufs.bytes[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
-    bufs.routes.guards[0].tag = |cr|::GUARD_PREDICATE;
+    buckets[1].cause = 1;
+    writer = |w|::writer_new();
+    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buckets[1].cause = 2;
+    buckets[0].alternatives = |cr|::Alternatives::Predicates { count: 0 };
+    writer = |w|::writer_new();
+    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buckets[0].alternatives = |cr|::Alternatives::Predicates { count: 1 };
+    writer = |w|::writer_new();
+    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buckets[0].alternatives = |cr|::Alternatives::Predicates { count: 17 };
+    predicates[6] = 1;
+    writer = |w|::writer_new();
+    assert_ok(|cr|::write(@mutable writer, @mutable bytes[..], @buckets[..], @predicates[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
 
-    // Negative 2: non-increasing predicate keys refused.
-    bufs.routes.guards[1].predicate_key = 10u64;
-    assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
-    bufs.routes.guards[1].predicate_key = 20u64;
-
-    // Negative 3: reversed cause order (Abort before Trap) refused.
-    bufs.routes.buckets[0].cause = |cr|::CRASH_CAUSE_ABORT;
-    bufs.routes.buckets[1].cause = |cr|::CRASH_CAUSE_TRAP;
-    assert_ok(!|cr|::crash_routes_are_canonical(@bufs.routes));
+    machine atoms(
+        writer: @mutable |w|::WireWriter,
+        bytes: @mutable [u8],
+        i: u64
+    )
+        requires i <= 17
+        terminates by 17 - i
+        crashes? Trap {
+        transition i < 17 {
+            false -> {},
+            true -> {
+                assert_ok(|w|::write_u32(writer, bytes, 1) == |err|::CODEC_OK);
+                assert_ok(|w|::write_u8(writer, bytes, 3) == |err|::CODEC_OK);
+                assert_ok(|w|::write_id(writer, bytes, 255 + i) == |err|::CODEC_OK);
+                atoms(writer, bytes, i + 1)
+            }
+        }
+    }
 }
 
 public machine test_integer_values_admits_and_valid_endpoints()

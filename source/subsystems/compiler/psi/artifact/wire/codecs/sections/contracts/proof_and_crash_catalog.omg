@@ -7,7 +7,7 @@
 // tags, booleans, UTF-8 text, postorder propositions, suspension loan coordinates,
 // and canonical ordering without heap allocation or crashes.
 
-use codecs/proofs/crash_routes.omg as routes;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;

@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/machines/scalar_row_writer.omg as row_writer;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
@@ -567,7 +568,7 @@ machine write_contract_tail(
                 true -> |codec_bytes|::write_byte(out, entries.next_pos, 1u8),
                 _ -> entries
             };
-            let crashes: |codec_bytes|::WriteResult = |scalar|::write_crash_routes(out, crashes_present, promises.crash_mask);
+            let crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(out, crashes_present, promises.crash_mask);
             // Fields 13..20: declared_suspension, declared_blocking, must_{suspend,block,crash},
             // published_may_{suspend,block}, closed_reach_application (absent).
             let may_suspend_byte: u8 = match spec.may_suspend {
@@ -622,7 +623,7 @@ machine write_contract_tail(
                 true -> |publication_lists|::write_zero_u32s(out, end.next_pos, 1),
                 _ -> end
             };
-            let pub_crashes: |codec_bytes|::WriteResult = |scalar|::write_crash_routes(out, content_claims, promises.crash_mask);
+            let pub_crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(out, content_claims, promises.crash_mask);
             match pub_crashes.ok {
                 false -> pub_crashes,
                 true -> {

@@ -479,7 +479,6 @@
 1 source/subsystems/compiler/psi/artifact/codec/publication/publication_provenance.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/rank_checks.omg
 2 source/subsystems/compiler/psi/artifact/codec/publication/structural_checks.omg
-2 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/crash_routes.omg
 1 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/invocations.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg

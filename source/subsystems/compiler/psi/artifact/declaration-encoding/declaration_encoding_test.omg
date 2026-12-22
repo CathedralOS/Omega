@@ -343,10 +343,8 @@ public machine test_declaration_reader_refusals_and_capacity_slices()
     require_true(|w|::writer_is_checking_identity(@checking) && !|w|::writer_is_checking_identity(@normal));
 
     // 2. declarations/crash_routes
-    mutable cr_tbl: |de_cr|::CrashRouteTable;
-    cr_tbl.buckets_len = 0u64;
-    cr_tbl.guards_len = 0u64;
-    require_true(|de_cr|::crash_routes_are_canonical(@cr_tbl));
+    mutable empty_routes: |w|::WireReader = |w|::reader_new();
+    require_true(|de_cr|::read(@mutable empty_routes, "\0\0\0\0").status == |err|::CODEC_OK && empty_routes.offset == 4);
 
     // 3. declarations/invocations, places, results_dispatch, structural_fields (truncated / invalid tags refused)
     let empty: [u8; 1] = [255u8];

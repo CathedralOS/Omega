@@ -1,5 +1,5 @@
 use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
-use codecs/proofs/crash_routes.omg as routes;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {wire}/record_views.omg as views;
 // Streaming wire decoder for TerminalMachine header and control-flow blocks
 // (fields 1 through 12 of `TerminalMachine` in `machine_wire.rs`, stopping

@@ -1,3 +1,5 @@
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
+use {psi_declaration_encoding}/tags.omg;
 use codecs/machines/scalar_requirements.omg as conditions;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
@@ -327,34 +329,34 @@ public machine write_crash_routes(
     start: |codec_bytes|::WriteResult,
     crash_mask: u8
 ) -> |codec_bytes|::WriteResult {
+    let allowed: u8 = |scalar|::CRASH_MASK_TRAP | |scalar|::CRASH_MASK_ABORT;
     transition {
         !start.ok -> start,
-        (crash_mask & 252u8) != 0u8 -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
+        (crash_mask & allowed) != crash_mask -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
         _ -> {
-            let has_trap: bool8 = (crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
-            let has_abort: bool8 = (crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
-            let count: u32 = (
-                match has_trap {
-                    true -> 1u32,
-                    _ -> 0u32
+            // The scalar mask only expresses unconditional Trap and Abort.
+            let buckets: [|routes|::Bucket; 2] = [
+                |routes|::Bucket {
+                    cause: |tags|::CRASH_CAUSE_TRAP,
+                    alternatives: |routes|::Alternatives::Truth
+                },
+                |routes|::Bucket {
+                    cause: |tags|::CRASH_CAUSE_ABORT,
+                    alternatives: |routes|::Alternatives::Truth
                 }
-            ) + (
-                match has_abort {
-                    true -> 1u32,
-                    _ -> 0u32
-                }
-            );
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, start.next_pos, count);
-            let trap_bucket: [u8; 6] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8];
-            let w1: |codec_bytes|::WriteResult = match w0.ok && has_trap {
-                true -> |codec_bytes|::write_bytes(out, w0.next_pos, @trap_bucket[..]),
-                _ -> w0
+            ];
+            let first: u64 = match (crash_mask & |scalar|::CRASH_MASK_TRAP) != 0 {
+                true -> 0,
+                false -> 1
             };
-            let abort_bucket: [u8; 6] = [2u8, 1u8, 0u8, 0u8, 0u8, 0u8];
-            match w1.ok && has_abort {
-                true -> |codec_bytes|::write_bytes(out, w1.next_pos, @abort_bucket[..]),
-                _ -> w1
-            }
+            let end: u64 = match (crash_mask & |scalar|::CRASH_MASK_ABORT) != 0 {
+                true -> 2,
+                false -> 1
+            };
+            mutable writer: |wire|::WireWriter = |wire|::writer_new();
+            writer.offset = start.next_pos;
+            let status: u8 = |routes|::write(@mutable writer, out, @buckets[first..end], "");
+            |codec_bytes|::WriteResult { ok: status == |err|::CODEC_OK, next_pos: writer.offset }
         }
     }
 }
