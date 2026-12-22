@@ -897,7 +897,10 @@ predicates and branch guards retain both words of a wide endpoint, including
 the borrow across a low zero word in a strict comparison.
 
 An integer value match evaluates its subject once and tries value patterns
-in source order. Every arm and the fallback must produce the expected type.
+in source order. A literal followed by an `if` guard tests the pattern
+before evaluating the guard. A false guard resumes at the next arm, which
+can repeat the same literal. Value and block arms share this condition.
+Every arm and the fallback must produce the expected type.
 Integer transitions and value matches share the path expression for a
 file-selected constant such as `|limits|::MAX`. The normal constant checker
 resolves the supplier, visibility, value and carrier. A bare name still

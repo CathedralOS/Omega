@@ -1,0 +1,14 @@
+machine select(value: i32, enabled: bool8) -> u8 {
+    match value {
+        -1 if enabled -> 41,
+        -1 -> { let result: u8 = 42; result },
+        _ -> 7
+    }
+}
+
+machine main() -> u8 {
+    match select(-1, true) == 41u8 {
+        true -> select(-1, false),
+        _ -> 8
+    }
+}

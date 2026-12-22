@@ -8471,13 +8471,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine match_true_arrow_keyword() {
         transition self.scan.keyword {
-            OmegaKeywordKind::If -> tuple_match_guard_if(self.match_depth - 1)
+            OmegaKeywordKind::If -> match_arm_guard_if(self.match_depth - 1)
             _ -> incomplete_root()
         }
     }
 
-    machine tuple_match_guard_if(frame: i32) {
-        transition (self.match_frames[frame].tuple_match == 1) && (self.match_frames[frame].pending_guard < 0) {
+    machine match_arm_guard_if(frame: i32) {
+        transition ((self.match_frames[frame].tuple_match == 1) || (self.match_frames[frame].integer_subject >= 0)) &&
+            (self.match_frames[frame].pending_guard < 0) {
             true -> begin_match_arm_guard(frame)
             _ -> incomplete_root()
         }
@@ -8490,7 +8491,43 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
+    // Both a value arm and a block arm consume a Boolean condition.
+    // The first comparison captures the subject. Later arms read the
+    // same value even if an earlier comparison succeeded but its guard failed.
     machine match_start_true_arm() {
+        let index: i32 = self.match_depth - 1;
+        transition self.match_frames[index].integer_subject >= 0 {
+            true -> integer_arm(index, self.match_frames[index])
+            _ -> read_true_arm()
+        }
+    }
+    machine integer_arm(index: i32, arm: OmegaMatchExpressionFrame) {
+        let needed: i32 = 1 + (arm.pending_guard >= 0);
+        transition (self.expression_count <= self.body_row_limit - needed) &&
+            ((arm.pending_guard < 0) || (self.binary_expression_count < 16384)) {
+            true -> integer_test(index, arm, self.expression_count)
+            _ -> expression_rows_full(needed)
+        }
+    }
+    machine integer_test(index: i32, arm: OmegaMatchExpressionFrame, test: i32) {
+        self.write_payload_node(OmegaExpressionKind::MatchPatternTest, arm.integer_subject);
+        self.expressions[test].payload1 = arm.subject;
+        self.expressions[test].payload2 = (arm.first_arm < 0) && (arm.block_test < 0);
+        self.expressions[test].payload3 = arm.start;
+        self.expression_count = test + 1;
+        self.match_frames[index].subject = test;
+        transition arm.pending_guard >= 0 {
+            true -> guarded_integer_test(index, test, arm.pending_guard)
+            _ -> read_true_arm()
+        }
+    }
+    machine guarded_integer_test(index: i32, test: i32, guard: i32) {
+        self.match_frames[index].subject = self.expression_count;
+        self.match_frames[index].pending_guard = -1;
+        self.append_binary(source, test, OmegaBinaryOperatorKind::And, self.expression_result_start, self.expression_end, guard);
+        transition true { true -> read_true_arm() }
+    }
+    machine read_true_arm() {
         self.expression_consumer = OmegaExpressionConsumer::TransitionResult;
         self.expression_frame_value_count = 0;
         self.expression_frame_operator_count = 0;
@@ -8600,18 +8637,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine flush_arm_stmt_capacity(arm: i32, mode: i32) {
         transition self.statement_count <= 16380 {
-            true -> flush_arm_expr_capacity(arm, mode)
+            true -> flush_one_arm(arm, mode, self.match_arms[arm])
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
         }
     }
-    machine flush_arm_expr_capacity(arm: i32, mode: i32) {
-        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.integer_subject < 0) || (self.expression_count < self.body_row_limit) {
-            true -> flush_one_arm(arm, mode, frame, self.match_arms[arm])
-            _ -> expression_rows_full(1)
-        }
-    }
-    machine flush_one_arm(arm: i32, mode: i32, frame: OmegaMatchExpressionFrame, value: OmegaValueMatchArm) {
+    machine flush_one_arm(arm: i32, mode: i32, value: OmegaValueMatchArm) {
         let idx: i32 = self.match_depth - 1;
         let test: i32 = self.push_chain_match_test(idx, value.condition);
         self.statements[self.statement_count].kind = OmegaStatementKind::ArmResult;
@@ -8654,15 +8684,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     // mode 0 = block `{ ... }`, mode 1 = nested `match`, mode 2 = plain expression.
     machine open_chain_arm_capacity(mode: i32) {
         transition self.statement_count <= 16381 {
-            true -> open_chain_arm_expr_capacity(mode)
+            true -> open_chain_arm_emit(mode, self.match_frames[self.match_depth - 1].subject)
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
-        }
-    }
-    machine open_chain_arm_expr_capacity(mode: i32) {
-        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.integer_subject < 0) || (self.expression_count < self.body_row_limit) {
-            true -> open_chain_arm_emit(mode, frame.subject)
-            _ -> expression_rows_full(1)
         }
     }
     machine open_chain_arm_emit(mode: i32, subject: i32) {
@@ -8851,15 +8874,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine promote_flush_stmt_cap(idx: i32, arm: i32, mode: i32) {
         transition self.statement_count <= 16380 {
-            true -> promote_flush_expr_cap(idx, arm, mode)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
-        }
-    }
-    machine promote_flush_expr_cap(idx: i32, arm: i32, mode: i32) {
-        let frame: OmegaMatchExpressionFrame = self.match_frames[idx];
-        transition (frame.integer_subject < 0) || (self.expression_count < self.body_row_limit) {
             true -> promote_flush_one(idx, self.match_arms[arm], mode)
-            _ -> expression_rows_full(1)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
         }
     }
     machine promote_flush_one(idx: i32, value: OmegaValueMatchArm, mode: i32) {
@@ -8891,15 +8907,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine promote_open_arm_stmt_cap(idx: i32, mode: i32) {
         transition self.statement_count <= 16381 {
-            true -> promote_open_arm_expr_cap(idx, mode)
+            true -> promote_open_arm_emit(idx, self.match_frames[idx].subject, mode)
             _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 2)
-        }
-    }
-    machine promote_open_arm_expr_cap(idx: i32, mode: i32) {
-        let frame: OmegaMatchExpressionFrame = self.match_frames[idx];
-        transition (frame.integer_subject < 0) || (self.expression_count < self.body_row_limit) {
-            true -> promote_open_arm_emit(idx, frame.subject, mode)
-            _ -> expression_rows_full(1)
         }
     }
     machine promote_open_arm_emit(idx: i32, subject: i32, mode: i32) {
@@ -9578,7 +9587,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let node: OmegaExpressionSyntax = self.expressions[index];
         transition frame.named_patterns {
             1 -> finish_match_node(frame, index, node, false_expr, OmegaExpressionKind::CaseMatch, frame.subject, frame.second_subject)
-            _ -> finish_match_node(frame, index, node, false_expr, OmegaExpressionKind::Match, frame.integer_subject, 0)
+            _ -> finish_match_node(frame, index, node, false_expr, OmegaExpressionKind::Match, -1, 0)
         }
     }
     machine finish_match_node(frame: OmegaMatchExpressionFrame, index: i32, node: OmegaExpressionSyntax,
@@ -18236,44 +18245,20 @@ machine OmegaParser::write_payload_node(@mutable self, kind: OmegaExpressionKind
     self.expressions[self.expression_count] = node;
 }
 
-// Emit one MatchTest in a promoted match chain, preceded by MatchOtherwise
-// when chaining onto an earlier arm. For integer-subject matches, synthesize
-// a MatchPatternTest node that evaluates and caches the subject on arm 0 only.
-machine OmegaParser::push_chain_match_test(@mutable self, frame_index: i32, condition_or_pattern: i32) -> i32 {
+// Promote the same condition a value arm would have used.
+machine OmegaParser::push_chain_match_test(@mutable self, frame_index: i32, test_condition: i32) -> i32 {
     let prev: i32 = self.match_frames[frame_index].block_test;
-    let integer_subject: i32 = self.match_frames[frame_index].integer_subject;
-    let start: i32 = self.match_frames[frame_index].start;
     transition prev >= 0 {
-        true -> chain_otherwise(prev, integer_subject, start)
-        _ -> test_expr(prev, integer_subject, start, 1)
+        true -> chain_otherwise(prev)
+        _ -> emit_test(prev, 1)
     }
-    machine chain_otherwise(prev: i32, integer_subject: i32, start: i32) {
+    machine chain_otherwise(prev: i32) {
         self.statements[self.statement_count].kind = OmegaStatementKind::MatchOtherwise;
         self.statements[self.statement_count].item_index = prev;
         self.statement_count = self.statement_count + 1;
-        transition true { true -> test_expr(prev, integer_subject, start, 0) }
+        transition true { true -> emit_test(prev, 0) }
     }
-    machine test_expr(prev: i32, integer_subject: i32, start: i32, is_first: i32) {
-        transition integer_subject >= 0 {
-            true -> synth_pattern(prev, integer_subject, start, is_first, self.expression_count)
-            _ -> emit_test(prev, is_first, condition_or_pattern)
-        }
-    }
-    machine synth_pattern(prev: i32, integer_subject: i32, start: i32, is_first: i32, idx: i32) {
-        let node: OmegaExpressionSyntax = self.expressions[idx];
-        node.kind = OmegaExpressionKind::MatchPatternTest;
-        node.path_kind = OmegaPathExpressionKind::Name;
-        node.payload0 = integer_subject;
-        node.payload1 = condition_or_pattern;
-        node.payload2 = is_first;
-        node.payload3 = start;
-        node.payload4 = 0;
-        node.payload5 = 0;
-        self.expressions[idx] = node;
-        self.expression_count = idx + 1;
-        transition true { true -> emit_test(prev, is_first, idx) }
-    }
-    machine emit_test(prev: i32, is_first: i32, test_condition: i32) {
+    machine emit_test(prev: i32, is_first: i32) {
         let t: i32 = self.statement_count;
         self.statements[t].kind = OmegaStatementKind::MatchTest;
         self.statements[t].item_index = test_condition;

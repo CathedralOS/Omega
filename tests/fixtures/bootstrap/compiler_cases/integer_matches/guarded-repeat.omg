@@ -1,0 +1,24 @@
+data Cell { value: u8; }
+
+machine take(cell: @mutable Cell) -> u8 {
+    let value: u8 = cell.value;
+    cell.value = 99;
+    value
+}
+
+machine unexpected(cell: @mutable Cell) -> bool8 {
+    cell.value = 2;
+    true
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 2;
+    let result: u8 = match take(@mutable cell) {
+        1u8 if unexpected(@mutable cell) -> 7,
+        2u8 if cell.value == 2u8 -> 8,
+        2u8 -> 42,
+        _ -> 9
+    };
+    result
+}
