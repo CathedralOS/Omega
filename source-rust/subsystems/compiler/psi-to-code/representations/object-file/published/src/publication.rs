@@ -288,6 +288,29 @@ impl ObjectPublication {
         &self.object
     }
 
+    /// Releases the shared handle fields so callers with worker pools can
+    /// tear down large placed text and object tables concurrently.
+    pub fn into_drop_parts(
+        self,
+    ) -> (
+        Arc<physical_program::BoundBodyContracts>,
+        Arc<RelocationFreeObjectPlan>,
+        Arc<machine_code::RelocationFreeTextSectionPlacement>,
+        Arc<PlacedBodyEvidence>,
+    ) {
+        let Self {
+            contracts,
+            object,
+            text,
+            native_layouts,
+            body,
+            fixed_activations,
+        } = self;
+        drop(native_layouts);
+        drop(fixed_activations);
+        (contracts, object, text, body)
+    }
+
     pub fn native_code_layouts(&self) -> Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError> {
         self.native_layouts.clone()
     }

@@ -161,6 +161,18 @@ impl PlacedBodyEvidence {
         &self.code
     }
 
+    /// Unpacks the readback and binding payloads so callers with worker pools
+    /// can drop large layout, frame, and instruction-effect tables in parallel.
+    pub fn into_drop_parts(
+        self,
+    ) -> (
+        machine_code::import_code::EncodedBodyBindings,
+        Arc<machine_code::placed_body::NativeBodyReadback>,
+        Option<Box<[InstalledFunctionBranches]>>,
+    ) {
+        (self.bindings, self.code, self.installed_branches)
+    }
+
     pub fn has_installed_branch_checks(&self) -> bool {
         self.installed_branches.is_some()
     }

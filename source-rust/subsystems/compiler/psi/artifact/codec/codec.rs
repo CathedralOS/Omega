@@ -481,6 +481,54 @@ impl CanonicalTerminalArtifact {
         self.semantic_module.module()
     }
 
+    pub fn admit_psi_preparation(&self) -> Result<(), String> {
+        self.semantic_module.admit_psi_preparation()
+    }
+
+    pub fn first_unreviewed_publication_row(
+        &self,
+        root: Option<terminal_psi::TargetMachineCallable>,
+    ) -> Option<(u64, u8)> {
+        self.semantic_module.first_unreviewed_publication_row(root)
+    }
+
+    /// Unwraps uniquely-owned `TerminalModule` and `ObligationEvidenceSeal` tables
+    /// so callers with worker pools can tear down both large payloads in parallel.
+    pub fn into_drop_parts(
+        self,
+    ) -> (
+        Option<TerminalModule>,
+        Option<Vec<crate::ObligationEvidenceSeal>>,
+    ) {
+        let Self {
+            optimization_bytes,
+            optimization: _,
+            debug_bytes,
+            manifest: _,
+            publication,
+            semantic_module,
+        } = self;
+        drop(optimization_bytes);
+        drop(debug_bytes);
+        let evidence_seals = publication.and_then(|section| {
+            let PublicationSection {
+                metadata,
+                evidence,
+                bytes,
+            } = section;
+            drop(metadata);
+            drop(bytes);
+            let encoded = evidence?;
+            let evidence_arc = std::sync::Arc::clone(encoded.evidence());
+            drop(encoded);
+            let evidence_seals = std::sync::Arc::into_inner(evidence_arc)?;
+            Some(evidence_seals.seals.into_vec())
+        });
+        let module = std::sync::Arc::into_inner(semantic_module)
+            .and_then(ClosedTerminalModule::into_unique_module);
+        (module, evidence_seals)
+    }
+
     pub fn closed_module(&self) -> &ClosedTerminalModule {
         &self.semantic_module
     }

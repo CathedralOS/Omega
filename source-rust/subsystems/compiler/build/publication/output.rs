@@ -886,7 +886,18 @@ impl CompletedProduct {
                     .into(),
             );
         }
-        self.product = CompileProduct::NativeExecutable(product.published(receipt, package));
+        let NativeProduct {
+            artifact,
+            runtime_provisions,
+            application,
+        } = *product;
+        artifact.parallel_drop();
+        self.product = CompileProduct::NativeExecutable(Box::new(PublishedNativeProduct {
+            runtime_provisions,
+            executable: receipt,
+            package,
+            application,
+        }));
         self.wrote_output = true;
         Ok(self)
     }
@@ -903,7 +914,18 @@ impl CompletedProduct {
         if self.wrote_output {
             return Err(REFUSAL.into());
         }
-        self.product = CompileProduct::DynamicElfExecutable(product.published(receipt, ()));
+        let NativeProduct {
+            artifact,
+            runtime_provisions,
+            application,
+        } = *product;
+        artifact.parallel_drop();
+        self.product = CompileProduct::DynamicElfExecutable(Box::new(PublishedNativeProduct {
+            runtime_provisions,
+            executable: receipt,
+            package: (),
+            application,
+        }));
         self.wrote_output = true;
         Ok(self)
     }
@@ -1040,9 +1062,9 @@ impl CompletedProduct {
         // Native publication writes an executable image, not a portable `.psi`
         // file. Checked local fences are already verified under `Admission::Native`
         // during lowering; keep `admit_psi_publication` for saved `.psi` images.
-        terminal_codec::admit_psi_preparation(root.psi_artifact().semantic_module())?;
+        root.psi_artifact().admit_psi_preparation()?;
         for component in components {
-            terminal_codec::admit_psi_preparation(component.artifact().semantic_module())?;
+            component.artifact().admit_psi_preparation()?;
         }
         if !components.is_empty() && self.retained_alpha_tape().is_some() {
             return Err("Alpha tapes cannot include linked components".into());

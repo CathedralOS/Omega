@@ -173,6 +173,10 @@ impl RetainedDynamicElfArtifact {
         self.identity
     }
 
+    pub fn parallel_drop(self) {
+        self.parts.parallel_drop();
+    }
+
     pub fn selected_provider_plans(&self) -> &[NativeSelectedProviderPlan] {
         &self.parts.selected_provider_plans
     }

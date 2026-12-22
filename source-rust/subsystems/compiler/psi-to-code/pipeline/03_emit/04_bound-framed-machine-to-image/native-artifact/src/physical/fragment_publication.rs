@@ -68,6 +68,164 @@ impl FragmentPublicationBinding {
     pub(super) fn text_section(&self) -> &machine_code::RelocationFreeTextSectionPlacement {
         self.publication.text()
     }
+
+    pub(super) fn parallel_drop(self) {
+        let Self {
+            publication,
+            call_origins,
+            foreign_call_plans,
+        } = self;
+        let (contracts, object_plan, text_placement, body_evidence) = publication.into_drop_parts();
+        if worker_budget::current_workers() <= 1 {
+            drop(text_placement);
+            drop(object_plan);
+            drop(contracts);
+            drop(body_evidence);
+            drop(call_origins);
+            drop(foreign_call_plans);
+            return;
+        }
+        use worker_budget::prelude::*;
+        worker_budget::join(
+            || {
+                worker_budget::join(
+                    || {
+                        if let Some(placement) = Arc::into_inner(text_placement) {
+                            let machine_code::RelocationFreeTextSectionPlacement {
+                                functions,
+                                bytes,
+                                resolved_internal_machine_calls,
+                                unresolved_normalized_foreign_calls,
+                                unresolved_image_addresses,
+                                ..
+                            } = placement;
+                            worker_budget::join(
+                                || functions.into_par_iter().for_each(drop),
+                                || {
+                                    drop(bytes);
+                                    drop(resolved_internal_machine_calls);
+                                    drop(unresolved_normalized_foreign_calls);
+                                    drop(unresolved_image_addresses);
+                                },
+                            );
+                        }
+                    },
+                    || {
+                        if let Some(plan) = Arc::into_inner(object_plan) {
+                            let native_object::RelocationFreeObjectPlan {
+                                symbols,
+                                normalized_imports,
+                                unresolved_normalized_foreign_calls,
+                                unresolved_fixed_activation_calls,
+                                unresolved_image_addresses,
+                                ..
+                            } = plan;
+                            worker_budget::join(
+                                || symbols.into_par_iter().for_each(drop),
+                                || {
+                                    drop(normalized_imports);
+                                    drop(unresolved_normalized_foreign_calls);
+                                    drop(unresolved_fixed_activation_calls);
+                                    drop(unresolved_image_addresses);
+                                },
+                            );
+                        }
+                    },
+                );
+            },
+            || {
+                worker_budget::join(
+                    || {
+                        if let Some(evidence) = Arc::into_inner(body_evidence) {
+                            let (bindings, readback, installed_branches) =
+                                evidence.into_drop_parts();
+                            drop(bindings);
+                            drop(installed_branches);
+                            if let Some(readback) = Arc::into_inner(readback) {
+                                let machine_code::placed_body::NativeBodyReadback {
+                                    environment,
+                                    instruction_effects,
+                                    layout,
+                                    frame,
+                                    protocol,
+                                    frame_application,
+                                    allocation,
+                                } = readback;
+                                // Drop `protocol` before unwrapping `frame` because
+                                // `TargetFrameProtocolEncodingPlan` shares an `Arc<TargetFrameLayoutPlan>`.
+                                drop(protocol);
+                                drop(environment);
+                                drop(allocation);
+                                worker_budget::join(
+                                    || drop(instruction_effects),
+                                    || {
+                                        worker_budget::join(
+                                            || {
+                                                if let Some(resolved_layout) =
+                                                    Arc::into_inner(layout)
+                                                {
+                                                    resolved_layout
+                                                        .functions
+                                                        .into_par_iter()
+                                                        .for_each(drop);
+                                                }
+                                            },
+                                            || {
+                                                worker_budget::join(
+                                                    || {
+                                                        if let Some(frame_plan) =
+                                                            Arc::into_inner(frame)
+                                                        {
+                                                            frame_plan
+                                                                .functions
+                                                                .into_par_iter()
+                                                                .for_each(drop);
+                                                        }
+                                                    },
+                                                    || {
+                                                        if let Some(application) =
+                                                            Arc::into_inner(frame_application)
+                                                        {
+                                                            let machine_code::FunctionFragmentFrameApplication {
+                                                                functions,
+                                                                fragments,
+                                                            } = application;
+                                                            worker_budget::join(
+                                                                || {
+                                                                    functions
+                                                                        .into_par_iter()
+                                                                        .for_each(drop)
+                                                                },
+                                                                || {
+                                                                    fragments
+                                                                        .functions
+                                                                        .into_par_iter()
+                                                                        .for_each(drop)
+                                                                },
+                                                            );
+                                                        }
+                                                    },
+                                                );
+                                            },
+                                        );
+                                    },
+                                );
+                            }
+                        }
+                    },
+                    || {
+                        worker_budget::join(
+                            || drop(contracts),
+                            || {
+                                drop(call_origins);
+                                drop(foreign_call_plans);
+                            },
+                        );
+                    },
+                );
+            },
+        );
+    }
 }
 
 impl PartialEq for FragmentPublicationBinding {
