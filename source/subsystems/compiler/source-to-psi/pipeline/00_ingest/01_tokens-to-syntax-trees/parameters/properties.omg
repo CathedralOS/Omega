@@ -35,10 +35,11 @@ machine multiplicity(
 
 machine finish(
     rest: |input|::ParserCursor,
-    state: u32
+    state: u32,
+    erased: bool8
 ) -> PropertyResult {
     PropertyResult::Parsed {
-        properties: |decl|::DataProperties { multiplicity: multiplicity(state) },
+        properties: |decl|::DataProperties { multiplicity: multiplicity(state), erased: erased },
         rest: rest
     }
 }
@@ -49,18 +50,20 @@ public machine parse_property_brackets(
     cursor: |input|::ParserCursor
 ) -> PropertyResult {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
-        false -> finish(cursor, |rules|::MULTIPLICITY_UNSET),
-        true -> parse_property(source, stream, |input|::cursor_advance(stream, cursor), |rules|::MULTIPLICITY_UNSET, cursor.end)
+        false -> finish(cursor, |rules|::MULTIPLICITY_UNSET, false),
+        true -> parse_property(source, stream, |input|::cursor_advance(stream, cursor), |rules|::MULTIPLICITY_UNSET, false, cursor.end)
     }
 }
 
-// Only the first property can change unset to a declared multiplicity.
-// A subsequent property must either conflict or repeat the first one.
+// Only the first multiplicity property can change unset to a declared
+// multiplicity; a subsequent one conflicts or repeats. `erased` may appear
+// once alongside or without a multiplicity property.
 machine parse_property(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     state: u32,
+    erased: bool8,
     remaining: u64
 ) -> PropertyResult
     terminates by remaining {
@@ -69,13 +72,23 @@ machine parse_property(
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let kind: u32 = |rules|::classify_type_property_word(|text|::spelling(source, span));
     transition {
-        code == |input|::PUNCT_RIGHT_BRACKET -> finish(next, state),
+        code == |input|::PUNCT_RIGHT_BRACKET -> finish(next, state, erased),
         !|tokens|::compact_is_identifier_for_parser(code) -> PropertyResult::Expected { site: cursor, code: |tokens|::KIND_IDENTIFIER },
         kind == |rules|::TYPE_PROPERTY_RETIRED_CARRY -> PropertyResult::Refused { site: cursor, issue: PropertyError::Carry },
         kind == |rules|::TYPE_PROPERTY_RETIRED_SEND -> PropertyResult::Refused { site: next, issue: PropertyError::Send },
         kind == |rules|::TYPE_PROPERTY_RETIRED_ZERO_INIT -> PropertyResult::Refused { site: next, issue: PropertyError::ZeroInit },
         kind == |rules|::TYPE_PROPERTY_COMPUTED_SIZED -> PropertyResult::Refused { site: next, issue: PropertyError::Sized },
         kind == |rules|::TYPE_PROPERTY_UNKNOWN -> PropertyResult::Refused { site: next, issue: PropertyError::Unknown { word: span } },
+        kind == |rules|::TYPE_PROPERTY_ERASED -> {
+            let separator: u8 = |input|::cursor_code(stream, next);
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, next);
+            transition {
+                erased -> PropertyResult::Refused { site: next, issue: PropertyError::Duplicate { word: span } },
+                separator == |input|::PUNCT_RIGHT_BRACKET -> finish(after, state, true),
+                separator == |input|::PUNCT_COMMA && remaining > 0 -> parse_property(source, stream, after, state, true, remaining - 1),
+                _ -> PropertyResult::Expected { site: next, code: |input|::PUNCT_RIGHT_BRACKET }
+            }
+        },
         _ -> {
             let updated: u32 = |rules|::apply_multiplicity_property(state, kind);
             let separator: u8 = |input|::cursor_code(stream, next);
@@ -87,8 +100,8 @@ machine parse_property(
                         site: next,
                         issue: PropertyError::Conflict { previous: multiplicity(state) }
                     },
-                separator == |input|::PUNCT_RIGHT_BRACKET -> finish(after, updated),
-                separator == |input|::PUNCT_COMMA && remaining > 0 -> parse_property(source, stream, after, updated, remaining - 1),
+                separator == |input|::PUNCT_RIGHT_BRACKET -> finish(after, updated, erased),
+                separator == |input|::PUNCT_COMMA && remaining > 0 -> parse_property(source, stream, after, updated, erased, remaining - 1),
                 _ -> PropertyResult::Expected { site: next, code: |input|::PUNCT_RIGHT_BRACKET }
             }
         }

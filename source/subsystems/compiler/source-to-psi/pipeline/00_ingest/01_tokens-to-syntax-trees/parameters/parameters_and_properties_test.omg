@@ -32,6 +32,8 @@ public machine test_type_property_brackets_and_multiplicity()
     let carry_word: [u8; 5] = [99u8, 97u8, 114u8, 114u8, 121u8];
     let send_word: [u8; 4] = [115u8, 101u8, 110u8, 100u8];
     let sized_word: [u8; 5] = [115u8, 105u8, 122u8, 101u8, 100u8];
+    let erased_word: [u8; 6] = [101u8, 114u8, 97u8, 115u8, 101u8, 100u8];
+    let bogus_word: [u8; 5] = [98u8, 111u8, 103u8, 117u8, 115u8];
 
     assert_true(|type_and_binding_properties|::classify_type_property_word(@copy_word[0u64..4u64]) == |type_and_binding_properties|::TYPE_PROPERTY_COPY);
     assert_true(|type_and_binding_properties|::classify_type_property_word(@linear_word[0u64..6u64]) == |type_and_binding_properties|::TYPE_PROPERTY_LINEAR);
@@ -39,6 +41,8 @@ public machine test_type_property_brackets_and_multiplicity()
     assert_true(|type_and_binding_properties|::classify_type_property_word(@carry_word[0u64..5u64]) == |type_and_binding_properties|::TYPE_PROPERTY_RETIRED_CARRY);
     assert_true(|type_and_binding_properties|::classify_type_property_word(@send_word[0u64..4u64]) == |type_and_binding_properties|::TYPE_PROPERTY_RETIRED_SEND);
     assert_true(|type_and_binding_properties|::classify_type_property_word(@sized_word[0u64..5u64]) == |type_and_binding_properties|::TYPE_PROPERTY_COMPUTED_SIZED);
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@erased_word[0u64..6u64]) == |type_and_binding_properties|::TYPE_PROPERTY_ERASED);
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@bogus_word[0u64..5u64]) == |type_and_binding_properties|::TYPE_PROPERTY_UNKNOWN);
 
     let after_copy: u32 = |type_and_binding_properties|::apply_multiplicity_property(
         |type_and_binding_properties|::MULTIPLICITY_UNSET,

@@ -738,7 +738,7 @@ machine property_message(
         |props|::PropertyError::Unknown { word } -> {
             let a: u64 = |src|::append_bytes(out, 0, "unknown type property `");
             let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, word));
-            |src|::append_bytes(out, b, "`; declared properties are `copy` and `linear`")
+            |src|::append_bytes(out, b, "`; declared properties are `copy`, `linear`, and `erased`")
         },
         |props|::PropertyError::Duplicate { word } -> {
             let a: u64 = |src|::append_bytes(out, 0, "duplicate type property `");
