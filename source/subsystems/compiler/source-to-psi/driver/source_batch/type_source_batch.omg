@@ -1294,23 +1294,152 @@ public machine save_page(
     page.expr_result_routes = typed.expr_result_routes;
 }
 
-public machine clear_typed_page(
+// These short columns fit together in a small frame.
+machine clear_page_fixed_columns(
+    page: @mutable TypedPage
+) {
+    page.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+    page.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
+    page.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    page.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    page.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+}
+
+// These short columns fit together in a small frame.
+machine clear_typed_fixed_columns(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     typed.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
-    typed.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    typed.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    typed.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    typed.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    typed.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    typed.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-    typed.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
     typed.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
     typed.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
     typed.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+}
+
+// A wholesale column clear stages its zero value in the frame of the machine
+// that owns it, and that frame is probed on entry whether or not the clear
+// runs. Each helper owns one column, so callers keep small frames.
+machine clear_typed_expr_types(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_member_fields(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_call_targets(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_selection_ids(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_inferred_calls(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_default_trait_applications(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_membership_domains(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_expr_meaning_kinds(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
     typed.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_typed_expr_result_routes(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
     typed.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_expr_types(
+    page: @mutable TypedPage
+) {
+    page.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_member_fields(
+    page: @mutable TypedPage
+) {
+    page.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_selection_ids(
+    page: @mutable TypedPage
+) {
+    page.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_call_targets(
+    page: @mutable TypedPage
+) {
+    page.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_inferred_calls(
+    page: @mutable TypedPage
+) {
+    page.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_default_trait_applications(
+    page: @mutable TypedPage
+) {
+    page.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_membership_domains(
+    page: @mutable TypedPage
+) {
+    page.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_expr_meaning_kinds(
+    page: @mutable TypedPage
+) {
+    page.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+}
+
+machine clear_page_expr_result_routes(
+    page: @mutable TypedPage
+) {
+    page.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+}
+
+public machine clear_typed_page(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    clear_typed_fixed_columns(typed);
+    clear_typed_expr_types(typed);
+    clear_typed_member_fields(typed);
+    clear_typed_call_targets(typed);
+    clear_typed_selection_ids(typed);
+    clear_typed_inferred_calls(typed);
+    clear_typed_default_trait_applications(typed);
+    clear_typed_membership_domains(typed);
+    clear_typed_expr_meaning_kinds(typed);
+    clear_typed_expr_result_routes(typed);
 }
 
 public machine load_page(
@@ -1391,11 +1520,7 @@ public machine clear_fixed_rows(
     match cleared {
         true -> {},
         false -> {
-            typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-            typed.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
-            typed.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-            typed.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-            typed.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+            clear_typed_fixed_columns(typed);
         }
     };
 }
@@ -1420,11 +1545,7 @@ machine reset_fixed_rows(
     match cleared {
         true -> {},
         false -> {
-            page.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-            page.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
-            page.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-            page.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
-            page.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+            clear_page_fixed_columns(page);
         }
     };
     page.syntax_extent = extent;
@@ -2233,15 +2354,15 @@ machine resize_page(
     let old: u64 = page.expr_count;
     match page.generation == 0 || old >= page.expr_types.length {
         true -> {
-            page.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-            page.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-            page.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-            page.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-            page.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-            page.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-            page.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
-            page.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
-            page.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+            clear_page_expr_types(page);
+            clear_page_member_fields(page);
+            clear_page_selection_ids(page);
+            clear_page_call_targets(page);
+            clear_page_inferred_calls(page);
+            clear_page_default_trait_applications(page);
+            clear_page_membership_domains(page);
+            clear_page_expr_meaning_kinds(page);
+            clear_page_expr_result_routes(page);
         },
         false -> retire_rows(page, count, old)
     };

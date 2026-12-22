@@ -171,6 +171,15 @@ public data ExprValueMap {
     nested: MachineLowerStack;
 }
 
+// A wholesale column clear stages its zero value in the frame of the machine
+// that owns it, and that frame is probed on entry whether or not the clear
+// runs. Each helper owns one column, so callers keep small frames.
+machine clear_expression_values(
+    values: @mutable ExprValueMap
+) {
+    values.values = zero_value::<[ExpressionValue; |pside|::MAX_PREPARED_EXPRS]>();
+}
+
 public machine begin_instance(
     values: @mutable ExprValueMap,
     spec_id: u32
@@ -184,7 +193,7 @@ public machine begin_instance(
             values.epoch = values.epoch + 1;
         },
         false -> {
-            values.values = zero_value::<[ExpressionValue; |pside|::MAX_PREPARED_EXPRS]>();
+            clear_expression_values(values);
             values.epoch = 1;
         }
     };

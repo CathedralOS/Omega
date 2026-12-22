@@ -1074,8 +1074,7 @@ public machine lower_with_entry(
             |typing|::save_page(typed, @mutable prior);
             |typing|::clear_typed_page(typed);
             |prepare|::save_page(prepared, @mutable prior_facts);
-            prepared.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
-            prepared.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
+            |pside|::clear_expression_columns(prepared);
             mutable scratch: |syntax|::ParsedText;
             mutable scratch_types: |typing|::TypedPage;
             mutable scratch_facts: |prepare|::PreparedPage;

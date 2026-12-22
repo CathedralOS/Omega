@@ -823,6 +823,68 @@ machine name_bucket_entry(
     }
 }
 
+// These short columns fit together in a small frame.
+machine clear_syntax_columns(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.static_syms = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+    resolved.type_syms = zero_value::<[u32; MAX_TYPE_SYMS]>();
+    resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
+    resolved.scalar_guarantee_owner = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+    resolved.fact_syms = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+}
+
+// A wholesale column clear stages its zero value in the frame of the machine
+// that owns it, and that frame is probed on entry whether or not the clear
+// runs. Each helper owns one column, so callers keep small frames.
+machine clear_name_buckets(
+    pool: @mutable NamePool
+) {
+    pool.buckets = zero_value::<[u64; NAME_HASH_BUCKETS]>();
+}
+
+machine clear_parent_name_first(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.parent_name_first = zero_value::<[u64; SYMBOL_HASH_BUCKETS]>();
+}
+
+machine clear_parent_decl_kind_first(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.parent_decl_kind_first = zero_value::<[u64; SYMBOL_HASH_BUCKETS]>();
+}
+
+machine clear_parent_child_first(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.parent_child_first = zero_value::<[u64; MAX_SYMBOLS]>();
+}
+
+machine clear_first_file_alias(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.first_file_alias = zero_value::<[u16; MAX_IMPORTED_FILES]>();
+}
+
+machine clear_result_owner(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
+}
+
+machine clear_expr_syms(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
+}
+
+machine clear_call_routes(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
+}
+
 machine bump_name_epoch(
     pool: @mutable NamePool
 ) {
@@ -831,7 +893,7 @@ machine bump_name_epoch(
             pool.epoch = pool.epoch + 1u16;
         },
         false -> {
-            pool.buckets = zero_value::<[u64; NAME_HASH_BUCKETS]>();
+            clear_name_buckets(pool);
             pool.epoch = 1u16;
         }
     };
@@ -1103,9 +1165,9 @@ machine bump_symbol_epoch(
             resolved.symbol_epoch = resolved.symbol_epoch + 1u16;
         },
         false -> {
-            resolved.parent_name_first = zero_value::<[u64; SYMBOL_HASH_BUCKETS]>();
-            resolved.parent_decl_kind_first = zero_value::<[u64; SYMBOL_HASH_BUCKETS]>();
-            resolved.parent_child_first = zero_value::<[u64; MAX_SYMBOLS]>();
+            clear_parent_name_first(resolved);
+            clear_parent_decl_kind_first(resolved);
+            clear_parent_child_first(resolved);
             resolved.symbol_epoch = 1u16;
         }
     };
@@ -1453,7 +1515,7 @@ public machine sync_symbol_index(
     let count: u64 = resolved.file_alias_count;
     match count != resolved.indexed_file_alias_count && count <= MAX_FILE_ALIASES {
         true -> {
-            resolved.first_file_alias = zero_value::<[u16; MAX_IMPORTED_FILES]>();
+            clear_first_file_alias(resolved);
             index_file_aliases(resolved, count);
             resolved.indexed_file_alias_count = count;
         },
@@ -2332,17 +2394,13 @@ public machine init_side_table(
     };
     // SYMBOL_NONE is zero. Clear each page in bulk, including slots left
     // over from a larger file, without a Psi transition per unused slot.
-    resolved.static_syms = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-    resolved.type_syms = zero_value::<[u32; MAX_TYPE_SYMS]>();
-    resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
+    clear_syntax_columns(resolved);
     resolved.occurrence_count = 0;
     resolved.expression_extent = ExpressionExtent::Unknown;
     resolved.syntax_extent = SyntaxExtent::Unknown;
-    resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
-    resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
-    resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
-    resolved.scalar_guarantee_owner = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
-    resolved.fact_syms = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+    clear_result_owner(resolved);
+    clear_expr_syms(resolved);
+    clear_call_routes(resolved);
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
@@ -2420,11 +2478,7 @@ public machine clear_syntax(
     match cleared {
         true -> {},
         false -> {
-            resolved.static_syms = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
-            resolved.type_syms = zero_value::<[u32; MAX_TYPE_SYMS]>();
-            resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
-            resolved.scalar_guarantee_owner = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
-            resolved.fact_syms = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+            clear_syntax_columns(resolved);
         }
     };
     resolved.syntax_extent = syntax_extent(0, 0, 0, 0);
@@ -2482,9 +2536,9 @@ public machine clear_expressions(
     machine clear_columns(
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
-        resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
-        resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
-        resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
+        clear_result_owner(resolved);
+        clear_expr_syms(resolved);
+        clear_call_routes(resolved);
     }
 
     machine clear_rows(

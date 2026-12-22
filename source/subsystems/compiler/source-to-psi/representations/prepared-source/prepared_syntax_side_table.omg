@@ -512,26 +512,157 @@ public machine record_refusal(
     }
 }
 
+// A wholesale column clear stages its zero value in the frame of the machine
+// that owns it, and that frame is probed on entry whether or not the clear
+// runs. Each helper owns one column, so callers keep small frames.
+machine clear_bodies(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.bodies = zero_value::<[BodyDemand; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_sym_const(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_const = zero_value::<[ConstValue; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_expr_const(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.expr_const = zero_value::<[ConstValue; MAX_PREPARED_EXPRS]>();
+}
+
+machine clear_sym_field_offset(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_field_offset = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_sym_field_count(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_field_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_calls(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.calls = zero_value::<[PreparedCall; MAX_PREPARED_EXPRS]>();
+}
+
+machine clear_const_eval_state(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.const_eval_state = zero_value::<[u8; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_sym_param_count(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_runtime_formals(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.runtime_formals = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_sym_generic_param_count(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_forwarded_callback(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.forwarded_callback = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_sym_enclosing_generic_param_count(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_enclosing_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_sym_lifetime_param_count(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_lifetime_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_sym_flags(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_spec_hashes(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.spec_hashes = zero_value::<[u64; MAX_SPECS]>();
+}
+
+machine clear_mono_buckets(
+    specs: @mutable SpecializationTable
+) {
+    specs.mono_buckets = zero_value::<[u32; SPEC_HASH_BUCKETS]>();
+}
+
+machine clear_app_buckets(
+    specs: @mutable SpecializationTable
+) {
+    specs.app_buckets = zero_value::<[u32; SPEC_HASH_BUCKETS]>();
+}
+
+machine clear_closed_call_buckets(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.closed_call_buckets = zero_value::<[u32; CLOSED_CALL_BUCKETS]>();
+}
+
+machine clear_open_call_first(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.open_call_first = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+machine clear_open_call_last(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    prepared.open_call_last = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+}
+
+// Both expression columns are empty on return.
+public machine clear_expression_columns(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    clear_expr_const(prepared);
+    clear_calls(prepared);
+}
+
 public machine init_prepared_side_table(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
     match prepared.initialized {
         true -> {
-            prepared.bodies = zero_value::<[BodyDemand; MAX_PREPARED_SYMS]>();
-            prepared.sym_const = zero_value::<[ConstValue; MAX_PREPARED_SYMS]>();
-            prepared.expr_const = zero_value::<[ConstValue; MAX_PREPARED_EXPRS]>();
-            prepared.sym_field_offset = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.sym_field_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.calls = zero_value::<[PreparedCall; MAX_PREPARED_EXPRS]>();
-            prepared.const_eval_state = zero_value::<[u8; MAX_PREPARED_SYMS]>();
-            prepared.sym_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.runtime_formals = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.sym_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.forwarded_callback = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.sym_enclosing_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.sym_lifetime_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
-            prepared.spec_hashes = zero_value::<[u64; MAX_SPECS]>();
+            clear_bodies(prepared);
+            clear_sym_const(prepared);
+            clear_expr_const(prepared);
+            clear_sym_field_offset(prepared);
+            clear_sym_field_count(prepared);
+            clear_calls(prepared);
+            clear_const_eval_state(prepared);
+            clear_sym_param_count(prepared);
+            clear_runtime_formals(prepared);
+            clear_sym_generic_param_count(prepared);
+            clear_forwarded_callback(prepared);
+            clear_sym_enclosing_generic_param_count(prepared);
+            clear_sym_lifetime_param_count(prepared);
+            clear_sym_flags(prepared);
+            clear_spec_hashes(prepared);
         },
         false -> {
             prepared.initialized = true;
@@ -606,8 +737,8 @@ machine bump_spec_epoch(
             specs.index_epoch = specs.index_epoch + 1u16;
         },
         false -> {
-            specs.mono_buckets = zero_value::<[u32; SPEC_HASH_BUCKETS]>();
-            specs.app_buckets = zero_value::<[u32; SPEC_HASH_BUCKETS]>();
+            clear_mono_buckets(specs);
+            clear_app_buckets(specs);
             specs.index_epoch = 1u16;
         }
     };
@@ -1593,7 +1724,7 @@ machine bump_closed_call_epoch(
             prepared.closed_call_epoch = prepared.closed_call_epoch + 1u16;
         },
         false -> {
-            prepared.closed_call_buckets = zero_value::<[u32; CLOSED_CALL_BUCKETS]>();
+            clear_closed_call_buckets(prepared);
             prepared.closed_call_epoch = 1u16;
         }
     };
@@ -1811,8 +1942,8 @@ machine bump_open_call_epoch(
             prepared.open_call_epoch = prepared.open_call_epoch + 1u16;
         },
         false -> {
-            prepared.open_call_first = zero_value::<[u32; MAX_PREPARED_SYMS]>();
-            prepared.open_call_last = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+            clear_open_call_first(prepared);
+            clear_open_call_last(prepared);
             prepared.open_call_epoch = 1u16;
         }
     };

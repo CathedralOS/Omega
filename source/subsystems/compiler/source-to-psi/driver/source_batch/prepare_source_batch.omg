@@ -853,6 +853,21 @@ public machine clear_expressions(
     }
 }
 
+// A wholesale column clear stages its zero value in the frame of the machine
+// that owns it, and that frame is probed on entry whether or not the clear
+// runs. Each helper owns one column, so callers keep small frames.
+machine clear_page_expr_const(
+    page: @mutable PreparedPage
+) {
+    page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
+}
+
+machine clear_page_calls(
+    page: @mutable PreparedPage
+) {
+    page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
+}
+
 // On first use the incoming storage can contain arbitrary scratch.
 // Later visits overwrite the new prefix and retire only the old tail.
 machine resize_page(
@@ -861,8 +876,8 @@ machine resize_page(
 ) {
     match page.generation == 0 || page.expr_count > page.calls.length {
         true -> {
-            page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
-            page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
+            clear_page_expr_const(page);
+            clear_page_calls(page);
         },
         false -> {
             let old: u64 = page.expr_count;
