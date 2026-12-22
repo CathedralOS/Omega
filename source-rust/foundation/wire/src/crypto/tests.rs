@@ -199,6 +199,41 @@ fn blake3_matches_official_test_vectors_and_streaming_splits() {
             "one-shot vs 3333-byte streaming mismatch at input_byte_count={input_byte_count}"
         );
     }
+
+    // Verify chunk-range CV precomputation matches serial `Hasher::update` bit-for-bit
+    // across domain prefixes and boundary lengths.
+    let prefix = b"psi-terminal-semantic-fingerprint\0\x01\x02\x03\x04\x05\x06\x07\x08";
+    let chunk_len = blake3::CHUNK_LEN_BYTES;
+    let first_tail = chunk_len - prefix.len();
+    for &payload_len in &[
+        first_tail + chunk_len + 1,
+        first_tail + chunk_len * 2,
+        first_tail + chunk_len * 2 + 1,
+        first_tail + chunk_len * 17 + 53,
+        first_tail + chunk_len * 260,
+        first_tail + chunk_len * 260 + 1,
+    ] {
+        let payload = blake3_pattern(payload_len);
+        let mut serial = blake3::Hasher::new();
+        serial.update(prefix);
+        serial.update(&payload);
+        let expected = serial.finalize();
+
+        let aligned = &payload[first_tail..];
+        let full_chunks = (aligned.len() - 1) / chunk_len;
+        let mut cvs = vec![[0u32; 8]; full_chunks];
+        blake3::hash_full_chunks_range(&aligned[..full_chunks * chunk_len], 1, &mut cvs);
+        let mut chunked = blake3::Hasher::new();
+        chunked.update(prefix);
+        chunked.update(&payload[..first_tail]);
+        chunked.add_full_chunk_chaining_values(&cvs);
+        chunked.update(&aligned[full_chunks * chunk_len..]);
+        assert_eq!(
+            expected,
+            chunked.finalize(),
+            "chunk-range CV hash mismatch at payload_len={payload_len}"
+        );
+    }
 }
 
 #[test]

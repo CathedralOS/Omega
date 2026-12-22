@@ -349,6 +349,7 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
+ "worker-budget",
 ]
 
 [[package]]

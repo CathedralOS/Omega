@@ -9,6 +9,9 @@ const OUT_LEN: usize = 32;
 const BLOCK_LEN: usize = 64;
 const CHUNK_LEN: usize = 1024;
 
+/// Byte length of one BLAKE3 leaf chunk (1024 bytes).
+pub const CHUNK_LEN_BYTES: usize = CHUNK_LEN;
+
 const CHUNK_START: u32 = 1 << 0;
 const CHUNK_END: u32 = 1 << 1;
 const PARENT: u32 = 1 << 2;
@@ -312,6 +315,35 @@ impl Hasher {
             self.chunk_state.update(input);
         }
         self
+    }
+
+    /// Feeds precomputed chaining values for a contiguous range of full 1024-byte
+    /// chunks starting at the current chunk boundary. If the current chunk buffer
+    /// is completely full (1024 bytes), it is flushed as a non-root chunk first.
+    /// The caller must still supply at least one trailing byte via [`Self::update`]
+    /// before calling [`Self::finalize`], because BLAKE3 distinguishes the final
+    /// chunk from earlier non-root chunks.
+    pub fn add_full_chunk_chaining_values(&mut self, chaining_values: &[[u32; 8]]) {
+        if chaining_values.is_empty() {
+            return;
+        }
+        if self.chunk_state.len() == CHUNK_LEN {
+            let chunk_cv = self.chunk_state.output().chaining_value();
+            let total_chunks = self.chunk_state.chunk_counter + 1;
+            self.add_chunk_chaining_value(chunk_cv, total_chunks);
+            self.chunk_state = ChunkState::new(total_chunks);
+        }
+        assert_eq!(
+            self.chunk_state.len(),
+            0,
+            "add_full_chunk_chaining_values requires a chunk boundary"
+        );
+        let start_chunk_counter = self.chunk_state.chunk_counter;
+        for (chunk_offset, &chaining_value) in chaining_values.iter().enumerate() {
+            let total_chunks = start_chunk_counter + (chunk_offset as u64) + 1;
+            self.add_chunk_chaining_value(chaining_value, total_chunks);
+        }
+        self.chunk_state = ChunkState::new(start_chunk_counter + chaining_values.len() as u64);
     }
 
     /// Finalizes the 32-byte BLAKE3 hash without mutating the hasher state.
@@ -879,6 +911,18 @@ fn hash_lanes_chunks<const LANES: usize>(
             *word = chaining_words[word_index][lane];
         }
     }
+}
+
+/// Computes the non-root chaining values for a contiguous slice of full 1024-byte
+/// chunks starting at `base_counter`. Safe to invoke across disjoint slices in
+/// parallel and then merge in order via [`Hasher::add_full_chunk_chaining_values`].
+pub fn hash_full_chunks_range(chunks_bytes: &[u8], base_counter: u64, out_cvs: &mut [[u32; 8]]) {
+    assert_eq!(
+        chunks_bytes.len(),
+        out_cvs.len() * CHUNK_LEN,
+        "chunks_bytes length must equal out_cvs.len() * CHUNK_LEN_BYTES"
+    );
+    hash_full_chunks(chunks_bytes, base_counter, out_cvs);
 }
 
 fn hash_full_chunks(chunks_bytes: &[u8], base_counter: u64, out_cvs: &mut [[u32; 8]]) {

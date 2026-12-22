@@ -14,15 +14,14 @@ impl AcceptedTerminalSummary {
         target: &str,
         demand: SourceProviderDemand,
     ) -> Result<PublishedTargetProviders, Vec<Diagnostic>> {
-        let expected_identity =
-            terminal_codec::terminal_psi_identity(self.module()).map_err(|error| {
-                vec![
-                    Diagnostic::error(format!(
-                        "accepted summary lost its canonical identity: {error:?}"
-                    ))
-                    .with_refusal_kind(PublicationRefusalKind::ForeignProviderDemand),
-                ]
-            })?;
+        let expected_identity = self.closure().canonical_identity().map_err(|error| {
+            vec![
+                Diagnostic::error(format!(
+                    "accepted summary lost its canonical identity: {error:?}"
+                ))
+                .with_refusal_kind(PublicationRefusalKind::ForeignProviderDemand),
+            ]
+        })?;
         // Refuse to seal demand onto an artifact whose canonical `PSITERM\0`
         // identity differs from this summary's checked module.
         if artifact.view().identity() != expected_identity {

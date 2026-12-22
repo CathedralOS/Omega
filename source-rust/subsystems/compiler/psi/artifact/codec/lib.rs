@@ -30,7 +30,9 @@ mod closed_module;
 mod codec;
 mod observation;
 mod synchronization;
-pub use closed_module::{BuildTransfer, ClosedTerminalModule};
+pub use closed_module::{
+    BuildTransfer, ClosedTerminalModule, PreEncodedTerminalModule, pre_encode_module,
+};
 pub use synchronization::{
     SynchronizationReport, SynchronizationRow, admit_psi_cohort, admit_psi_preparation,
     admit_psi_publication, checked_synchronous_provider, checked_synchronous_providers,

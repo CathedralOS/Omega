@@ -24,11 +24,41 @@ impl BuildTransfer {
     }
 }
 
+#[derive(Debug)]
+pub struct PreEncodedTerminalModule {
+    types: ClosedTypeCatalog,
+    bytes: Vec<u8>,
+    identity: TerminalPsiIdentity,
+}
+
+impl PreEncodedTerminalModule {
+    pub const fn identity(&self) -> TerminalPsiIdentity {
+        self.identity
+    }
+}
+
+/// Encodes and fingerprints `module` once so a caller that needs its canonical
+/// [`TerminalPsiIdentity`] before sealing can hand the same canonical bytes and
+/// closed type catalog into [`ClosedTerminalModule::from_pre_encoded`] without
+/// re-encoding when the module is unchanged.
+pub fn pre_encode_module(module: &TerminalModule) -> Result<PreEncodedTerminalModule, CodecError> {
+    let (bytes, types) = terminal_wire::sealing::encode_closed_execution_module(module)?;
+    let identity = TerminalPsiIdentity {
+        vocabulary_marker: module.vocabulary_marker,
+        program_fingerprint: terminal_wire::sealing::encoded_fingerprint(module, &bytes),
+    };
+    Ok(PreEncodedTerminalModule {
+        types,
+        bytes,
+        identity,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
     module: Arc<TerminalModule>,
     types: ClosedTypeCatalog,
-    bytes: Arc<[u8]>,              // Canonical semantic wire bytes for `module`.
+    bytes: Arc<Vec<u8>>,           // Canonical semantic wire bytes for `module`.
     identity: TerminalPsiIdentity, // Vocabulary marker + fingerprint over `bytes`.
     synchronization: crate::SynchronizationReport, // Computed at close/decode; compatibility data only, never authority.
     // A local package review can authorize only its closed, effect-free
@@ -64,6 +94,23 @@ impl ClosedTerminalModule {
     pub fn new(module: TerminalModule) -> Result<Self, CodecError> {
         let (bytes, types) = terminal_wire::sealing::encode_closed_execution_module(&module)?;
         Ok(Self::from_encoding(module, bytes, types, None))
+    }
+
+    /// Seals `module` using canonical wire bytes, closed type catalog, and
+    /// identity already computed from the exact same unmodified `module` via
+    /// [`pre_encode_module`].
+    pub fn from_pre_encoded(module: TerminalModule, pre_encoded: PreEncodedTerminalModule) -> Self {
+        Self {
+            synchronization: crate::SynchronizationReport::inspect(&module),
+            package_policies: None,
+            build_waits: None,
+            module: Arc::new(module),
+            types: pre_encoded.types,
+            bytes: Arc::new(pre_encoded.bytes),
+            identity: pre_encoded.identity,
+            received: None,
+            contained: false,
+        }
     }
 
     pub fn from_semantic_bytes(bytes: &[u8]) -> Result<Self, CodecError> {
@@ -113,7 +160,7 @@ impl ClosedTerminalModule {
             build_waits: None,
             module: Arc::new(module),
             types,
-            bytes: bytes.into(),
+            bytes: Arc::new(bytes),
             identity,
             received,
             contained: false,
