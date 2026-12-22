@@ -385,6 +385,73 @@ public data BinaryIntBridge [copy] {
     int_to_bin_bin_to_int: u32;
 }
 
+public data IntegerBinaryAddLaws [copy] {
+    int_sub_add_cancel_right: u32;
+    int_succ_double: u32;
+    int_succ_odd: u32;
+    int_add_dd: u32;
+    int_add_do: u32;
+    int_add_od: u32;
+    int_add_oo: u32;
+}
+
+public data IntegerBitwiseOps [copy] {
+    nat_lsb: u32;
+    nat_half: u32;
+    nat_bit_cons: u32;
+    nat_bit_op: u32;
+    bool_and: u32;
+    bool_or: u32;
+    bool_and_not: u32;
+    nat_and: u32;
+    nat_or: u32;
+    nat_and_not: u32;
+    int_and: u32;
+    int_or: u32;
+}
+
+public data IntegerBitwiseLaws [copy] {
+    int_and_comm: u32;
+    int_or_comm: u32;
+    int_and_zero_left: u32;
+    int_and_zero_right: u32;
+    int_or_zero_left: u32;
+    int_or_zero_right: u32;
+    int_double_nonneg: u32;
+    int_odd_nonneg: u32;
+    int_pow2_step: u32;
+    int_mul_pow2_zero: u32;
+    int_mul_pow2_step: u32;
+    int_and_double_double: u32;
+    int_and_double_odd: u32;
+    int_and_odd_double: u32;
+    int_and_odd_odd: u32;
+    int_or_double_double: u32;
+    int_or_double_odd: u32;
+    int_or_odd_double: u32;
+    int_or_odd_odd: u32;
+    int_and_nonneg: u32;
+    int_and_le_right: u32;
+    int_or_ge_left: u32;
+    int_or_ge_right: u32;
+    int_or_lt_pow2: u32;
+    int_and_nonneg_any_left: u32;
+    int_and_le_right_any_left: u32;
+    int_or_ge_left_any_left: u32;
+    int_or_neg_le_neg_one: u32;
+    int_or_lt_pow2_any_left: u32;
+    int_and_split_pow2: u32;
+    int_or_split_pow2: u32;
+    int_sub_add_one: u32;
+    int_sub_add_cancel_right: u32;
+    int_succ_double: u32;
+    int_succ_odd: u32;
+    int_add_dd: u32;
+    int_add_do: u32;
+    int_add_od: u32;
+    int_add_oo: u32;
+}
+
 public data IntegerTheory [copy] {
     has_core: bool8;
     core: IntegerCore;
@@ -414,6 +481,12 @@ public data IntegerTheory [copy] {
     binary_order_laws: BinaryOrderLaws;
     has_binary_int_bridge: bool8;
     binary_int_bridge: BinaryIntBridge;
+    has_binary_add_laws: bool8;
+    binary_add_laws: IntegerBinaryAddLaws;
+    has_bitwise_ops: bool8;
+    bitwise_ops: IntegerBitwiseOps;
+    has_bitwise_laws: bool8;
+    bitwise_laws: IntegerBitwiseLaws;
     has_pow2_laws: bool8;
     pow2_laws: IntegerPow2Laws;
 }
@@ -487,6 +560,9 @@ public machine integer_theory_reset(
     theory.has_binary_arith_ops = false;
     theory.has_binary_order_laws = false;
     theory.has_binary_int_bridge = false;
+    theory.has_binary_add_laws = false;
+    theory.has_bitwise_ops = false;
+    theory.has_bitwise_laws = false;
     theory.has_pow2_laws = false;
 }
 
