@@ -2383,6 +2383,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         pos_availability,
         Vec::new(),
         Default::default(),
+        true,
     )
     .unwrap();
     let StagedAllocation::RuntimeSpill(alloc) = staged else {
@@ -2417,6 +2418,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
                     availability,
                     Vec::new(),
                     Default::default(),
+                    true,
                 )
                 .unwrap();
                 let StagedAllocation::RuntimeSpill(allocation) = staged else {
@@ -2436,6 +2438,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         neg_availability,
         Vec::new(),
         Default::default(),
+        true,
     )
     .unwrap_err();
     assert!(matches!(
