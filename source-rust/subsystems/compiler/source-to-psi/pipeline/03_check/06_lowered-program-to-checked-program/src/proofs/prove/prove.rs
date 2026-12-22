@@ -952,6 +952,10 @@ pub(crate) struct Prover<'a> {
     branch: bool,
     /// The budget the last top-level goal was given.
     step_limit: usize,
+    /// Optional seed subjects for advisory unreachable-branch `Falsehood`
+    /// probes, scoping disjunction splitting to the newly introduced branch
+    /// facts instead of unrelated dominating disjunctions.
+    advisory_seed_subjects: Option<Vec<ScalarTerm>>,
     /// Optional reduced step budget for speculative bound probes (`literal_bounds`).
     speculative_step_limit: Option<usize>,
     /// A theorem's sum subjects, bound to their declarations, so that a goal
@@ -1827,6 +1831,7 @@ impl<'a> Prover<'a> {
             steps_exhausted: false,
             branch: is_branch,
             step_limit: PROOF_STEP_BUDGET,
+            advisory_seed_subjects: None,
             speculative_step_limit: None,
             data_subjects: &[],
         }
@@ -2132,6 +2137,105 @@ impl<'a> Prover<'a> {
     /// case split over a disjunctive fact.
     pub(crate) fn prove(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         self.with_search_stack(|prover| prover.prove_entered(goal, true))
+    }
+
+    /// Advisory refutation probe for unreachable-branch warnings.
+    ///
+    /// Runs direct checks and concrete scalar counterexample search before
+    /// seed-scoped disjunction splitting and contradiction search, bounding
+    /// search effort so reachable branches never exhaust the full obligation
+    /// budget.
+    pub(crate) fn prove_advisory_falsehood(
+        &mut self,
+        seed_assumption_indices: &[usize],
+    ) -> Result<ProofNode, Unproven> {
+        const ADVISORY_STEP_BUDGET: usize = 2_048;
+        const ADVISORY_CASE_COMBINATIONS: usize = 16;
+        self.speculative_step_limit = Some(ADVISORY_STEP_BUDGET);
+        self.remaining_case_combinations = self
+            .remaining_case_combinations
+            .min(ADVISORY_CASE_COMBINATIONS);
+        let mut seed_direct = Vec::new();
+        for &seed_index in seed_assumption_indices {
+            if let Some(proposition) = self.assumptions.original.get(seed_index) {
+                for subject in proposition_subjects(proposition) {
+                    if !seed_direct.contains(&subject) {
+                        seed_direct.push(subject);
+                    }
+                }
+            }
+        }
+        self.with_search_stack(|prover| prover.prove_advisory_falsehood_entered(seed_direct))
+    }
+
+    fn prove_advisory_falsehood_entered(
+        &mut self,
+        seed_direct: Vec<ScalarTerm>,
+    ) -> Result<ProofNode, Unproven> {
+        let goal = &Proposition::Falsehood;
+        let budget = self.speculative_step_limit.unwrap_or(PROOF_STEP_BUDGET);
+        self.remaining_steps = budget;
+        self.steps_exhausted = false;
+        self.step_limit = budget;
+        if let Some(index) = self.exact_fact(goal) {
+            return Ok(self.facts[index].proof(&self.facts));
+        }
+        if let Some(index) = self.exact_facts.falsehood_fact() {
+            return Ok(ex_falso(self.facts[index].proof(&self.facts), goal));
+        }
+        if let Some(proof) = self.direct_leaf_proof(goal) {
+            return Ok(proof);
+        }
+        self.active_goals.push(Proposition::Falsehood);
+        let direct = self.prove_direct(goal);
+        if let Ok(proof) = direct {
+            self.active_goals.pop();
+            return Ok(proof);
+        }
+        let has_disjunctions = !self.bound_facts().all_disjunctions().is_empty();
+        // Run scalar counterexample search (with guided arm-repair only when
+        // disjunctions are present) before splitting/contradiction search. A
+        // concrete model proves the branch is reachable and skips all remaining
+        // work.
+        if has_disjunctions || self.facts.len() >= 6 {
+            let has_ce = if has_disjunctions {
+                self.has_scalar_counterexample(goal)
+            } else {
+                self.has_fast_scalar_counterexample(goal)
+            };
+            if has_ce {
+                self.found_scalar_counterexample = true;
+                self.active_goals.pop();
+                return direct;
+            }
+        }
+        if self.case_split && has_disjunctions {
+            let saved_seed = self.advisory_seed_subjects.take();
+            if !seed_direct.is_empty() {
+                self.advisory_seed_subjects = Some(seed_direct);
+            }
+            let saved_child_ce = std::mem::replace(&mut self.child_counterexample_for_goal, false);
+            let split_res = self.split(goal);
+            self.advisory_seed_subjects = saved_seed;
+            let child_found_ce =
+                std::mem::replace(&mut self.child_counterexample_for_goal, saved_child_ce);
+            if let Some(proof) = split_res {
+                self.active_goals.pop();
+                return Ok(proof);
+            }
+            if child_found_ce {
+                self.found_scalar_counterexample = true;
+                self.active_goals.pop();
+                return direct;
+            }
+            if self.steps_exhausted {
+                self.remaining_steps = budget;
+                self.steps_exhausted = false;
+            }
+        }
+        let unreach = self.unreachable(goal);
+        self.active_goals.pop();
+        unreach.ok_or_else(|| direct.err().unwrap_or("no proof"))
     }
 
     fn prove_entered(

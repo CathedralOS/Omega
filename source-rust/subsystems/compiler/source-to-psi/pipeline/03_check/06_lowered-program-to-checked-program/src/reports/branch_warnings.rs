@@ -369,8 +369,15 @@ fn refutation_entry(
             Construct::Obligation(probe),
             block,
         ) {
-            Ok(Some(known)) => (
-                refutation_from_borrowed_hypotheses(context, tables, probe, known, activity),
+            Ok(Some((known, seed_positions))) => (
+                refutation_from_borrowed_hypotheses(
+                    context,
+                    tables,
+                    probe,
+                    known,
+                    &seed_positions,
+                    activity,
+                ),
                 false,
             ),
             Ok(None) => (None, false),
@@ -401,10 +408,226 @@ fn refutation_full(
         let known = index
             .full_borrowed(graph, tables, machine, Construct::Obligation(probe), point)
             .ok()?;
-        refutation_from_borrowed_hypotheses(context, tables, probe, known, activity)
+        refutation_from_borrowed_hypotheses(context, tables, probe, known, &[], activity)
     } else {
         let known = hypotheses(graph, tables, machine, probe, point).ok()?;
         refutation_from_hypotheses(context, tables, probe, known, activity)
+    }
+}
+
+fn is_trivially_satisfiable_branch(
+    tables: &MachineTables,
+    assumptions: &[&Proposition],
+    assumption_rows: &[KnowledgeId],
+    axioms: &[Proposition],
+    seed_positions: &[usize],
+) -> bool {
+    let [seed_position] = seed_positions else {
+        return false;
+    };
+    let Some(&seed_proposition) = assumptions.get(*seed_position) else {
+        return false;
+    };
+    let is_formal_type = |assumption_index: usize| -> bool {
+        assumption_rows
+            .get(assumption_index)
+            .and_then(|row_id| tables.knowledge.get(*row_id))
+            .is_some_and(|row| matches!(row.justification, Justification::FormalType))
+    };
+    let other_assumptions_mention = |target: semantic_vocabulary::ValueId| -> bool {
+        assumptions
+            .iter()
+            .enumerate()
+            .any(|(assumption_index, proposition)| {
+                assumption_index != *seed_position
+                    && !is_formal_type(assumption_index)
+                    && proposition.any_value_id(|value| value == target)
+            })
+    };
+    let condition_value = match seed_proposition {
+        Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Value { id, .. },
+            semantic_vocabulary::ScalarTerm::Boolean(_),
+        )
+        | Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Boolean(_),
+            semantic_vocabulary::ScalarTerm::Value { id, .. },
+        ) => *id,
+        Proposition::StructuralCaseMembership { .. } => {
+            let mut mentioned = false;
+            seed_proposition.visit_value_ids(|value| {
+                if !mentioned
+                    && (other_assumptions_mention(value)
+                        || axioms
+                            .iter()
+                            .any(|axiom| axiom.any_value_id(|other| other == value)))
+                {
+                    mentioned = true;
+                }
+            });
+            return !mentioned;
+        }
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return false,
+    };
+    if other_assumptions_mention(condition_value) {
+        return false;
+    }
+    let mut matching_axiom: Option<&Proposition> = None;
+    for axiom in axioms {
+        if axiom.any_value_id(|value| value == condition_value) {
+            if matching_axiom.is_some() {
+                return false;
+            }
+            matching_axiom = Some(axiom);
+        }
+    }
+    let Some(definition) = matching_axiom else {
+        return true;
+    };
+    let defined_term = match definition {
+        Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Value { id: left_id, .. },
+            right_term,
+        ) if *left_id == condition_value => right_term,
+        Proposition::Equal(
+            left_term,
+            semantic_vocabulary::ScalarTerm::Value { id: right_id, .. },
+        ) if *right_id == condition_value => left_term,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return false,
+    };
+    let is_unconstrained = |value: semantic_vocabulary::ValueId| {
+        !other_assumptions_mention(value)
+            && axioms
+                .iter()
+                .filter(|axiom| !std::ptr::eq(*axiom, definition))
+                .all(|axiom| !axiom.any_value_id(|other| other == value))
+    };
+    use semantic_vocabulary::ScalarTerm;
+    match defined_term {
+        ScalarTerm::BooleanNot { operand } => {
+            matches!(
+                operand.as_ref(),
+                ScalarTerm::Value { id: operand_id, .. }
+                    if *operand_id != condition_value && is_unconstrained(*operand_id)
+            )
+        }
+        ScalarTerm::IntegerEqual { left, right, .. } => match (left.as_ref(), right.as_ref()) {
+            (ScalarTerm::Value { id: left_id, .. }, ScalarTerm::Value { id: right_id, .. }) => {
+                *left_id != *right_id
+                    && *left_id != condition_value
+                    && *right_id != condition_value
+                    && (is_unconstrained(*left_id) || is_unconstrained(*right_id))
+            }
+            (ScalarTerm::Value { id: operand_id, .. }, ScalarTerm::Integer { .. })
+            | (ScalarTerm::Integer { .. }, ScalarTerm::Value { id: operand_id, .. }) => {
+                *operand_id != condition_value && is_unconstrained(*operand_id)
+            }
+            _ => false,
+        },
+        ScalarTerm::IntegerLessThan { left, right, .. }
+        | ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
+            match (left.as_ref(), right.as_ref()) {
+                (ScalarTerm::Value { id: left_id, .. }, ScalarTerm::Value { id: right_id, .. }) => {
+                    *left_id != *right_id
+                        && *left_id != condition_value
+                        && *right_id != condition_value
+                        && is_unconstrained(*left_id)
+                        && is_unconstrained(*right_id)
+                }
+                _ => false,
+            }
+        }
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => false,
     }
 }
 
@@ -413,8 +636,20 @@ fn refutation_from_borrowed_hypotheses(
     tables: &MachineTables,
     probe: ObligationId,
     known: crate::discharge::BorrowedHypotheses<'_>,
+    seed_positions: &[usize],
     activity: &mut ProofSearchActivity,
 ) -> Option<Vec<KnowledgeId>> {
+    if !seed_positions.is_empty()
+        && is_trivially_satisfiable_branch(
+            tables,
+            &known.assumptions,
+            &known.assumption_rows,
+            &known.axioms,
+            seed_positions,
+        )
+    {
+        return None;
+    }
     let mut prover = prove::Prover::new_borrowed(
         context,
         &known.assumptions,
@@ -422,7 +657,7 @@ fn refutation_from_borrowed_hypotheses(
         &tables.values,
         activity,
     );
-    let proof = prover.prove(&Proposition::Falsehood).ok()?;
+    let proof = prover.prove_advisory_falsehood(seed_positions).ok()?;
     let owned_assumptions: Vec<Proposition> = known
         .assumptions
         .iter()
@@ -455,7 +690,7 @@ fn refutation_from_hypotheses(
         &tables.values,
         activity,
     );
-    let proof = prover.prove(&Proposition::Falsehood).ok()?;
+    let proof = prover.prove_advisory_falsehood(&[]).ok()?;
     verify_refutation(
         context,
         probe,

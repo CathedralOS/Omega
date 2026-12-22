@@ -605,12 +605,18 @@ impl<'a> Prover<'a> {
     ) -> Option<(usize, Option<Vec<Option<ProofNode>>>)> {
         let mut connected_values: Option<Vec<ValueId>> = None;
         let goal_has_cpu_feature = proposition_has_cpu_feature(goal);
-        // `None` for `Falsehood`: every disjunction is a candidate.
-        let subjects = (!matches!(goal, Proposition::Falsehood)).then(|| {
+        // `None` for `Falsehood` unless an advisory branch probe supplies its
+        // newly introduced branch seed subjects.
+        let subjects = if !matches!(goal, Proposition::Falsehood) {
             let direct = proposition_subjects(goal);
             let closure = self.definition_closure(direct.clone());
-            (direct, closure)
-        });
+            Some((direct, closure))
+        } else {
+            self.advisory_seed_subjects.as_ref().map(|direct| {
+                let closure = self.definition_closure(direct.clone());
+                (direct.clone(), closure)
+            })
+        };
         let mut direct_branch = None;
         let mut through_definitions = None;
         let mut through_cut = None;
@@ -706,6 +712,7 @@ impl<'a> Prover<'a> {
                 // outside `--floor-only` mode (which only splits disjunctions
                 // sharing a subject with the goal).
                 if !self.floor_only()
+                    && self.advisory_seed_subjects.is_none()
                     && parts.len() >= 2
                     && parts
                         .iter()
@@ -974,6 +981,8 @@ impl<'a> Prover<'a> {
         branch.case_combinations_exhausted = self.case_combinations_exhausted;
         branch.remaining_steps = self.remaining_steps;
         branch.steps_exhausted = self.steps_exhausted;
+        branch.advisory_seed_subjects = self.advisory_seed_subjects.clone();
+        branch.speculative_step_limit = self.speculative_step_limit;
         branch.interior_sum_search = self.interior_sum_search;
         branch.landing_depth = self.landing_depth;
         // The parent resumes after this branch. Nested cuts are popped by
