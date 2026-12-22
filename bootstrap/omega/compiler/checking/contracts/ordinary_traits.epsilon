@@ -1,6 +1,6 @@
 // A static callback is still a Unit operation over mutable fixtures. A
 // concrete trait requirement can also borrow shared inputs, receive plain
-// scalars and return a copyable value. Check both against the same effect ceiling.
+// scalars and return an owned value. Check both against the same effect ceiling.
 machine OmegaScalarCompiler::concrete_unit_signature(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
     return (row.has_return_type == 0) && (self.concrete_signature(source, row, 1, 0) == 1);
 }
@@ -14,6 +14,9 @@ machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
         (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only, supplier_test == 0) == 1);
 }
 
+// Subject signatures are read before declaration demand and layout.
+// Resolve identity here. A concrete implementation below must also
+// provide an owned layout for the value it transfers.
 machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
     transition row.has_return_type {
         0 -> 2
@@ -21,7 +24,7 @@ machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row:
     }
     machine value(kind: i32) {
         transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) ||
-            ((kind >= 1000000) && (kind < 1016384) && (self.type_copy(source, kind) == 1)) {
+            ((kind >= 1000000) && (kind < 1016384)) {
             true -> kind
             _ -> 0
         }
@@ -702,8 +705,16 @@ machine OmegaScalarCompiler::check_signature_implementation(@mutable self, sourc
     }
     machine result_type(state: OmegaMachineStateSyntax, effects: i32, kind: i32) {
         transition (kind > 0) && (kind == required_result) {
-            true -> conditions(state, effects)
+            true -> owned_result(state, effects, kind)
             _ -> other_result(kind)
+        }
+    }
+    // A return moves a value. Borrow-only and unresolved layouts cannot
+    // supply it, but an affine result needs no permission to copy.
+    machine owned_result(state: OmegaMachineStateSyntax, effects: i32, kind: i32) {
+        transition (kind < 1000000) || (self.record_layout_size(kind - 1000000, 0) > 0) {
+            true -> conditions(state, effects)
+            _ -> unsupported(item.start)
         }
     }
     machine other_result(kind: i32) {

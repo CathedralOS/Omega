@@ -1,0 +1,26 @@
+boundary trait Arguments {}
+data Reply {
+    case End;
+    case Ok(length: u64);
+}
+boundary trait Reader {
+    machine read(
+        index: u64,
+        output: @mutable [u8]
+    ) -> Reply
+        reaches Arguments;
+}
+NativeReader satisfies Reader {
+    machine read(
+        index: u64,
+        output: @mutable [u8]
+    ) -> Reply
+        reaches Arguments {
+        Reply::Ok { length: 0 }
+    }
+}
+
+machine main(
+) -> u8 {
+    42
+}

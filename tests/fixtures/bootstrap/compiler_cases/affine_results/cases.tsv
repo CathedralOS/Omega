@@ -23,3 +23,8 @@ duplicate	exit	42
 continued-match	refuse	2
 fieldcopy	refuse	2
 wrong-field	refuse	1
+return-provider	exit	42
+return-mismatch	refuse	1
+return-call	exit	42
+return-twice	refuse	2
+return-linear	refuse	2
