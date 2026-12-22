@@ -1,3 +1,4 @@
+use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -599,6 +600,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
     mutable scratch_ctx: [u32; 48];
     mutable applications: [|delta|::Application; 48];
     mutable visits: [|seq_eq|::PairVisit; 48];
+    mutable scratch_frames_types: [|types|::Slot; 128];
     mutable scratch_frames: [|tc|::JudgmentFrame; 80];
     let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 4096u32 };
 
@@ -635,6 +637,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable scratch_ctx[..],
+        @mutable scratch_frames_types[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -671,6 +674,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable scratch_ctx[0u64..32u64],
+        @mutable scratch_frames_types[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
         @mutable visits[..],
@@ -707,6 +711,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable block_seen[..],
         @mutable block_pending[..],
         @mutable scratch_ctx[..],
+        @mutable scratch_frames_types[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
         @mutable visits[..],
