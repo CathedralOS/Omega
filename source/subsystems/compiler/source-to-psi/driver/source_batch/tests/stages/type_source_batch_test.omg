@@ -480,6 +480,15 @@ public machine test_named_arithmetic_array_length_uses_the_defining_scope()
     check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 7 });
 }
 
+public machine test_named_array_extent_keeps_a_narrow_unsigned_constant()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    let f0: @[u8] = "data Selection { values: [u64; COUNT]; }";
+    let f1: @[u8] = "const COUNT: u8 = 19u8;";
+    let bytes: @[u8] = "data Selection { values: [u64; COUNT]; }const COUNT: u8 = 19u8;";
+    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 19 });
+}
+
 public machine test_cross_module_unsigned_constant_widening()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
