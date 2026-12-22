@@ -941,11 +941,7 @@ machine check_lowered_product(
     reaches |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let checked: SourceCheck = match {
-        !(loaded in SourceCheck::Pending) -> loaded,
-        !|ir|::is_ok(@workspace.lowered) -> lowering_verdict(source, workspace),
-        _ -> stage06_verdict(source, workspace, check_in_fresh_scratch(workspace))
-    };
+    let checked: SourceCheck = check_product_verdict_in_scratch(loaded, source, workspace);
     match accepted(checked) && loaded in SourceCheck::Pending {
         true -> {
             unused_imports(source, logical_path, @workspace.parsed.roots, 0);
@@ -954,6 +950,21 @@ machine check_lowered_product(
         false -> {}
     };
     checked
+}
+
+machine check_product_verdict_in_scratch(
+    loaded: SourceCheck,
+    source: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match {
+        !(loaded in SourceCheck::Pending) -> loaded,
+        !|ir|::is_ok(@workspace.lowered) -> lowering_verdict(source, workspace),
+        _ -> stage06_verdict(source, workspace, check_in_fresh_scratch(workspace))
+    }
 }
 
 // A host without page access keeps the Stage 06 state on its stack.
@@ -1490,7 +1501,7 @@ public machine evaluate_build(
     transition |build_sources|::restart_root(@mutable frontend_workspace.parsed, inputs, root_slabs) {
         false -> BuildInputResult::InvalidSelection,
         true -> {
-            let first: BuildInputResult = evaluate_stage(
+            let first: BuildInputResult = evaluate_stage_in_scratch(
                 plan,
                 logical_path,
                 Supply::None,
@@ -1722,7 +1733,7 @@ machine follow(
                                         retain_library && (count != 1 || nested || !|applied|::uses_default_proof_limit(@child.plan) || !supply_library(@runtime.dependencies.host, library, child)) ->
                                             BuildInputResult::LibraryFailure { reason: Libraries::NeedsLibrary },
                                         _ -> {
-                                            evaluate_retained(
+                                            evaluate_retained_in_scratch(
                                                 retained,
                                                 path,
                                                 target,
@@ -2062,6 +2073,243 @@ machine lower_with_adapters(
     }
 }
 
+machine evaluate_child_in_scratch(
+    entry: |member|::EntryPath,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    target: u8,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    |installed|::clear(@mutable runtime.dependencies);
+    let path: @[u8] = match entry {
+        |member|::EntryPath::Build { .. } -> "build.omg",
+        |member|::EntryPath::Main { .. } -> "main.omg",
+        _ -> ""
+    };
+    let file: |member|::Entry = match entry {
+        |member|::EntryPath::Build { file as root } -> root,
+        |member|::EntryPath::Main { file as root } -> root,
+        _ -> |member|::Entry { .. }
+    };
+    transition path.length == 0 || entries.length == 0 {
+        true -> BuildInputResult::InvalidSelection,
+        false -> {
+            let retained: |batch|::BatchResult = |build_sources|::retain_child(path, file, bytes, entries, @mutable frontend_workspace.parsed, inputs, slabs);
+            evaluate_retained_in_scratch(retained, path, target, Supply::None, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime)
+        }
+    }
+}
+
+machine evaluate_retained_in_scratch<'library, 'entries, 'plan, 'candidates>(
+    retained: |batch|::BatchResult,
+    path: @[u8],
+    target: u8,
+    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition retained {
+        |batch|::BatchResult::Complete { .. } ->
+            evaluate_captured_in_scratch(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime),
+        |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
+        |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
+        |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
+    }
+}
+
+machine evaluate_captured_in_scratch<'library, 'entries, 'plan, 'candidates>(
+    path: @[u8],
+    target: u8,
+    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let size: u64 = inputs.source_length;
+    transition size <= inputs.pool.length {
+        false -> BuildInputResult::Capacity,
+        true -> {
+            let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
+            mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+            request.is_successor = inputs.successor_name.len != 0;
+            let stage: |planner|::SelectedStage = |facade|::select_target_stage(roots, path, target, request);
+            transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
+                false -> BuildInputResult::InvalidSelection,
+                true -> evaluate_stage_in_scratch(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime)
+            }
+        }
+    }
+}
+
+machine evaluate_stage_in_scratch<'library, 'entries, 'plan, 'candidates>(
+    plan: @|planner|::SelectedStage,
+    logical_path: @[u8],
+    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |build_sources|::prepare(plan, logical_path, inputs, slabs) {
+        |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
+        |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
+        |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error },
+        |batch|::BatchResult::Complete { .. } -> {
+            let bound: Libraries = bind_libraries(supply, @runtime.dependencies.host, @frontend_workspace.parsed, inputs, slabs);
+            transition bound in Libraries::Selected {
+                false -> BuildInputResult::LibraryFailure { reason: bound },
+                true -> {
+                    transition analyze_stage(plan, inputs, slabs, frontend_workspace) {
+                        Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
+                        Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
+                        Analysis::Selection { entry } -> {
+                            transition prepare_selected_in_scratch(entry, inputs, slabs, frontend_workspace, publication, artifact) {
+                                BuildCompilation::Refused { reason } -> reason,
+                                BuildCompilation::Published { machine_id, written, fingerprint } -> {
+                                    let nested: bool8 = inputs.child || inputs.successor_name.len != 0;
+                                    BuildInputResult::Activation {
+                                        machine_id: machine_id,
+                                        written: written,
+                                        result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare_selected_in_scratch(
+    entry: |execution|::BuildMachineSelectResult,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
+) -> BuildCompilation
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition entry.status != |execution|::ADMIT_OK {
+        true -> BuildCompilation::Refused { reason: BuildInputResult::Selection { entry: entry } },
+        false -> {
+            transition lower_batch(inputs, slabs, frontend_workspace) {
+                BatchStep::Ready -> check_selected_in_scratch(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
+                BatchStep::Failed { reason } -> BuildCompilation::Refused { reason: reason }
+            }
+        }
+    }
+}
+
+machine check_selected_in_scratch(
+    symbol: u64,
+    entry: @|resolver|::ResolvedPage,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
+) -> BuildCompilation
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let host: u8 = selected_publication_host();
+    let result: |frontend|::BuildPublication = publish_selected_in_fresh_scratch(symbol, entry, host, workspace, publication, artifact);
+    selected_compilation_result(workspace, result)
+}
+
+machine selected_publication_host(
+) -> u8 {
+    let profile: u8 = |hosted|::HostTarget::profile();
+    match |facade|::admit_checked_publication_target(profile) {
+        true -> profile,
+        false -> 0
+    }
+}
+
+machine publish_selected_in_fresh_scratch(
+    symbol: u64,
+    entry: @|resolver|::ResolvedPage,
+    host: u8,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
+) -> |frontend|::BuildPublication
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_slabs|::allocate_check_scratch() {
+        |page_slabs|::CheckScratchAllocation::Failed -> |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, artifact),
+        |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
+            mutable scratch: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Scratch> = move owned_scratch;
+            let result: |frontend|::BuildPublication = publish_selected_in_slice(
+                symbol,
+                entry,
+                host,
+                workspace,
+                |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch),
+                publication,
+                artifact
+            );
+            |page_slabs|::release_check_scratch(move scratch);
+            result
+        }
+    }
+}
+
+machine publish_selected_in_slice(
+    symbol: u64,
+    entry: @|resolver|::ResolvedPage,
+    host: u8,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    scratches: @mutable [|frontend|::Stage06Scratch],
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
+) -> |frontend|::BuildPublication
+    crashes? Trap {
+    transition scratches.length > 0 {
+        false -> |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, artifact),
+        true -> |frontend|::publish_selected_build_in(symbol, entry, host, workspace, @mutable scratches[0], publication, artifact)
+    }
+}
+
 machine check_selected(
     symbol: u64,
     entry: @|resolver|::ResolvedPage,
@@ -2071,12 +2319,15 @@ machine check_selected(
 ) -> BuildCompilation
     terminates?
     crashes? Trap {
-    let profile: u8 = |hosted|::HostTarget::profile();
-    let host: u8 = match |facade|::admit_checked_publication_target(profile) {
-        true -> profile,
-        false -> 0
-    };
+    let host: u8 = selected_publication_host();
     let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, artifact);
+    selected_compilation_result(workspace, result)
+}
+
+machine selected_compilation_result(
+    workspace: @|frontend|::Stage06Workspace,
+    result: |frontend|::BuildPublication
+) -> BuildCompilation {
     match result {
         |frontend|::BuildPublication::MissingBody -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
         |frontend|::BuildPublication::VerificationFailed ->
@@ -2876,7 +3127,7 @@ machine evaluate_selected(
                 true -> {
                     |installed|::clear(@mutable child.execution.dependencies);
                     child.inputs.child = true;
-                    evaluate_captured(
+                    evaluate_captured_in_scratch(
                         "build.omg",
                         target,
                         Supply::None,
@@ -2904,7 +3155,7 @@ machine evaluate_selected(
                 row.first != 0 || row.count != count || count == 0 || count > library.batch.members.length || used == 0 || used > library.bytes.length ->
                     BuildInputResult::InvalidSelection,
                 _ -> {
-                    let outcome: BuildInputResult = evaluate_child(
+                    let outcome: BuildInputResult = evaluate_child_in_scratch(
                         row.entry,
                         @library.bytes[..used],
                         @library.batch.members[..count],
@@ -5065,8 +5316,10 @@ machine finish_bound_member(
     used: u64,
     product: @mutable |bound|::Workspace
 ) -> |bound|::Preparation
-    reaches |process|::StandardError {
-    let result: |bound|::Preparation = check_bound_member(loaded, inputs, roots, retained_children, pages, page_slabs, path, body, used, product);
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let result: |bound|::Preparation = check_bound_member_in_scratch(loaded, inputs, roots, retained_children, pages, page_slabs, path, body, used, product);
     match result in |bound|::Preparation::Ready && loaded in SourceCheck::Pending && used <= product.pool.length && body.start < used && body.len <= used - body.start
             && path.start <= body.start {
         true -> {
@@ -5076,6 +5329,41 @@ machine finish_bound_member(
         false -> {}
     };
     result
+}
+
+machine check_bound_member_in_scratch(
+    loaded: SourceCheck,
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    retained_children: @|child_selections|::Retained,
+    pages: @mutable |build_sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @mutable |bound|::Workspace
+) -> |bound|::Preparation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
+        true -> |bound|::Preparation::InvalidSource,
+        false -> {
+            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let count: u64 = pages.packages.ceilings.count;
+            let index: u64 = match loaded in SourceCheck::Pending {
+                true -> bind_services(pages, page_slabs, @product.checked.resolved, 0, count),
+                false -> count
+            };
+            match index < count {
+                true -> |bound|::Preparation::InvalidService { index: index },
+                false -> {
+                    bind_bound_member(loaded, inputs, roots, retained_children, pages, page_slabs, @product.planning, @mutable product.checked);
+                    bound_member_preparation(check_product_verdict_in_scratch(loaded, source, @mutable product.checked))
+                }
+            }
+        }
+    }
 }
 
 machine check_bound_member(
@@ -5102,40 +5390,51 @@ machine check_bound_member(
             match index < count {
                 true -> |bound|::Preparation::InvalidService { index: index },
                 false -> {
-                    match loaded in SourceCheck::Pending && (!|providers|::bind(
-                            inputs,
-                            roots,
-                            @product.planning,
-                            pages,
-                            page_slabs,
-                            @product.checked.resolved,
-                            @product.checked.typed,
-                            @mutable product.checked.lowered
-                        ) || !|child_selections|::bind(
-                            retained_children,
-                            pages,
-                            page_slabs,
-                            @product.checked.resolved,
-                            @product.checked.typed,
-                            @mutable product.checked.lowered
-                        )) {
-                        true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
-                        false -> {}
-                    };
-                    match check_product_verdict(loaded, source, @mutable product.checked) {
-                        SourceCheck::Finished { outcome,.. } -> {
-                            match {
-                                !(outcome in |frontend|::ParseThroughCheckResult::Complete) -> |bound|::Preparation::CheckFailed { outcome: outcome },
-                                _ -> |bound|::Preparation::Ready
-                            }
-                        },
-                        SourceCheck::ImportedResolution { source_id, refusal } ->
-                            |bound|::Preparation::ImportedResolution { source_id: source_id, refusal: refusal },
-                        _ -> |bound|::Preparation::InvalidSources
-                    }
+                    bind_bound_member(loaded, inputs, roots, retained_children, pages, page_slabs, @product.planning, @mutable product.checked);
+                    bound_member_preparation(check_product_verdict(loaded, source, @mutable product.checked))
                 }
             }
         }
+    }
+}
+
+machine bind_bound_member(
+    loaded: SourceCheck,
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    retained_children: @|child_selections|::Retained,
+    pages: @mutable |build_sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    planning: @|local|::Planning,
+    checked: @mutable |frontend|::Stage06Workspace
+) {
+    match loaded in SourceCheck::Pending && (!|providers|::bind(
+            inputs,
+            roots,
+            planning,
+            pages,
+            page_slabs,
+            @checked.resolved,
+            @checked.typed,
+            @mutable checked.lowered
+        ) || !|child_selections|::bind(retained_children, pages, page_slabs, @checked.resolved, @checked.typed, @mutable checked.lowered)) {
+        true -> |ir|::record_refusal(@mutable checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
+        false -> {}
+    };
+}
+
+machine bound_member_preparation(
+    checked: SourceCheck
+) -> |bound|::Preparation {
+    match checked {
+        SourceCheck::Finished { outcome,.. } -> {
+            match {
+                !(outcome in |frontend|::ParseThroughCheckResult::Complete) -> |bound|::Preparation::CheckFailed { outcome: outcome },
+                _ -> |bound|::Preparation::Ready
+            }
+        },
+        SourceCheck::ImportedResolution { source_id, refusal } -> |bound|::Preparation::ImportedResolution { source_id: source_id, refusal: refusal },
+        _ -> |bound|::Preparation::InvalidSources
     }
 }
 

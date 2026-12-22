@@ -2701,25 +2701,58 @@ public machine publish_selected_build(
                 id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
                 (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildPublication::MissingBody,
                 !check_workspace_lowered(workspace) -> BuildPublication::VerificationFailed,
-                _ -> {
-                    let admission: |build_receiver|::Admission = |build_receiver|::admit(
-                        @workspace.parsed.roots,
-                        entry,
-                        @workspace.resolved,
-                        @workspace.typed,
-                        symbol as u32
-                    );
-                    match admission {
-                        |build_receiver|::Admission::Refused { status } -> BuildPublication::ReceiverRefused { status: status },
-                        |build_receiver|::Admission::Admitted { build_symbol } ->
-                            match build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) && host != 0 {
-                                false -> BuildPublication::InvalidSelection,
-                                true -> publish_checked_build(id, symbol as u32, build_symbol as u32, host, workspace, publication, output)
-                            }
-                    }
-                }
+                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, output)
             }
         }
+    }
+}
+
+public machine publish_selected_build_in(
+    symbol: u64,
+    entry: @|resolve_batch|::ResolvedPage,
+    host: u8,
+    workspace: @mutable Stage06Workspace,
+    scratch: @mutable Stage06Scratch,
+    publication: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> BuildPublication
+    crashes? Trap {
+    // A failure before publication must invalidate the previous invocation.
+    publication.publication.boundaries.requests.entry_id = 0;
+    publication.publication.application_target = 0;
+    transition {
+        symbol == 0 || symbol >(workspace.resolved.symbol_count as u64) -> BuildPublication::MissingBody,
+        _ -> {
+            let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
+            let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
+            transition {
+                id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
+                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildPublication::MissingBody,
+                !check_lowered_in(@workspace.lowered, @workspace.typed, scratch, @mutable workspace.verdict) -> BuildPublication::VerificationFailed,
+                _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, output)
+            }
+        }
+    }
+}
+
+machine publish_admitted_build(
+    machine_id: u32,
+    symbol: u32,
+    entry: @|resolve_batch|::ResolvedPage,
+    host: u8,
+    workspace: @Stage06Workspace,
+    publication: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> BuildPublication
+    crashes? Trap {
+    let admission: |build_receiver|::Admission = |build_receiver|::admit(@workspace.parsed.roots, entry, @workspace.resolved, @workspace.typed, symbol);
+    match admission {
+        |build_receiver|::Admission::Refused { status } -> BuildPublication::ReceiverRefused { status: status },
+        |build_receiver|::Admission::Admitted { build_symbol } ->
+            match build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) && host != 0 {
+                false -> BuildPublication::InvalidSelection,
+                true -> publish_checked_build(machine_id, symbol, build_symbol as u32, host, workspace, publication, output)
+            }
     }
 }
 
