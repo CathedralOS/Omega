@@ -1,0 +1,134 @@
+// One-based links into the surviving instructions of this block. A new
+// definition cuts off accesses through that base and dates the new value.
+// A store discards all prior accesses, even through other bases.
+use {native_selected_instructions}/selected_instruction_program.omg as ir;
+
+const REGISTERS: u64 = |ir|::MAX_SELECTED_VREGS;
+const INSTRUCTIONS: u64 = |ir|::MAX_SELECTED_INSTRUCTIONS;
+
+public data Index {
+    head: [u64; REGISTERS];
+    defined: [u64; REGISTERS];
+    previous: [u64; INSTRUCTIONS];
+    barrier: u64;
+}
+
+public machine define(
+    index: @mutable Index,
+    reg: u64,
+    position: u64
+) {
+    match reg < REGISTERS {
+        true -> {
+            index.head[reg] = 0;
+            index.defined[reg] = position;
+        },
+        false -> {}
+    }
+}
+
+public machine record(
+    index: @mutable Index,
+    inst: |ir|::SelectedInstructionEntry,
+    cursor: u64
+)
+    requires cursor < INSTRUCTIONS {
+    let store: bool8 = inst.opcode == |ir|::SEL_OP_STORE_MEM;
+    let base: u64 = inst.source_left_vreg;
+    match store {
+        true -> {
+            index.barrier = cursor + 1;
+        },
+        false -> {}
+    };
+    match base < REGISTERS && inst.register_class == |ir|::SEL_REG_CLASS_GPR64 && (store || (inst.destination_vreg != base && (inst.high_result_vreg == 0
+            || inst.high_result_vreg != base))) {
+        true -> {
+            index.previous[cursor] = match store {
+                true -> 0,
+                false -> index.head[base]
+            };
+            index.head[base] = cursor + 1;
+        },
+        false -> {}
+    }
+}
+
+machine width(
+    bytes: u8
+) -> u8 {
+    match bytes == 0 {
+        true -> 8,
+        false -> bytes
+    }
+}
+
+machine replacement(
+    bytes: u8,
+    store: bool8
+) -> u8 {
+    match {
+        bytes == 8 || (!store && bytes < 8) -> |ir|::SEL_OP_COPY_I64,
+        bytes != 1 && bytes != 2 && bytes != 4 -> |ir|::SEL_OP_NOP,
+        bytes == 1 -> |ir|::SEL_OP_ZEXT_U8,
+        bytes == 2 -> |ir|::SEL_OP_ZEXT_U16,
+        _ -> |ir|::SEL_OP_ZEXT_U32
+    }
+}
+
+public machine forward(
+    index: @Index,
+    program: @mutable |ir|::SelectedInstructionProgram,
+    cursor: u64,
+    reuse_loads: bool8
+) -> bool8
+    requires cursor < INSTRUCTIONS {
+    let load: |ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let base: u64 = load.source_left_vreg;
+    match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && index.head[base] <= cursor {
+        true -> search(index, program, cursor, reuse_loads, load, index.head[base]),
+        false -> false
+    }
+
+    machine search(
+        facts: @Index,
+        selected: @mutable |ir|::SelectedInstructionProgram,
+        target: u64,
+        reuse: bool8,
+        request: |ir|::SelectedInstructionEntry,
+        link: u64
+    ) -> bool8
+        requires link <= target && target < INSTRUCTIONS
+        terminates by link {
+        transition link == 0 || link < facts.barrier {
+            true -> false,
+            false -> {
+                let row: u64 = link - 1;
+                let source: |ir|::SelectedInstructionEntry = selected.instructions[row];
+                let store: bool8 = source.opcode == |ir|::SEL_OP_STORE_MEM;
+                let value: u64 = match store {
+                    true -> source.source_right_vreg,
+                    false -> source.destination_vreg
+                };
+                let bytes: u8 = width(request.memory_width_bytes);
+                let op: u8 = replacement(bytes, store);
+                let next: u64 = facts.previous[row];
+                transition {
+                    (store || reuse) && source.memory_offset == request.memory_offset && width(source.memory_width_bytes) == bytes && value < REGISTERS && facts.defined[value] <= link && op != |ir|::SEL_OP_NOP -> {
+                        selected.instructions[target].opcode = op;
+                        selected.instructions[target].source_left_vreg = value;
+                        selected.instructions[target].source_right_vreg = 0;
+                        selected.instructions[target].immediate_value = 0;
+                        selected.instructions[target].memory_offset = 0;
+                        selected.instructions[target].memory_width_bytes = 0;
+                        selected.instructions[target].memory_offset_folded = false;
+                        selected.instructions[target].memory_direct_offset_required = false;
+                        true
+                    },
+                    next < link -> search(facts, selected, target, reuse, request, next),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
