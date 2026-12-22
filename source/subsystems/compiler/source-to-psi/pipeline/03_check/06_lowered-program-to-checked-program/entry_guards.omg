@@ -2,6 +2,7 @@ use result_fields.omg;
 // Entry conditions are matched against checked SSA, including the version
 // of each projected place. No algebraic reassociation across word operations.
 use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/value_origins.omg;
 use proofs/bounds/record_limits.omg;
 use proofs/bounds/projection_bounds.omg as projections;
@@ -1475,23 +1476,59 @@ machine shifted_difference_bound(
     machine_idx: u32,
     remaining: u32,
     start: u32,
-    upper: |ir|::GuardSubject
+    upper: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool8 {
     let rest: |ir|::LoweredInst = exact(program, verdict, remaining, |ir|::OP_SUB);
     let next: |ir|::LoweredInst = exact(program, verdict, start, |ir|::OP_ADD);
     transition {
-        rest.arg_b == 0 || next.arg_b == 0 -> false,
+        rest.arg_b == 0 || upper.local == 0 -> false,
         _ -> {
-            let base: u32 = before_step(program, verdict, next, rest.arg_b);
-            base != 0 && inherited_difference_bound(
-                program,
-                machine_idx,
-                |types|::TYPE_U64,
-                operand_subject(program, facts, rest.arg_a),
-                operand_subject(program, facts, base),
-                upper,
-                program.guard_count
-            )
+            let base: u32 = match next.arg_b != 0 {
+                true -> before_step(program, verdict, next, rest.arg_b),
+                false -> 0
+            };
+            transition base != 0 && inherited_difference_bound(
+                    program,
+                    machine_idx,
+                    |types|::TYPE_U64,
+                    operand_subject(program, facts, rest.arg_a),
+                    operand_subject(program, facts, base),
+                    upper,
+                    program.guard_count
+                ) {
+                true -> true,
+                false -> {
+                    let limit: |bounds|::Operand = prefix(program, facts, verdict, remaining, start, rest);
+                    |order_proof|::at_most(program, machine_idx, limit, upper.local, upper.is_length, branches, positive, negative)
+                }
+            }
+        }
+    }
+
+    // Starting at k with n - k elements fits when n is a checked
+    // prefix of this collection. A smaller start also fits. Recover
+    // repeated constant trims (n - 1) - 1 only from exact arithmetic.
+    machine prefix(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        remaining: u32,
+        start: u32,
+        rest: |ir|::LoweredInst
+    ) -> |bounds|::Operand {
+        transition same_scalar_operand(program, verdict, rest.arg_b, start) || within(verdict, start, 0) {
+            true -> |bounds|::affine_operand(program, facts, verdict, rest.arg_a),
+            false -> {
+                let count: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, |bounds|::unique_immutable_init(program, remaining));
+                let offset: |checks|::Interval = |bounds|::operand(program, facts, verdict, start).range;
+                match count.local != 0 && offset.known && offset.minimum >= 0 && offset.minimum <= offset.maximum && count.delta <= 0i128 -| offset.maximum {
+                    true -> |bounds|::Operand { local: count.local, .. },
+                    false -> |bounds|::Operand { .. }
+                }
+            }
         }
     }
 
@@ -1607,7 +1644,18 @@ machine difference_bound_proved(
         negative,
         limit
     ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guard_count) || (carrier == |types|::TYPE_U64
-        && !v_is_length && !l_is_length && shifted_difference_bound(program, facts, verdict, caller_machine_idx, v_arg, l_arg, u_subj))
+        && !v_is_length && !l_is_length && shifted_difference_bound(
+        program,
+        facts,
+        verdict,
+        caller_machine_idx,
+        v_arg,
+        l_arg,
+        u_subj,
+        branches,
+        positive,
+        negative
+    ))
 }
 
 public machine sum_bounded_by(

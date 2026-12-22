@@ -1,0 +1,107 @@
+// Offsets from exact arithmetic preserve the caller's parameter order.
+// A match supplies one argument at the join. Every incoming value must
+// satisfy the same bound before the callee can rely on it.
+use proofs/bounds/branch_bounds.omg as branches;
+use proofs/bounds/parameter_order.omg as order;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+
+machine at_most(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    definitions: @[u32],
+    offsets: @[u64],
+    sources: @[u64],
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_id: u32,
+    left: u64,
+    right: u64
+) -> bool8 {
+    let owner: u64 = (machine_id as u64) -| 1;
+    transition {
+        machine_id == 0 || machine_id > program.machine_count || owner >= program.machines.length -> false,
+        left == 0 || left > program.insts.length || left > definitions.length || left > program.inst_count as u64 -> false,
+        right == 0 || right > program.insts.length || right > program.inst_count as u64 -> false,
+        program.insts[left - 1].type_id != |types|::TYPE_U64 || program.insts[right - 1].type_id != |types|::TYPE_U64 -> false,
+        _ -> {
+            let upper: |branches|::Operand = |branches|::affine_operand(program, facts, verdict, right as u32);
+            transition {
+                upper.local == 0 -> false,
+                program.insts[left - 1].op != |ir|::OP_BLOCK_PARAM -> ordered(program, facts, verdict, owner, left as u32, upper),
+                _ -> {
+                    let row: |ir|::LoweredMachine = program.machines[owner];
+                    let tag: u64 = definitions[left - 1] as u64;
+                    let join: u64 = (row.block_start as u64) + tag;
+                    let previous: u64 = tag -| 1;
+                    transition {
+                        tag == 0 || tag > row.block_count as u64 || tag >= offsets.length || previous >= offsets.length -> false,
+                        join == 0 || join > program.blocks.length || join == row.entry_block as u64 || program.blocks[join - 1].inst_start as u64 != left - 1 ->
+                            false,
+                        _ -> {
+                            let start: u64 = offsets[previous];
+                            let end: u64 = offsets[tag];
+                            start < end && end <= sources.length && all_arrivals(program, facts, sources, verdict, owner, row, upper, start, end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ordered(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    owner: u64,
+    value: u32,
+    upper: |branches|::Operand
+) -> bool8 {
+    let lower: |branches|::Operand = |branches|::affine_operand(program, facts, verdict, value);
+    lower.local != 0 && lower.delta <= upper.delta && |order|::promised(
+        program,
+        |ir|::ParameterComparison {
+            owner: owner,
+            carrier: |types|::TYPE_U64,
+            relation: |ir|::ParameterRelation::LessOrEqual,
+            left: lower.local,
+            right: upper.local,
+            ..
+        }
+    )
+}
+
+machine all_arrivals(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    sources: @[u64],
+    verdict: @|checks|::CheckedProgramVerdict,
+    owner: u64,
+    row: |ir|::LoweredMachine,
+    upper: |branches|::Operand,
+    edge: u64,
+    end: u64
+) -> bool8
+    requires edge <= end && end <= sources.length
+    terminates by end - edge {
+    transition edge == end {
+        true -> true,
+        false -> {
+            let source: u64 = sources[edge];
+            let slot: u64 = (row.block_start as u64) +| source;
+            transition {
+                source >= row.block_count as u64 || slot >= program.blocks.length -> false,
+                _ -> {
+                    let jump: |ir|::LoweredBlock = program.blocks[slot];
+                    let value: u64 = jump.term_val_a as u64;
+                    transition {
+                        jump.terminator_kind != |ir|::TERM_JUMP || value == 0 || value > program.insts.length || value > program.inst_count as u64 -> false,
+                        program.insts[value - 1].type_id != |types|::TYPE_U64 || !ordered(program, facts, verdict, owner, jump.term_val_a, upper) -> false,
+                        _ -> all_arrivals(program, facts, sources, verdict, owner, row, upper, edge + 1, end)
+                    }
+                }
+            }
+        }
+    }
+}

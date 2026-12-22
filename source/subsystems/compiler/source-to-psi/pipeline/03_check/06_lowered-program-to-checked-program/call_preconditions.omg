@@ -1,3 +1,4 @@
+use proofs/bounds/argument_order.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
@@ -669,6 +670,7 @@ machine check_preconditions(
                 }
             }
         };
+        let against_length: bool8 = carrier == |lowered_types|::TYPE_U64 && !eff_left_length && eff_right_length;
         transition {
             |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0 || width == 0 || width > 64 ->
                 false,
@@ -678,6 +680,8 @@ machine check_preconditions(
                 true,
             same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
             sum_le_right || sub_le_right -> true,
+            carrier == |lowered_types|::TYPE_U64 && !eff_left_length && !eff_right_length && relation in |lpir|::ParameterRelation::LessOrEqual && |argument_order|::at_most(program, facts, @workspace.val_def_block[..], @workspace.pred_offsets[..], @workspace.pred_sources[..], verdict, caller_machine_idx, a_init, b_init) ->
+                true,
             relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, verdict, carrier, b_init, left_local) ->
                 true,
             !eff_left_length && !(relation in |lpir|::ParameterRelation::Equal) && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].type_id == carrier && (|index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, a_init as u32) || (relation in |lpir|::ParameterRelation::LessOrEqual && program.insts[a_init - 1].imm_u64 == 0u64 && (a_init - 1) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[a_init - 1] && |order_proof|::successor_base(program, program.insts[a_init - 1]) != 0u32 && |index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, |order_proof|::successor_base(program, program.insts[a_init - 1])))) ->
@@ -685,7 +689,9 @@ machine check_preconditions(
             eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
                 !(relation in |lpir|::ParameterRelation::Less),
             inherited_comparison(program, caller_machine_idx, carrier, relation, left_local, eff_left_length, right_local, eff_right_length) -> true,
-            carrier == |lowered_types|::TYPE_U64 && !eff_left_length && eff_right_length && !(relation in |lpir|::ParameterRelation::Equal) && block < |check_workspace|::MAX_MACHINE_BLOCKS && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, eff_right, eff_left) ->
+            against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && relation in |lpir|::ParameterRelation::LessOrEqual && |order_proof|::at_most(program, caller_machine_idx, |branch_bounds|::affine_operand(program, facts, verdict, eff_left), right_local, true, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
+                true,
+            against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && !(relation in |lpir|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, eff_right, eff_left) ->
                 true,
             _ -> {
                 let first: |cverdict|::Interval = match eff_left_length {

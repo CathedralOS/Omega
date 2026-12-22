@@ -193,9 +193,38 @@ machine below(
     positive: @|branches|::BlockSet,
     negative: @|branches|::BlockSet
 ) -> bool8 {
+    ordered(program, machine_id, value, target, true, edges, positive, negative)
+}
+
+// The end of a prefix may equal the collection length. Reuse the
+// same entry and path comparisons without relaxing strict index checks.
+machine at_most(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    value: |branches|::Operand,
+    local: u32,
+    length: bool8,
+    edges: @[|branches|::Branch],
+    positive: @|branches|::BlockSet,
+    negative: @|branches|::BlockSet
+) -> bool8 {
+    ordered(program, machine_id, value, Limit::Parameter { local: local, length: length }, false, edges, positive, negative)
+}
+
+machine ordered(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    value: |branches|::Operand,
+    target: Limit,
+    strict: bool8,
+    edges: @[|branches|::Branch],
+    positive: @|branches|::BlockSet,
+    negative: @|branches|::BlockSet
+) -> bool8 {
     let id: u64 = machine_id as u64;
     transition {
-        id == 0 || id > program.machines.length || machine_id > program.machine_count || value.local == 0 -> false,
+        id == 0 || id > program.machines.length || machine_id > program.machine_count -> false,
+        value.local == 0 && (strict || !value.range.known || value.range.minimum != value.range.maximum) -> false,
         _ -> {
             let row: |ir|::LoweredMachine = program.machines[id - 1];
             let query: Query = Query {
@@ -217,8 +246,10 @@ machine below(
                     // even when the program has no entry comparisons.
                     let direct: Bounds = close(program, query, seed(program, query, value, edges, positive, negative, Bounds { .. }, 0));
                     transition {
-                        (direct.below & mask) != 0 -> true,
-                        mask == 0 || value.delta != 1i128 -> false,
+                        matches(direct, mask, strict) -> true,
+                        mask == 0 -> false,
+                        via_parameter(program, query, direct, value, mask, strict, edges, positive, negative, 0) -> true,
+                        value.delta != 1i128 -> false,
                         _ -> {
                             // The affine operand comes from exact arithmetic.
                             // i < n proves i + 1 <= n. Only a guard on the
@@ -230,11 +261,77 @@ machine below(
                                 below: direct.below | (prior.below & direct.different),
                                 different: direct.different
                             };
-                            (close(program, query, advanced).below & mask) != 0
+                            let final_bounds: Bounds = close(program, query, advanced);
+                            matches(final_bounds, mask, strict) || (!strict && via_parameter(
+                                program,
+                                query,
+                                final_bounds,
+                                value,
+                                mask,
+                                strict,
+                                edges,
+                                positive,
+                                negative,
+                                0
+                            ))
                         }
                     }
                 }
             }
+        }
+    }
+
+    // An entry bound may precede the branch: a <= i and i < n.
+    // Require an ordered edge from a known upper bound. A guard
+    // distinguishing i from n alone does not establish i < n.
+    machine via_parameter(
+        program: @|ir|::LoweredProgram,
+        query: Query,
+        known: Bounds,
+        value: |branches|::Operand,
+        target: u64,
+        strict: bool8,
+        edges: @[|branches|::Branch],
+        positive: @|branches|::BlockSet,
+        negative: @|branches|::BlockSet,
+        index: u64
+    ) -> bool8
+        requires index <= query.count && query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
+        terminates by query.count - index {
+        transition {
+            index == query.count || known.at_most == 0 || (positive.limit == 0 && negative.limit == 0) -> false,
+            _ -> {
+                let position: u64 = 1u64 << index;
+                let slot: u64 = query.first + index;
+                let local: u32 = (slot + 1) as u32;
+                let proved: bool8 = match (known.at_most & position) != 0 && (local != value.local || value.delta != 0) {
+                    false -> false,
+                    true -> {
+                        let upper: |branches|::Operand = |branches|::Operand { local: local, .. };
+                        let bounds: Bounds = seed(program, query, upper, edges, positive, negative, Bounds { .. }, 0);
+                        let reached: u64 = match !strict || (known.below & position) != 0 {
+                            true -> bounds.at_most,
+                            false -> bounds.below | (bounds.at_most & known.different)
+                        };
+                        (reached & target) != 0
+                    }
+                };
+                transition proved {
+                    true -> true,
+                    false -> via_parameter(program, query, known, value, target, strict, edges, positive, negative, index + 1)
+                }
+            }
+        }
+    }
+
+    machine matches(
+        known: Bounds,
+        mask: u64,
+        strict: bool8
+    ) -> bool8 {
+        match strict {
+            true -> (known.below & mask) != 0,
+            false -> (known.at_most & mask) != 0
         }
     }
 

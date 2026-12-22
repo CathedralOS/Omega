@@ -898,6 +898,59 @@ public machine test_adjacent_read_requires_the_successor_inside_the_bound()
     );
 }
 
+public machine test_split_prefix_keeps_the_matching_collection_and_offset()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let precondition: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], n: u64) requires n <= a.length { transition n == 0 { true -> {}, false -> { let end: u64 = n - 1; transition end <= 1 { true -> {}, false -> take(a, 1, end - 1) } } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], n: u64, k: u64) requires n <= a.length { transition k <= n { true -> { take(a, k, a.length - k); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], n: u64) requires n <= a.length { transition n == 0 { true -> {}, false -> { let end: u64 = n - 1; transition end <= 1 { true -> {}, false -> take(a, 2, end - 1) } } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], m: u64, n: u64, k: u64) requires n <= m && m <= a.length { transition k <= n { true -> { take(a, k, n - k); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], n: u64, k: u64) { transition k <= n && n <= a.length { true -> { take(a, k, n - k); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], n: u64) requires n <= a.length { transition n == 0 { true -> {}, false -> { let end: u64 = n - 1; transition end <= 1 { true -> {}, false -> take(a, 1, n) } } } }",
+        precondition,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], b: @[u32], n: u64) requires n <= a.length { transition n == 0 { true -> {}, false -> { let end: u64 = n - 1; transition end <= 1 { true -> {}, false -> take(b, 1, end - 1) } } } }",
+        precondition,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine start(a: @[u32], n: u64, k: u64) { transition k <= n && k <= a.length { true -> { take(a, k, n - k); }, false -> {} } }",
+        precondition,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i < a.length && n <= a.length - i {} machine start(a: @[u32], n: u64, k: u64) requires n <= a.length { transition k <= n { true -> { take(a, k, n - k); }, false -> {} } }",
+        precondition,
+        @mutable workspace
+    );
+}
+
 public machine test_remaining_length_follows_the_same_exact_step()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
@@ -1420,6 +1473,47 @@ public machine test_ordered_parameters_require_all_actual_values_to_fit()
     expect("machine f(x: u8, y: u8) requires x <= y { } machine g(a: u8, b: u8) requires a <= 5, b >= 4 { f(a, b); }", fail, @mutable workspace);
     expect("machine f(x: u8, y: u8) requires x < y && y < 10 { } machine g() { f(2, 10); }", fail, @mutable workspace);
     expect("machine f(x: u64, y: u64) requires x < y { } machine g(a: u64, b: u64) { f(a, b); }", fail, @mutable workspace);
+}
+
+public machine test_accumulator_steps_respect_the_guard_and_every_incoming_value()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Row [copy] { has_declaration: bool8; has_value: bool8; } machine count_bad_reads(rs: @[Row], idx: u64, acc: u64) -> u64 requires idx <= rs.length && acc <= idx terminates by rs.length - idx { transition idx < rs.length { true -> { let r: Row = rs[idx]; let next: u64 = match !r.has_declaration || !r.has_value { true -> acc + 1u64, _ -> acc }; count_bad_reads(rs, idx + 1u64, next) }, _ -> acc } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine inc(rs: @[u8], idx: u64, acc: u64) -> u64 requires acc <= idx { match idx < rs.length { true -> acc + 1, false -> acc } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine inc(rs: @[u8], idx: u64, acc: u64) -> u64 requires acc <= idx { match idx <= rs.length { true -> acc + 1, false -> acc } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "machine count(rs: @[u8], idx: u64, acc: u64) -> u64 requires idx <= rs.length && acc <= idx terminates by rs.length - idx { transition idx < rs.length { true -> { let next: u64 = match rs[idx] == 0 { true -> acc + 2u64, _ -> acc }; count(rs, idx + 1u64, next) }, _ -> acc } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "machine take(i: u64, n: u64) requires n <= i {} machine use_bound(idx: u64, acc: u64, end: u64, cond: bool8) requires acc <= idx && idx < end { let next: u64 = match cond { true -> acc + 1, false -> acc }; take(idx + 1, next); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(i: u64, n: u64) requires n <= i {} machine use_bound(idx: u64, acc: u64, end: u64, cond: bool8) requires acc <= idx && idx < end { let next: u64 = match cond { true -> acc + 1, false -> end }; take(idx + 1, next); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(i: u64, n: u64) requires n <= i {} machine use_bound(idx: u64, acc: u64, end: u64, cond: bool8) requires acc <= idx && idx < end { let next: u64 = match cond { true -> acc + 1, false -> acc }; take(idx, next); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
 }
 
 public machine test_parameter_order_on_the_call_edge()
