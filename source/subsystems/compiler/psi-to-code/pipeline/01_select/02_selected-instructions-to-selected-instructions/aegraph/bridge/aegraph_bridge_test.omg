@@ -34,7 +34,6 @@ public data TestBufs {
     alg_ws: |av|::AlgebraWorkspace;
     mix_ws: |pir|::MixedWorkspace;
     preg_ws: |prr|::PackedRegionWorkspace;
-    kb_ws: |kb|::KnownBitsWorkspace;
     bind_ws: |ba|::BindingsWorkspace;
     visit_ws: |va|::VisitsWorkspace;
     sealed_ws: |sa|::SealedAuditWorkspace;
@@ -5003,7 +5002,7 @@ machine mk_kb_class(
 }
 
 machine has_kb_union_loop(
-    ws: @|kb|::KnownBitsWorkspace,
+    items: @[|kb|::KnownBitsUnion],
     entry_index: u64,
     count: u64,
     class_id: u32,
@@ -5011,12 +5010,12 @@ machine has_kb_union_loop(
 ) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
-    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+    match entry_index < count && entry_index < items.length {
         true -> {
-            let item: |kb|::KnownBitsUnion = ws.unions[entry_index];
+            let item: |kb|::KnownBitsUnion = items[entry_index];
             match item.class_id == class_id && item.target_class == target_class {
                 true -> true,
-                false -> has_kb_union_loop(ws, entry_index + 1u64, count, class_id, target_class)
+                false -> has_kb_union_loop(items, entry_index + 1u64, count, class_id, target_class)
             }
         },
         false -> false
@@ -5024,43 +5023,43 @@ machine has_kb_union_loop(
 }
 
 machine has_kb_union_for_class_loop(
-    ws: @|kb|::KnownBitsWorkspace,
+    items: @[|kb|::KnownBitsUnion],
     entry_index: u64,
     count: u64,
     class_id: u32
 ) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
-    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+    match entry_index < count && entry_index < items.length {
         true ->
-            match ws.unions[entry_index].class_id == class_id {
+            match items[entry_index].class_id == class_id {
                 true -> true,
-                false -> has_kb_union_for_class_loop(ws, entry_index + 1u64, count, class_id)
+                false -> has_kb_union_for_class_loop(items, entry_index + 1u64, count, class_id)
             },
         false -> false
     }
 }
 
 machine has_kb_equiv_for_class_loop(
-    ws: @|kb|::KnownBitsWorkspace,
+    items: @[|kb|::KnownBitsEquiv],
     entry_index: u64,
     count: u64,
     class_id: u32
 ) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
-    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+    match entry_index < count && entry_index < items.length {
         true ->
-            match ws.equivs[entry_index].class_id == class_id {
+            match items[entry_index].class_id == class_id {
                 true -> true,
-                false -> has_kb_equiv_for_class_loop(ws, entry_index + 1u64, count, class_id)
+                false -> has_kb_equiv_for_class_loop(items, entry_index + 1u64, count, class_id)
             },
         false -> false
     }
 }
 
 machine has_kb_const_equiv_loop(
-    ws: @|kb|::KnownBitsWorkspace,
+    items: @[|kb|::KnownBitsEquiv],
     entry_index: u64,
     count: u64,
     class_id: u32,
@@ -5068,12 +5067,12 @@ machine has_kb_const_equiv_loop(
 ) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
-    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+    match entry_index < count && entry_index < items.length {
         true -> {
-            let item: |kb|::KnownBitsEquiv = ws.equivs[entry_index];
+            let item: |kb|::KnownBitsEquiv = items[entry_index];
             match item.class_id == class_id && item.op_kind == |kb|::KB_OP_CONST && item.const_value == const_value {
                 true -> true,
-                false -> has_kb_const_equiv_loop(ws, entry_index + 1u64, count, class_id, const_value)
+                false -> has_kb_const_equiv_loop(items, entry_index + 1u64, count, class_id, const_value)
             }
         },
         false -> false
@@ -5081,7 +5080,7 @@ machine has_kb_const_equiv_loop(
 }
 
 machine has_kb_or_equiv_loop(
-    ws: @|kb|::KnownBitsWorkspace,
+    items: @[|kb|::KnownBitsEquiv],
     entry_index: u64,
     count: u64,
     class_id: u32,
@@ -5090,13 +5089,13 @@ machine has_kb_or_equiv_loop(
 ) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
-    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+    match entry_index < count && entry_index < items.length {
         true -> {
-            let item: |kb|::KnownBitsEquiv = ws.equivs[entry_index];
+            let item: |kb|::KnownBitsEquiv = items[entry_index];
             let matches_args: bool8 = (item.arg0 == arg0 && item.arg1 == arg1) || (item.arg0 == arg1 && item.arg1 == arg0);
             match item.class_id == class_id && item.op_kind == |kb|::KB_OP_OR && matches_args {
                 true -> true,
-                false -> has_kb_or_equiv_loop(ws, entry_index + 1u64, count, class_id, arg0, arg1)
+                false -> has_kb_or_equiv_loop(items, entry_index + 1u64, count, class_id, arg0, arg1)
             }
         },
         false -> false
@@ -5322,14 +5321,26 @@ public machine test_known_bits_and_entry_ranges(
         mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 4u32, 0u32, 0u64, 0u32, 0u8, 8u8)
     ];
     let sm_canon: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32];
-    |kb|::collect_known_bits(@sm_classes[..], @sm_nodes[..], @sm_canon[..], @mutable bufs.kb_ws);
-    let sm_unions: u64 = bufs.kb_ws.union_count;
-    let sm_equivs: u64 = bufs.kb_ws.equiv_count;
-    require_true(sm_unions <= |kb|::KB_MAX_OUTPUTS && sm_equivs <= |kb|::KB_MAX_OUTPUTS);
-    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, sm_unions, 3u32, 1u32));
-    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, sm_unions, 4u32));
-    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, sm_equivs, 4u32));
-    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, sm_equivs, 5u32, 0u64));
+    mutable sm_collected_facts: [|kb|::KnownBits; 6];
+    mutable sm_visits: [|kb|::KnownBitsVisit; 6];
+    mutable sm_equivs_out: [|kb|::KnownBitsEquiv; 16];
+    mutable sm_unions_out: [|kb|::KnownBitsUnion; 16];
+    let sm_collection: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @sm_classes[..],
+        @sm_nodes[..],
+        @sm_canon[..],
+        @mutable sm_collected_facts[..],
+        @mutable sm_visits[..],
+        @mutable sm_equivs_out[..],
+        @mutable sm_unions_out[..]
+    );
+    require_true(sm_collection.ok);
+    let sm_unions: u64 = sm_collection.union_count;
+    let sm_equivs: u64 = sm_collection.equiv_count;
+    require_true(has_kb_union_loop(@sm_unions_out[..], 0u64, sm_unions, 3u32, 1u32));
+    require_true(!has_kb_union_for_class_loop(@sm_unions_out[..], 0u64, sm_unions, 4u32));
+    require_true(!has_kb_equiv_for_class_loop(@sm_equivs_out[..], 0u64, sm_equivs, 4u32));
+    require_true(has_kb_const_equiv_loop(@sm_equivs_out[..], 0u64, sm_equivs, 5u32, 0u64));
 
     // 5. Disjoint fields admit `Or` for `Add` and `Xor`, while overlapping fields do not (`known_bits.rs:316`).
     let dj_classes: [|kb|::KnownBitsClassInfo; 6] = [
@@ -5348,12 +5359,24 @@ public machine test_known_bits_and_entry_ranges(
         mk_kb_node(|kb|::KB_OP_XOR, 2u8, 2u32, 1u32, 0u64, 0u32, 0u8, 0u8),
         mk_kb_node(|kb|::KB_OP_ADD, 2u8, 0u32, 1u32, 0u64, 0u32, 0u8, 0u8)
     ];
-    |kb|::collect_known_bits(@dj_classes[..], @dj_nodes[..], @sm_canon[..], @mutable bufs.kb_ws);
-    let dj_equivs: u64 = bufs.kb_ws.equiv_count;
-    require_true(dj_equivs <= |kb|::KB_MAX_OUTPUTS);
-    require_true(has_kb_or_equiv_loop(@bufs.kb_ws, 0u64, dj_equivs, 3u32, 2u32, 1u32));
-    require_true(has_kb_or_equiv_loop(@bufs.kb_ws, 0u64, dj_equivs, 4u32, 2u32, 1u32));
-    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, dj_equivs, 5u32));
+    mutable dj_collected_facts: [|kb|::KnownBits; 6];
+    mutable dj_visits: [|kb|::KnownBitsVisit; 6];
+    mutable dj_equivs_out: [|kb|::KnownBitsEquiv; 16];
+    mutable dj_unions_out: [|kb|::KnownBitsUnion; 16];
+    let dj_collection: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @dj_classes[..],
+        @dj_nodes[..],
+        @sm_canon[..],
+        @mutable dj_collected_facts[..],
+        @mutable dj_visits[..],
+        @mutable dj_equivs_out[..],
+        @mutable dj_unions_out[..]
+    );
+    require_true(dj_collection.ok);
+    let dj_equivs: u64 = dj_collection.equiv_count;
+    require_true(has_kb_or_equiv_loop(@dj_equivs_out[..], 0u64, dj_equivs, 3u32, 2u32, 1u32));
+    require_true(has_kb_or_equiv_loop(@dj_equivs_out[..], 0u64, dj_equivs, 4u32, 2u32, 1u32));
+    require_true(!has_kb_equiv_for_class_loop(@dj_equivs_out[..], 0u64, dj_equivs, 5u32));
 
     // 6. Known one and zero operands eliminate only identities (`known_bits.rs:335`).
     let id_classes: [|kb|::KnownBitsClassInfo; 7] = [
@@ -5375,12 +5398,24 @@ public machine test_known_bits_and_entry_ranges(
         mk_kb_node(|kb|::KB_OP_XOR, 2u8, 0u32, 5u32, 0u64, 0u32, 0u8, 0u8)
     ];
     let id_canon: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
-    |kb|::collect_known_bits(@id_classes[..], @id_nodes[..], @id_canon[..], @mutable bufs.kb_ws);
-    let id_unions: u64 = bufs.kb_ws.union_count;
-    require_true(id_unions <= |kb|::KB_MAX_OUTPUTS);
-    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, id_unions, 3u32, 2u32));
-    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, id_unions, 6u32, 0u32));
-    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, id_unions, 4u32));
+    mutable id_collected_facts: [|kb|::KnownBits; 7];
+    mutable id_visits: [|kb|::KnownBitsVisit; 7];
+    mutable id_equivs_out: [|kb|::KnownBitsEquiv; 16];
+    mutable id_unions_out: [|kb|::KnownBitsUnion; 16];
+    let id_collection: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @id_classes[..],
+        @id_nodes[..],
+        @id_canon[..],
+        @mutable id_collected_facts[..],
+        @mutable id_visits[..],
+        @mutable id_equivs_out[..],
+        @mutable id_unions_out[..]
+    );
+    require_true(id_collection.ok);
+    let id_unions: u64 = id_collection.union_count;
+    require_true(has_kb_union_loop(@id_unions_out[..], 0u64, id_unions, 3u32, 2u32));
+    require_true(has_kb_union_loop(@id_unions_out[..], 0u64, id_unions, 6u32, 0u32));
+    require_true(!has_kb_union_for_class_loop(@id_unions_out[..], 0u64, id_unions, 4u32));
 
     // 7. Complementary proofs from equivalent nodes reach parents; vector class skipped (`known_bits.rs:436`).
     //    Also place parent classes before child classes to test topological ordering!
@@ -5408,12 +5443,24 @@ public machine test_known_bits_and_entry_ranges(
         mk_kb_node(|kb|::KB_OP_VECTOR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8)
     ];
     let cp_canon: [u32; 8] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32];
-    |kb|::collect_known_bits(@cp_classes[..], @cp_nodes[..], @cp_canon[..], @mutable bufs.kb_ws);
-    let cp_equivs: u64 = bufs.kb_ws.equiv_count;
-    require_true(cp_equivs <= |kb|::KB_MAX_OUTPUTS);
-    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, cp_equivs, 0u32, 0u64));
-    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, cp_equivs, 1u32, 1u64));
-    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, cp_equivs, 7u32));
+    mutable cp_collected_facts: [|kb|::KnownBits; 8];
+    mutable cp_visits: [|kb|::KnownBitsVisit; 8];
+    mutable cp_equivs_out: [|kb|::KnownBitsEquiv; 16];
+    mutable cp_unions_out: [|kb|::KnownBitsUnion; 16];
+    let cp_collection: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @cp_classes[..],
+        @cp_nodes[..],
+        @cp_canon[..],
+        @mutable cp_collected_facts[..],
+        @mutable cp_visits[..],
+        @mutable cp_equivs_out[..],
+        @mutable cp_unions_out[..]
+    );
+    require_true(cp_collection.ok);
+    let cp_equivs: u64 = cp_collection.equiv_count;
+    require_true(has_kb_const_equiv_loop(@cp_equivs_out[..], 0u64, cp_equivs, 0u32, 0u64));
+    require_true(has_kb_const_equiv_loop(@cp_equivs_out[..], 0u64, cp_equivs, 1u32, 1u64));
+    require_true(!has_kb_equiv_for_class_loop(@cp_equivs_out[..], 0u64, cp_equivs, 7u32));
 
     // 8. EntryRanges incoming & normalized (`entry_ranges.rs`).
     let param_ranges: [|kb|::EntryParameterRange; 2] = [
@@ -8740,18 +8787,30 @@ public machine test_known_bits_contradictory_masks_fail_closed(
         mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8)
     ];
     let canon: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
-    |kb|::collect_known_bits(@classes[..], @nodes[..], @canon[..], @mutable bufs.kb_ws);
+    mutable collected_facts: [|kb|::KnownBits; 5];
+    mutable visits: [|kb|::KnownBitsVisit; 5];
+    mutable equivs_out: [|kb|::KnownBitsEquiv; 16];
+    mutable unions_out: [|kb|::KnownBitsUnion; 16];
+    let collection: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @classes[..],
+        @nodes[..],
+        @canon[..],
+        @mutable collected_facts[..],
+        @mutable visits[..],
+        @mutable equivs_out[..],
+        @mutable unions_out[..]
+    );
+    require_true(collection.ok);
 
-    let equiv_count: u64 = bufs.kb_ws.equiv_count;
-    let union_count: u64 = bufs.kb_ws.union_count;
-    require_true(equiv_count <= |kb|::KB_MAX_OUTPUTS && union_count <= |kb|::KB_MAX_OUTPUTS);
-    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[0u64], |kb|::known_bits_unknown()));
-    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[1u64], |kb|::known_bits_unknown()));
-    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, equiv_count, 0u32));
-    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, equiv_count, 1u32));
-    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, equiv_count, 2u32));
-    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, union_count, 2u32));
-    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, equiv_count, 3u32, 4u64));
+    let equiv_count: u64 = collection.equiv_count;
+    let union_count: u64 = collection.union_count;
+    require_true(|kb|::known_bits_equal(collected_facts[0u64], |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(collected_facts[1u64], |kb|::known_bits_unknown()));
+    require_true(!has_kb_equiv_for_class_loop(@equivs_out[..], 0u64, equiv_count, 0u32));
+    require_true(!has_kb_equiv_for_class_loop(@equivs_out[..], 0u64, equiv_count, 1u32));
+    require_true(!has_kb_equiv_for_class_loop(@equivs_out[..], 0u64, equiv_count, 2u32));
+    require_true(!has_kb_union_for_class_loop(@unions_out[..], 0u64, union_count, 2u32));
+    require_true(has_kb_const_equiv_loop(@equivs_out[..], 0u64, equiv_count, 3u32, 4u64));
 }
 
 public machine test_known_bits_projection_width_contract_parity(
@@ -8818,19 +8877,31 @@ public machine test_known_bits_projection_width_contract_parity(
         mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8)
     ];
     let canon: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32];
-    |kb|::collect_known_bits(@classes[..], @nodes[..], @canon[..], @mutable bufs.kb_ws);
+    mutable collected_facts: [|kb|::KnownBits; 6];
+    mutable visits: [|kb|::KnownBitsVisit; 6];
+    mutable equivs_out: [|kb|::KnownBitsEquiv; 16];
+    mutable unions_out: [|kb|::KnownBitsUnion; 16];
+    let collection: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @classes[..],
+        @nodes[..],
+        @canon[..],
+        @mutable collected_facts[..],
+        @mutable visits[..],
+        @mutable equivs_out[..],
+        @mutable unions_out[..]
+    );
+    require_true(collection.ok);
 
-    let ucount: u64 = bufs.kb_ws.union_count;
-    let ecount: u64 = bufs.kb_ws.equiv_count;
-    require_true(ucount <= |kb|::KB_MAX_OUTPUTS && ecount <= |kb|::KB_MAX_OUTPUTS);
-    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, ucount, 1u32, 0u32));
-    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, ucount, 2u32, 0u32));
-    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, ucount, 3u32));
-    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, ucount, 4u32));
-    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, ucount, 5u32));
-    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[3u64], |kb|::known_bits_unknown()));
-    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[4u64], |kb|::known_bits_unknown()));
-    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[5u64], |kb|::known_bits_unknown()));
+    let ucount: u64 = collection.union_count;
+    let ecount: u64 = collection.equiv_count;
+    require_true(has_kb_union_loop(@unions_out[..], 0u64, ucount, 1u32, 0u32));
+    require_true(has_kb_union_loop(@unions_out[..], 0u64, ucount, 2u32, 0u32));
+    require_true(!has_kb_union_for_class_loop(@unions_out[..], 0u64, ucount, 3u32));
+    require_true(!has_kb_union_for_class_loop(@unions_out[..], 0u64, ucount, 4u32));
+    require_true(!has_kb_union_for_class_loop(@unions_out[..], 0u64, ucount, 5u32));
+    require_true(|kb|::known_bits_equal(collected_facts[3u64], |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(collected_facts[4u64], |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(collected_facts[5u64], |kb|::known_bits_unknown()));
 }
 
 public machine test_wired_all_aegraph_bridge_entrypoints(
@@ -8868,10 +8939,10 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
     require_true(!|fd|::flow_classify_comparison(empty_flow_cmp).valid);
 
     // 5. analysis/known_bits_and_entry_ranges
-    let kb_c: |kb|::KnownBits = |abe|::ab_known_bits_constant(0xFFu64);
-    let kb_u: |kb|::KnownBits = |abe|::ab_known_bits_unknown();
-    require_true(|abe|::ab_known_bits_equal(kb_c, |abe|::ab_known_bits_constant(0xFFu64)));
-    require_true(!|abe|::ab_known_bits_equal(kb_c, kb_u));
+    let kb_c: |kb|::KnownBits = |kb|::known_bits_constant(0xFFu64);
+    let kb_u: |kb|::KnownBits = |kb|::known_bits_unknown();
+    require_true(|kb|::known_bits_equal(kb_c, |kb|::known_bits_constant(0xFFu64)));
+    require_true(!|kb|::known_bits_equal(kb_c, kb_u));
 
     // 6. analysis/region_partition
     require_true(|abe|::ab_row_safe_for_live_units(0x1u64, 0x2u64));
@@ -9463,21 +9534,21 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
     }
 }
 
-public machine test_known_bits_unbounded_slices(
+public machine test_known_bits_postorder_and_capacity(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
     crashes? Trap {
-    // 80 e-classes (> legacy KB_MAX_CLASSES = 64):
+    // 80 e-classes with 308 nodes.
     //   class 0: Const(0x0F)
     //   class 1: OtherGpr with range [0..255] (known_zeros = ~0xFF)
     //   class 2: SHL_IMM(class 1, 4) (low 4 bits known zero -> disjoint from 0x0F)
     //   class 3: Const(0xFF)
     //   classes 4..79 (76 classes, 4 nodes each):
     //     - ADD(0, 2) -> disjoint bits -> emits KB_OP_OR equiv
-    //     - XOR(0, 2) -> disjoint bits -> emits KB_OP_OR equiv (152 total equivs > KB_MAX_OUTPUTS = 128!)
+    //     - XOR(0, 2) -> disjoint bits -> emits KB_OP_OR equiv (152 total equivs)
     //     - AND(1, 3) -> identity -> emits union to class 1
-    //     - ZEXT(1, width=8) -> identity -> emits union to class 1 (152 total unions > KB_MAX_OUTPUTS = 128!)
+    //     - ZEXT(1, width=8) -> identity -> emits union to class 1 (152 total unions)
     mutable classes: [|kb|::KnownBitsClassInfo; 80];
     mutable nodes: [|kb|::KnownBitsNode; 308];
     mutable canon: [u32; 80];
@@ -9570,79 +9641,110 @@ public machine test_known_bits_unbounded_slices(
     fill_76_classes(@mutable classes[..], @mutable nodes[..], @mutable canon[..], 4u64);
 
     mutable facts: [|kb|::KnownBits; 80];
-    mutable topo_state: [u8; 80];
-    mutable stack_class: [u32; 80];
-    mutable stack_cursor: [u32; 80];
-    mutable stack_slot: [u8; 80];
-    mutable topo_order: [u32; 80];
+    mutable visits: [|kb|::KnownBitsVisit; 80];
     mutable equivs: [|kb|::KnownBitsEquiv; 160];
     mutable unions: [|kb|::KnownBitsUnion; 160];
 
-    let res: |kb|::KnownBitsSliceResult = |abe|::ab_collect_known_bits_slice(
+    let res: |kb|::KnownBitsResult = |kb|::collect_known_bits(
         @classes[..],
         @nodes[..],
         @canon[..],
         @mutable facts[..],
-        @mutable topo_state[..],
-        @mutable stack_class[..],
-        @mutable stack_cursor[..],
-        @mutable stack_slot[..],
-        @mutable topo_order[..],
+        @mutable visits[..],
         @mutable equivs[..],
         @mutable unions[..]
     );
-    require_true(res.ok && !res.overflowed && res.topo_order_count == 80u64 && res.equiv_count == 152u64 && res.union_count == 152u64);
+    require_true(res.ok && !res.overflowed && res.visited == 80u64 && res.equiv_count == 152u64 && res.union_count == 152u64);
     require_true(facts[79u64].known_ones == 0x0Fu64);
     require_true(equivs[151u64].class_id == 79u32 && equivs[151u64].op_kind == |kb|::KB_OP_OR);
     require_true(unions[151u64].class_id == 79u32 && unions[151u64].target_class == 1u32);
 
     // Negative twin 1: undersized per-class workspace slice fails closed.
-    let small_facts: |kb|::KnownBitsSliceResult = |kb|::collect_known_bits_slice(
+    let small_facts: |kb|::KnownBitsResult = |kb|::collect_known_bits(
         @classes[..],
         @nodes[..],
         @canon[..],
         @mutable facts[0u64..79u64],
-        @mutable topo_state[..],
-        @mutable stack_class[..],
-        @mutable stack_cursor[..],
-        @mutable stack_slot[..],
-        @mutable topo_order[..],
+        @mutable visits[..],
         @mutable equivs[..],
         @mutable unions[..]
     );
-    require_true(!small_facts.ok && small_facts.overflowed && small_facts.topo_order_count == 0u64);
+    require_true(!small_facts.ok && small_facts.overflowed && small_facts.visited == 0u64);
 
     // Negative twin 2: undersized equivs output slice reports overflow fail-closed.
-    let small_equivs: |kb|::KnownBitsSliceResult = |kb|::collect_known_bits_slice(
+    let small_equivs: |kb|::KnownBitsResult = |kb|::collect_known_bits(
         @classes[..],
         @nodes[..],
         @canon[..],
         @mutable facts[..],
-        @mutable topo_state[..],
-        @mutable stack_class[..],
-        @mutable stack_cursor[..],
-        @mutable stack_slot[..],
-        @mutable topo_order[..],
+        @mutable visits[..],
         @mutable equivs[0u64..100u64],
         @mutable unions[..]
     );
     require_true(!small_equivs.ok && small_equivs.overflowed && small_equivs.equiv_count == 100u64 && small_equivs.union_count == 152u64);
 
     // Negative twin 3: undersized unions output slice reports overflow fail-closed.
-    let small_unions: |kb|::KnownBitsSliceResult = |kb|::collect_known_bits_slice(
+    let small_unions: |kb|::KnownBitsResult = |kb|::collect_known_bits(
         @classes[..],
         @nodes[..],
         @canon[..],
         @mutable facts[..],
-        @mutable topo_state[..],
-        @mutable stack_class[..],
-        @mutable stack_cursor[..],
-        @mutable stack_slot[..],
-        @mutable topo_order[..],
+        @mutable visits[..],
         @mutable equivs[..],
         @mutable unions[0u64..100u64]
     );
     require_true(!small_unions.ok && small_unions.overflowed && small_unions.equiv_count == 152u64 && small_unions.union_count == 100u64);
+
+    let short: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @classes[..],
+        @nodes[..],
+        @canon[..],
+        @mutable facts[..],
+        @mutable visits[..79],
+        @mutable equivs[..],
+        @mutable unions[..]
+    );
+    require_true(!short.ok && short.overflowed && short.visited == 0);
+    // A forward reference enters class 1 before class 0. The back
+    // edge to the unfinished parent reads only the cleared facts.
+    nodes[0] = mk_kb_node(|kb|::KB_OP_NOT, 1, 1, 0, 0, 0, 0, 0);
+    nodes[1] = mk_kb_node(|kb|::KB_OP_NOT, 1, 0, 0, 0, 0, 0, 0);
+    classes[0] = |kb|::KnownBitsClassInfo { nodes_len: 1, .. };
+    classes[1] = |kb|::KnownBitsClassInfo { nodes_start: 1, nodes_len: 1, .. };
+    let cycle: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @classes[..2],
+        @nodes[..2],
+        @canon[..2],
+        @mutable facts[..],
+        @mutable visits[..],
+        @mutable equivs[..0],
+        @mutable unions[..0]
+    );
+    require_true(cycle.ok && cycle.visited == 2);
+    require_true(|kb|::known_bits_equal(facts[0], |kb|::known_bits_unknown()) && |kb|::known_bits_equal(facts[1], |kb|::known_bits_unknown()));
+    nodes[1] = mk_kb_node(|kb|::KB_OP_CONST, 0, 0, 0, 0x0Fu64, 0, 0, 0);
+    classes[1].has_const_val = true;
+    let forward: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @classes[..2],
+        @nodes[..2],
+        @canon[..2],
+        @mutable facts[..],
+        @mutable visits[..],
+        @mutable equivs[..],
+        @mutable unions[..]
+    );
+    require_true(forward.ok && forward.visited == 2 && forward.equiv_count == 1);
+    require_true(facts[0].known_zeros == 0x0Fu64 && facts[1].known_ones == 0x0Fu64);
+    let malformed: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+        @classes[..2],
+        @nodes[..1],
+        @canon[..2],
+        @mutable facts[..],
+        @mutable visits[..],
+        @mutable equivs[..],
+        @mutable unions[..]
+    );
+    require_true(!malformed.ok && !malformed.overflowed);
 
     machine fill_76_classes(
         out_classes: @mutable [|kb|::KnownBitsClassInfo],

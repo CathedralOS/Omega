@@ -9,8 +9,6 @@
 // registers and binds proved ranges to the exact entry-block extension that
 // normalizes each narrow parameter.
 
-public const KB_MAX_CLASSES: u64 = 64u64;
-public const KB_MAX_OUTPUTS: u64 = 128u64;
 public const ALL_ONES_U64: u64 = 0xFFFFFFFFFFFFFFFFu64;
 
 public const KB_OP_OTHER_GPR: u8 = 0u8;
@@ -28,10 +26,6 @@ public const KB_OP_SHR_S_IMM: u8 = 11u8;
 public const KB_OP_EXTRACT_BITS: u8 = 12u8;
 public const KB_OP_AND_MASK: u8 = 13u8;
 public const KB_OP_ZEXT: u8 = 14u8;
-
-public const KB_TOPO_UNVISITED: u8 = 0u8;
-public const KB_TOPO_VISITING: u8 = 1u8;
-public const KB_TOPO_VISITED: u8 = 2u8;
 
 public const ENTRY_ORIGIN_OTHER: u8 = 0u8;
 public const ENTRY_ORIGIN_PARAMETER: u8 = 1u8;
@@ -89,33 +83,19 @@ public data KnownBitsUnion [copy] {
     target_class: u32;
 }
 
-public data KnownBitsWorkspace {
-    facts: [KnownBits; 64];
-    topo_state: [u8; 64];
-    topo_stack_class: [u32; 64];
-    topo_stack_node_cursor: [u32; 64];
-    topo_stack_child_slot: [u8; 64];
-    topo_order: [u32; 64];
-    topo_order_count: u64;
-    equivs: [KnownBitsEquiv; 128];
-    equiv_count: u64;
-    unions: [KnownBitsUnion; 128];
-    union_count: u64;
+public data KnownBitsVisit [copy] {
+    seen: bool8;
+    parent: u64;
+    node: u32;
+    child: u8;
 }
 
-public data KnownBitsSliceResult [copy] {
+public data KnownBitsResult [copy] {
     ok: bool8;
     overflowed: bool8;
-    topo_order_count: u64;
+    visited: u64;
     equiv_count: u64;
     union_count: u64;
-}
-
-data KnownBitsSliceCounts [copy] {
-    topo_order_count: u64;
-    equiv_count: u64;
-    union_count: u64;
-    overflowed: bool8;
 }
 
 public data EntryRangeConfig [copy] {
@@ -536,9 +516,9 @@ public machine valid_projection_width(
     }
 }
 
-machine push_equiv_slice(
+machine push_equiv(
     equivs: @mutable [KnownBitsEquiv],
-    counts: @mutable KnownBitsSliceCounts,
+    counts: @mutable KnownBitsResult,
     class_id: u32,
     op_kind: u8,
     arg0: u32,
@@ -563,9 +543,9 @@ machine push_equiv_slice(
     };
 }
 
-machine push_union_slice(
+machine push_union(
     unions: @mutable [KnownBitsUnion],
-    counts: @mutable KnownBitsSliceCounts,
+    counts: @mutable KnownBitsResult,
     class_id: u32,
     target_class: u32
 ) {
@@ -596,14 +576,14 @@ machine is_binary_identity(
     }
 }
 
-machine collect_identities_for_node_slice(
+machine collect_identities_for_node(
     node: KnownBitsNode,
     class_id: u32,
     canonical_class: @[u32],
     facts: @[KnownBits],
     equivs: @mutable [KnownBitsEquiv],
     unions: @mutable [KnownBitsUnion],
-    counts: @mutable KnownBitsSliceCounts
+    counts: @mutable KnownBitsResult
 ) {
     let op: u8 = node.op_kind;
     let is_bin: bool8 = op == KB_OP_AND || op == KB_OP_OR || op == KB_OP_XOR || op == KB_OP_ADD;
@@ -613,18 +593,18 @@ machine collect_identities_for_node_slice(
             let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
             match is_binary_identity(op, left, right) {
                 true -> {
-                    push_union_slice(unions, counts, class_id, node.child0);
+                    push_union(unions, counts, class_id, node.child0);
                 },
                 false -> {
                     match is_binary_identity(op, right, left) {
                         true -> {
-                            push_union_slice(unions, counts, class_id, node.child1);
+                            push_union(unions, counts, class_id, node.child1);
                         },
                         false -> {
                             let can_become_or: bool8 = (op == KB_OP_ADD || op == KB_OP_XOR) && ((left.known_zeros | right.known_zeros) == ALL_ONES_U64);
                             match can_become_or {
                                 true -> {
-                                    push_equiv_slice(equivs, counts, class_id, KB_OP_OR, node.child0, node.child1, 0u64);
+                                    push_equiv(equivs, counts, class_id, KB_OP_OR, node.child0, node.child1, 0u64);
                                 },
                                 false -> {}
                             };
@@ -641,7 +621,7 @@ machine collect_identities_for_node_slice(
                     let width: u64 = node.bit_width as u64;
                     match (bit_not_u64(source.known_zeros) >> width) == 0u64 {
                         true -> {
-                            push_union_slice(unions, counts, class_id, node.child0);
+                            push_union(unions, counts, class_id, node.child0);
                         },
                         false -> {}
                     };
@@ -650,25 +630,6 @@ machine collect_identities_for_node_slice(
             };
         }
     };
-}
-
-machine clear_workspace_slice_loop(
-    facts: @mutable [KnownBits],
-    topo_state: @mutable [u8],
-    class_index: u64,
-    class_count: u64
-)
-    requires class_index <= class_count
-    requires class_count <= facts.length && class_count <= topo_state.length
-    terminates by class_count - class_index {
-    transition class_index < class_count {
-        true -> {
-            facts[class_index] = known_bits_unknown();
-            topo_state[class_index] = KB_TOPO_UNVISITED;
-            clear_workspace_slice_loop(facts, topo_state, class_index + 1u64, class_count)
-        },
-        false -> {}
-    }
 }
 
 machine node_child_at(
@@ -681,514 +642,202 @@ machine node_child_at(
     }
 }
 
-machine topo_dfs_step_slice_loop(
-    topo_state: @mutable [u8],
-    topo_stack_class: @mutable [u32],
-    topo_stack_node_cursor: @mutable [u32],
-    topo_stack_child_slot: @mutable [u8],
-    topo_order: @mutable [u32],
-    counts: @mutable KnownBitsSliceCounts,
-    stack_depth: u64,
-    class_count: u64,
+machine collect_class_nodes(
+    facts: @[KnownBits],
+    equivs: @mutable [KnownBitsEquiv],
+    unions: @mutable [KnownBitsUnion],
+    counts: @mutable KnownBitsResult,
+    class_id: u32,
+    nodes: @[KnownBitsNode],
+    canonical_class: @[u32],
+    i: u64,
+    accumulated: KnownBits
+) -> KnownBits
+    requires i <= nodes.length
+    terminates by nodes.length - i {
+    transition i < nodes.length {
+        false -> accumulated,
+        true -> {
+            let node: KnownBitsNode = nodes[i];
+            let bits: KnownBits = known_bits_transfer(node, facts, canonical_class);
+            collect_identities_for_node(node, class_id, canonical_class, facts, equivs, unions, counts);
+            let next: KnownBits = KnownBits {
+                known_zeros: accumulated.known_zeros | bits.known_zeros,
+                known_ones: accumulated.known_ones | bits.known_ones
+            };
+            collect_class_nodes(facts, equivs, unions, counts, class_id, nodes, canonical_class, i + 1, next)
+        }
+    }
+}
+
+// Each canonical class is entered once. Its facts start unknown, so a
+// back edge cannot contribute a fact before the class is finished.
+// For each node the walk visits at most two children and advances once.
+// Counting node spans also covers classes which share the same nodes.
+machine prepare_visits(
+    classes: @[KnownBitsClassInfo],
+    facts: @mutable [KnownBits],
+    visits: @mutable [KnownBitsVisit],
+    i: u64,
+    steps: u64
+) -> u64
+    requires classes.length == facts.length && classes.length == visits.length && i <= classes.length
+    terminates by classes.length - i {
+    transition i < classes.length {
+        false -> steps,
+        true -> {
+            visits[i] = KnownBitsVisit { .. };
+            facts[i] = known_bits_unknown();
+            let cost: u64 = (classes[i].nodes_len as u64) * 3 + 1;
+            prepare_visits(classes, facts, visits, i + 1, steps +| cost)
+        }
+    }
+}
+
+machine finish_class(
+    info: KnownBitsClassInfo,
+    class_id: u32,
+    nodes: @[KnownBitsNode],
+    canonical_class: @[u32],
+    facts: @[KnownBits],
+    equivs: @mutable [KnownBitsEquiv],
+    unions: @mutable [KnownBitsUnion],
+    counts: @mutable KnownBitsResult
+) -> KnownBits {
+    let start: u64 = info.nodes_start as u64;
+    let size: u64 = info.nodes_len as u64;
+    transition {
+        size == 0 || start >= nodes.length || start + size > nodes.length -> known_bits_unknown(),
+        nodes[start].op_kind == KB_OP_VECTOR -> known_bits_unknown(),
+        _ -> {
+            let initial: KnownBits = match info.has_value_range && !info.range_min_negative && !info.range_max_negative {
+                true -> known_bits_from_bounds(info.range_min, info.range_max),
+                false -> known_bits_unknown()
+            };
+            let raw: KnownBits = collect_class_nodes(facts, equivs, unions, counts, class_id, @nodes[start..start + size], canonical_class, 0, initial);
+            let result: KnownBits = known_bits_sanitize(raw);
+            match (result.known_zeros | result.known_ones) == ALL_ONES_U64 && !info.has_const_val {
+                true -> push_equiv(equivs, counts, class_id, KB_OP_CONST, 0, 0, result.known_ones),
+                false -> {}
+            };
+            result
+        }
+    }
+}
+
+machine visit_class(
     classes: @[KnownBitsClassInfo],
     nodes: @[KnownBitsNode],
     canonical_class: @[u32],
-    steps_left: u64
-)
-    requires class_count <= 4294967295u64
-    requires class_count <= classes.length
-    requires class_count <= topo_state.length
-    requires class_count <= topo_stack_class.length
-    requires class_count <= topo_stack_node_cursor.length
-    requires class_count <= topo_stack_child_slot.length
-    requires class_count <= topo_order.length
-    requires stack_depth <= class_count
-    terminates by steps_left {
-    transition stack_depth == 0u64 || steps_left == 0u64 {
-        true -> {},
-        false -> {
-            let top: u64 = stack_depth - 1u64;
-            let current_class: u64 = topo_stack_class[top] as u64;
-            transition current_class >= class_count {
-                true ->
-                    topo_dfs_step_slice_loop(
-                        topo_state,
-                        topo_stack_class,
-                        topo_stack_node_cursor,
-                        topo_stack_child_slot,
-                        topo_order,
-                        counts,
-                        top,
-                        class_count,
-                        classes,
-                        nodes,
-                        canonical_class,
-                        steps_left - 1u64
-                    ),
-                false -> {
-                    let class_info: KnownBitsClassInfo = classes[current_class];
-                    let node_cursor_u32: u32 = topo_stack_node_cursor[top];
-                    transition node_cursor_u32 >= class_info.nodes_len {
+    facts: @mutable [KnownBits],
+    visits: @mutable [KnownBitsVisit],
+    equivs: @mutable [KnownBitsEquiv],
+    unions: @mutable [KnownBitsUnion],
+    counts: @mutable KnownBitsResult,
+    root: u64,
+    i: u64,
+    steps: u64
+) -> bool8
+    requires classes.length == facts.length && classes.length == visits.length && classes.length <= 4294967295u64
+    terminates by steps {
+    transition {
+        i >= classes.length || steps == 0 -> false,
+        _ -> {
+            let info: KnownBitsClassInfo = classes[i];
+            let row: KnownBitsVisit = visits[i];
+            let index: u64 = (info.nodes_start as u64) + (row.node as u64);
+            transition {
+                row.node == info.nodes_len -> {
+                    let result: KnownBits = finish_class(info, i as u32, nodes, canonical_class, @facts[..], equivs, unions, counts);
+                    facts[i] = result;
+                    counts.visited = counts.visited +| 1;
+                    transition i == root {
+                        true -> true,
+                        false -> visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, root, row.parent, steps - 1)
+                    }
+                },
+                index >= nodes.length -> false,
+                _ -> {
+                    let node: KnownBitsNode = nodes[index];
+                    let next: u64 = match row.child >= node.child_count || row.child >= 2 {
                         true -> {
-                            topo_state[current_class] = KB_TOPO_VISITED;
-                            let order_index: u64 = counts.topo_order_count;
-                            match order_index < class_count {
-                                true -> {
-                                    topo_order[order_index] = current_class as u32;
-                                    counts.topo_order_count = order_index + 1u64;
-                                },
-                                false -> {
-                                    counts.overflowed = true;
-                                }
-                            };
-                            topo_dfs_step_slice_loop(
-                                topo_state,
-                                topo_stack_class,
-                                topo_stack_node_cursor,
-                                topo_stack_child_slot,
-                                topo_order,
-                                counts,
-                                top,
-                                class_count,
-                                classes,
-                                nodes,
-                                canonical_class,
-                                steps_left - 1u64
-                            )
+                            visits[i].node = row.node +| 1;
+                            visits[i].child = 0;
+                            i
                         },
                         false -> {
-                            let next_node_cursor_u32: u32 = node_cursor_u32 + 1u32;
-                            let node_index: u64 = (class_info.nodes_start as u64) +% (node_cursor_u32 as u64);
-                            transition node_index >= nodes.length {
+                            visits[i].child = row.child +| 1;
+                            let child: u64 = canonical_class_id(node_child_at(node, row.child), canonical_class) as u64;
+                            match child < visits.length && !visits[child].seen {
                                 true -> {
-                                    topo_stack_node_cursor[top] = next_node_cursor_u32;
-                                    topo_stack_child_slot[top] = 0u8;
-                                    topo_dfs_step_slice_loop(
-                                        topo_state,
-                                        topo_stack_class,
-                                        topo_stack_node_cursor,
-                                        topo_stack_child_slot,
-                                        topo_order,
-                                        counts,
-                                        stack_depth,
-                                        class_count,
-                                        classes,
-                                        nodes,
-                                        canonical_class,
-                                        steps_left - 1u64
-                                    )
+                                    visits[child] = KnownBitsVisit { seen: true, parent: i, .. };
+                                    child
                                 },
-                                false -> {
-                                    let node: KnownBitsNode = nodes[node_index];
-                                    let child_slot: u8 = topo_stack_child_slot[top];
-                                    transition child_slot >= node.child_count || child_slot >= 2u8 {
-                                        true -> {
-                                            topo_stack_node_cursor[top] = next_node_cursor_u32;
-                                            topo_stack_child_slot[top] = 0u8;
-                                            topo_dfs_step_slice_loop(
-                                                topo_state,
-                                                topo_stack_class,
-                                                topo_stack_node_cursor,
-                                                topo_stack_child_slot,
-                                                topo_order,
-                                                counts,
-                                                stack_depth,
-                                                class_count,
-                                                classes,
-                                                nodes,
-                                                canonical_class,
-                                                steps_left - 1u64
-                                            )
-                                        },
-                                        false -> {
-                                            topo_stack_child_slot[top] = child_slot +% 1u8;
-                                            let child_canon: u64 = canonical_class_id(node_child_at(node, child_slot), canonical_class) as u64;
-                                            transition child_canon < class_count {
-                                                true -> {
-                                                    transition stack_depth < class_count && topo_state[child_canon] == KB_TOPO_UNVISITED {
-                                                        true -> {
-                                                            topo_state[child_canon] = KB_TOPO_VISITING;
-                                                            topo_stack_class[stack_depth] = child_canon as u32;
-                                                            topo_stack_node_cursor[stack_depth] = 0u32;
-                                                            topo_stack_child_slot[stack_depth] = 0u8;
-                                                            topo_dfs_step_slice_loop(
-                                                                topo_state,
-                                                                topo_stack_class,
-                                                                topo_stack_node_cursor,
-                                                                topo_stack_child_slot,
-                                                                topo_order,
-                                                                counts,
-                                                                stack_depth + 1u64,
-                                                                class_count,
-                                                                classes,
-                                                                nodes,
-                                                                canonical_class,
-                                                                steps_left - 1u64
-                                                            )
-                                                        },
-                                                        false ->
-                                                            topo_dfs_step_slice_loop(
-                                                                topo_state,
-                                                                topo_stack_class,
-                                                                topo_stack_node_cursor,
-                                                                topo_stack_child_slot,
-                                                                topo_order,
-                                                                counts,
-                                                                stack_depth,
-                                                                class_count,
-                                                                classes,
-                                                                nodes,
-                                                                canonical_class,
-                                                                steps_left - 1u64
-                                                            )
-                                                    }
-                                                },
-                                                false ->
-                                                    topo_dfs_step_slice_loop(
-                                                        topo_state,
-                                                        topo_stack_class,
-                                                        topo_stack_node_cursor,
-                                                        topo_stack_child_slot,
-                                                        topo_order,
-                                                        counts,
-                                                        stack_depth,
-                                                        class_count,
-                                                        classes,
-                                                        nodes,
-                                                        canonical_class,
-                                                        steps_left - 1u64
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
+                                false -> i
                             }
                         }
-                    }
+                    };
+                    visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, root, next, steps - 1)
                 }
             }
         }
     }
 }
 
-machine compute_topo_order_slice_loop(
-    topo_state: @mutable [u8],
-    topo_stack_class: @mutable [u32],
-    topo_stack_node_cursor: @mutable [u32],
-    topo_stack_child_slot: @mutable [u8],
-    topo_order: @mutable [u32],
-    counts: @mutable KnownBitsSliceCounts,
-    class_index: u64,
-    class_count: u64,
-    classes: @[KnownBitsClassInfo],
-    nodes: @[KnownBitsNode],
-    canonical_class: @[u32]
-)
-    requires class_index <= class_count
-    requires class_count <= 4294967295u64
-    requires class_count <= classes.length
-    requires class_count <= topo_state.length
-    requires class_count <= topo_stack_class.length
-    requires class_count <= topo_stack_node_cursor.length
-    requires class_count <= topo_stack_child_slot.length
-    requires class_count <= topo_order.length
-    terminates by class_count - class_index {
-    transition class_index < class_count {
-        true -> {
-            let canon: u64 = canonical_class_id(class_index as u32, canonical_class) as u64;
-            let should_visit: bool8 = match canon < class_count {
-                true -> canon == class_index && topo_state[class_index] == KB_TOPO_UNVISITED,
-                false -> false
-            };
-            match should_visit {
-                true -> {
-                    topo_state[class_index] = KB_TOPO_VISITING;
-                    topo_stack_class[0u64] = class_index as u32;
-                    topo_stack_node_cursor[0u64] = 0u32;
-                    topo_stack_child_slot[0u64] = 0u8;
-                    let budget: u64 = (nodes.length *% 4u64) +% (class_count *% 4u64) +% 16u64;
-                    topo_dfs_step_slice_loop(
-                        topo_state,
-                        topo_stack_class,
-                        topo_stack_node_cursor,
-                        topo_stack_child_slot,
-                        topo_order,
-                        counts,
-                        1u64,
-                        class_count,
-                        classes,
-                        nodes,
-                        canonical_class,
-                        budget
-                    );
-                },
-                false -> {}
-            };
-            compute_topo_order_slice_loop(
-                topo_state,
-                topo_stack_class,
-                topo_stack_node_cursor,
-                topo_stack_child_slot,
-                topo_order,
-                counts,
-                class_index + 1u64,
-                class_count,
-                classes,
-                nodes,
-                canonical_class
-            )
-        },
-        false -> {}
-    }
-}
-
-machine collect_class_nodes_slice_loop(
-    facts: @[KnownBits],
-    equivs: @mutable [KnownBitsEquiv],
-    unions: @mutable [KnownBitsUnion],
-    counts: @mutable KnownBitsSliceCounts,
-    class_id: u32,
-    nodes_start: u64,
-    node_offset: u64,
-    nodes_len: u64,
-    nodes: @[KnownBitsNode],
-    canonical_class: @[u32],
-    accumulated: KnownBits
-) -> KnownBits
-    requires node_offset <= nodes_len
-    terminates by nodes_len - node_offset {
-    match node_offset < nodes_len {
-        true -> {
-            let node_index: u64 = nodes_start +% node_offset;
-            let next_acc: KnownBits = match node_index < nodes.length {
-                true -> {
-                    let node: KnownBitsNode = nodes[node_index];
-                    let bits: KnownBits = known_bits_transfer(node, facts, canonical_class);
-                    collect_identities_for_node_slice(node, class_id, canonical_class, facts, equivs, unions, counts);
-                    KnownBits {
-                        known_zeros: accumulated.known_zeros | bits.known_zeros,
-                        known_ones: accumulated.known_ones | bits.known_ones
-                    }
-                },
-                false -> accumulated
-            };
-            collect_class_nodes_slice_loop(
-                facts,
-                equivs,
-                unions,
-                counts,
-                class_id,
-                nodes_start,
-                node_offset + 1u64,
-                nodes_len,
-                nodes,
-                canonical_class,
-                next_acc
-            )
-        },
-        false -> accumulated
-    }
-}
-
-machine collect_topo_classes_slice_loop(
-    facts: @mutable [KnownBits],
-    topo_order: @[u32],
-    equivs: @mutable [KnownBitsEquiv],
-    unions: @mutable [KnownBitsUnion],
-    counts: @mutable KnownBitsSliceCounts,
-    order_index: u64,
-    order_count: u64,
-    class_count: u64,
-    classes: @[KnownBitsClassInfo],
-    nodes: @[KnownBitsNode],
-    canonical_class: @[u32]
-)
-    requires order_index <= order_count
-    requires order_count <= topo_order.length
-    requires class_count <= facts.length
-    requires class_count <= classes.length
-    terminates by order_count - order_index {
-    transition order_index < order_count {
-        true -> {
-            let class_id: u32 = topo_order[order_index];
-            let class_index: u64 = class_id as u64;
-            match class_index < class_count {
-                true -> {
-                    let class_info: KnownBitsClassInfo = classes[class_index];
-                    let nodes_start: u64 = class_info.nodes_start as u64;
-                    let nodes_len: u64 = class_info.nodes_len as u64;
-                    let is_gpr: bool8 = match nodes_len > 0u64 && nodes_start < nodes.length {
-                        true -> nodes[nodes_start].op_kind != KB_OP_VECTOR,
-                        false -> false
-                    };
-                    match is_gpr {
-                        true -> {
-                            let initial: KnownBits = match class_info.has_value_range && !class_info.range_min_negative && !class_info.range_max_negative {
-                                true -> known_bits_from_bounds(class_info.range_min, class_info.range_max),
-                                false -> known_bits_unknown()
-                            };
-                            let raw_result: KnownBits = collect_class_nodes_slice_loop(
-                                @facts[..],
-                                equivs,
-                                unions,
-                                counts,
-                                class_id,
-                                nodes_start,
-                                0u64,
-                                nodes_len,
-                                nodes,
-                                canonical_class,
-                                initial
-                            );
-                            let result: KnownBits = known_bits_sanitize(raw_result);
-                            let is_fully_known: bool8 = (result.known_zeros | result.known_ones) == ALL_ONES_U64;
-                            match is_fully_known && !class_info.has_const_val {
-                                true -> {
-                                    push_equiv_slice(equivs, counts, class_id, KB_OP_CONST, 0u32, 0u32, result.known_ones);
-                                },
-                                false -> {}
-                            };
-                            facts[class_index] = result;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            collect_topo_classes_slice_loop(
-                facts,
-                topo_order,
-                equivs,
-                unions,
-                counts,
-                order_index + 1u64,
-                order_count,
-                class_count,
-                classes,
-                nodes,
-                canonical_class
-            )
-        },
-        false -> {}
-    }
-}
-
-// Collects known-bit facts, identity unions, and disjoint Add/Xor->Or / constant
-// equivalences across an arbitrary number of e-classes into caller-owned slices.
-// Fails closed with `overflowed: true` when any per-class workspace or output
-// slice is too small.
-public machine collect_known_bits_slice(
-    classes: @[KnownBitsClassInfo],
-    nodes: @[KnownBitsNode],
-    canonical_class: @[u32],
-    facts: @mutable [KnownBits],
-    topo_state: @mutable [u8],
-    topo_stack_class: @mutable [u32],
-    topo_stack_node_cursor: @mutable [u32],
-    topo_stack_child_slot: @mutable [u8],
-    topo_order: @mutable [u32],
-    equivs: @mutable [KnownBitsEquiv],
-    unions: @mutable [KnownBitsUnion]
-) -> KnownBitsSliceResult {
-    let class_count: u64 = classes.length;
-    match class_count == 0u64 {
-        true -> KnownBitsSliceResult {
-                ok: true,
-                overflowed: false,
-                topo_order_count: 0u64,
-                equiv_count: 0u64,
-                union_count: 0u64
-            },
-        false ->
-            match class_count > 4294967295u64 || facts.length < class_count || topo_state.length < class_count || topo_stack_class.length < class_count
-                    || topo_stack_node_cursor.length < class_count || topo_stack_child_slot.length < class_count || topo_order.length < class_count {
-                true -> KnownBitsSliceResult {
-                        ok: false,
-                        overflowed: true,
-                        topo_order_count: 0u64,
-                        equiv_count: 0u64,
-                        union_count: 0u64
-                    },
-                false -> {
-                    mutable counts: KnownBitsSliceCounts = KnownBitsSliceCounts {
-                        topo_order_count: 0u64,
-                        equiv_count: 0u64,
-                        union_count: 0u64,
-                        overflowed: false
-                    };
-                    clear_workspace_slice_loop(facts, topo_state, 0u64, class_count);
-                    compute_topo_order_slice_loop(
-                        topo_state,
-                        topo_stack_class,
-                        topo_stack_node_cursor,
-                        topo_stack_child_slot,
-                        topo_order,
-                        @mutable counts,
-                        0u64,
-                        class_count,
-                        classes,
-                        nodes,
-                        canonical_class
-                    );
-                    let order_count: u64 = counts.topo_order_count;
-                    match order_count <= class_count {
-                        true -> {
-                            collect_topo_classes_slice_loop(
-                                facts,
-                                @topo_order[..],
-                                equivs,
-                                unions,
-                                @mutable counts,
-                                0u64,
-                                order_count,
-                                class_count,
-                                classes,
-                                nodes,
-                                canonical_class
-                            );
-                        },
-                        false -> {
-                            counts.overflowed = true;
-                        }
-                    };
-                    KnownBitsSliceResult {
-                        ok: !counts.overflowed,
-                        overflowed: counts.overflowed,
-                        topo_order_count: counts.topo_order_count,
-                        equiv_count: counts.equiv_count,
-                        union_count: counts.union_count
-                    }
-                }
-            }
-    }
-}
-
+// Finish each class in postorder. Emit results immediately, without
+// materializing an order array and then replaying it.
 public machine collect_known_bits(
     classes: @[KnownBitsClassInfo],
     nodes: @[KnownBitsNode],
     canonical_class: @[u32],
-    ws: @mutable KnownBitsWorkspace
-) {
-    let class_count: u64 = match classes.length <= KB_MAX_CLASSES {
-        true -> classes.length,
-        false -> KB_MAX_CLASSES
-    };
-    let res: KnownBitsSliceResult = collect_known_bits_slice(
-        @classes[..class_count],
-        nodes,
-        canonical_class,
-        @mutable ws.facts[..],
-        @mutable ws.topo_state[..],
-        @mutable ws.topo_stack_class[..],
-        @mutable ws.topo_stack_node_cursor[..],
-        @mutable ws.topo_stack_child_slot[..],
-        @mutable ws.topo_order[..],
-        @mutable ws.equivs[..],
-        @mutable ws.unions[..]
-    );
-    ws.topo_order_count = res.topo_order_count;
-    ws.equiv_count = res.equiv_count;
-    ws.union_count = res.union_count;
+    facts: @mutable [KnownBits],
+    visits: @mutable [KnownBitsVisit],
+    equivs: @mutable [KnownBitsEquiv],
+    unions: @mutable [KnownBitsUnion]
+) -> KnownBitsResult {
+    let n: u64 = classes.length;
+    transition {
+        n > 4294967295u64 || facts.length < n || visits.length < n -> KnownBitsResult { overflowed: true, .. },
+        _ -> {
+            let steps: u64 = prepare_visits(classes, @mutable facts[..n], @mutable visits[..n], 0, 0);
+            mutable counts: KnownBitsResult = KnownBitsResult { .. };
+            let complete: bool8 = roots(classes, nodes, canonical_class, @mutable facts[..n], @mutable visits[..n], equivs, unions, @mutable counts, 0, steps);
+            counts.ok = complete && !counts.overflowed;
+            counts
+        }
+    }
+
+    machine roots(
+        classes: @[KnownBitsClassInfo],
+        nodes: @[KnownBitsNode],
+        canonical_class: @[u32],
+        facts: @mutable [KnownBits],
+        visits: @mutable [KnownBitsVisit],
+        equivs: @mutable [KnownBitsEquiv],
+        unions: @mutable [KnownBitsUnion],
+        counts: @mutable KnownBitsResult,
+        i: u64,
+        steps: u64
+    ) -> bool8
+        requires classes.length == facts.length && classes.length == visits.length && i <= classes.length && classes.length <= 4294967295u64
+        terminates by classes.length - i {
+        transition i < classes.length {
+            false -> true,
+            true -> {
+                let complete: bool8 = match !visits[i].seen && (canonical_class_id(i as u32, canonical_class) as u64) == i {
+                    false -> true,
+                    true -> {
+                        visits[i].seen = true;
+                        visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, i, i, steps)
+                    }
+                };
+                transition complete {
+                    false -> false,
+                    true -> roots(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, i + 1, steps)
+                }
+            }
+        }
+    }
 }
 
 // ============================================================================
