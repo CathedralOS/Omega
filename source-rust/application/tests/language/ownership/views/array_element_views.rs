@@ -634,6 +634,91 @@ public machine main() crashes? Trap {
 }
 
 #[test]
+fn returned_window_keeps_the_indexed_outer_field_across_an_erased_inner_index() {
+    let main = r#"
+data Label { bytes: [u8; 2]; length: u64; }
+data Labels { entries: [Label; 2]; selected: u64; }
+data Row { labels: Labels; }
+
+machine title(label: @Label) -> @[u8] {
+    transition label.length <= 2 {
+        true -> @label.bytes[0..label.length],
+        false -> ""
+    }
+}
+
+machine select(labels: @Labels) -> @[u8] {
+    let selected: u64 = labels.selected;
+    transition selected < 2 {
+        true -> title(@labels.entries[selected]),
+        false -> ""
+    }
+}
+
+machine read(value: @[u8]) -> u8 {
+    transition value.length > 0 { true -> value[0], false -> 0 }
+}
+
+machine first(rows: @[Row], index: u64) -> u8 {
+    transition index < rows.length {
+        true -> {
+            let labels: @Labels = @rows[index].labels;
+            read(select(labels))
+        },
+        false -> 0
+    }
+}
+
+public machine main()
+    crashes? Trap {
+    mutable rows: [Row; 2];
+    rows[0].labels.selected = 0;
+    rows[0].labels.entries[0].length = 1;
+    rows[0].labels.entries[0].bytes[0] = 17;
+    rows[1].labels.selected = 1;
+    rows[1].labels.entries[1].length = 1;
+    rows[1].labels.entries[1].bytes[0] = 42;
+    transition first(@rows[..], 0) == 17 && first(@rows[..], 1) == 42 && first(@rows[..], 2) == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+"#;
+    observations::assert_silent_return(
+        || stage("nested-indexed-field-window", main),
+        &["build.omg"],
+    );
+
+    let held = main
+        .replace("rows: @[Row]", "rows: @mutable [Row]")
+        .replace("first(@rows", "first(@mutable rows")
+        .replace(
+            "read(select(labels))",
+            "let selected: @[u8] = select(labels);
+            read(selected)",
+        );
+    observations::assert_silent_return(
+        || stage("nested-indexed-field-held", &held),
+        &["build.omg"],
+    );
+    let conflict = held.replace(
+        "read(selected)",
+        "rows[index].labels.entries[0].bytes[0] = 99;
+            read(selected)",
+    );
+    let scratch = stage("nested-indexed-field-conflict", &conflict);
+    let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("borrow one place as both mutable and read-only")
+            && report.contains("conflicting loans"),
+        "{report}"
+    );
+}
+
+#[test]
 fn mutable_view_reborrows_as_shared_after_recursive_transfer() {
     // The back edge carries the mutable view into another block. Each read
     // lends that same backing to a shared parameter, then mutation continues.
