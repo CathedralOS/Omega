@@ -7,7 +7,7 @@ These temporary host scripts follow the
 [whole-chain minimization contract](../../bootstrap/MINIMIZATION.md).
 
 ```sh
-mbx build --release -p xtask
+omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
 sh tools/bootstrap/check-chain-hygiene.sh
 sh tests/bootstrap/interpreted/alpha-beta-edge.sh --edge
 ```
@@ -82,7 +82,7 @@ checkout, or all files in a source archive, ignoring empty directories left by
 moves. `sh tests/bootstrap/interpreted/chain-hygiene.sh` tests both modes and
 confirms that a new implementation can coexist with existing routes.
 
-`mbx xtask source-closure MANIFEST OUTPUT` validates source files in manifest
+`./target/release/xtask source-closure MANIFEST OUTPUT` validates source files in manifest
 order and concatenates them. `GammaSourceClosureV1` packs `.gamma` files for
 the Delta compiler and runtime support; `DeltaSourceClosureV1` packs `.delta`
 files for the Epsilon evaluator; `EpsilonSourceClosureV1` packs `.epsilon`

@@ -226,7 +226,7 @@ and use the native Rust host toolchain. The packager needs Git and tar
 From the worker root, run the following commands for alpha.7.
 
 ```sh
-mbx build --locked --release -p xtask --features release-bundle
+omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
 ./target/release/xtask release-bundle 0.1.0-alpha.7
 ```
 

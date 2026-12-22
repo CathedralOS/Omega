@@ -52,10 +52,10 @@ Run from a clean checkout with the pinned toolchain and host setup from
 Repository checks:
 
 ```text
-mbx xtask fmt --check
+./target/release/xtask fmt --check
 mbx clippy --workspace --all-targets -- -D warnings
 mbx check --workspace --all-targets
-mbx xtask check-boundary
+./target/release/xtask check-boundary
 ```
 
 Library and integration tests:
@@ -76,7 +76,7 @@ mbx test --doc -p project-build -p build-time-evaluation -p build-providers -p b
 On each hosted target machine:
 
 ```text
-mbx xtask sample-gate
+./target/release/xtask sample-gate
 ```
 
 Run unfiltered and record the full sample list (optionally saving with `--out`).

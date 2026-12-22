@@ -23,7 +23,7 @@ unsupported construct in the bootstrap compiler fails explicitly as
 
 ## Guarded self-host compiler roots
 
-`cargo xtask check-rules` enforces the construct ceiling below across the
+`./target/release/xtask check-rules` enforces the construct ceiling below across the
 self-hosted compiler closure:
 
 - [`source/foundation/`](../../source/foundation/)
@@ -99,5 +99,5 @@ Any change that widens what the self-host closure may use must pass the
 [retention test](../MINIMIZATION.md#retention-test): show that authoring the
 compiler with that construct removes more total complexity than implementing
 and auditing it in the bootstrap compiler adds. Update this table and the
-`cargo xtask check-rules` check in [`tools/xtask/src/rules/bootstrap_subset.rs`](../../tools/xtask/src/rules/bootstrap_subset.rs)
+`./target/release/xtask check-rules` check in [`tools/xtask/rules/bootstrap_subset.omg`](../../tools/xtask/rules/bootstrap_subset.omg)
 in the same PR rather than drifting silently.

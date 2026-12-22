@@ -43,7 +43,7 @@ DELTA_COMPILER_SUPPORT_PACKED_SHA256=72301f6d74beea9d6a3a0a86fe96eb90aae75711264
 # development compiler is a diagnostic subject, not a second canonical
 # compiler. The identical pins in
 # tests/bootstrap/interpreted/delta/staged-compiler/{README.md,run.sh} and
-# tools/xtask/src/source_closure.rs are records of this one subject, not
+# tools/xtask/source_closure.omg are records of this one subject, not
 # independent identities. A digest here is an identity check on the entry
 # bytes; it is not a proof of the staged pipeline. Changing the driver changes
 # the packed development compiler and must update every record together.

@@ -1,0 +1,3164 @@
+// Phase X4 in-memory `source_graph` and `source/subsystems` package/layer tests (`GraphSuite::run`).
+
+use byte_buffers.omg;
+use dependencies.omg;
+use runtime.omg;
+use source_graph.omg;
+use source_packages.omg;
+use source_packages_contracts.omg;
+use subsystems.omg;
+use x4_tests_helpers.omg;
+
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait GraphSuite {
+    machine run()
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory;
+}
+
+data MemoryGraphStep {
+    graph: |source_graph|::SourceGraph;
+    violations: |dependencies|::ViolationList;
+}
+
+machine create_memory_graph(
+) -> |source_graph|::SourceGraph
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition |source_graph|::source_graph_create_sized(32u64, 64u64, 64u64) {
+        |source_graph|::SourceGraphCreateOutcome::Ok { graph } -> move graph,
+        |source_graph|::SourceGraphCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_violations_unwrap(
+    graph: |source_graph|::SourceGraph
+) -> MemoryGraphStep
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Ok { list } -> MemoryGraphStep { graph: move graph, violations: move list },
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |source_graph|::source_graph_release(move graph);
+            crash Trap;
+        }
+    }
+}
+
+machine push_memory_file(
+    graph: |source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList,
+    relative_under_subsystems: @[u8],
+    source_text: @[u8]
+) -> |source_graph|::SourceGraphReadOutcome
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition |runtime|::arena_create(256u64) {
+        |runtime|::TextArenaCreateOutcome::Failed -> {
+            |source_graph|::source_graph_release(move graph);
+            |dependencies|::violations_release(move violations);
+            crash Trap;
+        },
+        |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+            match |runtime|::arena_push_joined2(move arena, "source/subsystems/", relative_under_subsystems) {
+                |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                    |runtime|::arena_release(move arena_on_error);
+                    |source_graph|::source_graph_release(move graph);
+                    |dependencies|::violations_release(move violations);
+                    crash Trap;
+                },
+                |runtime|::TextArenaPushOutcome::Ok { arena as prepared_arena, span } ->
+                    match |runtime|::arena_copy_to_new_buffer(@prepared_arena, span) {
+                        |byte_buffers|::BufferCreateOutcome::Failed -> {
+                            |runtime|::arena_release(move prepared_arena);
+                            |source_graph|::source_graph_release(move graph);
+                            |dependencies|::violations_release(move violations);
+                            crash Trap;
+                        },
+                        |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                            let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                            let full_relative_path: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
+                            let outcome: |source_graph|::SourceGraphReadOutcome = |source_graph|::source_graph_parse_module_text(
+                                move graph,
+                                move violations,
+                                full_relative_path,
+                                source_text
+                            );
+                            |byte_buffers|::buffer_release(move buffer);
+                            |runtime|::arena_release(move prepared_arena);
+                            outcome
+                        }
+                    }
+            }
+    }
+}
+
+machine unwrap_graph_read_success(
+    outcome: |source_graph|::SourceGraphReadOutcome
+) -> MemoryGraphStep
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition outcome {
+        |source_graph|::SourceGraphReadOutcome::Ok { graph, violations } -> MemoryGraphStep { graph: move graph, violations: move violations },
+        |source_graph|::SourceGraphReadOutcome::Failed { graph, violations } -> {
+            |source_graph|::source_graph_release(move graph);
+            |dependencies|::violations_release(move violations);
+            crash Trap;
+        }
+    }
+}
+
+machine push_build_fixture(
+    graph: |source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList,
+    package_directory_under_subsystems: @[u8],
+    package_name: @[u8],
+    dependency_paths: @[@[u8]]
+) -> |source_graph|::SourceGraphReadOutcome
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let build_relative_path: |byte_buffers|::BufferCreateOutcome = join_build_path(package_directory_under_subsystems);
+    let fixture_source: |byte_buffers|::BufferCreateOutcome = format_build_fixture(package_name, dependency_paths);
+    transition build_relative_path {
+        |byte_buffers|::BufferCreateOutcome::Failed -> {
+            match move fixture_source {
+                |byte_buffers|::BufferCreateOutcome::Failed -> {},
+                |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer)
+            };
+            |source_graph|::source_graph_release(move graph);
+            |dependencies|::violations_release(move violations);
+            crash Trap;
+        },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
+            match move fixture_source {
+                |byte_buffers|::BufferCreateOutcome::Failed -> {
+                    |byte_buffers|::buffer_release(move path_buffer);
+                    |source_graph|::source_graph_release(move graph);
+                    |dependencies|::violations_release(move violations);
+                    crash Trap;
+                },
+                |byte_buffers|::BufferCreateOutcome::Ok { buffer as source_buffer } -> {
+                    let path_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+                    let relative_slice: @[u8] = @path_backing_bytes[0..|byte_buffers|::min_u64(path_buffer.length, path_backing_bytes.length)];
+                    let source_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@source_buffer.run);
+                    let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(source_buffer.length, source_backing_bytes.length)];
+                    let outcome: |source_graph|::SourceGraphReadOutcome = |source_graph|::source_graph_parse_module_text(
+                        move graph,
+                        move violations,
+                        relative_slice,
+                        source_slice
+                    );
+                    |byte_buffers|::buffer_release(move path_buffer);
+                    |byte_buffers|::buffer_release(move source_buffer);
+                    outcome
+                }
+            }
+    }
+
+    machine join_build_path(
+        directory_under_subsystems: @[u8]
+    ) -> |byte_buffers|::BufferCreateOutcome
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        transition |byte_buffers|::buffer_allocate(directory_under_subsystems.length +| 32u64) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                mutable working: |byte_buffers|::DynamicBytes = move buffer;
+                let matched: bool8 = |byte_buffers|::buffer_write_joined3(@mutable working, "source/subsystems/", directory_under_subsystems, "/build.omg");
+                match matched {
+                    true -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move working },
+                    false -> {
+                        |byte_buffers|::buffer_release(move working);
+                        |byte_buffers|::BufferCreateOutcome::Failed
+                    }
+                }
+            }
+        }
+    }
+
+    machine format_build_fixture(
+        package_name: @[u8],
+        dependency_paths: @[@[u8]]
+    ) -> |byte_buffers|::BufferCreateOutcome
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        let dependency_bytes: u64 = measure_dependency_bytes(dependency_paths, 0u64, 0u64);
+        let exact_bytes: u64 = 128u64 +| package_name.length +| dependency_bytes +| 16u64;
+        transition |byte_buffers|::buffer_allocate(exact_bytes) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                mutable working: |byte_buffers|::DynamicBytes = move buffer;
+                let head_matched: bool8 = |byte_buffers|::buffer_write_joined3(
+                    @mutable working,
+                    "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"",
+                    package_name,
+                    "\" };\n"
+                );
+                match head_matched {
+                    false -> {
+                        |byte_buffers|::buffer_release(move working);
+                        |byte_buffers|::BufferCreateOutcome::Failed
+                    },
+                    true ->
+                        match append_dependencies(@mutable working, dependency_paths, 0u64) {
+                            false -> {
+                                |byte_buffers|::buffer_release(move working);
+                                |byte_buffers|::BufferCreateOutcome::Failed
+                            },
+                            true ->
+                                match |byte_buffers|::buffer_write_bytes(@mutable working, "}\n") {
+                                    true -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move working },
+                                    false -> {
+                                        |byte_buffers|::buffer_release(move working);
+                                        |byte_buffers|::BufferCreateOutcome::Failed
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+
+        machine measure_dependency_bytes(
+            dependency_paths: @[@[u8]],
+            index: u64,
+            accumulated: u64
+        ) -> u64
+            reaches none
+            terminates? {
+            transition index < dependency_paths.length {
+                false -> accumulated,
+                true -> measure_dependency_bytes(dependency_paths, index +| 1u64, accumulated +| dependency_paths[index].length +| 84u64)
+            }
+        }
+
+        machine append_dependencies(
+            working: @mutable |byte_buffers|::DynamicBytes,
+            dependency_paths: @[@[u8]],
+            index: u64
+        ) -> bool8
+            reaches none
+            terminates? {
+            transition index < dependency_paths.length {
+                false -> true,
+                true -> {
+                    let wrote_dependency: bool8 = |byte_buffers|::buffer_write_joined3(
+                        working,
+                        "_ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"",
+                        dependency_paths[index],
+                        "\" }));\n"
+                    );
+                    match wrote_dependency {
+                        false -> false,
+                        true -> append_dependencies(working, dependency_paths, index +| 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_and_check_memory_graph(
+    graph: |source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
+        |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
+            |source_graph|::source_graph_release(move failed_graph);
+            |dependencies|::violations_release(move failed_violations);
+            crash Trap;
+        },
+        |source_graph|::SourceGraphReadOutcome::Ok { graph as sorted_graph, violations as after_parse } -> {
+            let checked: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|subsystems|::check_in_memory_subsystem_graph(
+                @sorted_graph,
+                move after_parse
+            ));
+            |source_graph|::source_graph_release(move sorted_graph);
+            move checked
+        }
+    }
+}
+
+machine finalize_and_check_packages_only(
+    graph: |source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
+        |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
+            |source_graph|::source_graph_release(move failed_graph);
+            |dependencies|::violations_release(move failed_violations);
+            crash Trap;
+        },
+        |source_graph|::SourceGraphReadOutcome::Ok { graph as sorted_graph, violations as after_parse } ->
+            match |source_packages|::packages_collect(@sorted_graph) {
+                |source_packages|::PackagesCreateOutcome::Failed -> {
+                    |source_graph|::source_graph_release(move sorted_graph);
+                    |dependencies|::violations_release(move after_parse);
+                    crash Trap;
+                },
+                |source_packages|::PackagesCreateOutcome::Ok { packages } -> {
+                    let checked: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|source_packages|::packages_validate(
+                        @packages,
+                        @sorted_graph,
+                        move after_parse
+                    ));
+                    |source_packages|::packages_release(move packages);
+                    |source_graph|::source_graph_release(move sorted_graph);
+                    move checked
+                }
+            }
+    }
+}
+
+machine finalize_and_check_subsystems_only(
+    graph: |source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
+        |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
+            |source_graph|::source_graph_release(move failed_graph);
+            |dependencies|::violations_release(move failed_violations);
+            crash Trap;
+        },
+        |source_graph|::SourceGraphReadOutcome::Ok { graph as sorted_graph, violations as after_parse } ->
+            match |source_packages|::packages_collect(@sorted_graph) {
+                |source_packages|::PackagesCreateOutcome::Failed -> {
+                    |source_graph|::source_graph_release(move sorted_graph);
+                    |dependencies|::violations_release(move after_parse);
+                    crash Trap;
+                },
+                |source_packages|::PackagesCreateOutcome::Ok { packages } -> {
+                    let checked: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|subsystems|::check_subsystems(
+                        @sorted_graph,
+                        @packages,
+                        move after_parse
+                    ));
+                    |source_packages|::packages_release(move packages);
+                    |source_graph|::source_graph_release(move sorted_graph);
+                    move checked
+                }
+            }
+    }
+}
+
+machine check_directory_edge_case(
+    owner: @[u8],
+    dependency: @[u8],
+    location: @[u8],
+    permitted: bool8
+)
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let dependency_locations: [@[u8]; 1] = [location];
+    let reader_path: |byte_buffers|::BufferCreateOutcome = join_reader_path(owner);
+    let reader_source: |byte_buffers|::BufferCreateOutcome = format_reader_use(dependency);
+    transition reader_path {
+        |byte_buffers|::BufferCreateOutcome::Failed -> {
+            match move reader_source {
+                |byte_buffers|::BufferCreateOutcome::Failed -> {},
+                |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::buffer_release(move buffer)
+            };
+            |source_graph|::source_graph_release(move initial_step.graph);
+            |dependencies|::violations_release(move initial_step.violations);
+            crash Trap;
+        },
+        |byte_buffers|::BufferCreateOutcome::Ok { buffer as reader_path_buffer } ->
+            match move reader_source {
+                |byte_buffers|::BufferCreateOutcome::Failed -> {
+                    |byte_buffers|::buffer_release(move reader_path_buffer);
+                    |source_graph|::source_graph_release(move initial_step.graph);
+                    |dependencies|::violations_release(move initial_step.violations);
+                    crash Trap;
+                },
+                |byte_buffers|::BufferCreateOutcome::Ok { buffer as reader_source_buffer } -> {
+                    let reader_path_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@reader_path_buffer.run);
+                    let reader_path_slice: @[u8] = @reader_path_backing_bytes[0..|byte_buffers|::min_u64(reader_path_buffer.length, reader_path_backing_bytes.length)];
+                    let reader_source_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@reader_source_buffer.run);
+                    let reader_source_slice: @[u8] = @reader_source_backing_bytes[0..|byte_buffers|::min_u64(reader_source_buffer.length, reader_source_backing_bytes.length)];
+                    let after_reader_step: MemoryGraphStep = unwrap_graph_read_success(|source_graph|::source_graph_parse_module_text(
+                        move initial_step.graph,
+                        move initial_step.violations,
+                        reader_path_slice,
+                        reader_source_slice
+                    ));
+                    |byte_buffers|::buffer_release(move reader_path_buffer);
+                    |byte_buffers|::buffer_release(move reader_source_buffer);
+                    let after_build_step: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+                        move after_reader_step.graph,
+                        move after_reader_step.violations,
+                        owner,
+                        "consumer",
+                        @dependency_locations[..]
+                    ));
+                    let findings: |dependencies|::ViolationList = finalize_and_check_subsystems_only(
+                        move after_build_step.graph,
+                        move after_build_step.violations
+                    );
+                    let matched: bool8 = match permitted {
+                        true -> findings.entries.count == 0u64,
+                        false ->
+                            |x4_tests_helpers|::violations_count_matching_both(@findings, "reader.omg:1", dependency) >= 1u64 && |x4_tests_helpers|::violations_count_matching_both(
+                                @findings,
+                                "build.omg:3",
+                                dependency
+                            ) >= 1u64
+                    };
+                    |dependencies|::violations_release(move findings);
+                    |x4_tests_helpers|::require_true(matched);
+                }
+            }
+    }
+
+    machine join_reader_path(
+        owner: @[u8]
+    ) -> |byte_buffers|::BufferCreateOutcome
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        transition |byte_buffers|::buffer_allocate(owner.length +| 40u64) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                mutable working: |byte_buffers|::DynamicBytes = move buffer;
+                match |byte_buffers|::buffer_write_joined3(@mutable working, "source/subsystems/", owner, "/reader.omg") {
+                    true -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move working },
+                    false -> {
+                        |byte_buffers|::buffer_release(move working);
+                        |byte_buffers|::BufferCreateOutcome::Failed
+                    }
+                }
+            }
+        }
+    }
+
+    machine format_reader_use(
+        dependency: @[u8]
+    ) -> |byte_buffers|::BufferCreateOutcome
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        transition |byte_buffers|::buffer_allocate(dependency.length +| 32u64) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                mutable working: |byte_buffers|::DynamicBytes = move buffer;
+                match |byte_buffers|::buffer_write_joined3(@mutable working, "use {", dependency, "}/records.omg;\n") {
+                    true -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move working },
+                    false -> {
+                        |byte_buffers|::buffer_release(move working);
+                        |byte_buffers|::BufferCreateOutcome::Failed
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_manifest_only(
+    manifest_relative_path: @[u8],
+    manifest_source: @[u8],
+    dependency_directory: @[u8],
+    dependency_name: @[u8]
+) -> |dependencies|::ViolationList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let step_one: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move initial_step.graph,
+        move initial_step.violations,
+        manifest_relative_path,
+        manifest_source
+    ));
+    let step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_one.graph,
+        move step_one.violations,
+        dependency_directory,
+        dependency_name,
+        @empty_dependencies[..]
+    ));
+    let step_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_two.graph,
+        move step_two.violations,
+        "compiler/build/model/model.omg",
+        ""
+    ));
+    finalize_and_check_packages_only(move step_three.graph, move step_three.violations)
+}
+
+public machine test_import_parser_continuations()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let module_source: @[u8] = "// use fake.omg;\nlet ignored: @[u8] = \"use fake_str.omg;\";\nuse {omega}\n    /build\n    /dependency.omg as deps;\nuse {omega_diagnostics}/diag.omg;use local/helper-01.omg as helper;\n";
+    let after_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move initial_step.graph,
+        move initial_step.violations,
+        "compiler/build/parser_check.omg",
+        module_source
+    ));
+    let package_count_matched: bool8 = match |source_packages|::packages_collect(@after_step.graph) {
+        |source_packages|::PackagesCreateOutcome::Failed -> false,
+        |source_packages|::PackagesCreateOutcome::Ok { packages } -> {
+            let zero_packages: bool8 = |source_packages|::packages_count(@packages) == 0u64;
+            |source_packages|::packages_release(move packages);
+            zero_packages
+        }
+    };
+    let parser_matched: bool8 = after_step.violations.entries.count == 0u64 && |source_graph|::source_graph_module_count(@after_step.graph) == 1u64
+        && after_step.graph.imports.count == 3u64 && package_count_matched;
+    |source_graph|::source_graph_release(move after_step.graph);
+    |dependencies|::violations_release(move after_step.violations);
+
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let clean_build: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "compiler/facade",
+        "compiler_facade",
+        @empty_dependencies[..]
+    ));
+    let clean_module: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_build.graph,
+        move clean_build.violations,
+        "compiler/facade/example.omg",
+        "// use {omega_interpreter}/hidden.omg;\nmachine example() { let text: @[u8] = \"use {compiler_psi}/psi.omg;\"; }"
+    ));
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(move clean_module.graph, move clean_module.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let forbidden_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let forbidden_build: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move forbidden_initial.graph,
+        move forbidden_initial.violations,
+        "compiler/facade",
+        "compiler_facade",
+        @empty_dependencies[..]
+    ));
+    let forbidden_module: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move forbidden_build.graph,
+        move forbidden_build.violations,
+        "compiler/facade/example.omg",
+        "use\n {compiler_psi}/psi.omg; use {omega_interpreter}/hidden.omg;"
+    ));
+    let forbidden_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(move forbidden_module.graph, move forbidden_module.violations);
+    let forbidden_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@forbidden_violations, "example.omg:2: forbidden import", "compiler_psi") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@forbidden_violations, "example.omg:2: forbidden import", "omega_interpreter") == 1u64;
+    |dependencies|::violations_release(move forbidden_violations);
+
+    let syntax_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let syntax_build: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move syntax_initial.graph,
+        move syntax_initial.violations,
+        "compiler/facade",
+        "compiler_facade",
+        @empty_dependencies[..]
+    ));
+    let syntax_module: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move syntax_build.graph,
+        move syntax_build.violations,
+        "compiler/facade/example.omg",
+        "use {missing}/;"
+    ));
+    let syntax_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(move syntax_module.graph, move syntax_module.violations);
+    let syntax_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@syntax_violations, "invalid Omega syntax") == 1u64;
+    |dependencies|::violations_release(move syntax_violations);
+
+    |x4_tests_helpers|::require_true(parser_matched && clean_matched && forbidden_matched && syntax_matched);
+}
+
+public machine test_build_clean_registration()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let valid_manifest: @[u8] = "use {omega}/build/dependency.omg as deps;\nuse {compiler_build_model}/model.omg as model;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"compiler_build\" };\n    let location_text: @[u8] = \"./model\";\n    let description: DependencyDescription = |deps|::from_source(Source::Path { location: location_text });\n    _ = |deps|::add(builder, description);\n}\n";
+    let clean_violations: |dependencies|::ViolationList = run_manifest_only(
+        "compiler/build/build.omg",
+        valid_manifest,
+        "compiler/build/model",
+        "compiler_build_model"
+    );
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+    |x4_tests_helpers|::require_true(clean_matched);
+}
+
+public machine test_build_missing_add_rejected()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let missing_add: @[u8] = "use {omega}/build/dependency.omg as deps;\nuse {compiler_build_model}/model.omg as model;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"compiler_build\" };\n    let location_text: @[u8] = \"./model\";\n    let description: DependencyDescription = |deps|::from_source(Source::Path { location: location_text });\n}\n";
+    let missing_violations: |dependencies|::ViolationList = run_manifest_only(
+        "compiler/build/build.omg",
+        missing_add,
+        "compiler/build/model",
+        "compiler_build_model"
+    );
+    let missing_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@missing_violations, "no unique direct registration") >= 1u64;
+    |dependencies|::violations_release(move missing_violations);
+    |x4_tests_helpers|::require_true(missing_matched);
+}
+
+public machine test_build_dynamic_path_rejected()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let dynamic_path: @[u8] = "use {omega}/build/dependency.omg as deps;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"compiler_build\" };\n    let location_text: @[u8] = select_package();\n    let description: DependencyDescription = |deps|::from_source(Source::Path { location: location_text });\n    _ = |deps|::add(builder, description);\n}\n";
+    let dynamic_path_violations: |dependencies|::ViolationList = run_manifest_only(
+        "compiler/build/build.omg",
+        dynamic_path,
+        "compiler/build/model",
+        "compiler_build_model"
+    );
+    let dynamic_path_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@dynamic_path_violations, "cannot resolve Build dependency") >= 1u64;
+    |dependencies|::violations_release(move dynamic_path_violations);
+    |x4_tests_helpers|::require_true(dynamic_path_matched);
+}
+
+public machine test_build_registrations_and_bindings()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let dynamic_name: @[u8] = "use {omega}/build/dependency.omg as deps;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: select_package() };\n    let location_text: @[u8] = \"./model\";\n    let description: DependencyDescription = |deps|::from_source(Source::Path { location: location_text });\n    _ = |deps|::add(builder, description);\n}\n";
+    let duplicate_name: @[u8] = "use {omega}/build/dependency.omg as deps;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"compiler_build\" };\n    builder.product = BuildProduct::Package { name: \"duplicate\" };\n    let location_text: @[u8] = \"./model\";\n    let description: DependencyDescription = |deps|::from_source(Source::Path { location: location_text });\n    _ = |deps|::add(builder, description);\n}\n";
+
+    let dynamic_name_violations: |dependencies|::ViolationList = run_manifest_only(
+        "compiler/build/build.omg",
+        dynamic_name,
+        "compiler/build/model",
+        "compiler_build_model"
+    );
+    let dynamic_name_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@dynamic_name_violations, "literal Build package name") >= 1u64;
+    |dependencies|::violations_release(move dynamic_name_violations);
+
+    let duplicate_violations: |dependencies|::ViolationList = run_manifest_only(
+        "compiler/build/build.omg",
+        duplicate_name,
+        "compiler/build/model",
+        "compiler_build_model"
+    );
+    let duplicate_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@duplicate_violations, "literal Build package name") >= 1u64;
+    |dependencies|::violations_release(move duplicate_violations);
+
+    |x4_tests_helpers|::require_true(dynamic_name_matched && duplicate_matched);
+}
+
+public machine test_nested_and_sibling_roots()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let model_dependency: [@[u8]; 1] = ["model"];
+    let both_dependencies: [@[u8]; 2] = ["model", "other"];
+
+    let nested_clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let nested_clean_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move nested_clean_initial.graph,
+        move nested_clean_initial.violations,
+        "compiler/build",
+        "compiler_build",
+        @empty_dependencies[..]
+    ));
+    let nested_clean_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move nested_clean_one.graph,
+        move nested_clean_one.violations,
+        "compiler/build/model",
+        "compiler_build_model",
+        @empty_dependencies[..]
+    ));
+    let nested_clean_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move nested_clean_two.graph,
+        move nested_clean_two.violations,
+        "compiler/build/model/model.omg",
+        ""
+    ));
+    let nested_clean_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move nested_clean_three.graph,
+        move nested_clean_three.violations,
+        "compiler/build/client.omg",
+        "use model/model.omg;"
+    ));
+    let nested_clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(
+        move nested_clean_four.graph,
+        move nested_clean_four.violations
+    );
+    let nested_clean_matched: bool8 = nested_clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move nested_clean_violations);
+
+    let overlap_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let overlap_step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move overlap_initial.graph,
+        move overlap_initial.violations,
+        "compiler/build",
+        "compiler_build",
+        @model_dependency[..]
+    ));
+    let overlap_step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move overlap_step_one.graph,
+        move overlap_step_one.violations,
+        "compiler/build/model",
+        "compiler_build_model",
+        @empty_dependencies[..]
+    ));
+    let overlap_step_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move overlap_step_two.graph,
+        move overlap_step_two.violations,
+        "compiler/build/model/model.omg",
+        ""
+    ));
+    let overlap_step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move overlap_step_three.graph,
+        move overlap_step_three.violations,
+        "compiler/build/client.omg",
+        "use model/model.omg;"
+    ));
+    let overlap_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move overlap_step_four.graph, move overlap_step_four.violations);
+    let overlap_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@overlap_violations, "crosses active nested package root") == 1u64;
+    |dependencies|::violations_release(move overlap_violations);
+
+    let package_import_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let package_import_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move package_import_initial.graph,
+        move package_import_initial.violations,
+        "compiler/build",
+        "compiler_build",
+        @model_dependency[..]
+    ));
+    let package_import_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move package_import_one.graph,
+        move package_import_one.violations,
+        "compiler/build/model",
+        "compiler_build_model",
+        @empty_dependencies[..]
+    ));
+    let package_import_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move package_import_two.graph,
+        move package_import_two.violations,
+        "compiler/build/model/model.omg",
+        ""
+    ));
+    let package_import_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move package_import_three.graph,
+        move package_import_three.violations,
+        "compiler/build/client.omg",
+        "use {compiler_build_model}/model.omg;"
+    ));
+    let package_import_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(
+        move package_import_four.graph,
+        move package_import_four.violations
+    );
+    let package_import_clean: bool8 = package_import_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move package_import_violations);
+
+    let ambiguous_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let ambiguous_step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move ambiguous_initial.graph,
+        move ambiguous_initial.violations,
+        "compiler/build",
+        "compiler_build",
+        @both_dependencies[..]
+    ));
+    let ambiguous_step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move ambiguous_step_one.graph,
+        move ambiguous_step_one.violations,
+        "compiler/build/model",
+        "compiler_build_model",
+        @empty_dependencies[..]
+    ));
+    let ambiguous_step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move ambiguous_step_two.graph,
+        move ambiguous_step_two.violations,
+        "compiler/build/other",
+        "compiler_build_model",
+        @empty_dependencies[..]
+    ));
+    let ambiguous_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(
+        move ambiguous_step_three.graph,
+        move ambiguous_step_three.violations
+    );
+    let ambiguous_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@ambiguous_violations, "ambiguous direct dependency") >= 1u64;
+    |dependencies|::violations_release(move ambiguous_violations);
+
+    let sibling_matched: bool8 = check_sibling_roots();
+    |x4_tests_helpers|::require_true(nested_clean_matched && overlap_matched && package_import_clean && ambiguous_matched && sibling_matched);
+
+    machine check_sibling_roots(
+    ) -> bool8
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        let empty_dependencies: [@[u8]; 0] = [];
+        let root_children: [@[u8]; 2] = ["reader", "registry"];
+        let parent_model_dependency: [@[u8]; 1] = ["../model"];
+        let parent_records_dependency: [@[u8]; 1] = ["../model/records"];
+
+        let sibling_clean_one: MemoryGraphStep = run_sibling_fixture(
+            @root_children[..],
+            @parent_model_dependency[..],
+            @empty_dependencies[..],
+            "use {compiler_build_model}/records/data.omg as records;"
+        );
+        let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move sibling_clean_one.graph, move sibling_clean_one.violations);
+        let first_clean: bool8 = clean_violations.entries.count == 0u64;
+        |dependencies|::violations_release(move clean_violations);
+
+        let sibling_overlap: MemoryGraphStep = run_sibling_fixture(
+            @root_children[..],
+            @parent_model_dependency[..],
+            @parent_records_dependency[..],
+            "use {compiler_build_model}/records/data.omg as records;"
+        );
+        let overlap_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move sibling_overlap.graph, move sibling_overlap.violations);
+        let sibling_overlap_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(
+            @overlap_violations,
+            "crosses active nested package root",
+            "in `source/subsystems/compiler/build`"
+        ) >= 1u64;
+        |dependencies|::violations_release(move overlap_violations);
+
+        let sibling_resolved: MemoryGraphStep = run_sibling_fixture(
+            @root_children[..],
+            @parent_records_dependency[..],
+            @parent_records_dependency[..],
+            "use {model_records}/data.omg as records;"
+        );
+        let resolved_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move sibling_resolved.graph, move sibling_resolved.violations);
+        let final_clean: bool8 = resolved_violations.entries.count == 0u64;
+        |dependencies|::violations_release(move resolved_violations);
+        first_clean && sibling_overlap_matched && final_clean
+    }
+
+    machine run_sibling_fixture(
+        root_dependencies: @[@[u8]],
+        reader_dependencies: @[@[u8]],
+        registry_dependencies: @[@[u8]],
+        reader_import: @[u8]
+    ) -> MemoryGraphStep
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        let empty_dependencies: [@[u8]; 0] = [];
+        let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+        let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move initial_step.graph,
+            move initial_step.violations,
+            "compiler/build",
+            "compiler_build",
+            root_dependencies
+        ));
+        let step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move step_one.graph,
+            move step_one.violations,
+            "compiler/build/reader",
+            "reader",
+            reader_dependencies
+        ));
+        let step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move step_two.graph,
+            move step_two.violations,
+            "compiler/build/model",
+            "compiler_build_model",
+            @empty_dependencies[..]
+        ));
+        let step_four: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move step_three.graph,
+            move step_three.violations,
+            "compiler/build/model/records",
+            "model_records",
+            @empty_dependencies[..]
+        ));
+        let step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move step_four.graph,
+            move step_four.violations,
+            "compiler/build/registry",
+            "registry",
+            registry_dependencies
+        ));
+        let step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+            move step_five.graph,
+            move step_five.violations,
+            "compiler/build/model/records/data.omg",
+            ""
+        ));
+        unwrap_graph_read_success(push_memory_file(move step_six.graph, move step_six.violations, "compiler/build/reader/read.omg", reader_import))
+    }
+}
+
+public machine test_helpers_and_uninvoked_branch()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let helper_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let helper_step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move helper_initial.graph,
+        move helper_initial.violations,
+        "interpreter",
+        "omega_interpreter",
+        @empty_dependencies[..]
+    ));
+    let helper_source: @[u8] = "use {omega}/build/dependency.omg as deps;\nmachine build(builder: @mutable BuildPlan) {\n    _ = |deps|::add(builder, |deps|::from_source(Source::Path { location: \"child\" }));\n    _ = Build::dependency(builder, unknown);\n}\n";
+    let helper_step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move helper_step_one.graph,
+        move helper_step_one.violations,
+        "interpreter/other.omg",
+        helper_source
+    ));
+    let helper_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move helper_step_two.graph, move helper_step_two.violations);
+    let helper_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@helper_violations, "other.omg", "cannot resolve Build dependency") == 2u64;
+    |dependencies|::violations_release(move helper_violations);
+
+    let uninvoked_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let uninvoked_build: @[u8] = "use {omega}/build/dependency.omg as deps;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"omega_interpreter\" };\n}\nmachine dead_helper(builder: @mutable BuildPlan) {\n    _ = |deps|::add(builder, |deps|::from_source(Source::Path { location: \"child\" }));\n}\n";
+    let uninvoked_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move uninvoked_initial.graph,
+        move uninvoked_initial.violations,
+        "interpreter/build.omg",
+        uninvoked_build
+    ));
+    let uninvoked_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move uninvoked_step.graph, move uninvoked_step.violations);
+    let uninvoked_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@uninvoked_violations, "build.omg", "cannot resolve Build dependency") >= 1u64;
+    |dependencies|::violations_release(move uninvoked_violations);
+    |x4_tests_helpers|::require_true(helper_matched && uninvoked_matched);
+}
+
+public machine test_portable_psi_and_cross_layer()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    check_directory_edge_case("compiler/psi/semantics/storage/synchronization/linear", "sync_model", "../model", true);
+    check_directory_edge_case("compiler/psi/semantics/storage/synchronization/linear", "compiler_foundation", "../../../../../foundation", false);
+    check_directory_edge_case("compiler/psi/semantics/storage/synchronization/unrelated", "sync_model", "../model", false);
+}
+
+public machine test_portable_psi_descriptor_and_ram_edges()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    check_directory_edge_case("compiler/psi/semantics/descriptors/lifetimes/regions", "psi_access_capabilities", "../../../../access/capabilities", true);
+    check_directory_edge_case("compiler/psi/semantics/descriptors/lifetimes/regions", "compiler_source_to_psi", "../../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/access/capabilities", "descriptor_regions", "../../semantics/descriptors/lifetimes/regions", false);
+    check_directory_edge_case("compiler/psi/semantics/references/views", "psi_access_capabilities", "../../../access/capabilities", true);
+    check_directory_edge_case("compiler/psi/semantics/references/views", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/access/capabilities", "psi_semantics_reference_views", "../../semantics/references/views", false);
+    check_directory_edge_case("compiler/psi/semantics/references/resident-references", "psi_access_capabilities", "../../../access/capabilities", true);
+    check_directory_edge_case("compiler/psi/semantics/references/resident-references", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/access/capabilities", "psi_semantics_resident_references", "../../semantics/references/resident-references", false);
+    check_directory_edge_case("compiler/psi/semantics/structural/projections", "psi_access_capabilities", "../../../access/capabilities", true);
+    check_directory_edge_case("compiler/psi/semantics/structural/projections", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/access/capabilities", "psi_semantics_structural_projections", "../../semantics/structural/projections", false);
+
+    check_directory_edge_case("compiler/psi/semantics/structural/projections", "compiler_foundation", "../../../../foundation", true);
+    check_directory_edge_case("compiler/psi/semantics/structural/projections", "psi_semantics_reference_views", "../../references/views", false);
+    check_directory_edge_case("compiler/psi/semantics/descriptors/lifetimes/regions", "psi_semantics_reference_views", "../../../references/views", false);
+    check_directory_edge_case("compiler/psi/semantics/references/views", "descriptor_regions", "../../descriptors/lifetimes/regions", false);
+    check_directory_edge_case("compiler/psi/semantics/access/ram", "psi_access_capabilities", "../../../access/capabilities", false);
+    check_directory_edge_case("compiler/psi/semantics/access/ram", "psi_machine_calls", "../../../machines/calls", true);
+    check_directory_edge_case("compiler/psi/semantics/access/ram", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/machines/calls", "psi_semantics_access_ram", "../../semantics/access/ram", false);
+    check_directory_edge_case("compiler/psi/semantics/descriptors/results-core", "psi_machine_calls", "../../../machines/calls", true);
+    check_directory_edge_case("compiler/psi/semantics/descriptors/results-core", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/machines/calls", "descriptor_results_core", "../../semantics/descriptors/results-core", false);
+    check_directory_edge_case("compiler/psi/semantics/access/ram", "descriptor_results_core", "../../descriptors/results-core", false);
+    check_directory_edge_case("compiler/psi/semantics/descriptors/results-core", "psi_semantics_access_ram", "../../access/ram", false);
+}
+
+public machine test_portable_psi_native_target_edges()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    check_directory_edge_case("compiler/psi-to-code/targets/isa-alpha", "bound_framed_machine", "../../representations/bound-framed-machine", true);
+    check_directory_edge_case("compiler/psi-to-code/targets/isa-alpha", "native_selected_instructions", "../../representations/selected-instructions", true);
+    check_directory_edge_case("compiler/psi-to-code/targets/isa-alpha", "compiler_source_to_psi", "../../../source-to-psi", false);
+    check_directory_edge_case(
+        "compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline",
+        "backend_isa_alpha",
+        "../../../../targets/isa-alpha",
+        true
+    );
+    check_directory_edge_case(
+        "compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline",
+        "native_stage03_frame_protocol",
+        "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol",
+        false
+    );
+}
+
+public machine test_portable_psi_artifact_edges()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    check_directory_edge_case("compiler/psi/artifact/wire", "psi_declaration_encoding", "../declaration-encoding", true);
+    check_directory_edge_case("compiler/psi/artifact/wire", "psi_callable_encoding", "../callable-encoding", true);
+    check_directory_edge_case("compiler/psi/artifact/wire", "compiler_source_to_psi", "../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/artifact/wire", "compiler_psi_to_code", "../../../psi-to-code", false);
+    check_directory_edge_case("compiler/psi/artifact/codec", "psi_declaration_encoding", "../declaration-encoding", true);
+    check_directory_edge_case("compiler/psi/artifact/codec", "psi_callable_encoding", "../callable-encoding", true);
+    check_directory_edge_case("compiler/psi/artifact/codec", "compiler_source_to_psi", "../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/artifact/codec", "compiler_psi_to_code", "../../../psi-to-code", false);
+    check_directory_edge_case("compiler/psi/artifact/wire", "psi_optimization_selections", "../optimization-selections", true);
+    check_directory_edge_case("compiler/psi/artifact/codec", "psi_publication_records", "../publication", true);
+    check_directory_edge_case("compiler/psi/artifact/codec", "psi_application_identity", "../../identities/applications", true);
+    check_directory_edge_case("compiler/psi/artifact/wire", "psi_application_identity", "../../identities/applications", false);
+    check_directory_edge_case("compiler/psi/identities/applications", "psi_artifact_codec", "../../artifact/codec", false);
+    check_directory_edge_case("compiler/psi/artifact/codec", "psi_effect_contracts", "../../machines/effect-contracts", true);
+    check_directory_edge_case("compiler/psi/artifact/wire", "psi_effect_contracts", "../../machines/effect-contracts", false);
+    check_directory_edge_case("compiler/psi/machines/effect-contracts", "psi_artifact_codec", "../../artifact/codec", false);
+    check_directory_edge_case("compiler/psi/artifact/codec", "psi_artifact_wire", "../wire", true);
+    check_directory_edge_case("compiler/psi/artifact/wire", "psi_artifact_codec", "../codec", false);
+    check_directory_edge_case("compiler/psi/artifact/codec", "psi_optimization_selections", "../optimization-selections", false);
+    check_directory_edge_case("compiler/psi/artifact/wire", "psi_publication_records", "../publication", false);
+    check_directory_edge_case("compiler/psi/artifact/declaration-encoding", "psi_artifact_wire", "../wire", false);
+    check_directory_edge_case("compiler/psi/artifact/publication", "psi_callable_encoding", "../callable-encoding", false);
+    check_directory_edge_case("compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi", "psi_artifact_wire", "../../../../psi/artifact/wire", true);
+    check_directory_edge_case("compiler/source-to-psi/pipeline/02_lower", "psi_artifact_wire", "../../../psi/artifact/wire", false);
+    check_directory_edge_case(
+        "compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        "psi_artifact_codec",
+        "../../../../psi/artifact/codec",
+        true
+    );
+    check_directory_edge_case("compiler/source-to-psi/pipeline/02_lower", "psi_artifact_codec", "../../../psi/artifact/codec", false);
+    check_directory_edge_case(
+        "compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        "psi_declaration_encoding",
+        "../../../../psi/artifact/declaration-encoding",
+        false
+    );
+}
+
+public machine test_portable_psi_build_only_registration()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let registration_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let registration_build_source: @[u8] = "use {psi_artifact_wire}/semantic_prefix.omg;\nuse {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"consumer\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../psi/artifact/wire\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../psi/artifact/codec\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../psi/artifact/callable-encoding\" }));\n}\n";
+    let registration_parsed: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move registration_step.graph,
+        move registration_step.violations,
+        "compiler/source-to-psi/build.omg",
+        registration_build_source
+    ));
+    let registration_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(
+        move registration_parsed.graph,
+        move registration_parsed.violations
+    );
+    let registration_matched: bool8 = registration_violations.entries.count == 2u64 && |x4_tests_helpers|::violations_count_matching_both(
+        @registration_violations,
+        "build.omg:1",
+        "psi_artifact_wire"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@registration_violations, "build.omg:7", "psi_callable_encoding") == 1u64;
+    |dependencies|::violations_release(move registration_violations);
+    |x4_tests_helpers|::require_true(registration_matched);
+}
+
+public machine test_portable_psi_clean_baseline()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let clean_step_one: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "compiler/psi-to-code/clean.omg",
+        "use {omega}/language/core/numeric/numeric_policy.omg;\nuse {compiler_foundation}/check_state.omg as chk;\n"
+    ));
+    let clean_step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_one.graph,
+        move clean_step_one.violations,
+        "interpreter/clean.omg",
+        "use {compiler_foundation}/check_state.omg as chk;\n"
+    ));
+    let clean_step_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_two.graph,
+        move clean_step_two.violations,
+        "compiler/psi/semantics/storage/synchronization/adapter/kernel.omg",
+        "use {sync_model}/sync_model.omg as sm;\n"
+    ));
+    let adapter_dependencies: [@[u8]; 1] = ["../model"];
+    let clean_step_four: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_step_three.graph,
+        move clean_step_three.violations,
+        "compiler/psi/semantics/storage/synchronization/adapter",
+        "consumer",
+        @adapter_dependencies[..]
+    ));
+    let clean_step_five: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_four.graph,
+        move clean_step_four.violations,
+        "compiler/source-to-psi/driver/parse_source_batch/import_advisories.omg",
+        "use {compiler_driver_advisories}/advisories.omg;\n"
+    ));
+    let clean_step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_five.graph,
+        move clean_step_five.violations,
+        "compiler/source-to-psi/driver/parse_source_batch/batch_paging.omg",
+        "use {omega_diagnostics}/diagnostic.omg;\n"
+    ));
+    let parse_batch_dependencies: [@[u8]; 2] = ["../advisories", "../../../../../foundation/diagnostics"];
+    let clean_step_seven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_step_six.graph,
+        move clean_step_six.violations,
+        "compiler/source-to-psi/driver/parse_source_batch",
+        "consumer",
+        @parse_batch_dependencies[..]
+    ));
+    let clean_step_eight: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_seven.graph,
+        move clean_step_seven.violations,
+        "compiler/source-to-psi/representations/layout_fields.omg",
+        "use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;\nuse {compiler_compile_time_fixed_layouts_schema}/schema.omg;\n"
+    ));
+    let clean_step_nine: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_eight.graph,
+        move clean_step_eight.violations,
+        "compiler/source-to-psi/parser.omg",
+        "use {psi_tokens}/compact.omg as compact;\nuse {syntax_trees_text}/storage/relocation.omg;\n"
+    ));
+    let clean_step_ten: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_nine.graph,
+        move clean_step_nine.violations,
+        "compiler/source-to-psi/clean_sync.omg",
+        "use {sync_model}/sync_model.omg as sm;\n"
+    ));
+    let source_sync_dependencies: [@[u8]; 1] = ["../psi/semantics/storage/synchronization/model"];
+    let clean_step_eleven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_step_ten.graph,
+        move clean_step_ten.violations,
+        "compiler/source-to-psi",
+        "consumer",
+        @source_sync_dependencies[..]
+    ));
+    let clean_step_twelve: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_step_eleven.graph,
+        move clean_step_eleven.violations,
+        "compiler/source-to-psi/arithmetic.omg",
+        "use {stage06_proof_arithmetic}/bounds_and_images.omg as images;\n"
+    ));
+    let clean_baseline_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(
+        move clean_step_twelve.graph,
+        move clean_step_twelve.violations
+    );
+    let clean_baseline_matched: bool8 = clean_baseline_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_baseline_violations);
+    |x4_tests_helpers|::require_true(clean_baseline_matched);
+}
+
+public machine test_portable_psi_cross_layer_rejections()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let bad_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let bad_interpreter_dependencies: [@[u8]; 4] = [
+        "../compiler/psi/semantics/storage/synchronization/model",
+        "../compiler/source-to-psi/representations/tokens",
+        "../compiler/source-to-psi/representations/syntax-trees",
+        "../compiler/source-to-psi/driver/advisories"
+    ];
+    let bad_native_dependencies: [@[u8]; 1] = ["../source-to-psi"];
+    let bad_step_one: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move bad_initial.graph,
+        move bad_initial.violations,
+        "compiler/psi-to-code/bad_emit.omg",
+        "use {compiler_source_to_psi}/check.omg as chk;\nuse {omega_source}/lexer.omg as lex;\n"
+    ));
+    let bad_step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move bad_step_one.graph,
+        move bad_step_one.violations,
+        "compiler/psi-to-code",
+        "consumer",
+        @bad_native_dependencies[..]
+    ));
+    let bad_step_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move bad_step_two.graph,
+        move bad_step_two.violations,
+        "interpreter/bad_interp.omg",
+        "use {compiler_source_to_psi}/check.omg as chk;\n"
+    ));
+    let bad_step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move bad_step_three.graph,
+        move bad_step_three.violations,
+        "compiler/psi/semantics/storage/synchronization/adapter/bad_protocol.omg",
+        "use {omega_source}/lexer.omg as lex;\n"
+    ));
+    let bad_step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move bad_step_four.graph,
+        move bad_step_four.violations,
+        "interpreter",
+        "consumer",
+        @bad_interpreter_dependencies[..]
+    ));
+    let bad_step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move bad_step_five.graph,
+        move bad_step_five.violations,
+        "compiler/source-to-psi/representations/bad_driver_import.omg",
+        "use {compiler_driver_advisories}/advisories.omg;\nuse {omega_diagnostics}/diagnostic.omg;\n"
+    ));
+    let cross_layer_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(move bad_step_six.graph, move bad_step_six.violations);
+    let cross_layer_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "bad_protocol.omg:1", "{omega_source}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "interpreter/build.omg:3", "sync_model") == 1u64 && |x4_tests_helpers|::violations_count_matching_both(
+        @cross_layer_violations,
+        "interpreter/build.omg:4",
+        "psi_tokens"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "interpreter/build.omg:5", "syntax_trees_text") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "interpreter/build.omg:6", "compiler_driver_advisories") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "bad_driver_import.omg:1", "compiler_driver_advisories") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "bad_driver_import.omg:2", "omega_diagnostics") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "bad_emit.omg:1", "{compiler_source_to_psi}") == 1u64 && |x4_tests_helpers|::violations_count_matching_both(
+        @cross_layer_violations,
+        "bad_emit.omg:2",
+        "{omega_source}"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "psi-to-code/build.omg:3", "compiler_source_to_psi") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@cross_layer_violations, "bad_interp.omg:1", "{compiler_source_to_psi}") == 1u64;
+    |dependencies|::violations_release(move cross_layer_violations);
+    |x4_tests_helpers|::require_true(cross_layer_matched);
+}
+
+public machine test_canonical_facades_and_verifiers()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let psi_dependencies: [@[u8]; 3] = [
+        "../../../foundation/source-text",
+        "semantics/default-integer-layouts",
+        "semantics/module-analyses"
+    ];
+    let psi_clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let psi_step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move psi_clean_initial.graph,
+        move psi_clean_initial.violations,
+        "compiler/psi",
+        "consumer",
+        @psi_dependencies[..]
+    ));
+    let psi_step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move psi_step_one.graph,
+        move psi_step_one.violations,
+        "compiler/psi/semantics/default-integer-layouts",
+        "psi_default_integer_layouts",
+        @empty_dependencies[..]
+    ));
+    let psi_step_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move psi_step_two.graph,
+        move psi_step_two.violations,
+        "compiler/psi/semantics/default-integer-layouts/default_integer_layouts.omg",
+        ""
+    ));
+    let psi_step_four: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move psi_step_three.graph,
+        move psi_step_three.violations,
+        "compiler/psi/semantics/module-analyses",
+        "psi_semantics_module_analyses",
+        @empty_dependencies[..]
+    ));
+    let psi_step_five: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move psi_step_four.graph,
+        move psi_step_four.violations,
+        "compiler/psi/semantics/module-analyses/module_analyses.omg",
+        ""
+    ));
+    let psi_step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move psi_step_five.graph,
+        move psi_step_five.violations,
+        "compiler/psi/clean_psi.omg",
+        "use {omega_source_text}/source_text.omg as st;\nuse {psi_default_integer_layouts}/default_integer_layouts.omg as dil;\nuse {psi_semantics_module_analyses}/module_analyses.omg as ma;\n"
+    ));
+    let psi_clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move psi_step_six.graph, move psi_step_six.violations);
+    let psi_clean_matched: bool8 = psi_clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move psi_clean_violations);
+
+    let psi_bad_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let psi_bad_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move psi_bad_initial.graph,
+        move psi_bad_initial.violations,
+        "compiler/psi/bad_psi.omg",
+        "use {compiler_source_to_psi}/check.omg as chk;\nuse {omega_source}/lexer.omg as lex;\n"
+    ));
+    let psi_bad_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move psi_bad_step.graph, move psi_bad_step.violations);
+    let psi_bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@psi_bad_violations, "bad_psi.omg:1", "{compiler_source_to_psi}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@psi_bad_violations, "bad_psi.omg:2", "{omega_source}") == 1u64;
+    |dependencies|::violations_release(move psi_bad_violations);
+
+    let source_dependencies: [@[u8]; 2] = ["../../foundation/source-text", "../../foundation/wire"];
+    let source_clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let source_step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move source_clean_initial.graph,
+        move source_clean_initial.violations,
+        "source",
+        "consumer",
+        @source_dependencies[..]
+    ));
+    let source_step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move source_step_one.graph,
+        move source_step_one.violations,
+        "source/clean_source.omg",
+        "use {omega_source_text}/source_text.omg as st;\nuse {wire}/codec_bytes.omg as cb;\n"
+    ));
+    let source_clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move source_step_two.graph, move source_step_two.violations);
+    let source_clean_matched: bool8 = source_clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move source_clean_violations);
+
+    let source_bad_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let source_bad_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move source_bad_initial.graph,
+        move source_bad_initial.violations,
+        "source/bad_source.omg",
+        "use {compiler_psi}/psi.omg;\nuse {omega_interpreter}/psi_wire.omg;\n"
+    ));
+    let source_bad_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move source_bad_step.graph, move source_bad_step.violations);
+    let source_bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@source_bad_violations, "bad_source.omg:1", "{compiler_psi}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@source_bad_violations, "bad_source.omg:2", "{omega_interpreter}") == 1u64;
+    |dependencies|::violations_release(move source_bad_violations);
+
+    let compiler_dependencies: [@[u8]; 4] = [
+        "../build/manifest-planner",
+        "../psi/artifact/codec",
+        "../psi-to-code/targets/target",
+        "../psi-to-code/driver/saved_psi_to_native"
+    ];
+    let compiler_clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let compiler_step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move compiler_clean_initial.graph,
+        move compiler_clean_initial.violations,
+        "compiler/build/manifest-planner",
+        "compiler_build_manifest_planner",
+        @empty_dependencies[..]
+    ));
+    let compiler_step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move compiler_step_one.graph,
+        move compiler_step_one.violations,
+        "compiler/build/manifest-planner/manifest_planner.omg",
+        ""
+    ));
+    let compiler_step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move compiler_step_two.graph,
+        move compiler_step_two.violations,
+        "compiler/psi/artifact/codec",
+        "psi_artifact_codec",
+        @empty_dependencies[..]
+    ));
+    let compiler_step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move compiler_step_three.graph,
+        move compiler_step_three.violations,
+        "compiler/psi/artifact/codec/closed_module.omg",
+        ""
+    ));
+    let compiler_step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move compiler_step_four.graph,
+        move compiler_step_four.violations,
+        "compiler/psi-to-code/targets/target",
+        "backend_target",
+        @empty_dependencies[..]
+    ));
+    let compiler_step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move compiler_step_five.graph,
+        move compiler_step_five.violations,
+        "compiler/psi-to-code/targets/target/target_profile.omg",
+        ""
+    ));
+    let compiler_step_seven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move compiler_step_six.graph,
+        move compiler_step_six.violations,
+        "compiler/psi-to-code/driver/saved_psi_to_native",
+        "native_driver_saved_psi_to_native",
+        @empty_dependencies[..]
+    ));
+    let compiler_step_eight: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move compiler_step_seven.graph,
+        move compiler_step_seven.violations,
+        "compiler/psi-to-code/driver/saved_psi_to_native/saved_psi_to_native.omg",
+        ""
+    ));
+    let compiler_step_nine: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move compiler_step_eight.graph,
+        move compiler_step_eight.violations,
+        "compiler/facade",
+        "compiler_facade",
+        @compiler_dependencies[..]
+    ));
+    let compiler_step_ten: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move compiler_step_nine.graph,
+        move compiler_step_nine.violations,
+        "compiler/facade/compiler.omg",
+        "use {compiler_build_manifest_planner}/manifest_planner.omg;\nuse {psi_artifact_codec}/closed_module.omg;\nuse {backend_target}/target_profile.omg;\nuse {native_driver_saved_psi_to_native}/saved_psi_to_native.omg;\n"
+    ));
+    let compiler_clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(
+        move compiler_step_ten.graph,
+        move compiler_step_ten.violations
+    );
+    let compiler_clean_matched: bool8 = compiler_clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move compiler_clean_violations);
+
+    let compiler_bad_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let compiler_bad_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move compiler_bad_initial.graph,
+        move compiler_bad_initial.violations,
+        "compiler/facade/bad_facade.omg",
+        "use {omega_interpreter}/engine.omg;\nuse {omega_package_manager}/package_manager_envelope.omg;\n"
+    ));
+    let compiler_bad_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(
+        move compiler_bad_step.graph,
+        move compiler_bad_step.violations
+    );
+    let compiler_bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@compiler_bad_violations, "bad_facade.omg:1", "{omega_interpreter}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@compiler_bad_violations, "bad_facade.omg:2", "{omega_package_manager}") == 1u64;
+    |dependencies|::violations_release(move compiler_bad_violations);
+
+    |x4_tests_helpers|::require_true(psi_clean_matched && psi_bad_matched && source_clean_matched && source_bad_matched && compiler_clean_matched
+        && compiler_bad_matched);
+}
+
+public machine test_interpreter_facade_suite()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let facade_dependencies: [@[u8]; 3] = [
+        "../instructions/execution/activation-funding",
+        "../instructions/execution/vm-and-processor",
+        "../embedding/instance-and-program"
+    ];
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "interpreter/instructions/execution/activation-funding",
+        "interpreter_activation_funding",
+        @empty_dependencies[..]
+    ));
+    let step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_one.graph,
+        move step_one.violations,
+        "interpreter/instructions/execution/activation-funding/activation_funding.omg",
+        ""
+    ));
+    let step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_two.graph,
+        move step_two.violations,
+        "interpreter/instructions/execution/vm-and-processor",
+        "interpreter_vm_and_processor",
+        @empty_dependencies[..]
+    ));
+    let step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_three.graph,
+        move step_three.violations,
+        "interpreter/instructions/execution/vm-and-processor/vm_dispatch.omg",
+        ""
+    ));
+    let step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_four.graph,
+        move step_four.violations,
+        "interpreter/embedding/instance-and-program",
+        "interpreter_embedding_instance_and_program",
+        @empty_dependencies[..]
+    ));
+    let step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_five.graph,
+        move step_five.violations,
+        "interpreter/embedding/instance-and-program/program_facade.omg",
+        ""
+    ));
+    let step_seven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_six.graph,
+        move step_six.violations,
+        "interpreter/facade",
+        "interpreter_facade",
+        @facade_dependencies[..]
+    ));
+    let step_eight: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_seven.graph,
+        move step_seven.violations,
+        "interpreter/facade/interpreter.omg",
+        "use {interpreter_activation_funding}/activation_funding.omg;\nuse {interpreter_vm_and_processor}/vm_dispatch.omg;\nuse {interpreter_embedding_instance_and_program}/program_facade.omg;\n"
+    ));
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move step_eight.graph, move step_eight.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let bad_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let bad_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move bad_initial.graph,
+        move bad_initial.violations,
+        "interpreter/facade/bad_facade.omg",
+        "use {omega_source}/lexer.omg;\nuse {compiler_psi_to_code}/psi_to_code_envelope.omg;\n"
+    ));
+    let bad_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move bad_step.graph, move bad_step.violations);
+    let bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_facade.omg:1", "{omega_source}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_facade.omg:2", "{compiler_psi_to_code}") == 1u64;
+    |dependencies|::violations_release(move bad_violations);
+    |x4_tests_helpers|::require_true(clean_matched && bad_matched);
+}
+
+public machine test_psi_dataflow_and_cells_verifier_suite()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let verifier_dependencies: [@[u8]; 3] = [
+        "../../descriptors/dataflow/engine",
+        "../../storage/synchronization/private_cells/engine",
+        "../../storage/synchronization/spin/conditions"
+    ];
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "compiler/psi/semantics/descriptors/dataflow/engine",
+        "psi_descriptor_dataflow_engine",
+        @empty_dependencies[..]
+    ));
+    let step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_one.graph,
+        move step_one.violations,
+        "compiler/psi/semantics/descriptors/dataflow/engine/engine_dispatch.omg",
+        ""
+    ));
+    let step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_two.graph,
+        move step_two.violations,
+        "compiler/psi/semantics/storage/synchronization/private_cells/engine",
+        "private_cells_engine",
+        @empty_dependencies[..]
+    ));
+    let step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_three.graph,
+        move step_three.violations,
+        "compiler/psi/semantics/storage/synchronization/private_cells/engine/private_cells_engine.omg",
+        ""
+    ));
+    let step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_four.graph,
+        move step_four.violations,
+        "compiler/psi/semantics/storage/synchronization/spin/conditions",
+        "spin_conditions",
+        @empty_dependencies[..]
+    ));
+    let step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_five.graph,
+        move step_five.violations,
+        "compiler/psi/semantics/storage/synchronization/spin/conditions/spin_conditions.omg",
+        ""
+    ));
+    let step_seven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_six.graph,
+        move step_six.violations,
+        "compiler/psi/semantics/verifiers/dataflow_and_cells_verifier",
+        "psi_dataflow_and_cells_verifier",
+        @verifier_dependencies[..]
+    ));
+    let step_eight: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_seven.graph,
+        move step_seven.violations,
+        "compiler/psi/semantics/verifiers/dataflow_and_cells_verifier/dataflow_and_cells_verifier.omg",
+        "use {psi_descriptor_dataflow_engine}/engine_dispatch.omg;\nuse {private_cells_engine}/private_cells_engine.omg;\nuse {spin_conditions}/spin_conditions.omg;\n"
+    ));
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move step_eight.graph, move step_eight.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let bad_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let bad_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move bad_initial.graph,
+        move bad_initial.violations,
+        "compiler/psi/semantics/verifiers/dataflow_and_cells_verifier/bad_verifier.omg",
+        "use {omega_source}/lexer.omg;\nuse {omega_interpreter}/interpreter.omg;\n"
+    ));
+    let bad_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move bad_step.graph, move bad_step.violations);
+    let bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_verifier.omg:1", "{omega_source}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_verifier.omg:2", "{omega_interpreter}") == 1u64;
+    |dependencies|::violations_release(move bad_violations);
+    |x4_tests_helpers|::require_true(clean_matched && bad_matched);
+}
+
+public machine test_psi_callables_packages_and_content_verifier_suite()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let verifier_dependencies: [@[u8]; 3] = [
+        "../../invocations/callable-envelopes",
+        "../../supply/packages",
+        "../../proofs/claims/closed-reach"
+    ];
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "compiler/psi/semantics/invocations/callable-envelopes",
+        "callable_envelopes",
+        @empty_dependencies[..]
+    ));
+    let step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_one.graph,
+        move step_one.violations,
+        "compiler/psi/semantics/invocations/callable-envelopes/callable_envelopes.omg",
+        ""
+    ));
+    let step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_two.graph,
+        move step_two.violations,
+        "compiler/psi/semantics/supply/packages",
+        "packages",
+        @empty_dependencies[..]
+    ));
+    let step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_three.graph,
+        move step_three.violations,
+        "compiler/psi/semantics/supply/packages/packages.omg",
+        ""
+    ));
+    let step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_four.graph,
+        move step_four.violations,
+        "compiler/psi/semantics/proofs/claims/closed-reach",
+        "closed_reach",
+        @empty_dependencies[..]
+    ));
+    let step_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_five.graph,
+        move step_five.violations,
+        "compiler/psi/semantics/proofs/claims/closed-reach/closed_reach.omg",
+        ""
+    ));
+    let step_seven: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_six.graph,
+        move step_six.violations,
+        "compiler/psi/semantics/verifiers/callables_packages_and_content_verifier",
+        "psi_callables_packages_and_content_verifier",
+        @verifier_dependencies[..]
+    ));
+    let step_eight: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_seven.graph,
+        move step_seven.violations,
+        "compiler/psi/semantics/verifiers/callables_packages_and_content_verifier/callables_packages_and_content_verifier.omg",
+        "use {callable_envelopes}/callable_envelopes.omg;\nuse {packages}/packages.omg;\nuse {closed_reach}/closed_reach.omg;\n"
+    ));
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move step_eight.graph, move step_eight.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let bad_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let bad_step: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move bad_initial.graph,
+        move bad_initial.violations,
+        "compiler/psi/semantics/verifiers/callables_packages_and_content_verifier/bad_verifier.omg",
+        "use {compiler_psi_to_code}/psi_to_code_envelope.omg;\nuse {omega_interpreter}/interpreter.omg;\n"
+    ));
+    let bad_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move bad_step.graph, move bad_step.violations);
+    let bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_verifier.omg:1", "{compiler_psi_to_code}") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@bad_violations, "bad_verifier.omg:2", "{omega_interpreter}") == 1u64;
+    |dependencies|::violations_release(move bad_violations);
+    |x4_tests_helpers|::require_true(clean_matched && bad_matched);
+}
+
+public machine test_executed_dependency_colon_separator_regression()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    transition |runtime|::arena_create(512u64) {
+        |runtime|::TextArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |runtime|::TextArenaCreateOutcome::Ok { arena as arena_initial } ->
+            match |source_graph|::source_graph_format_site_joined(
+                    "build.omg",
+                    |source_graph|::DEPENDENCY_SITE_EXECUTED,
+                    |source_graph|::EXECUTED_PURPOSE_PRODUCT,
+                    ": middle",
+                    move arena_initial
+                ) {
+                |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
+                    |runtime|::arena_release(move failed_arena);
+                    crash Trap;
+                },
+                |runtime|::TextArenaPushOutcome::Ok { arena as arena_after_product, span as product_span } ->
+                    match |source_graph|::source_graph_format_site_joined(
+                            "build.omg",
+                            |source_graph|::DEPENDENCY_SITE_EXECUTED,
+                            |source_graph|::EXECUTED_PURPOSE_BUILD,
+                            ": middle",
+                            move arena_after_product
+                        ) {
+                        |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } -> {
+                            |runtime|::arena_release(move failed_arena);
+                            crash Trap;
+                        },
+                        |runtime|::TextArenaPushOutcome::Ok { arena as arena_after_build, span as build_span } -> {
+                            let product_matched: bool8 = |runtime|::arena_equal_slice(
+                                @arena_after_build,
+                                product_span,
+                                "build.omg:executed product dependency: middle"
+                            );
+                            let build_matched: bool8 = |runtime|::arena_equal_slice(
+                                @arena_after_build,
+                                build_span,
+                                "build.omg:executed build dependency: middle"
+                            );
+                            |runtime|::arena_release(move arena_after_build);
+                            |x4_tests_helpers|::require_true(product_matched && build_matched);
+                        }
+                    }
+            }
+    }
+}
+
+public machine test_cycles_indirect_and_missing_owners()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let build_dependencies: [@[u8]; 1] = ["../source-to-psi"];
+    let psi_dependencies: [@[u8]; 1] = ["../build"];
+    let absent_dependencies: [@[u8]; 1] = ["absent"];
+    let cycle_dependencies: [@[u8]; 1] = ["../psi"];
+
+    let indirect_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let indirect_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move indirect_initial.graph,
+        move indirect_initial.violations,
+        "compiler/build",
+        "compiler_build",
+        @build_dependencies[..]
+    ));
+    let indirect_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move indirect_one.graph,
+        move indirect_one.violations,
+        "compiler/source-to-psi",
+        "compiler_source_to_psi",
+        @empty_dependencies[..]
+    ));
+    let indirect_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move indirect_two.graph,
+        move indirect_two.violations,
+        "compiler/psi",
+        "compiler_psi",
+        @psi_dependencies[..]
+    ));
+    let indirect_four: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move indirect_three.graph,
+        move indirect_three.violations,
+        "unclassified",
+        "unclassified",
+        @empty_dependencies[..]
+    ));
+    let indirect_five: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move indirect_four.graph,
+        move indirect_four.violations,
+        "compiler/facade/unowned.omg",
+        ""
+    ));
+    let indirect_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move indirect_five.graph, move indirect_five.violations);
+    let indirect_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
+        @indirect_violations,
+        "forbidden dependency chain: source/subsystems/compiler/psi -> source/subsystems/compiler/build -> source/subsystems/compiler/source-to-psi"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@indirect_violations, "no subsystem ownership rule") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @indirect_violations,
+        "no enclosing build.omg"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@indirect_violations, "compiler/build/build.omg:3: forbidden build.omg path dependency") == 1u64;
+    |dependencies|::violations_release(move indirect_violations);
+
+    let cycle_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let cycle_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move cycle_initial.graph,
+        move cycle_initial.violations,
+        "compiler/build",
+        "compiler_build",
+        @build_dependencies[..]
+    ));
+    let cycle_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move cycle_one.graph,
+        move cycle_one.violations,
+        "compiler/source-to-psi",
+        "compiler_source_to_psi",
+        @cycle_dependencies[..]
+    ));
+    let cycle_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move cycle_two.graph,
+        move cycle_two.violations,
+        "compiler/psi",
+        "compiler_psi",
+        @psi_dependencies[..]
+    ));
+    let cycle_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move cycle_three.graph, move cycle_three.violations);
+    let cycle_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@cycle_violations, "dependency cycle") >= 1u64;
+    |dependencies|::violations_release(move cycle_violations);
+
+    let unresolved_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let unresolved_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move unresolved_initial.graph,
+        move unresolved_initial.violations,
+        "compiler/build",
+        "compiler_build",
+        @absent_dependencies[..]
+    ));
+    let unresolved_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move unresolved_one.graph, move unresolved_one.violations);
+    let unresolved_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@unresolved_violations, "unresolved Build package path") == 1u64;
+    |dependencies|::violations_release(move unresolved_violations);
+
+    |x4_tests_helpers|::require_true(indirect_matched && cycle_matched && unresolved_matched);
+}
+
+public machine test_calls_composition_and_recent_contracts()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let calls_root: @[u8] = "compiler/psi/semantics/invocations/calls";
+    let solver: @[u8] = "compiler/psi/semantics/invocations/calls/callable-solver";
+    let reachable: @[u8] = "compiler/psi/semantics/invocations/calls/callable-reachable";
+    let detail: @[u8] = "compiler/psi/semantics/invocations/calls/callable-solver/detail";
+    let ram: @[u8] = "compiler/psi/semantics/access/ram";
+    let internal: @[u8] = "compiler/psi/semantics/access/ram/internal";
+
+    let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move initial_step.graph,
+        move initial_step.violations,
+        calls_root,
+        "calls_package",
+        @empty_dependencies[..]
+    ));
+    let step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_one.graph,
+        move step_one.violations,
+        solver,
+        "solver_package",
+        @empty_dependencies[..]
+    ));
+    let step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_two.graph,
+        move step_two.violations,
+        reachable,
+        "reachable_package",
+        @empty_dependencies[..]
+    ));
+    let step_four: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_three.graph,
+        move step_three.violations,
+        detail,
+        "detail_package",
+        @empty_dependencies[..]
+    ));
+    let step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_four.graph,
+        move step_four.violations,
+        ram,
+        "ram_package",
+        @empty_dependencies[..]
+    ));
+    let step_six: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_five.graph,
+        move step_five.violations,
+        internal,
+        "internal_package",
+        @empty_dependencies[..]
+    ));
+    let step_seven: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_six.graph,
+        move step_six.violations,
+        "compiler/psi/semantics/invocations/calls/calls_test.omg",
+        "use callable-solver/callable_solver.omg;\n"
+    ));
+    let step_eight: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_seven.graph,
+        move step_seven.violations,
+        "compiler/psi/semantics/invocations/calls/callable-solver/callable_solver.omg",
+        ""
+    ));
+    let step_nine: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_eight.graph,
+        move step_eight.violations,
+        "compiler/psi/semantics/invocations/calls/callable-reachable/callable_reachable.omg",
+        ""
+    ));
+    let finalized: |source_graph|::SourceGraphReadOutcome = |source_graph|::source_graph_finalize_sorted(move step_nine.graph, move step_nine.violations);
+    let clean_graph: |source_graph|::SourceGraph = match move finalized {
+        |source_graph|::SourceGraphReadOutcome::Ok { graph, violations } -> {
+            |dependencies|::violations_release(move violations);
+            move graph
+        },
+        |source_graph|::SourceGraphReadOutcome::Failed { graph, violations } -> {
+            |source_graph|::source_graph_release(move graph);
+            |dependencies|::violations_release(move violations);
+            crash Trap;
+        }
+    };
+    let package_set: |source_packages|::Packages = match |source_packages|::packages_collect(@clean_graph) {
+        |source_packages|::PackagesCreateOutcome::Ok { packages } -> move packages,
+        |source_packages|::PackagesCreateOutcome::Failed -> {
+            |source_graph|::source_graph_release(move clean_graph);
+            crash Trap;
+        }
+    };
+    let full_solver: @[u8] = "source/subsystems/compiler/psi/semantics/invocations/calls/callable-solver";
+    let full_reachable: @[u8] = "source/subsystems/compiler/psi/semantics/invocations/calls/callable-reachable";
+    let full_detail: @[u8] = "source/subsystems/compiler/psi/semantics/invocations/calls/callable-solver/detail";
+    let full_internal: @[u8] = "source/subsystems/compiler/psi/semantics/access/ram/internal";
+    let composition_matched: bool8 = |source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        "source/subsystems/compiler/psi/semantics/invocations/calls/calls_test.omg",
+        full_solver,
+        true,
+        "callable_solver.omg"
+    ) && |source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        "source/subsystems/compiler/psi/semantics/invocations/calls/build.omg",
+        full_reachable,
+        false,
+        ""
+    ) && !|source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        "source/subsystems/compiler/psi/semantics/invocations/calls/callable-solver/build.omg",
+        full_reachable,
+        false,
+        ""
+    ) && !|source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        "source/subsystems/compiler/psi/semantics/invocations/calls/calls_test.omg",
+        "source/subsystems/compiler/psi/semantics/invocations/calls-other",
+        false,
+        ""
+    ) && !|source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        "source/subsystems/compiler/psi/semantics/invocations/calls/calls_test.omg",
+        full_detail,
+        false,
+        ""
+    ) && |source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        "source/subsystems/compiler/psi/semantics/invocations/calls/callable-solver/build.omg",
+        full_detail,
+        false,
+        ""
+    ) && !|source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        "source/subsystems/compiler/psi/semantics/access/ram/build.omg",
+        full_internal,
+        false,
+        ""
+    );
+    |source_packages|::packages_release(move package_set);
+    |source_graph|::source_graph_release(move clean_graph);
+
+    let isa_alpha_matched: bool8 = |source_packages_contracts|::permits(
+        "source/subsystems/compiler/psi-to-code/targets/isa-alpha",
+        "source/subsystems/compiler/psi-to-code/representations/machine-forms",
+        "source/subsystems/compiler/psi-to-code/targets/isa-alpha/encoding.omg",
+        true,
+        "literals.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/psi-to-code/targets/isa-alpha",
+        "source/subsystems/compiler/psi-to-code/representations/machine-forms",
+        "source/subsystems/compiler/psi-to-code/targets/isa-alpha/lowering/frame_test.omg",
+        true,
+        "literals.omg"
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/psi-to-code/targets/isa-alpha",
+        "source/subsystems/compiler/psi-to-code/representations/machine-forms",
+        "source/subsystems/compiler/psi-to-code/targets/isa-alpha/other.omg",
+        true,
+        "literals.omg"
+    );
+    let provider_review_matched: bool8 = |source_packages_contracts|::permits(
+        "source/subsystems/compiler/build/planning/package-review/provider-review",
+        "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
+        "source/subsystems/compiler/build/planning/package-review/provider-review/bindings/unused_generic_import.omg",
+        true,
+        "provider_choice_inputs.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/build/planning/package-review/provider-review",
+        "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
+        "source/subsystems/compiler/build/planning/package-review/provider-review/provider_review_test.omg",
+        true,
+        "custody.omg"
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/build/planning/package-review/provider-review",
+        "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
+        "source/subsystems/compiler/build/planning/package-review/provider-review/other.omg",
+        true,
+        "provider_choice_inputs.omg"
+    );
+    let facade_owner: @[u8] = "source/subsystems/compiler/facade";
+    let source_provider: @[u8] = "source/subsystems/compiler/source-to-psi";
+    let native_provider: @[u8] = "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline";
+    let source_package: @[u8] = "compiler_source_to_psi";
+    let native_package: @[u8] = "alpha_native_pipeline";
+    let facade_matched: bool8 = |subsystems|::facade_driver(facade_owner, source_provider, source_package, false, "") && |subsystems|::facade_driver(
+        facade_owner,
+        source_provider,
+        source_package,
+        true,
+        "driver/source_batch/inspection.omg"
+    ) && |subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "driver/source_batch/complexity.omg") && |subsystems|::facade_driver(
+        facade_owner,
+        source_provider,
+        source_package,
+        true,
+        "driver/source_batch/source_imports.omg"
+    ) && |subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "driver/source_batch/build_edit.omg") && |subsystems|::facade_driver(
+        facade_owner,
+        native_provider,
+        native_package,
+        true,
+        "alpha_native_pipeline.omg"
+    ) && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg")
+        && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "source_to_psi_envelope.omg") && !|subsystems|::facade_driver(
+        facade_owner,
+        source_provider,
+        source_package,
+        true,
+        "driver/source_batch/lower_source_batch.omg"
+    ) && !|subsystems|::facade_driver(facade_owner, native_provider, source_package, false, "") && !|subsystems|::facade_driver(
+        "source/application",
+        source_provider,
+        source_package,
+        false,
+        ""
+    ) && !|subsystems|::facade_driver(facade_owner, native_provider, native_package, true, "internal.omg");
+    let core_store_owner: @[u8] = "source/subsystems/compiler/source-to-psi/driver/core_store";
+    let wire_provider: @[u8] = "source/subsystems/compiler/psi/artifact/wire";
+    let summary_store_file: @[u8] = "source/subsystems/compiler/source-to-psi/driver/core_store/interface_summary_store.omg";
+    let source_key_file: @[u8] = "source/subsystems/compiler/source-to-psi/driver/core_store/source_key.omg";
+    let core_store_wire_matched: bool8 = |source_packages_contracts|::permits(core_store_owner, wire_provider, "build.omg", false, "") && |source_packages_contracts|::permits(
+        core_store_owner,
+        wire_provider,
+        summary_store_file,
+        true,
+        "interface_summary.omg"
+    ) && |source_packages_contracts|::permits(core_store_owner, wire_provider, summary_store_file, true, "loading_and_sections.omg") && |source_packages_contracts|::permits(
+        core_store_owner,
+        wire_provider,
+        summary_store_file,
+        true,
+        "codecs/values/semantic_prefix.omg"
+    ) && |source_packages_contracts|::permits(core_store_owner, wire_provider, summary_store_file, true, "codecs/sections/interface/rows.omg")
+        && !|source_packages_contracts|::permits(core_store_owner, wire_provider, source_key_file, true, "interface_summary.omg") && !|source_packages_contracts|::permits(
+        core_store_owner,
+        wire_provider,
+        summary_store_file,
+        true,
+        "wire.omg"
+    );
+    let artifact_provider: @[u8] = "source/subsystems/compiler/build/inputs/source/core-artifact-store";
+    let wire_test_file: @[u8] = "source/subsystems/compiler/source-to-psi/driver/core_store/interface_wire_test.omg";
+    let other_store_file: @[u8] = "source/subsystems/compiler/source-to-psi/driver/core_store/other.omg";
+    let core_store_artifact_matched: bool8 = |source_packages_contracts|::permits(core_store_owner, artifact_provider, "build.omg", false, "")
+        && |source_packages_contracts|::permits(core_store_owner, artifact_provider, source_key_file, true, "core_artifact_store.omg") && |source_packages_contracts|::permits(
+        core_store_owner,
+        artifact_provider,
+        summary_store_file,
+        true,
+        "core_artifact_store.omg"
+    ) && |source_packages_contracts|::permits(core_store_owner, artifact_provider, wire_test_file, true, "core_artifact_store.omg") && !|source_packages_contracts|::permits(
+        core_store_owner,
+        artifact_provider,
+        summary_store_file,
+        true,
+        "declaration_queries.omg"
+    ) && !|source_packages_contracts|::permits(core_store_owner, artifact_provider, other_store_file, true, "core_artifact_store.omg");
+    let parse_batch_owner: @[u8] = "source/subsystems/compiler/source-to-psi/driver/parse_source_batch";
+    let parse_batch_file: @[u8] = "source/subsystems/compiler/source-to-psi/driver/parse_source_batch/parse_source_batch.omg";
+    let parse_batch_matched: bool8 = |source_packages_contracts|::permits(parse_batch_owner, "source/foundation/source-text", "build.omg", false, "")
+        && !|source_packages_contracts|::permits(parse_batch_owner, "source/foundation/source-text", parse_batch_file, true, "source_text.omg")
+        && |source_packages_contracts|::permits(
+        parse_batch_owner,
+        "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
+        parse_batch_file,
+        true,
+        "custody.omg"
+    ) && |source_packages_contracts|::permits(
+        parse_batch_owner,
+        "source/subsystems/compiler/foundation",
+        parse_batch_file,
+        true,
+        "source-provenance/source_provenance.omg"
+    ) && |source_packages_contracts|::permits(
+        parse_batch_owner,
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/source_inputs",
+        parse_batch_file,
+        true,
+        "source_inputs.omg"
+    ) && !|source_packages_contracts|::permits(
+        parse_batch_owner,
+        "source/subsystems/compiler/foundation",
+        "source/subsystems/compiler/source-to-psi/driver/parse_source_batch/other.omg",
+        true,
+        "source-provenance/source_provenance.omg"
+    );
+    |x4_tests_helpers|::require_true(composition_matched && isa_alpha_matched && provider_review_matched && facade_matched && core_store_wire_matched
+        && core_store_artifact_matched && parse_batch_matched);
+}
+
+public machine test_build_cannot_register_or_import_frontend_storage()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let build_owner: @[u8] = "source/subsystems/compiler/build";
+    let execution_owner: @[u8] = "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs";
+    let result_owner: @[u8] = "source/subsystems/compiler/build/evaluation/result";
+    let symbols_provider: @[u8] = "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
+    let syntax_provider: @[u8] = "source/subsystems/compiler/source-to-psi/representations/syntax-trees";
+    let types_provider: @[u8] = "source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices";
+    let build_rejected: bool8 = check_owner_rejects_storage(
+        build_owner,
+        "source/subsystems/compiler/build/build.omg",
+        "source/subsystems/compiler/build/executed_bindings.omg",
+        symbols_provider,
+        syntax_provider,
+        types_provider
+    );
+    let execution_rejected: bool8 = check_owner_rejects_storage(
+        execution_owner,
+        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/build.omg",
+        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/executed_bindings.omg",
+        symbols_provider,
+        syntax_provider,
+        types_provider
+    );
+    let result_rejected: bool8 = check_owner_rejects_storage(
+        result_owner,
+        "source/subsystems/compiler/build/evaluation/result/build.omg",
+        "source/subsystems/compiler/build/evaluation/result/executed_bindings.omg",
+        symbols_provider,
+        syntax_provider,
+        types_provider
+    );
+
+    let facade_inputs_provider: @[u8] = "source/subsystems/compiler/facade/build_inputs";
+    let result_manifest_ok: bool8 = |source_packages_contracts|::permits(
+        result_owner,
+        facade_inputs_provider,
+        "source/subsystems/compiler/build/evaluation/result/build.omg",
+        false,
+        ""
+    );
+    let executed_bindings_file: @[u8] = "source/subsystems/compiler/build/evaluation/result/executed_bindings.omg";
+    let executed_bindings_test_file: @[u8] = "source/subsystems/compiler/build/evaluation/result/executed_bindings_test.omg";
+    let bindings_matched: bool8 = |source_packages_contracts|::permits(result_owner, facade_inputs_provider, executed_bindings_file, true, "binding_names.omg")
+        && |source_packages_contracts|::permits(result_owner, facade_inputs_provider, executed_bindings_test_file, true, "binding_names.omg")
+        && !|source_packages_contracts|::permits(result_owner, facade_inputs_provider, executed_bindings_file, true, "selection.omg") && !|source_packages_contracts|::permits(
+        result_owner,
+        facade_inputs_provider,
+        executed_bindings_test_file,
+        true,
+        "selection.omg"
+    ) && !|source_packages_contracts|::permits(
+        result_owner,
+        facade_inputs_provider,
+        "source/subsystems/compiler/build/evaluation/result/other.omg",
+        true,
+        "binding_names.omg"
+    );
+
+    let facade_contracts_matched: bool8 = |source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/installed_entry",
+        "source/subsystems/compiler/psi/interfaces/service-surface",
+        "source/subsystems/compiler/facade/installed_entry/entry.omg",
+        true,
+        "service_surface.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/geometry",
+        "source/subsystems/source/analysis",
+        "source/subsystems/compiler/facade/geometry/geometry.omg",
+        true,
+        "layout/ordering.omg"
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/geometry",
+        "source/subsystems/source/analysis",
+        "source/subsystems/compiler/facade/geometry/geometry.omg",
+        true,
+        "other.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/source/complexity",
+        "source/subsystems/compiler/source-to-psi/driver/source_batch/complexity.omg",
+        true,
+        "report.omg"
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/source/complexity",
+        "source/subsystems/compiler/source-to-psi/driver/source_batch/other.omg",
+        true,
+        "report.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade",
+        "source/subsystems/source/rewrite",
+        "source/subsystems/compiler/facade/rewrite.omg",
+        true,
+        "plan.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade",
+        "source/subsystems/compiler/psi-to-code",
+        "source/subsystems/compiler/facade/emit.omg",
+        true,
+        "driver/psi_to_native.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/test_support",
+        "source/subsystems/compiler/source-to-psi/representations/checked-program",
+        "source/subsystems/compiler/facade/test_support/build.omg",
+        false,
+        ""
+    );
+    |x4_tests_helpers|::require_true(build_rejected && execution_rejected && result_rejected && result_manifest_ok && bindings_matched && facade_contracts_matched);
+
+    machine check_owner_rejects_pair(
+        owner: @[u8],
+        build_file: @[u8],
+        bindings_file: @[u8],
+        provider: @[u8],
+        module_name: @[u8]
+    ) -> bool8
+        reaches none {
+        !|source_packages_contracts|::permits(owner, provider, build_file, false, "") && !|source_packages_contracts|::permits(
+            owner,
+            provider,
+            bindings_file,
+            true,
+            module_name
+        )
+    }
+
+    machine check_owner_rejects_storage(
+        owner: @[u8],
+        build_file: @[u8],
+        bindings_file: @[u8],
+        symbols_provider: @[u8],
+        syntax_provider: @[u8],
+        types_provider: @[u8]
+    ) -> bool8
+        reaches none {
+        check_owner_rejects_pair(owner, build_file, bindings_file, symbols_provider, "resolved_syntax_side_table.omg") && check_owner_rejects_pair(
+            owner,
+            build_file,
+            bindings_file,
+            symbols_provider,
+            "source_selection.omg"
+        ) && check_owner_rejects_pair(owner, build_file, bindings_file, syntax_provider, "storage/relocation.omg") && check_owner_rejects_pair(
+            owner,
+            build_file,
+            bindings_file,
+            types_provider,
+            "typed_syntax_side_table.omg"
+        )
+    }
+}
+
+public machine test_observation_and_structural_copy_contracts()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let copy_owner: @[u8] = "source/subsystems/interpreter/instructions/structural/structural-copy-observe";
+    let projections: @[u8] = "source/subsystems/compiler/psi/semantics/structural/projections";
+    let memory_references: @[u8] = "source/subsystems/interpreter/memory/memory-references";
+    let memory_custody: @[u8] = "source/subsystems/interpreter/memory/memory-custody";
+    let shared_mutation: @[u8] = "source/subsystems/compiler/psi/semantics/structural/shared-mutation";
+
+    let custody_matched: bool8 = |source_packages_contracts|::permits(memory_custody, projections, "build.omg", false, "") && |source_packages_contracts|::permits(
+        memory_custody,
+        projections,
+        "affine_frontier.omg",
+        true,
+        "static_path.omg"
+    ) && !|source_packages_contracts|::permits(memory_custody, projections, "affine_frontier.omg", true, "primitive_place.omg");
+
+    let transfer_file: @[u8] = "source/subsystems/interpreter/memory/memory-references/placed/placed_transfer.omg";
+    let capture_file: @[u8] = "source/subsystems/interpreter/memory/memory-references/views/capture.omg";
+    let memory_matched: bool8 = |source_packages_contracts|::permits(memory_references, projections, "build.omg", false, "") && |source_packages_contracts|::permits(
+        memory_references,
+        projections,
+        transfer_file,
+        true,
+        "static_path.omg"
+    ) && !|source_packages_contracts|::permits(memory_references, projections, transfer_file, true, "primitive_place.omg") && !|source_packages_contracts|::permits(
+        memory_references,
+        projections,
+        capture_file,
+        true,
+        "static_path.omg"
+    );
+
+    let observations_file: @[u8] = "source/subsystems/interpreter/instructions/structural/structural-copy-observe/structural_observations.omg";
+    let observe_test_file: @[u8] = "source/subsystems/interpreter/instructions/structural/structural-copy-observe/structural_copy_observe_test.omg";
+    let leaf_copy_file: @[u8] = "source/subsystems/interpreter/instructions/structural/structural-copy-observe/leaf_copy.omg";
+    let copy_projections_matched: bool8 = |source_packages_contracts|::permits(copy_owner, projections, "build.omg", false, "") && |source_packages_contracts|::permits(
+        copy_owner,
+        projections,
+        observations_file,
+        true,
+        "static_path.omg"
+    ) && !|source_packages_contracts|::permits(copy_owner, projections, observations_file, true, "primitive_place.omg") && |source_packages_contracts|::permits(
+        copy_owner,
+        projections,
+        observe_test_file,
+        true,
+        "static_path.omg"
+    ) && !|source_packages_contracts|::permits(copy_owner, projections, observe_test_file, true, "primitive_place.omg") && !|source_packages_contracts|::permits(
+        copy_owner,
+        projections,
+        leaf_copy_file,
+        true,
+        "static_path.omg"
+    );
+
+    let copy_residents_matched: bool8 = |source_packages_contracts|::permits(copy_owner, memory_references, "build.omg", false, "") && |source_packages_contracts|::permits(
+        copy_owner,
+        memory_references,
+        "leaf_copy.omg",
+        true,
+        "views/reference_returns.omg"
+    ) && !|source_packages_contracts|::permits(copy_owner, memory_references, "leaf_copy.omg", true, "placed/placed.omg") && !|source_packages_contracts|::permits(
+        "source/subsystems/interpreter/instructions/structural/structural-copy-observe/other",
+        memory_references,
+        "build.omg",
+        false,
+        ""
+    ) && |source_packages_contracts|::permits(copy_owner, shared_mutation, "build.omg", false, "") && |source_packages_contracts|::permits(
+        copy_owner,
+        shared_mutation,
+        "leaf_copy.omg",
+        true,
+        "decoded_record.omg"
+    ) && !|source_packages_contracts|::permits(copy_owner, shared_mutation, "leaf_copy.omg", true, "shared_mutation.omg") && !|source_packages_contracts|::permits(
+        "source/subsystems/interpreter/instructions/structural/structural-copy-observe/other",
+        shared_mutation,
+        "build.omg",
+        false,
+        ""
+    );
+
+    |x4_tests_helpers|::require_true(custody_matched && memory_matched && copy_projections_matched && copy_residents_matched);
+}
+
+public machine test_application_cannot_register_storage_or_import_an_inline_stage()
+    satisfies GraphSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-application-boundary");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/source-to-psi/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"compiler_source_to_psi\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"syntax_trees_text\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/application/commands/rewrite/product.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"example\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../../subsystems/compiler/source-to-psi/representations/syntax-trees\" }));\n}\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/application/commands/rewrite/example.omg",
+        "use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;\nuse {syntax_trees_text}/storage/owner.omg;\n"
+    );
+
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+            |byte_buffers|::buffer_release(move temporary_directory);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } -> {
+            let findings: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(blocks? |subsystems|::source_violations_with_options(
+                root_slice,
+                false,
+                move list
+            ));
+            let matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@findings, "product.omg:", "private compiler") == 1u64 && |x4_tests_helpers|::violations_count_matching_both(
+                @findings,
+                "example.omg:1:",
+                "private compiler"
+            ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@findings, "example.omg:2:", "private compiler") == 1u64;
+            |dependencies|::violations_release(move findings);
+            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+            |byte_buffers|::buffer_release(move temporary_directory);
+            |x4_tests_helpers|::require_true(matched);
+        }
+    }
+}
+
+public machine test_psi_root_grants_no_child_access_to_siblings()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let psi_children: [@[u8]; 2] = ["types/helper", "types/neighbor"];
+    let import_line: @[u8] = "use {helper}/values.omg;";
+
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let clean_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "compiler/psi",
+        "compiler_psi",
+        @psi_children[..]
+    ));
+    let clean_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_one.graph,
+        move clean_one.violations,
+        "compiler/psi/types/helper",
+        "helper",
+        @empty_dependencies[..]
+    ));
+    let clean_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_two.graph,
+        move clean_two.violations,
+        "compiler/psi/types/neighbor",
+        "neighbor",
+        @empty_dependencies[..]
+    ));
+    let clean_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_three.graph,
+        move clean_three.violations,
+        "compiler/psi/types/helper/values.omg",
+        ""
+    ));
+    let clean_five: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_four.graph,
+        move clean_four.violations,
+        "compiler/psi/envelope.omg",
+        import_line
+    ));
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move clean_five.graph, move clean_five.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let sibling_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let sibling_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move sibling_initial.graph,
+        move sibling_initial.violations,
+        "compiler/psi",
+        "compiler_psi",
+        @psi_children[..]
+    ));
+    let sibling_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move sibling_one.graph,
+        move sibling_one.violations,
+        "compiler/psi/types/helper",
+        "helper",
+        @empty_dependencies[..]
+    ));
+    let sibling_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move sibling_two.graph,
+        move sibling_two.violations,
+        "compiler/psi/types/neighbor",
+        "neighbor",
+        @empty_dependencies[..]
+    ));
+    let sibling_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move sibling_three.graph,
+        move sibling_three.violations,
+        "compiler/psi/types/helper/values.omg",
+        ""
+    ));
+    let sibling_five: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move sibling_four.graph,
+        move sibling_four.violations,
+        "compiler/psi/envelope.omg",
+        import_line
+    ));
+    let sibling_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move sibling_five.graph,
+        move sibling_five.violations,
+        "compiler/psi/types/neighbor/user.omg",
+        import_line
+    ));
+    let sibling_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move sibling_six.graph, move sibling_six.violations);
+    let sibling_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@sibling_violations, "neighbor/user.omg:1: no unique direct registration") == 1u64;
+    |dependencies|::violations_release(move sibling_violations);
+    |x4_tests_helpers|::require_true(clean_matched && sibling_rejected);
+}
+
+public machine test_subsystem_roots_assemble_own_children_only()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let package_child: [@[u8]; 1] = ["dependencies/helpers"];
+    let cross_dependencies: [@[u8]; 2] = ["dependencies/helpers", "../interpreter/instructions/helpers"];
+
+    let clean_step: MemoryGraphStep = seed_both_roots(@package_child[..]);
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(move clean_step.graph, move clean_step.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let cross_step: MemoryGraphStep = seed_both_roots(@cross_dependencies[..]);
+    let cross_violations: |dependencies|::ViolationList = finalize_and_check_subsystems_only(move cross_step.graph, move cross_step.violations);
+    let cross_rejected: bool8 = |x4_tests_helpers|::violations_count_matching_both(
+        @cross_violations,
+        "forbidden build.omg path dependency",
+        "interpreter/instructions/helpers"
+    ) == 1u64;
+    |dependencies|::violations_release(move cross_violations);
+    |x4_tests_helpers|::require_true(clean_matched && cross_rejected);
+
+    machine seed_both_roots(
+        package_manager_dependencies: @[@[u8]]
+    ) -> MemoryGraphStep
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        let empty_dependencies: [@[u8]; 0] = [];
+        let interpreter_child: [@[u8]; 1] = ["instructions/helpers"];
+        let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+        let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move initial_step.graph,
+            move initial_step.violations,
+            "interpreter",
+            "omega_interpreter",
+            @interpreter_child[..]
+        ));
+        let step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move step_one.graph,
+            move step_one.violations,
+            "interpreter/instructions/helpers",
+            "interpreter_helpers",
+            @empty_dependencies[..]
+        ));
+        let step_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+            move step_two.graph,
+            move step_two.violations,
+            "interpreter/instructions/helpers/values.omg",
+            ""
+        ));
+        let step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+            move step_three.graph,
+            move step_three.violations,
+            "interpreter/entry.omg",
+            "use {interpreter_helpers}/values.omg;"
+        ));
+        let step_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move step_four.graph,
+            move step_four.violations,
+            "package-manager",
+            "omega_package_manager",
+            package_manager_dependencies
+        ));
+        let step_six: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+            move step_five.graph,
+            move step_five.violations,
+            "package-manager/dependencies/helpers",
+            "package_helpers",
+            @empty_dependencies[..]
+        ));
+        let step_seven: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+            move step_six.graph,
+            move step_six.violations,
+            "package-manager/dependencies/helpers/values.omg",
+            ""
+        ));
+        unwrap_graph_read_success(push_memory_file(
+            move step_seven.graph,
+            move step_seven.violations,
+            "package-manager/entry.omg",
+            "use {package_helpers}/values.omg;"
+        ))
+    }
+}
+
+public machine test_source_entry_composes_analysis_without_sibling_access()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let source_children: [@[u8]; 2] = ["analysis", "lexer-literals"];
+    let sibling_dependency: [@[u8]; 1] = ["../analysis"];
+    let import_line: @[u8] = "use {source_analysis}/model.omg;";
+
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let clean_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "source",
+        "omega_source",
+        @source_children[..]
+    ));
+    let clean_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_one.graph,
+        move clean_one.violations,
+        "source/analysis",
+        "source_analysis",
+        @empty_dependencies[..]
+    ));
+    let clean_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_two.graph,
+        move clean_two.violations,
+        "source/lexer-literals",
+        "source_lexer_literals",
+        @empty_dependencies[..]
+    ));
+    let clean_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_three.graph,
+        move clean_three.violations,
+        "source/analysis/model.omg",
+        ""
+    ));
+    let clean_five: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_four.graph,
+        move clean_four.violations,
+        "source/source.omg",
+        import_line
+    ));
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move clean_five.graph, move clean_five.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let sibling_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let sibling_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move sibling_initial.graph,
+        move sibling_initial.violations,
+        "source",
+        "omega_source",
+        @source_children[..]
+    ));
+    let sibling_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move sibling_one.graph,
+        move sibling_one.violations,
+        "source/analysis",
+        "source_analysis",
+        @empty_dependencies[..]
+    ));
+    let sibling_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move sibling_two.graph,
+        move sibling_two.violations,
+        "source/lexer-literals",
+        "source_lexer_literals",
+        @sibling_dependency[..]
+    ));
+    let sibling_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move sibling_three.graph,
+        move sibling_three.violations,
+        "source/analysis/model.omg",
+        ""
+    ));
+    let sibling_five: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move sibling_four.graph,
+        move sibling_four.violations,
+        "source/source.omg",
+        import_line
+    ));
+    let sibling_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move sibling_five.graph,
+        move sibling_five.violations,
+        "source/lexer-literals/use_analysis.omg",
+        import_line
+    ));
+    let sibling_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move sibling_six.graph, move sibling_six.violations);
+    let sibling_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(
+        @sibling_violations,
+        "lexer-literals/build.omg:3: forbidden build.omg path dependency"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@sibling_violations, "use_analysis.omg:1: forbidden import") == 1u64;
+    |dependencies|::violations_release(move sibling_violations);
+    |x4_tests_helpers|::require_true(clean_matched && sibling_rejected);
+}
+
+public machine test_interpreter_reads_artifacts_at_execution_entry_only()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let codec_from_interpreter: [@[u8]; 1] = ["../compiler/psi/artifact/codec"];
+    let codec_from_worker: [@[u8]; 1] = ["../../compiler/psi/artifact/codec"];
+
+    let clean_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let clean_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_initial.graph,
+        move clean_initial.violations,
+        "compiler/psi/artifact/codec",
+        "psi_artifact_codec",
+        @empty_dependencies[..]
+    ));
+    let clean_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_one.graph,
+        move clean_one.violations,
+        "compiler/psi/artifact/codec/module_inspection.omg",
+        ""
+    ));
+    let clean_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move clean_two.graph,
+        move clean_two.violations,
+        "interpreter",
+        "omega_interpreter",
+        @codec_from_interpreter[..]
+    ));
+    let clean_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move clean_three.graph,
+        move clean_three.violations,
+        "interpreter/engine.omg",
+        "use {psi_artifact_codec}/module_inspection.omg;"
+    ));
+    let clean_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move clean_four.graph, move clean_four.violations);
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let worker_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let worker_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move worker_initial.graph,
+        move worker_initial.violations,
+        "compiler/psi/artifact/codec",
+        "psi_artifact_codec",
+        @empty_dependencies[..]
+    ));
+    let worker_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move worker_one.graph,
+        move worker_one.violations,
+        "compiler/psi/artifact/codec/module_inspection.omg",
+        ""
+    ));
+    let worker_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move worker_two.graph,
+        move worker_two.violations,
+        "interpreter",
+        "omega_interpreter",
+        @codec_from_interpreter[..]
+    ));
+    let worker_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move worker_three.graph,
+        move worker_three.violations,
+        "interpreter/engine.omg",
+        "use {psi_artifact_codec}/module_inspection.omg;"
+    ));
+    let worker_five: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move worker_four.graph,
+        move worker_four.violations,
+        "interpreter/worker",
+        "worker",
+        @codec_from_worker[..]
+    ));
+    let worker_six: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move worker_five.graph,
+        move worker_five.violations,
+        "interpreter/worker/work.omg",
+        "use {psi_artifact_codec}/module_inspection.omg;"
+    ));
+    let worker_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move worker_six.graph, move worker_six.violations);
+    let worker_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@worker_violations, "worker/work.omg:1: forbidden import") == 1u64;
+    |dependencies|::violations_release(move worker_violations);
+
+    let owner_initial: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let owner_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move owner_initial.graph,
+        move owner_initial.violations,
+        "interpreter/worker",
+        "wire",
+        @empty_dependencies[..]
+    ));
+    let owner_violations: |dependencies|::ViolationList = finalize_and_check_memory_graph(move owner_one.graph, move owner_one.violations);
+    let owner_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@owner_violations, "is owned by") == 1u64;
+    |dependencies|::violations_release(move owner_violations);
+
+    |x4_tests_helpers|::require_true(clean_matched && worker_rejected && owner_rejected);
+}
+
+public machine test_missing_sources_and_wrong_package_relative_paths()
+    satisfies GraphSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-resolution");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    let empty_findings: |dependencies|::ViolationList = blocks? run_disk_source_violations(root_slice);
+    let empty_rejected: bool8 = |x4_tests_helpers|::violations_count_matching(@empty_findings, "no auditable Omega packages") == 1u64;
+    |dependencies|::violations_release(move empty_findings);
+
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/build/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"compiler_build\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/build/planning/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"build_planning\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source/subsystems/compiler/build/inputs.omg", "");
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source/subsystems/compiler/build/planning/plan.omg", "use inputs.omg;\n");
+
+    let unresolved_findings: |dependencies|::ViolationList = blocks? run_disk_source_violations(root_slice);
+    let unresolved_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
+        @unresolved_findings,
+        "unresolved import `source/subsystems/compiler/build/planning/inputs.omg`"
+    ) == 1u64;
+    |dependencies|::violations_release(move unresolved_findings);
+
+    blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source/subsystems/compiler/build/planning/inputs.omg", "");
+    let clean_findings: |dependencies|::ViolationList = blocks? run_disk_source_violations(root_slice);
+    let clean_matched: bool8 = clean_findings.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_findings);
+
+    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+    |byte_buffers|::buffer_release(move temporary_directory);
+    |x4_tests_helpers|::require_true(empty_rejected && unresolved_matched && clean_matched);
+
+    machine run_disk_source_violations(
+        root_slice: @[u8]
+    ) -> |dependencies|::ViolationList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::violations_create() {
+            |dependencies|::ViolationCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                |x4_tests_helpers|::require_ok_violations(blocks? |subsystems|::source_violations_with_options(root_slice, false, move list))
+        }
+    }
+}
+
+public machine test_package_manager_cannot_reach_interpreter_via_helper()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_dependencies: [@[u8]; 0] = [];
+    let adapter_dependency: [@[u8]; 1] = ["adapter"];
+    let interpreter_dependency: [@[u8]; 1] = ["../../interpreter"];
+
+    let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let step_one: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move initial_step.graph,
+        move initial_step.violations,
+        "package-manager",
+        "omega_package_manager",
+        @adapter_dependency[..]
+    ));
+    let step_two: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_one.graph,
+        move step_one.violations,
+        "package-manager/adapter",
+        "adapter",
+        @interpreter_dependency[..]
+    ));
+    let step_three: MemoryGraphStep = unwrap_graph_read_success(push_build_fixture(
+        move step_two.graph,
+        move step_two.violations,
+        "interpreter",
+        "omega_interpreter",
+        @empty_dependencies[..]
+    ));
+    let findings: |dependencies|::ViolationList = finalize_and_check_memory_graph(move step_three.graph, move step_three.violations);
+    let matched: bool8 = |x4_tests_helpers|::violations_count_matching(
+        @findings,
+        "forbidden dependency chain: source/subsystems/package-manager -> source/subsystems/package-manager/adapter -> source/subsystems/interpreter"
+    ) == 1u64;
+    |dependencies|::violations_release(move findings);
+    |x4_tests_helpers|::require_true(matched);
+}
+
+public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_native_targets()
+    satisfies GraphSuite::run
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-app-pipeline-psi");
+    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
+
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"tokens_to_syntax_trees\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"syntax_trees_to_symbol_resolved_trees\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"checked_program_to_psi\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/psi-to-code/targets/calling-conventions/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"backend_calling_conventions\" }; }\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/subsystems/compiler/psi/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"compiler_psi\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../psi-to-code/targets/calling-conventions\" }));\n}\n"
+    );
+    blocks? |x4_tests_helpers|::write_relative_file(
+        root_slice,
+        "source/application/commands/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"app_commands\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi\" }));\n}\n"
+    );
+
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+            |byte_buffers|::buffer_release(move temporary_directory);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            match blocks? |source_graph|::read(root_slice, move list) {
+                |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
+                    |source_graph|::source_graph_release(move failed_graph);
+                    |dependencies|::violations_release(move failed_violations);
+                    blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+                    |byte_buffers|::buffer_release(move temporary_directory);
+                    crash Trap;
+                },
+                |source_graph|::SourceGraphReadOutcome::Ok { graph, violations as violations_after_read } ->
+                    match |source_packages|::packages_collect(@graph) {
+                        |source_packages|::PackagesCreateOutcome::Failed -> {
+                            |source_graph|::source_graph_release(move graph);
+                            |dependencies|::violations_release(move violations_after_read);
+                            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+                            |byte_buffers|::buffer_release(move temporary_directory);
+                            crash Trap;
+                        },
+                        |source_packages|::PackagesCreateOutcome::Ok { packages } -> {
+                            let violations_after_subsystems: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|subsystems|::check_subsystems(
+                                @graph,
+                                @packages,
+                                move violations_after_read
+                            ));
+                            |source_packages|::packages_release(move packages);
+                            let findings: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(blocks? |subsystems|::application_boundaries(
+                                root_slice,
+                                @graph,
+                                move violations_after_subsystems
+                            ));
+                            |source_graph|::source_graph_release(move graph);
+                            blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
+                            |byte_buffers|::buffer_release(move temporary_directory);
+                            let psi_rejected: bool8 = |x4_tests_helpers|::violations_count_matching_both(
+                                @findings,
+                                "source/subsystems/compiler/psi/build.omg",
+                                "backend_calling_conventions"
+                            ) >= 1u64;
+                            let stage01_rejected: bool8 = |x4_tests_helpers|::violations_count_matching_both(
+                                @findings,
+                                "source/application/commands/build.omg",
+                                "01_tokens-to-syntax-trees"
+                            ) >= 1u64;
+                            let stage02_rejected: bool8 = |x4_tests_helpers|::violations_count_matching_both(
+                                @findings,
+                                "source/application/commands/build.omg",
+                                "02_syntax-trees-to-symbol-resolved-trees"
+                            ) >= 1u64;
+                            let stage07_rejected: bool8 = |x4_tests_helpers|::violations_count_matching_both(
+                                @findings,
+                                "source/application/commands/build.omg",
+                                "07_checked-program-to-psi"
+                            ) >= 1u64;
+                            |dependencies|::violations_release(move findings);
+                            |x4_tests_helpers|::require_true(psi_rejected && stage01_rejected && stage02_rejected && stage07_rejected);
+                        }
+                    }
+            }
+    }
+}
+
+public machine arithmetic_builders_share_only_the_kernel_term_arena()
+    satisfies GraphSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let initial_step: MemoryGraphStep = create_violations_unwrap(create_memory_graph());
+    let step_one: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move initial_step.graph,
+        move initial_step.violations,
+        "compiler/psi/semantics/proofs/mathematical/arithmetic/division_and_remainder/build.omg",
+        ""
+    ));
+    let step_two: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_one.graph,
+        move step_one.violations,
+        "compiler/psi/semantics/proofs/mathematical/arithmetic/integer_arithmetic/build.omg",
+        ""
+    ));
+    let step_three: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_two.graph,
+        move step_two.violations,
+        "compiler/psi/semantics/proofs/mathematical/term/arena/build.omg",
+        ""
+    ));
+    let step_four: MemoryGraphStep = unwrap_graph_read_success(push_memory_file(
+        move step_three.graph,
+        move step_three.violations,
+        "compiler/psi/semantics/proofs/mathematical/typing/build.omg",
+        ""
+    ));
+    let finalized: |source_graph|::SourceGraphReadOutcome = |source_graph|::source_graph_finalize_sorted(move step_four.graph, move step_four.violations);
+    let clean_graph: |source_graph|::SourceGraph = match move finalized {
+        |source_graph|::SourceGraphReadOutcome::Ok { graph, violations } -> {
+            |dependencies|::violations_release(move violations);
+            move graph
+        },
+        |source_graph|::SourceGraphReadOutcome::Failed { graph, violations } -> {
+            |source_graph|::source_graph_release(move graph);
+            |dependencies|::violations_release(move violations);
+            crash Trap;
+        }
+    };
+    let package_set: |source_packages|::Packages = match |source_packages|::packages_collect(@clean_graph) {
+        |source_packages|::PackagesCreateOutcome::Ok { packages } -> move packages,
+        |source_packages|::PackagesCreateOutcome::Failed -> {
+            |source_graph|::source_graph_release(move clean_graph);
+            crash Trap;
+        }
+    };
+
+    let integer_directory: @[u8] = "source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/integer_arithmetic";
+    let arena_directory: @[u8] = "source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena";
+    let typing_directory: @[u8] = "source/subsystems/compiler/psi/semantics/proofs/mathematical/typing";
+    let division_source_file: @[u8] = "source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/division_and_remainder/div_proof_arena.omg";
+    let division_build_file: @[u8] = "source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/division_and_remainder/build.omg";
+    let typing_build_file: @[u8] = "source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/build.omg";
+
+    let matched: bool8 = |source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        division_source_file,
+        arena_directory,
+        true,
+        "terms_and_whnf.omg"
+    ) && |source_packages|::packages_permits_dependency(@package_set, @clean_graph, division_build_file, arena_directory, false, "") && !|source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        division_source_file,
+        integer_directory,
+        false,
+        ""
+    ) && !|source_packages|::packages_permits_dependency(@package_set, @clean_graph, division_source_file, typing_directory, false, "") && !|source_packages|::packages_permits_dependency(
+        @package_set,
+        @clean_graph,
+        typing_build_file,
+        arena_directory,
+        false,
+        ""
+    );
+
+    |source_packages|::packages_release(move package_set);
+    |source_graph|::source_graph_release(move clean_graph);
+    |x4_tests_helpers|::require_true(matched);
+}

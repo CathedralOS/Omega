@@ -18,7 +18,7 @@ for the full stage contracts, invariants, and execution plan.
    (bypassable via `--no-opt`, with `Check` running before `psi_opt` and
    re-checking post-opt output as an internal self-check). Split large single
    files (`index.omg`, `lower.omg`, `check.omg`, `emit.omg`) into these bounded
-   stage packages enforced by `mbx xtask check-boundary`.
+   stage packages enforced by `./target/release/xtask check-boundary`.
 3. **1:1 differential parity and measured backports:** Use `source-rust/` as
    the differential oracle (`LoweredPsi`, `PublishedPsi`, native/Psi agreement)
    and keep self-hosting green on every PR. Any design or data-layout
@@ -59,9 +59,9 @@ For the corresponding Rust entry points, see the [paired source map](../../READM
 ## Trace an import across packages
 
 Start at the importing file's nearest `build.omg` and follow the registered
-path to the provider. The [package graph](../../../tools/xtask/src/boundary/source_packages.rs)
+path to the provider. The [package graph](../../../tools/xtask/boundary/source_packages.omg)
 checks direct registrations and follows dependency chains. The
-[shared inputs](../../../tools/xtask/src/boundary/source_packages/contracts.rs)
+[shared inputs](../../../tools/xtask/boundary/source_packages/contracts.omg)
 identify which modules a particular consumer can read. For example,
 [Build activation](build/evaluation/activation/proof_policy.omg) reads the
 published layout. Only the [source publication stage](source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg)

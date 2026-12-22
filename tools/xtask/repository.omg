@@ -1,0 +1,1108 @@
+// Repository root discovery, `git` invocation, and serialized fetch lock.
+// Mirrors `tools/xtask/src/repository.rs`.
+
+use bytes.omg;
+use execution.omg;
+use filesystem_helpers.omg as fs_helpers;
+use platform.omg as host_platform;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as fs_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data RepoDiscoverOutcome {
+    case Found(root_buffer: |bytes|::DynamicBytes);
+    case NotFound(root_buffer: |bytes|::DynamicBytes);
+}
+
+data PathProbeOutcome [copy] {
+    case Present;
+    case NotFound;
+    case Error;
+}
+
+public machine is_regular_file(
+    path: @[u8]
+) -> bool8
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery {
+    transition blocks? probe_regular_file(path) {
+        PathProbeOutcome::Present -> true,
+        PathProbeOutcome::NotFound -> false,
+        PathProbeOutcome::Error -> false
+    }
+}
+
+machine probe_regular_file(
+    path: @[u8]
+) -> PathProbeOutcome
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery {
+    transition |byte_obs|::no_nul(path) {
+        false -> PathProbeOutcome::Error,
+        true ->
+            match blocks? |filesystem|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
+                |filesystem|::MetadataResult::Ok { meta } ->
+                    match meta.kind {
+                        |filesystem|::FileKind::File -> PathProbeOutcome::Present,
+                        _ -> PathProbeOutcome::NotFound
+                    },
+                |filesystem|::MetadataResult::Error { kind } ->
+                    match kind {
+                        |filesystem|::ErrorKind::NotFound -> PathProbeOutcome::NotFound,
+                        _ -> PathProbeOutcome::Error
+                    }
+            }
+    }
+}
+
+public machine path_exists_any(
+    path: @[u8]
+) -> bool8
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery {
+    transition blocks? probe_path_exists(path) {
+        PathProbeOutcome::Present -> true,
+        PathProbeOutcome::NotFound -> false,
+        PathProbeOutcome::Error -> false
+    }
+}
+
+machine probe_path_exists(
+    path: @[u8]
+) -> PathProbeOutcome
+    blocks?
+    reaches |fs_auth|::FilesystemMetadataQuery {
+    transition |byte_obs|::no_nul(path) {
+        false -> PathProbeOutcome::Error,
+        true ->
+            match blocks? |filesystem|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
+                |filesystem|::MetadataResult::Ok { meta as _ } -> PathProbeOutcome::Present,
+                |filesystem|::MetadataResult::Error { kind } ->
+                    match kind {
+                        |filesystem|::ErrorKind::NotFound -> PathProbeOutcome::NotFound,
+                        _ -> PathProbeOutcome::Error
+                    }
+            }
+    }
+}
+
+machine join_and_check_file(
+    base: @[u8],
+    relative: @[u8],
+    is_windows: bool8,
+    scratch: |bytes|::DynamicBytes
+) -> PathProbeOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    mutable mut_scratch: |bytes|::DynamicBytes = move scratch;
+    |bytes|::buffer_clear(@mutable mut_scratch);
+    transition |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+            |bytes|::buffer_release(move failed);
+            PathProbeOutcome::Error
+        },
+        |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> {
+            let raw_joined: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@joined.run);
+            let outcome: PathProbeOutcome = blocks? probe_regular_file(@raw_joined[0..|bytes|::min_u64(joined.length, raw_joined.length)]);
+            |bytes|::buffer_release(move joined);
+            outcome
+        }
+    }
+}
+
+machine join_and_check_exists(
+    base: @[u8],
+    relative: @[u8],
+    is_windows: bool8,
+    scratch: |bytes|::DynamicBytes
+) -> PathProbeOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    mutable mut_scratch: |bytes|::DynamicBytes = move scratch;
+    |bytes|::buffer_clear(@mutable mut_scratch);
+    transition |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+            |bytes|::buffer_release(move failed);
+            PathProbeOutcome::Error
+        },
+        |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> {
+            let raw_joined: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@joined.run);
+            let outcome: PathProbeOutcome = blocks? probe_path_exists(@raw_joined[0..|bytes|::min_u64(joined.length, raw_joined.length)]);
+            |bytes|::buffer_release(move joined);
+            outcome
+        }
+    }
+}
+
+machine check_workspace_markers(
+    directory: @[u8],
+    is_windows: bool8
+) -> PathProbeOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> PathProbeOutcome::Error,
+        |bytes|::BufferCreateOutcome::Ok { buffer as scratch_one } ->
+            match blocks? join_and_check_file(directory, "Cargo.toml", is_windows, move scratch_one) {
+                PathProbeOutcome::Error -> PathProbeOutcome::Error,
+                PathProbeOutcome::NotFound -> PathProbeOutcome::NotFound,
+                PathProbeOutcome::Present ->
+                    match |bytes|::buffer_allocate(4096) {
+                        |bytes|::BufferCreateOutcome::Failed -> PathProbeOutcome::Error,
+                        |bytes|::BufferCreateOutcome::Ok { buffer as scratch_two } -> {
+                            let rel_xtask: @[u8] = match is_windows {
+                                true -> "tools\\xtask\\build.omg",
+                                false -> "tools/xtask/build.omg"
+                            };
+                            match blocks? join_and_check_file(directory, rel_xtask, is_windows, move scratch_two) {
+                                PathProbeOutcome::Error -> PathProbeOutcome::Error,
+                                PathProbeOutcome::NotFound -> PathProbeOutcome::NotFound,
+                                PathProbeOutcome::Present ->
+                                    match |bytes|::buffer_allocate(4096) {
+                                        |bytes|::BufferCreateOutcome::Failed -> PathProbeOutcome::Error,
+                                        |bytes|::BufferCreateOutcome::Ok { buffer as scratch_three } ->
+                                            blocks? join_and_check_file(directory, "build.omg", is_windows, move scratch_three)
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine has_git_marker(
+    directory: @[u8],
+    is_windows: bool8
+) -> PathProbeOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> PathProbeOutcome::Error,
+        |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> blocks? join_and_check_exists(directory, ".git", is_windows, move scratch)
+    }
+}
+
+public machine enclosing_repository(
+    start_directory: @[u8],
+    root_buffer: |bytes|::DynamicBytes
+) -> RepoDiscoverOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+    mutable mut_root: |bytes|::DynamicBytes = move root_buffer;
+    |bytes|::buffer_clear(@mutable mut_root);
+    transition |bytes|::buffer_append_bytes(move mut_root, start_directory) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> RepoDiscoverOutcome::NotFound { root_buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as candidate_buffer } -> blocks? ascend(move candidate_buffer, is_win)
+    }
+
+    machine ascend(
+        candidate_buffer: |bytes|::DynamicBytes,
+        is_win: bool8
+    ) -> RepoDiscoverOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let raw_cand: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@candidate_buffer.run);
+        let current_slice: @[u8] = @raw_cand[0..|bytes|::min_u64(candidate_buffer.length, raw_cand.length)];
+        transition blocks? check_workspace_markers(current_slice, is_win) {
+            PathProbeOutcome::Present -> RepoDiscoverOutcome::Found { root_buffer: move candidate_buffer },
+            PathProbeOutcome::Error -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
+            PathProbeOutcome::NotFound ->
+                match blocks? has_git_marker(current_slice, is_win) {
+                    PathProbeOutcome::Present -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
+                    PathProbeOutcome::Error -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
+                    PathProbeOutcome::NotFound -> {
+                        let next_len: u64 = match |bytes|::last_separator_index(current_slice) {
+                            |bytes|::FindOutcome::NotFound -> 0,
+                            |bytes|::FindOutcome::Found { index } ->
+                                match index == 0 {
+                                    true -> 1,
+                                    false -> index
+                                }
+                        };
+                        match next_len == 0 || next_len == current_slice.length {
+                            true -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
+                            false -> {
+                                mutable next_buffer: |bytes|::DynamicBytes = move candidate_buffer;
+                                |bytes|::buffer_set_length(@mutable next_buffer, next_len);
+                                blocks? ascend(move next_buffer, is_win)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine discover_repository_from(
+    start_directory: @[u8],
+    root_buffer: |bytes|::DynamicBytes
+) -> RepoDiscoverOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    transition blocks? |fs_helpers|::canonicalize_to_buffer(start_directory, move root_buffer) {
+        |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> RepoDiscoverOutcome::NotFound { root_buffer: move failed },
+        |fs_helpers|::CanonicalPathOutcome::Ok { buffer as cwd_buffer } ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> RepoDiscoverOutcome::NotFound { root_buffer: move cwd_buffer },
+                |bytes|::BufferCreateOutcome::Ok { buffer as out_storage } -> {
+                    let result: RepoDiscoverOutcome = blocks? search_from_cwd(@cwd_buffer, move out_storage);
+                    |bytes|::buffer_release(move cwd_buffer);
+                    result
+                }
+            }
+    }
+
+    machine search_from_cwd(
+        cwd_buffer: @|bytes|::DynamicBytes,
+        out_storage: |bytes|::DynamicBytes
+    ) -> RepoDiscoverOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        let raw_cwd: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cwd_buffer.run);
+        let cwd_slice: @[u8] = @raw_cwd[0..|bytes|::min_u64(cwd_buffer.length, raw_cwd.length)];
+        transition |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> RepoDiscoverOutcome::NotFound { root_buffer: move out_storage },
+            |bytes|::BufferCreateOutcome::Ok { buffer as stripped_buffer } ->
+                match |bytes|::buffer_append_stripped_windows_path(move stripped_buffer, cwd_slice) {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+                        |bytes|::buffer_release(move failed);
+                        RepoDiscoverOutcome::NotFound { root_buffer: move out_storage }
+                    },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_cwd } -> {
+                        let raw_stripped: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_cwd.run);
+                        let stripped_slice: @[u8] = @raw_stripped[0..|bytes|::min_u64(ready_cwd.length, raw_stripped.length)];
+                        let discover_result: RepoDiscoverOutcome = blocks? enclosing_repository(stripped_slice, move out_storage);
+                        |bytes|::buffer_release(move ready_cwd);
+                        discover_result
+                    }
+                }
+        }
+    }
+}
+
+public machine discover_current_repository(
+    root_buffer: |bytes|::DynamicBytes
+) -> RepoDiscoverOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    blocks? discover_repository_from(".", move root_buffer)
+}
+
+public machine run_git(
+    repository_root: @[u8],
+    git_args: @[@[u8]],
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> |execution|::CommandOutput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> fail_spawn(move stdout_buffer, move stderr_buffer),
+        |bytes|::BufferCreateOutcome::Ok { buffer as prog_buffer } ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> {
+                    |bytes|::buffer_release(move prog_buffer);
+                    fail_spawn(move stdout_buffer, move stderr_buffer)
+                },
+                |bytes|::BufferCreateOutcome::Ok { buffer as env_buffer } ->
+                    match blocks? |execution|::resolve_program_in_path("git", move prog_buffer, move env_buffer) {
+                        |execution|::PathResolveOutcome::NotFound { path_buffer as missed } -> {
+                            |bytes|::buffer_release(move missed);
+                            fail_spawn(move stdout_buffer, move stderr_buffer)
+                        },
+                        |execution|::PathResolveOutcome::Found { path_buffer as git_exe } -> {
+                            let raw_exe: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@git_exe.run);
+                            let git_path: @[u8] = @raw_exe[0..|bytes|::min_u64(git_exe.length, raw_exe.length)];
+                            let env_overrides: [@[u8]; 1] = ["GIT_TERMINAL_PROMPT=0"];
+                            let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
+                                git_path,
+                                git_args,
+                                repository_root,
+                                @env_overrides[..],
+                                |execution|::DEFAULT_TIMEOUT_MILLISECONDS,
+                                move stdout_buffer,
+                                move stderr_buffer
+                            );
+                            |bytes|::buffer_release(move git_exe);
+                            result
+                        }
+                    }
+            }
+    }
+
+    machine fail_spawn(
+        stdout_buffer: |bytes|::DynamicBytes,
+        stderr_buffer: |bytes|::DynamicBytes
+    ) -> |execution|::CommandOutput
+        reaches none {
+        |execution|::CommandOutput {
+            succeeded: false,
+            spawn_failed: true,
+            timed_out: false,
+            exit_code: 1,
+            elapsed_milliseconds: 0,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            stdout: move stdout_buffer,
+            stderr: move stderr_buffer
+        }
+    }
+}
+
+public machine common_git_directory(
+    repository_root: @[u8],
+    out_buffer: |bytes|::DynamicBytes
+) -> |fs_helpers|::CanonicalPathOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
+        |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
+            match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> {
+                    |bytes|::buffer_release(move git_out);
+                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer }
+                },
+                |bytes|::BufferCreateOutcome::Ok { buffer as git_err } -> {
+                    let args: [@[u8]; 3] = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+                    let output: |execution|::CommandOutput = blocks? run_git(repository_root, @args[..], move git_out, move git_err);
+                    let succeeded: bool8 = output.succeeded;
+                    let |execution|::CommandOutput {
+                        succeeded as _,
+                        spawn_failed as _,
+                        timed_out as _,
+                        exit_code as _,
+                        elapsed_milliseconds as _,
+                        stdout_truncated as _,
+                        stderr_truncated as _,
+                        stdout as captured_out,
+                        stderr as captured_err
+                    } = move output;
+                    |bytes|::buffer_release(move captured_err);
+                    match succeeded {
+                        false -> {
+                            |bytes|::buffer_release(move captured_out);
+                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer }
+                        },
+                        true -> {
+                            let raw_out: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@captured_out.run);
+                            let span_src_1: @[u8] = @raw_out[0..|bytes|::min_u64(captured_out.length, raw_out.length)];
+                            let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
+                            let raw_path: @[u8] = @span_src_1[span_bounds_1.start..span_bounds_1.end];
+                            let is_absolute: bool8 = (raw_path.length > 0 && |bytes|::is_path_separator(raw_path[0])) || (raw_path.length >= 2
+                                && raw_path[1] == 58);
+                            match is_absolute {
+                                false -> {
+                                    |bytes|::buffer_release(move captured_out);
+                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer }
+                                },
+                                true -> {
+                                    let outcome: |fs_helpers|::CanonicalPathOutcome = blocks? |fs_helpers|::canonicalize_to_buffer(raw_path, move out_buffer);
+                                    |bytes|::buffer_release(move captured_out);
+                                    outcome
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public data FetchLockOutcome [copy] {
+    case Ok(lock_file: |filesystem|::File);
+    case Failed;
+}
+
+public machine acquire_git_fetch_lock(
+    repository_root: @[u8]
+) -> FetchLockOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+    transition |bytes|::buffer_allocate(4096) {
+        |bytes|::BufferCreateOutcome::Failed -> FetchLockOutcome::Failed,
+        |bytes|::BufferCreateOutcome::Ok { buffer as git_dir_buffer } ->
+            match blocks? common_git_directory(repository_root, move git_dir_buffer) {
+                |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
+                    |bytes|::buffer_release(move failed);
+                    FetchLockOutcome::Failed
+                },
+                |fs_helpers|::CanonicalPathOutcome::Ok { buffer as git_dir } -> {
+                    let raw_dir: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@git_dir.run);
+                    let dir_slice: @[u8] = @raw_dir[0..|bytes|::min_u64(git_dir.length, raw_dir.length)];
+                    match |bytes|::buffer_allocate(4096) {
+                        |bytes|::BufferCreateOutcome::Failed -> {
+                            |bytes|::buffer_release(move git_dir);
+                            FetchLockOutcome::Failed
+                        },
+                        |bytes|::BufferCreateOutcome::Ok { buffer as lock_buffer } -> {
+                            let built: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(move lock_buffer, dir_slice, "omega-git-fetch.lock", is_win);
+                            |bytes|::buffer_release(move git_dir);
+                            match built {
+                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+                                    |bytes|::buffer_release(move failed);
+                                    FetchLockOutcome::Failed
+                                },
+                                |bytes|::BufferAppendOutcome::Ok { buffer as lock_path_buffer } -> {
+                                    let raw_lock: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@lock_path_buffer.run);
+                                    let lock_path: @[u8] = @raw_lock[0..|bytes|::min_u64(lock_path_buffer.length, raw_lock.length)];
+                                    let opened: |filesystem|::OpenResult = blocks? try_open_fetch_lock_file(lock_path);
+                                    |bytes|::buffer_release(move lock_path_buffer);
+                                    match opened {
+                                        |filesystem|::OpenResult::Error { kind as _ } -> FetchLockOutcome::Failed,
+                                        |filesystem|::OpenResult::Ok { file as lock_file } ->
+                                            match blocks? |filesystem|::Filesystem::lock(lock_file) {
+                                                |filesystem|::UnitResult::Ok -> FetchLockOutcome::Ok { lock_file: lock_file },
+                                                |filesystem|::UnitResult::Error { kind as _ } -> {
+                                                    _ = blocks? |filesystem|::Filesystem::close(lock_file);
+                                                    FetchLockOutcome::Failed
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine try_open_fetch_lock_file(
+        lock_path: @[u8]
+    ) -> |filesystem|::OpenResult
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition |byte_obs|::no_nul(lock_path) {
+            false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            true -> {
+                let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
+                    read: true,
+                    write: true,
+                    append: false,
+                    truncate: false,
+                    create: true,
+                    create_new: false
+                };
+                blocks? |filesystem|::Filesystem::open_with(lock_path as + |fs_paths|::Path, options)
+            }
+        }
+    }
+}
+
+public machine release_git_fetch_lock(
+    lock_file: |filesystem|::File
+)
+    blocks?
+    reaches |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    _ = blocks? |filesystem|::Filesystem::unlock(lock_file);
+    _ = blocks? |filesystem|::Filesystem::close(lock_file);
+}
+
+public machine with_git_fetch_held(
+    repository_root: @[u8],
+    fetch_args: @[@[u8]],
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> |execution|::CommandOutput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    blocks? run_git_fetch_inner(repository_root, fetch_args, move stdout_buffer, move stderr_buffer)
+}
+
+public machine with_git_fetch(
+    repository_root: @[u8],
+    fetch_args: @[@[u8]],
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> |execution|::CommandOutput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    transition fetch_args.length > 117 {
+        true -> fail_fetch("git fetch failed: fetch arguments exceed OS spawn limit", move stdout_buffer, move stderr_buffer),
+        false ->
+            match blocks? acquire_git_fetch_lock(repository_root) {
+                FetchLockOutcome::Failed -> fail_fetch("cannot lock shared Git fetch metadata", move stdout_buffer, move stderr_buffer),
+                FetchLockOutcome::Ok { lock_file } -> {
+                    let output: |execution|::CommandOutput = blocks? run_git_fetch_inner(repository_root, fetch_args, move stdout_buffer, move stderr_buffer);
+                    blocks? release_git_fetch_lock(lock_file);
+                    output
+                }
+            }
+    }
+}
+
+machine fail_fetch(
+    message: @[u8],
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> |execution|::CommandOutput
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    mutable mut_stdout: |bytes|::DynamicBytes = move stdout_buffer;
+    |bytes|::buffer_clear(@mutable mut_stdout);
+    mutable mut_stderr: |bytes|::DynamicBytes = move stderr_buffer;
+    |bytes|::buffer_clear(@mutable mut_stderr);
+    let final_stderr: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move mut_stderr, message) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed_buffer } -> move failed_buffer,
+        |bytes|::BufferAppendOutcome::Ok { buffer as appended_buffer } -> move appended_buffer
+    };
+    |execution|::CommandOutput {
+        succeeded: false,
+        spawn_failed: false,
+        timed_out: false,
+        exit_code: 1,
+        elapsed_milliseconds: 0,
+        stdout_truncated: false,
+        stderr_truncated: false,
+        stdout: move mut_stdout,
+        stderr: move final_stderr
+    }
+}
+
+machine run_git_fetch_inner(
+    repository_root: @[u8],
+    fetch_args: @[@[u8]],
+    stdout_buffer: |bytes|::DynamicBytes,
+    stderr_buffer: |bytes|::DynamicBytes
+) -> |execution|::CommandOutput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    transition fetch_args.length > 117 {
+        true -> fail_fetch("git fetch failed: fetch arguments exceed OS spawn limit", move stdout_buffer, move stderr_buffer),
+        false -> {
+            let extra_count: u64 = fetch_args.length;
+            let full_args: [@[u8]; 127] = [
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "pack.threads=1",
+                "-c",
+                "index.threads=1",
+                "fetch",
+                "--no-auto-maintenance",
+                match 0u64 < extra_count {
+                    true -> fetch_args[0],
+                    false -> ""
+                },
+                match 1u64 < extra_count {
+                    true -> fetch_args[1],
+                    false -> ""
+                },
+                match 2u64 < extra_count {
+                    true -> fetch_args[2],
+                    false -> ""
+                },
+                match 3u64 < extra_count {
+                    true -> fetch_args[3],
+                    false -> ""
+                },
+                match 4u64 < extra_count {
+                    true -> fetch_args[4],
+                    false -> ""
+                },
+                match 5u64 < extra_count {
+                    true -> fetch_args[5],
+                    false -> ""
+                },
+                match 6u64 < extra_count {
+                    true -> fetch_args[6],
+                    false -> ""
+                },
+                match 7u64 < extra_count {
+                    true -> fetch_args[7],
+                    false -> ""
+                },
+                match 8u64 < extra_count {
+                    true -> fetch_args[8],
+                    false -> ""
+                },
+                match 9u64 < extra_count {
+                    true -> fetch_args[9],
+                    false -> ""
+                },
+                match 10u64 < extra_count {
+                    true -> fetch_args[10],
+                    false -> ""
+                },
+                match 11u64 < extra_count {
+                    true -> fetch_args[11],
+                    false -> ""
+                },
+                match 12u64 < extra_count {
+                    true -> fetch_args[12],
+                    false -> ""
+                },
+                match 13u64 < extra_count {
+                    true -> fetch_args[13],
+                    false -> ""
+                },
+                match 14u64 < extra_count {
+                    true -> fetch_args[14],
+                    false -> ""
+                },
+                match 15u64 < extra_count {
+                    true -> fetch_args[15],
+                    false -> ""
+                },
+                match 16u64 < extra_count {
+                    true -> fetch_args[16],
+                    false -> ""
+                },
+                match 17u64 < extra_count {
+                    true -> fetch_args[17],
+                    false -> ""
+                },
+                match 18u64 < extra_count {
+                    true -> fetch_args[18],
+                    false -> ""
+                },
+                match 19u64 < extra_count {
+                    true -> fetch_args[19],
+                    false -> ""
+                },
+                match 20u64 < extra_count {
+                    true -> fetch_args[20],
+                    false -> ""
+                },
+                match 21u64 < extra_count {
+                    true -> fetch_args[21],
+                    false -> ""
+                },
+                match 22u64 < extra_count {
+                    true -> fetch_args[22],
+                    false -> ""
+                },
+                match 23u64 < extra_count {
+                    true -> fetch_args[23],
+                    false -> ""
+                },
+                match 24u64 < extra_count {
+                    true -> fetch_args[24],
+                    false -> ""
+                },
+                match 25u64 < extra_count {
+                    true -> fetch_args[25],
+                    false -> ""
+                },
+                match 26u64 < extra_count {
+                    true -> fetch_args[26],
+                    false -> ""
+                },
+                match 27u64 < extra_count {
+                    true -> fetch_args[27],
+                    false -> ""
+                },
+                match 28u64 < extra_count {
+                    true -> fetch_args[28],
+                    false -> ""
+                },
+                match 29u64 < extra_count {
+                    true -> fetch_args[29],
+                    false -> ""
+                },
+                match 30u64 < extra_count {
+                    true -> fetch_args[30],
+                    false -> ""
+                },
+                match 31u64 < extra_count {
+                    true -> fetch_args[31],
+                    false -> ""
+                },
+                match 32u64 < extra_count {
+                    true -> fetch_args[32],
+                    false -> ""
+                },
+                match 33u64 < extra_count {
+                    true -> fetch_args[33],
+                    false -> ""
+                },
+                match 34u64 < extra_count {
+                    true -> fetch_args[34],
+                    false -> ""
+                },
+                match 35u64 < extra_count {
+                    true -> fetch_args[35],
+                    false -> ""
+                },
+                match 36u64 < extra_count {
+                    true -> fetch_args[36],
+                    false -> ""
+                },
+                match 37u64 < extra_count {
+                    true -> fetch_args[37],
+                    false -> ""
+                },
+                match 38u64 < extra_count {
+                    true -> fetch_args[38],
+                    false -> ""
+                },
+                match 39u64 < extra_count {
+                    true -> fetch_args[39],
+                    false -> ""
+                },
+                match 40u64 < extra_count {
+                    true -> fetch_args[40],
+                    false -> ""
+                },
+                match 41u64 < extra_count {
+                    true -> fetch_args[41],
+                    false -> ""
+                },
+                match 42u64 < extra_count {
+                    true -> fetch_args[42],
+                    false -> ""
+                },
+                match 43u64 < extra_count {
+                    true -> fetch_args[43],
+                    false -> ""
+                },
+                match 44u64 < extra_count {
+                    true -> fetch_args[44],
+                    false -> ""
+                },
+                match 45u64 < extra_count {
+                    true -> fetch_args[45],
+                    false -> ""
+                },
+                match 46u64 < extra_count {
+                    true -> fetch_args[46],
+                    false -> ""
+                },
+                match 47u64 < extra_count {
+                    true -> fetch_args[47],
+                    false -> ""
+                },
+                match 48u64 < extra_count {
+                    true -> fetch_args[48],
+                    false -> ""
+                },
+                match 49u64 < extra_count {
+                    true -> fetch_args[49],
+                    false -> ""
+                },
+                match 50u64 < extra_count {
+                    true -> fetch_args[50],
+                    false -> ""
+                },
+                match 51u64 < extra_count {
+                    true -> fetch_args[51],
+                    false -> ""
+                },
+                match 52u64 < extra_count {
+                    true -> fetch_args[52],
+                    false -> ""
+                },
+                match 53u64 < extra_count {
+                    true -> fetch_args[53],
+                    false -> ""
+                },
+                match 54u64 < extra_count {
+                    true -> fetch_args[54],
+                    false -> ""
+                },
+                match 55u64 < extra_count {
+                    true -> fetch_args[55],
+                    false -> ""
+                },
+                match 56u64 < extra_count {
+                    true -> fetch_args[56],
+                    false -> ""
+                },
+                match 57u64 < extra_count {
+                    true -> fetch_args[57],
+                    false -> ""
+                },
+                match 58u64 < extra_count {
+                    true -> fetch_args[58],
+                    false -> ""
+                },
+                match 59u64 < extra_count {
+                    true -> fetch_args[59],
+                    false -> ""
+                },
+                match 60u64 < extra_count {
+                    true -> fetch_args[60],
+                    false -> ""
+                },
+                match 61u64 < extra_count {
+                    true -> fetch_args[61],
+                    false -> ""
+                },
+                match 62u64 < extra_count {
+                    true -> fetch_args[62],
+                    false -> ""
+                },
+                match 63u64 < extra_count {
+                    true -> fetch_args[63],
+                    false -> ""
+                },
+                match 64u64 < extra_count {
+                    true -> fetch_args[64],
+                    false -> ""
+                },
+                match 65u64 < extra_count {
+                    true -> fetch_args[65],
+                    false -> ""
+                },
+                match 66u64 < extra_count {
+                    true -> fetch_args[66],
+                    false -> ""
+                },
+                match 67u64 < extra_count {
+                    true -> fetch_args[67],
+                    false -> ""
+                },
+                match 68u64 < extra_count {
+                    true -> fetch_args[68],
+                    false -> ""
+                },
+                match 69u64 < extra_count {
+                    true -> fetch_args[69],
+                    false -> ""
+                },
+                match 70u64 < extra_count {
+                    true -> fetch_args[70],
+                    false -> ""
+                },
+                match 71u64 < extra_count {
+                    true -> fetch_args[71],
+                    false -> ""
+                },
+                match 72u64 < extra_count {
+                    true -> fetch_args[72],
+                    false -> ""
+                },
+                match 73u64 < extra_count {
+                    true -> fetch_args[73],
+                    false -> ""
+                },
+                match 74u64 < extra_count {
+                    true -> fetch_args[74],
+                    false -> ""
+                },
+                match 75u64 < extra_count {
+                    true -> fetch_args[75],
+                    false -> ""
+                },
+                match 76u64 < extra_count {
+                    true -> fetch_args[76],
+                    false -> ""
+                },
+                match 77u64 < extra_count {
+                    true -> fetch_args[77],
+                    false -> ""
+                },
+                match 78u64 < extra_count {
+                    true -> fetch_args[78],
+                    false -> ""
+                },
+                match 79u64 < extra_count {
+                    true -> fetch_args[79],
+                    false -> ""
+                },
+                match 80u64 < extra_count {
+                    true -> fetch_args[80],
+                    false -> ""
+                },
+                match 81u64 < extra_count {
+                    true -> fetch_args[81],
+                    false -> ""
+                },
+                match 82u64 < extra_count {
+                    true -> fetch_args[82],
+                    false -> ""
+                },
+                match 83u64 < extra_count {
+                    true -> fetch_args[83],
+                    false -> ""
+                },
+                match 84u64 < extra_count {
+                    true -> fetch_args[84],
+                    false -> ""
+                },
+                match 85u64 < extra_count {
+                    true -> fetch_args[85],
+                    false -> ""
+                },
+                match 86u64 < extra_count {
+                    true -> fetch_args[86],
+                    false -> ""
+                },
+                match 87u64 < extra_count {
+                    true -> fetch_args[87],
+                    false -> ""
+                },
+                match 88u64 < extra_count {
+                    true -> fetch_args[88],
+                    false -> ""
+                },
+                match 89u64 < extra_count {
+                    true -> fetch_args[89],
+                    false -> ""
+                },
+                match 90u64 < extra_count {
+                    true -> fetch_args[90],
+                    false -> ""
+                },
+                match 91u64 < extra_count {
+                    true -> fetch_args[91],
+                    false -> ""
+                },
+                match 92u64 < extra_count {
+                    true -> fetch_args[92],
+                    false -> ""
+                },
+                match 93u64 < extra_count {
+                    true -> fetch_args[93],
+                    false -> ""
+                },
+                match 94u64 < extra_count {
+                    true -> fetch_args[94],
+                    false -> ""
+                },
+                match 95u64 < extra_count {
+                    true -> fetch_args[95],
+                    false -> ""
+                },
+                match 96u64 < extra_count {
+                    true -> fetch_args[96],
+                    false -> ""
+                },
+                match 97u64 < extra_count {
+                    true -> fetch_args[97],
+                    false -> ""
+                },
+                match 98u64 < extra_count {
+                    true -> fetch_args[98],
+                    false -> ""
+                },
+                match 99u64 < extra_count {
+                    true -> fetch_args[99],
+                    false -> ""
+                },
+                match 100u64 < extra_count {
+                    true -> fetch_args[100],
+                    false -> ""
+                },
+                match 101u64 < extra_count {
+                    true -> fetch_args[101],
+                    false -> ""
+                },
+                match 102u64 < extra_count {
+                    true -> fetch_args[102],
+                    false -> ""
+                },
+                match 103u64 < extra_count {
+                    true -> fetch_args[103],
+                    false -> ""
+                },
+                match 104u64 < extra_count {
+                    true -> fetch_args[104],
+                    false -> ""
+                },
+                match 105u64 < extra_count {
+                    true -> fetch_args[105],
+                    false -> ""
+                },
+                match 106u64 < extra_count {
+                    true -> fetch_args[106],
+                    false -> ""
+                },
+                match 107u64 < extra_count {
+                    true -> fetch_args[107],
+                    false -> ""
+                },
+                match 108u64 < extra_count {
+                    true -> fetch_args[108],
+                    false -> ""
+                },
+                match 109u64 < extra_count {
+                    true -> fetch_args[109],
+                    false -> ""
+                },
+                match 110u64 < extra_count {
+                    true -> fetch_args[110],
+                    false -> ""
+                },
+                match 111u64 < extra_count {
+                    true -> fetch_args[111],
+                    false -> ""
+                },
+                match 112u64 < extra_count {
+                    true -> fetch_args[112],
+                    false -> ""
+                },
+                match 113u64 < extra_count {
+                    true -> fetch_args[113],
+                    false -> ""
+                },
+                match 114u64 < extra_count {
+                    true -> fetch_args[114],
+                    false -> ""
+                },
+                match 115u64 < extra_count {
+                    true -> fetch_args[115],
+                    false -> ""
+                },
+                match 116u64 < extra_count {
+                    true -> fetch_args[116],
+                    false -> ""
+                }
+            ];
+            let total_args: u64 = 10u64 + extra_count;
+            blocks? run_git(repository_root, @full_args[0..total_args], move stdout_buffer, move stderr_buffer)
+        }
+    }
+}

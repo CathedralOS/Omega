@@ -7,7 +7,7 @@
 # `check-chain-hygiene.sh`) in `LC_ALL=C` sorted order and pass them explicitly
 # as `--manifest` and `--steps` flags so the verifier's own build-time checkout
 # never decides the input root under review. Override the verifier binary path
-# via `OMEGA_XTASK_BIN` (defaults to `target/debug/xtask`).
+# via `OMEGA_XTASK_BIN` (defaults to `target/release/xtask`).
 
 # Scope boundary: Rust builds this verifier, not a bootstrap stage; the
 # source-construction invocation never calls this script.
@@ -15,9 +15,9 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 OMEGA_REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
-AUDITOR=${OMEGA_XTASK_BIN:-"$OMEGA_REPO_ROOT/target/debug/xtask"}
+AUDITOR=${OMEGA_XTASK_BIN:-"$OMEGA_REPO_ROOT/target/release/xtask"}
 [ -x "$AUDITOR" ] || {
-    echo "Rust producer omission audit: build the developer verifier with mbx build -p xtask" >&2
+    echo "Rust producer omission audit: build pure-Omega xtask with: omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg" >&2
     exit 2
 }
 

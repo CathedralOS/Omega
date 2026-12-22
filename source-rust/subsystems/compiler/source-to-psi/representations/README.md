@@ -33,7 +33,7 @@ Stages 04, 05 and 06 each hand the next stage a value proving a step ran: prepar
 | [Lowered source publication](lowered-source-publication/lowered_source_publication.rs) | `LoweredSourcePublication::from_lowering` | [`LoweringIssuer`](lowered-source-publication/issuer/issuer.rs) | stage 05 |
 | [Checked program and its judgment](checked-program/checked_program.rs) | `CheckedProgram::from_judgment`, `CheckedPublication::from_judgment` | [`CheckerIssuer`](checked-program/issuer/issuer.rs) | stage 06 |
 
-Each capability lives alone in its own crate. Because Rust restricts access to crates listed in `Cargo.toml`, any stage that omits the issuer crate cannot call the constructor. `mbx xtask check-boundary` rejects the issuer in any other manifest, even as a test dependency. The native pipeline uses the same pattern for [bound framed machine](../../psi-to-code/representations/bound-framed-machine/issuer/issuer.rs).
+Each capability lives alone in its own crate. Because Rust restricts access to crates listed in `Cargo.toml`, any stage that omits the issuer crate cannot call the constructor. `./target/release/xtask check-boundary` rejects the issuer in any other manifest, even as a test dependency. The native pipeline uses the same pattern for [bound framed machine](../../psi-to-code/representations/bound-framed-machine/issuer/issuer.rs).
 
 ## Records and facts
 

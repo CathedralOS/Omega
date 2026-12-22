@@ -1,0 +1,1558 @@
+// Pretty JSON formatting (`serde_json::to_string_pretty` parity) and
+// lightweight JSON field readers for `tools/xtask`.
+
+use bytes.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data JsonSpan [copy] {
+    found: bool8;
+    start: u64;
+    end: u64;
+}
+
+public machine skip_json_whitespace(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length {
+        false -> text.length,
+        true -> {
+            let byte: u8 = text[position];
+            match byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 {
+                true -> skip_json_whitespace(text, position + 1u64),
+                false -> position
+            }
+        }
+    }
+}
+
+machine scan_json_string_end(
+    text: @[u8],
+    open_quote: u64
+) -> u64
+    requires open_quote < text.length
+    ensures result >= open_quote + 1u64 && result <= text.length
+    reaches none {
+    step(text, open_quote + 1u64)
+
+    machine step(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= text.length
+        ensures result >= position && result <= text.length
+        reaches none
+        terminates by text.length - position {
+        transition position >= text.length {
+            true -> text.length,
+            false -> {
+                let byte: u8 = text[position];
+                match byte == 92u8 {
+                    true ->
+                        match position + 1u64 < text.length {
+                            true -> step(text, position + 2u64),
+                            false -> text.length
+                        },
+                    false ->
+                        match byte == 34u8 {
+                            true -> position,
+                            false -> step(text, position + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine scan_json_value_end(
+    text: @[u8],
+    start: u64
+) -> u64
+    requires start <= text.length
+    ensures result >= start && result <= text.length
+    reaches none {
+    transition start >= text.length {
+        true -> text.length,
+        false -> {
+            let first: u8 = text[start];
+            match first {
+                34u8 -> {
+                    let close_quote: u64 = scan_json_string_end(text, start);
+                    match close_quote < text.length {
+                        true -> close_quote + 1u64,
+                        false -> text.length
+                    }
+                },
+                123u8 -> {
+                    let container_end: u64 = scan_balanced_container(text, start + 1u64, 1u64);
+                    match container_end >= start {
+                        true -> container_end,
+                        false -> text.length
+                    }
+                },
+                91u8 -> {
+                    let container_end: u64 = scan_balanced_container(text, start + 1u64, 1u64);
+                    match container_end >= start {
+                        true -> container_end,
+                        false -> text.length
+                    }
+                },
+                _ -> scan_scalar_end(text, start)
+            }
+        }
+    }
+
+    machine scan_balanced_container(
+        text: @[u8],
+        position: u64,
+        depth: u64
+    ) -> u64
+        requires position <= text.length && depth >= 1u64
+        ensures result <= text.length
+        reaches none
+        terminates by text.length - position {
+        transition position < text.length {
+            false -> text.length,
+            true -> {
+                let byte: u8 = text[position];
+                match byte {
+                    34u8 -> {
+                        let close_quote: u64 = scan_json_string_end(text, position);
+                        match close_quote < text.length {
+                            true -> scan_balanced_container(text, close_quote + 1u64, depth),
+                            false -> text.length
+                        }
+                    },
+                    123u8 -> scan_balanced_container(text, position + 1u64, depth +| 1u64),
+                    91u8 -> scan_balanced_container(text, position + 1u64, depth +| 1u64),
+                    125u8 ->
+                        match depth <= 1u64 {
+                            true -> position + 1u64,
+                            false -> scan_balanced_container(text, position + 1u64, depth - 1u64)
+                        },
+                    93u8 ->
+                        match depth <= 1u64 {
+                            true -> position + 1u64,
+                            false -> scan_balanced_container(text, position + 1u64, depth - 1u64)
+                        },
+                    _ -> scan_balanced_container(text, position + 1u64, depth)
+                }
+            }
+        }
+    }
+
+    machine scan_scalar_end(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= text.length
+        ensures result >= position && result <= text.length
+        reaches none
+        terminates by text.length - position {
+        transition position >= text.length {
+            true -> text.length,
+            false -> {
+                let byte: u8 = text[position];
+                match byte == 44u8 || byte == 125u8 || byte == 93u8 || byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 {
+                    true -> position,
+                    false -> scan_scalar_end(text, position + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine hex_four_value(
+    raw_quoted: @[u8],
+    start: u64,
+    end_pos: u64
+) -> i32
+    requires start <= end_pos && end_pos <= raw_quoted.length
+    reaches none {
+    transition end_pos >= 4u64 && start <= end_pos - 4u64 {
+        false -> -1i32,
+        true -> {
+            let nibble_0: i8 = |bytes|::hex_nibble_value(raw_quoted[start]);
+            let nibble_1: i8 = |bytes|::hex_nibble_value(raw_quoted[start + 1u64]);
+            let nibble_2: i8 = |bytes|::hex_nibble_value(raw_quoted[start + 2u64]);
+            let nibble_3: i8 = |bytes|::hex_nibble_value(raw_quoted[start + 3u64]);
+            match nibble_0 >= 0 && nibble_0 < 16 && nibble_1 >= 0 && nibble_1 < 16 && nibble_2 >= 0 && nibble_2 < 16 && nibble_3 >= 0 && nibble_3 < 16 {
+                false -> -1i32,
+                true -> ((nibble_0 as i32) << 12) | ((nibble_1 as i32) << 8) | ((nibble_2 as i32) << 4) | (nibble_3 as i32)
+            }
+        }
+    }
+}
+
+machine encode_codepoint_utf8(
+    codepoint: u64,
+    output: @mutable [u8],
+    out_len: @mutable u64
+) -> bool8
+    requires output.length >= 4u64
+    ensures $out_len <= 4u64
+    reaches none {
+    $out_len = 0u64;
+    transition codepoint < 128u64 {
+        true -> {
+            output[0] = codepoint as u8;
+            $out_len = 1u64;
+            true
+        },
+        false ->
+            match codepoint < 2048u64 {
+                true -> {
+                    output[0] = (192u64 | (codepoint >> 6)) as u8;
+                    output[1] = (128u64 | (codepoint & 63u64)) as u8;
+                    $out_len = 2u64;
+                    true
+                },
+                false ->
+                    match codepoint < 65536u64 {
+                        true -> {
+                            output[0] = (224u64 | (codepoint >> 12)) as u8;
+                            output[1] = (128u64 | ((codepoint >> 6) & 63u64)) as u8;
+                            output[2] = (128u64 | (codepoint & 63u64)) as u8;
+                            $out_len = 3u64;
+                            true
+                        },
+                        false ->
+                            match codepoint <= 1114111u64 {
+                                false -> false,
+                                true -> {
+                                    output[0] = (240u64 | (codepoint >> 18)) as u8;
+                                    output[1] = (128u64 | ((codepoint >> 12) & 63u64)) as u8;
+                                    output[2] = (128u64 | ((codepoint >> 6) & 63u64)) as u8;
+                                    output[3] = (128u64 | (codepoint & 63u64)) as u8;
+                                    $out_len = 4u64;
+                                    true
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine decode_unicode_escape_utf8(
+    raw_quoted: @[u8],
+    after_u: u64,
+    end_pos: u64,
+    output: @mutable [u8],
+    out_len: @mutable u64,
+    out_next_pos: @mutable u64
+) -> bool8
+    requires after_u <= end_pos && end_pos <= raw_quoted.length && output.length >= 4u64
+    ensures $out_len <= 4u64 && $out_next_pos >= after_u && $out_next_pos <= end_pos
+    reaches none {
+    $out_len = 0u64;
+    $out_next_pos = after_u;
+    let high_unit: i32 = hex_four_value(raw_quoted, after_u, end_pos);
+    transition high_unit < 0i32 || end_pos < 4u64 || after_u > end_pos - 4u64 {
+        true -> false,
+        false -> {
+            let after_first: u64 = after_u + 4u64;
+            match high_unit >= 55296i32 && high_unit <= 56319i32 && end_pos >= 6u64 && after_first <= end_pos - 6u64 && raw_quoted[after_first] == 92u8
+                    && raw_quoted[after_first + 1u64] == 117u8 {
+                true -> {
+                    let low_unit: i32 = hex_four_value(raw_quoted, after_first + 2u64, end_pos);
+                    match low_unit >= 56320i32 && low_unit <= 57343i32 {
+                        false -> false,
+                        true -> {
+                            let combined: u64 = 65536u64 +| ((((high_unit - 55296i32) as u64) << 10) | ((low_unit - 56320i32) as u64));
+                            $out_next_pos = after_first + 6u64;
+                            encode_codepoint_utf8(combined, output, out_len)
+                        }
+                    }
+                },
+                false ->
+                    match high_unit >= 55296i32 && high_unit <= 57343i32 {
+                        true -> false,
+                        false -> {
+                            $out_next_pos = after_first;
+                            encode_codepoint_utf8(high_unit as u64, output, out_len)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_json_string_to_slice(
+    raw_quoted: @[u8],
+    dest: @mutable [u8],
+    out_length: @mutable u64
+) -> bool8
+    reaches none {
+    $out_length = 0u64;
+    transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
+        false -> false,
+        true -> step(raw_quoted, 1u64, raw_quoted.length - 1u64, dest, out_length)
+    }
+
+    machine step(
+        raw_quoted: @[u8],
+        position: u64,
+        end_pos: u64,
+        dest: @mutable [u8],
+        written: @mutable u64
+    ) -> bool8
+        requires position <= end_pos && end_pos <= raw_quoted.length
+        reaches none
+        terminates by end_pos - position {
+        transition position >= end_pos {
+            true -> true,
+            false -> {
+                let byte: u8 = raw_quoted[position];
+                match byte == 92u8 {
+                    false ->
+                        match $written < dest.length {
+                            false -> false,
+                            true -> {
+                                dest[$written] = byte;
+                                $written = $written +| 1u64;
+                                step(raw_quoted, position + 1u64, end_pos, dest, written)
+                            }
+                        },
+                    true -> {
+                        let pos_esc: u64 = position + 1u64;
+                        match pos_esc < end_pos {
+                            false -> false,
+                            true -> {
+                                let esc: u8 = raw_quoted[pos_esc];
+                                let pos_after_esc: u64 = pos_esc + 1u64;
+                                match esc == 117u8 {
+                                    true -> {
+                                        mutable utf8_bytes: [u8; 4];
+                                        mutable utf8_len: u64 = 0u64;
+                                        mutable next_pos: u64 = pos_after_esc;
+                                        match decode_unicode_escape_utf8(
+                                                raw_quoted,
+                                                pos_after_esc,
+                                                end_pos,
+                                                @mutable utf8_bytes[..],
+                                                @mutable utf8_len,
+                                                @mutable next_pos
+                                            ) && next_pos > position && $written <= dest.length && utf8_len <= dest.length - $written {
+                                            false -> false,
+                                            true -> {
+                                                let copied: u64 = |bytes|::copy_bytes(@mutable dest[$written..($written + utf8_len)], @utf8_bytes[0..utf8_len]);
+                                                $written = $written +| copied;
+                                                step(raw_quoted, next_pos, end_pos, dest, written)
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        let decoded: u8 = match esc {
+                                            34u8 -> 34u8,
+                                            92u8 -> 92u8,
+                                            47u8 -> 47u8,
+                                            98u8 -> 8u8,
+                                            102u8 -> 12u8,
+                                            110u8 -> 10u8,
+                                            114u8 -> 13u8,
+                                            116u8 -> 9u8,
+                                            _ -> 255u8
+                                        };
+                                        match (esc == 34u8 || esc == 92u8 || esc == 47u8 || esc == 98u8 || esc == 102u8 || esc == 110u8 || esc == 114u8
+                                                || esc == 116u8) && $written < dest.length {
+                                            false -> false,
+                                            true -> {
+                                                dest[$written] = decoded;
+                                                $written = $written +| 1u64;
+                                                step(raw_quoted, pos_after_esc, end_pos, dest, written)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_json_string_equal(
+    raw_quoted: @[u8],
+    expected: @[u8]
+) -> bool8
+    reaches none {
+    transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
+        false -> false,
+        true -> step(raw_quoted, 1u64, raw_quoted.length - 1u64, expected, 0u64)
+    }
+
+    machine step(
+        raw_quoted: @[u8],
+        position: u64,
+        end_pos: u64,
+        expected: @[u8],
+        exp_index: u64
+    ) -> bool8
+        requires position <= end_pos && end_pos <= raw_quoted.length && exp_index <= expected.length
+        reaches none
+        terminates by end_pos - position {
+        transition position >= end_pos {
+            true -> exp_index == expected.length,
+            false -> {
+                let byte: u8 = raw_quoted[position];
+                match byte == 92u8 {
+                    false ->
+                        match exp_index < expected.length && byte == expected[exp_index] {
+                            false -> false,
+                            true -> step(raw_quoted, position + 1u64, end_pos, expected, exp_index + 1u64)
+                        },
+                    true -> {
+                        let pos_esc: u64 = position + 1u64;
+                        match pos_esc < end_pos {
+                            false -> false,
+                            true -> {
+                                let esc: u8 = raw_quoted[pos_esc];
+                                let pos_after_esc: u64 = pos_esc + 1u64;
+                                match esc == 117u8 {
+                                    true -> {
+                                        mutable utf8_bytes: [u8; 4];
+                                        mutable utf8_len: u64 = 0u64;
+                                        mutable next_pos: u64 = pos_after_esc;
+                                        match decode_unicode_escape_utf8(
+                                                raw_quoted,
+                                                pos_after_esc,
+                                                end_pos,
+                                                @mutable utf8_bytes[..],
+                                                @mutable utf8_len,
+                                                @mutable next_pos
+                                            ) && next_pos > position && utf8_len <= expected.length - exp_index {
+                                            false -> false,
+                                            true ->
+                                                match |bytes|::slice_equal(@utf8_bytes[0..utf8_len], @expected[exp_index..(exp_index + utf8_len)]) {
+                                                    false -> false,
+                                                    true -> step(raw_quoted, next_pos, end_pos, expected, exp_index + utf8_len)
+                                                }
+                                        }
+                                    },
+                                    false -> {
+                                        let decoded: u8 = match esc {
+                                            34u8 -> 34u8,
+                                            92u8 -> 92u8,
+                                            47u8 -> 47u8,
+                                            98u8 -> 8u8,
+                                            102u8 -> 12u8,
+                                            110u8 -> 10u8,
+                                            114u8 -> 13u8,
+                                            116u8 -> 9u8,
+                                            _ -> 0u8
+                                        };
+                                        match exp_index < expected.length && (esc == 34u8 || esc == 92u8 || esc == 47u8 || esc == 98u8 || esc == 102u8
+                                                || esc == 110u8 || esc == 114u8 || esc == 116u8) && decoded == expected[exp_index] {
+                                            false -> false,
+                                            true -> step(raw_quoted, pos_after_esc, end_pos, expected, exp_index + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_object_field_raw(
+    object_json: @[u8],
+    key: @[u8]
+) -> JsonSpan
+    reaches none {
+    let open_brace_pos: u64 = skip_json_whitespace(object_json, 0u64);
+    transition open_brace_pos < object_json.length && object_json[open_brace_pos] == 123u8 {
+        false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+        true -> scan_pair(object_json, key, open_brace_pos + 1u64)
+    }
+
+    machine scan_pair(
+        text: @[u8],
+        key: @[u8],
+        position: u64
+    ) -> JsonSpan
+        requires position <= text.length
+        reaches none
+        terminates by text.length - position {
+        let key_start: u64 = skip_json_whitespace(text, position);
+        transition key_start < text.length {
+            false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+            true ->
+                match text[key_start] == 125u8 || text[key_start] != 34u8 {
+                    true -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+                    false -> {
+                        let key_close: u64 = scan_json_string_end(text, key_start);
+                        match key_close < text.length {
+                            false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+                            true -> {
+                                let colon_pos: u64 = skip_json_whitespace(text, key_close + 1u64);
+                                match colon_pos < text.length && text[colon_pos] == 58u8 {
+                                    false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+                                    true -> {
+                                        let val_start: u64 = skip_json_whitespace(text, colon_pos + 1u64);
+                                        let val_end: u64 = scan_json_value_end(text, val_start);
+                                        let key_slice: @[u8] = @text[key_start..(key_close + 1u64)];
+                                        match is_json_string_equal(key_slice, key) {
+                                            true -> JsonSpan { found: true, start: val_start, end: val_end },
+                                            false -> {
+                                                let next_pos: u64 = skip_json_whitespace(text, val_end);
+                                                match next_pos < text.length && text[next_pos] == 44u8 && next_pos + 1u64 > position {
+                                                    true -> scan_pair(text, key, next_pos + 1u64),
+                                                    false -> JsonSpan { found: false, start: 0u64, end: 0u64 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine json_string_ends_with(
+    raw_quoted: @[u8],
+    suffix: @[u8]
+) -> bool8
+    reaches none {
+    transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
+        false -> false,
+        true -> {
+            let inner_end: u64 = raw_quoted.length - 1u64;
+            mutable decoded_length: u64 = 0u64;
+            match measure_decoded_length(raw_quoted, 1u64, inner_end, @mutable decoded_length) {
+                false -> false,
+                true ->
+                    match decoded_length >= suffix.length {
+                        false -> false,
+                        true -> match_decoded_tail(raw_quoted, 1u64, inner_end, 0u64, decoded_length - suffix.length, suffix)
+                    }
+            }
+        }
+    }
+
+    machine measure_decoded_length(
+        raw_quoted: @[u8],
+        position: u64,
+        end_pos: u64,
+        total_length: @mutable u64
+    ) -> bool8
+        requires position <= end_pos && end_pos <= raw_quoted.length
+        reaches none
+        terminates by end_pos - position {
+        transition position >= end_pos {
+            true -> true,
+            false -> {
+                let byte: u8 = raw_quoted[position];
+                match byte == 92u8 {
+                    false -> {
+                        $total_length = $total_length +| 1u64;
+                        measure_decoded_length(raw_quoted, position + 1u64, end_pos, total_length)
+                    },
+                    true -> {
+                        let pos_esc: u64 = position + 1u64;
+                        match pos_esc < end_pos {
+                            false -> false,
+                            true -> {
+                                let esc: u8 = raw_quoted[pos_esc];
+                                let pos_after_esc: u64 = pos_esc + 1u64;
+                                match esc == 117u8 {
+                                    true -> {
+                                        mutable utf8_bytes: [u8; 4];
+                                        mutable utf8_len: u64 = 0u64;
+                                        mutable next_pos: u64 = pos_after_esc;
+                                        match decode_unicode_escape_utf8(
+                                                raw_quoted,
+                                                pos_after_esc,
+                                                end_pos,
+                                                @mutable utf8_bytes[..],
+                                                @mutable utf8_len,
+                                                @mutable next_pos
+                                            ) && next_pos > position {
+                                            false -> false,
+                                            true -> {
+                                                $total_length = $total_length +| utf8_len;
+                                                measure_decoded_length(raw_quoted, next_pos, end_pos, total_length)
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match esc == 34u8 || esc == 92u8 || esc == 47u8 || esc == 98u8 || esc == 102u8 || esc == 110u8 || esc == 114u8
+                                                || esc == 116u8 {
+                                            false -> false,
+                                            true -> {
+                                                $total_length = $total_length +| 1u64;
+                                                measure_decoded_length(raw_quoted, pos_after_esc, end_pos, total_length)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_chunk_at(
+        chunk: @[u8],
+        chunk_index: u64,
+        chunk_length: u64,
+        decoded_offset: u64,
+        target_start: u64,
+        suffix: @[u8]
+    ) -> bool8
+        requires chunk_length <= chunk.length && chunk_index <= chunk_length
+        reaches none
+        terminates by chunk_length - chunk_index {
+        transition chunk_index >= chunk_length {
+            true -> true,
+            false -> {
+                let current_decoded: u64 = decoded_offset +| chunk_index;
+                match current_decoded < target_start {
+                    true -> match_chunk_at(chunk, chunk_index + 1u64, chunk_length, decoded_offset, target_start, suffix),
+                    false -> {
+                        let suffix_index: u64 = current_decoded - target_start;
+                        match suffix_index < suffix.length && chunk[chunk_index] == suffix[suffix_index] {
+                            false -> false,
+                            true -> match_chunk_at(chunk, chunk_index + 1u64, chunk_length, decoded_offset, target_start, suffix)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_decoded_tail(
+        raw_quoted: @[u8],
+        position: u64,
+        end_pos: u64,
+        decoded_offset: u64,
+        target_start: u64,
+        suffix: @[u8]
+    ) -> bool8
+        requires position <= end_pos && end_pos <= raw_quoted.length
+        reaches none
+        terminates by end_pos - position {
+        transition position >= end_pos {
+            true -> decoded_offset == target_start +| suffix.length,
+            false -> {
+                let byte: u8 = raw_quoted[position];
+                match byte == 92u8 {
+                    false -> {
+                        mutable single_byte: [u8; 1] = [byte];
+                        match match_chunk_at(@single_byte[..], 0u64, 1u64, decoded_offset, target_start, suffix) {
+                            false -> false,
+                            true -> match_decoded_tail(raw_quoted, position + 1u64, end_pos, decoded_offset +| 1u64, target_start, suffix)
+                        }
+                    },
+                    true -> {
+                        let pos_esc: u64 = position + 1u64;
+                        match pos_esc < end_pos {
+                            false -> false,
+                            true -> {
+                                let esc: u8 = raw_quoted[pos_esc];
+                                let pos_after_esc: u64 = pos_esc + 1u64;
+                                match esc == 117u8 {
+                                    true -> {
+                                        mutable utf8_bytes: [u8; 4];
+                                        mutable utf8_len: u64 = 0u64;
+                                        mutable next_pos: u64 = pos_after_esc;
+                                        match decode_unicode_escape_utf8(
+                                                raw_quoted,
+                                                pos_after_esc,
+                                                end_pos,
+                                                @mutable utf8_bytes[..],
+                                                @mutable utf8_len,
+                                                @mutable next_pos
+                                            ) && next_pos > position && match_chunk_at(@utf8_bytes[..], 0u64, utf8_len, decoded_offset, target_start, suffix) {
+                                            false -> false,
+                                            true -> match_decoded_tail(raw_quoted, next_pos, end_pos, decoded_offset +| utf8_len, target_start, suffix)
+                                        }
+                                    },
+                                    false -> {
+                                        let decoded: u8 = match esc {
+                                            34u8 -> 34u8,
+                                            92u8 -> 92u8,
+                                            47u8 -> 47u8,
+                                            98u8 -> 8u8,
+                                            102u8 -> 12u8,
+                                            110u8 -> 10u8,
+                                            114u8 -> 13u8,
+                                            116u8 -> 9u8,
+                                            _ -> 0u8
+                                        };
+                                        mutable single_byte: [u8; 1] = [decoded];
+                                        match (esc == 34u8 || esc == 92u8 || esc == 47u8 || esc == 98u8 || esc == 102u8 || esc == 110u8 || esc == 114u8
+                                                || esc == 116u8) && match_chunk_at(@single_byte[..], 0u64, 1u64, decoded_offset, target_start, suffix) {
+                                            false -> false,
+                                            true -> match_decoded_tail(raw_quoted, pos_after_esc, end_pos, decoded_offset +| 1u64, target_start, suffix)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_array_string_by_suffix_span(
+    array_json: @[u8],
+    suffix: @[u8]
+) -> JsonSpan
+    reaches none {
+    let open_bracket_pos: u64 = skip_json_whitespace(array_json, 0u64);
+    transition open_bracket_pos < array_json.length && array_json[open_bracket_pos] == 91u8 {
+        false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+        true -> scan_item(array_json, suffix, open_bracket_pos + 1u64)
+    }
+
+    machine scan_item(
+        text: @[u8],
+        suffix: @[u8],
+        position: u64
+    ) -> JsonSpan
+        requires position <= text.length
+        reaches none
+        terminates by text.length - position {
+        let item_start: u64 = skip_json_whitespace(text, position);
+        transition item_start < text.length {
+            false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+            true ->
+                match text[item_start] == 93u8 {
+                    true -> JsonSpan { found: false, start: 0u64, end: 0u64 },
+                    false -> {
+                        let item_end: u64 = scan_json_value_end(text, item_start);
+                        let matched: bool8 = match item_end > item_start && text[item_start] == 34u8 {
+                            false -> false,
+                            true -> json_string_ends_with(@text[item_start..item_end], suffix)
+                        };
+                        match matched {
+                            true -> JsonSpan { found: true, start: item_start, end: item_end },
+                            false -> {
+                                let comma_pos: u64 = skip_json_whitespace(text, item_end);
+                                match comma_pos < text.length && text[comma_pos] == 44u8 && comma_pos + 1u64 > position {
+                                    true -> scan_item(text, suffix, comma_pos + 1u64),
+                                    false -> JsonSpan { found: false, start: 0u64, end: 0u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine append_indent(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    step(move buffer, depth)
+
+    machine step(
+        buffer: |bytes|::DynamicBytes,
+        remaining: u64
+    ) -> |bytes|::BufferAppendOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining {
+        transition remaining > 0 {
+            true ->
+                match |bytes|::buffer_append_bytes(move buffer, "  ") {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } -> step(move next_buffer, remaining - 1)
+                },
+            false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer }
+        }
+    }
+}
+
+public machine append_json_string(
+    buffer: |bytes|::DynamicBytes,
+    text: @[u8]
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition |bytes|::buffer_append_byte(move buffer, 34) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as opened } ->
+            match append_escaped(move opened, text, 0, text.length) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as body } -> |bytes|::buffer_append_byte(move body, 34)
+            }
+    }
+
+    machine append_escaped(
+        buffer: |bytes|::DynamicBytes,
+        text: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> |bytes|::BufferAppendOutcome
+        requires remaining <= text.length && index == text.length - remaining
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
+            true ->
+                match append_one_escaped_byte(move buffer, text[index]) {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } -> append_escaped(move next_buffer, text, index + 1, remaining - 1)
+                }
+        }
+    }
+
+    machine append_one_escaped_byte(
+        buffer: |bytes|::DynamicBytes,
+        byte: u8
+    ) -> |bytes|::BufferAppendOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition byte {
+            34 -> |bytes|::buffer_append_bytes(move buffer, "\\\""),
+            92 -> |bytes|::buffer_append_bytes(move buffer, "\\\\"),
+            8 -> |bytes|::buffer_append_bytes(move buffer, "\\b"),
+            12 -> |bytes|::buffer_append_bytes(move buffer, "\\f"),
+            10 -> |bytes|::buffer_append_bytes(move buffer, "\\n"),
+            13 -> |bytes|::buffer_append_bytes(move buffer, "\\r"),
+            9 -> |bytes|::buffer_append_bytes(move buffer, "\\t"),
+            _ ->
+                match byte < 32 {
+                    true -> {
+                        let high: u8 = (byte >> 4) & 15;
+                        let low: u8 = byte & 15;
+                        let escaped: [u8; 6] = [
+                            92,
+                            117,
+                            48,
+                            48,
+                            |bytes|::lower_hex_digit(high),
+                            |bytes|::lower_hex_digit(low)
+                        ];
+                        |bytes|::buffer_append_bytes(move buffer, @escaped[..])
+                    },
+                    false -> |bytes|::buffer_append_byte(move buffer, byte)
+                }
+        }
+    }
+}
+
+public machine append_json_key_prefix(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8]
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition append_indent(move buffer, depth) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as indented } ->
+            match append_json_string(move indented, key) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as keyed } -> |bytes|::buffer_append_bytes(move keyed, ": ")
+            }
+    }
+}
+
+public machine append_json_string_field(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8],
+    value: @[u8],
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
+            match append_json_string(move prefix, value) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+            }
+    }
+}
+
+public machine append_json_u64_field(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8],
+    value: u64,
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
+            match |bytes|::buffer_append_u64(move prefix, value) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+            }
+    }
+}
+
+public machine append_json_i64_field(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8],
+    value: i64,
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
+            match |bytes|::buffer_append_i64(move prefix, value) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+            }
+    }
+}
+
+public machine append_json_bool_field(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8],
+    value: bool8,
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let literal: @[u8] = match value {
+        true -> "true",
+        false -> "false"
+    };
+    transition append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
+            match |bytes|::buffer_append_bytes(move prefix, literal) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+            }
+    }
+}
+
+public machine append_json_null_field(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8],
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
+            match |bytes|::buffer_append_bytes(move prefix, "null") {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+            }
+    }
+}
+
+public machine append_json_string_array_field(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8],
+    items: @[@[u8]],
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
+            match items.length == 0 {
+                true ->
+                    match |bytes|::buffer_append_bytes(move prefix, "[]") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+                    },
+                false ->
+                    match |bytes|::buffer_append_bytes(move prefix, "[\n") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as opened } ->
+                            match depth < 18446744073709551615u64 {
+                                false -> |bytes|::BufferAppendOutcome::Failed { buffer: move opened },
+                                true ->
+                                    match append_items(move opened, depth + 1, items, 0, items.length) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                            |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as body } ->
+                                            match append_indent(move body, depth) {
+                                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                    |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                                |bytes|::BufferAppendOutcome::Ok { buffer as closed_indent } ->
+                                                    match |bytes|::buffer_append_byte(move closed_indent, 93) {
+                                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                            |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                                        |bytes|::BufferAppendOutcome::Ok { buffer as closed } -> append_field_end(move closed, trailing_comma)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine append_items(
+        buffer: |bytes|::DynamicBytes,
+        depth: u64,
+        items: @[@[u8]],
+        index: u64,
+        remaining: u64
+    ) -> |bytes|::BufferAppendOutcome
+        requires remaining <= items.length && index == items.length - remaining
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
+            true ->
+                match append_indent(move buffer, depth) {
+                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                    |bytes|::BufferAppendOutcome::Ok { buffer as indented } ->
+                        match append_json_string(move indented, items[index]) {
+                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                            |bytes|::BufferAppendOutcome::Ok { buffer as item_done } ->
+                                match append_field_end(move item_done, remaining > 1) {
+                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                    |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } ->
+                                        append_items(move next_buffer, depth, items, index + 1, remaining - 1)
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine append_field_end(
+    buffer: |bytes|::DynamicBytes,
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let suffix: @[u8] = match trailing_comma {
+        true -> ",\n",
+        false -> "\n"
+    };
+    |bytes|::buffer_append_bytes(move buffer, suffix)
+}
+
+public data JsonArrayStep [copy] {
+    found: bool8;
+    item_start: u64;
+    item_end: u64;
+    next_position: u64;
+}
+
+public data JsonObjectEntryStep [copy] {
+    found: bool8;
+    key_start: u64;
+    key_end: u64;
+    value_start: u64;
+    value_end: u64;
+    next_position: u64;
+}
+
+public data JsonOptionalU64 [copy] {
+    found: bool8;
+    value: u64;
+}
+
+public data JsonOptionalI64 [copy] {
+    found: bool8;
+    value: i64;
+}
+
+public data JsonOptionalBool [copy] {
+    found: bool8;
+    value: bool8;
+}
+
+public data JsonStringFieldOutcome {
+    case Found(buffer: |bytes|::DynamicBytes);
+    case Missing(buffer: |bytes|::DynamicBytes);
+    case Failed(buffer: |bytes|::DynamicBytes);
+}
+
+public machine json_array_first_element(
+    array_json: @[u8]
+) -> JsonArrayStep
+    reaches none {
+    let open_pos: u64 = skip_json_whitespace(array_json, 0u64);
+    transition open_pos < array_json.length && array_json[open_pos] == 91u8 {
+        false -> JsonArrayStep {
+                found: false,
+                item_start: 0u64,
+                item_end: 0u64,
+                next_position: array_json.length
+            },
+        true -> json_array_element_at(array_json, open_pos + 1u64)
+    }
+}
+
+public machine json_array_element_at(
+    array_json: @[u8],
+    position: u64
+) -> JsonArrayStep
+    reaches none {
+    transition position <= array_json.length {
+        false -> JsonArrayStep {
+                found: false,
+                item_start: 0u64,
+                item_end: 0u64,
+                next_position: array_json.length
+            },
+        true -> {
+            let item_start: u64 = skip_json_whitespace(array_json, position);
+            match item_start < array_json.length {
+                false -> JsonArrayStep {
+                        found: false,
+                        item_start: 0u64,
+                        item_end: 0u64,
+                        next_position: array_json.length
+                    },
+                true ->
+                    match array_json[item_start] == 93u8 {
+                        true -> JsonArrayStep {
+                                found: false,
+                                item_start: 0u64,
+                                item_end: 0u64,
+                                next_position: item_start + 1u64
+                            },
+                        false -> {
+                            let item_end: u64 = scan_json_value_end(array_json, item_start);
+                            let after: u64 = skip_json_whitespace(array_json, item_end);
+                            let next_position: u64 = match after < array_json.length && array_json[after] == 44u8 {
+                                true -> after + 1u64,
+                                false -> after
+                            };
+                            JsonArrayStep {
+                                found: item_end > item_start,
+                                item_start: item_start,
+                                item_end: item_end,
+                                next_position: next_position
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine json_object_first_entry(
+    object_json: @[u8]
+) -> JsonObjectEntryStep
+    reaches none {
+    let open_pos: u64 = skip_json_whitespace(object_json, 0u64);
+    transition open_pos < object_json.length && object_json[open_pos] == 123u8 {
+        false -> JsonObjectEntryStep {
+                found: false,
+                key_start: 0u64,
+                key_end: 0u64,
+                value_start: 0u64,
+                value_end: 0u64,
+                next_position: object_json.length
+            },
+        true -> json_object_entry_at(object_json, open_pos + 1u64)
+    }
+}
+
+public machine json_object_entry_at(
+    object_json: @[u8],
+    position: u64
+) -> JsonObjectEntryStep
+    reaches none {
+    transition position <= object_json.length {
+        false -> JsonObjectEntryStep {
+                found: false,
+                key_start: 0u64,
+                key_end: 0u64,
+                value_start: 0u64,
+                value_end: 0u64,
+                next_position: object_json.length
+            },
+        true -> {
+            let key_start: u64 = skip_json_whitespace(object_json, position);
+            match key_start < object_json.length && object_json[key_start] == 34u8 {
+                false ->
+                    JsonObjectEntryStep {
+                        found: false,
+                        key_start: 0u64,
+                        key_end: 0u64,
+                        value_start: 0u64,
+                        value_end: 0u64,
+                        next_position: object_json.length
+                    },
+                true -> {
+                    let key_close: u64 = scan_json_string_end(object_json, key_start);
+                    match key_close < object_json.length {
+                        false ->
+                            JsonObjectEntryStep {
+                                found: false,
+                                key_start: 0u64,
+                                key_end: 0u64,
+                                value_start: 0u64,
+                                value_end: 0u64,
+                                next_position: object_json.length
+                            },
+                        true -> {
+                            let colon_pos: u64 = skip_json_whitespace(object_json, key_close + 1u64);
+                            match colon_pos < object_json.length && object_json[colon_pos] == 58u8 {
+                                false ->
+                                    JsonObjectEntryStep {
+                                        found: false,
+                                        key_start: 0u64,
+                                        key_end: 0u64,
+                                        value_start: 0u64,
+                                        value_end: 0u64,
+                                        next_position: object_json.length
+                                    },
+                                true -> {
+                                    let val_start: u64 = skip_json_whitespace(object_json, colon_pos + 1u64);
+                                    let val_end: u64 = scan_json_value_end(object_json, val_start);
+                                    let after: u64 = skip_json_whitespace(object_json, val_end);
+                                    let next_position: u64 = match after < object_json.length && object_json[after] == 44u8 {
+                                        true -> after + 1u64,
+                                        false -> after
+                                    };
+                                    JsonObjectEntryStep {
+                                        found: val_end > val_start,
+                                        key_start: key_start,
+                                        key_end: key_close + 1u64,
+                                        value_start: val_start,
+                                        value_end: val_end,
+                                        next_position: next_position
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_json_string_to_buffer(
+    raw_quoted: @[u8],
+    destination: |bytes|::DynamicBytes
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
+        false -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+        true -> step(raw_quoted, 1u64, raw_quoted.length - 1u64, move destination)
+    }
+
+    machine parse_four_hex(
+        raw_quoted: @[u8],
+        start: u64,
+        end_pos: u64
+    ) -> i32
+        requires start <= end_pos && end_pos <= raw_quoted.length
+        reaches none {
+        transition end_pos >= 4u64 && start <= end_pos - 4u64 {
+            false -> -1i32,
+            true -> {
+                let nibble_0: i8 = |bytes|::hex_nibble_value(raw_quoted[start]);
+                let nibble_1: i8 = |bytes|::hex_nibble_value(raw_quoted[start + 1u64]);
+                let nibble_2: i8 = |bytes|::hex_nibble_value(raw_quoted[start + 2u64]);
+                let nibble_3: i8 = |bytes|::hex_nibble_value(raw_quoted[start + 3u64]);
+                match nibble_0 >= 0 && nibble_0 < 16 && nibble_1 >= 0 && nibble_1 < 16 && nibble_2 >= 0 && nibble_2 < 16 && nibble_3 >= 0 && nibble_3 < 16 {
+                    false -> -1i32,
+                    true -> ((nibble_0 as i32) << 12) | ((nibble_1 as i32) << 8) | ((nibble_2 as i32) << 4) | (nibble_3 as i32)
+                }
+            }
+        }
+    }
+
+    machine append_codepoint_utf8(
+        destination: |bytes|::DynamicBytes,
+        codepoint: u64
+    ) -> |bytes|::BufferAppendOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition codepoint < 128u64 {
+            true -> |bytes|::buffer_append_byte(move destination, codepoint as u8),
+            false ->
+                match codepoint < 2048u64 {
+                    true -> {
+                        let utf8_pair: [u8; 2] = [
+                            (192u64 | (codepoint >> 6)) as u8,
+                            (128u64 | (codepoint & 63u64)) as u8
+                        ];
+                        |bytes|::buffer_append_bytes(move destination, @utf8_pair[..])
+                    },
+                    false ->
+                        match codepoint < 65536u64 {
+                            true -> {
+                                let utf8_triple: [u8; 3] = [
+                                    (224u64 | (codepoint >> 12)) as u8,
+                                    (128u64 | ((codepoint >> 6) & 63u64)) as u8,
+                                    (128u64 | (codepoint & 63u64)) as u8
+                                ];
+                                |bytes|::buffer_append_bytes(move destination, @utf8_triple[..])
+                            },
+                            false ->
+                                match codepoint <= 1114111u64 {
+                                    false -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+                                    true -> {
+                                        let utf8_quad: [u8; 4] = [
+                                            (240u64 | (codepoint >> 18)) as u8,
+                                            (128u64 | ((codepoint >> 12) & 63u64)) as u8,
+                                            (128u64 | ((codepoint >> 6) & 63u64)) as u8,
+                                            (128u64 | (codepoint & 63u64)) as u8
+                                        ];
+                                        |bytes|::buffer_append_bytes(move destination, @utf8_quad[..])
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine step(
+        raw_quoted: @[u8],
+        position: u64,
+        end_pos: u64,
+        destination: |bytes|::DynamicBytes
+    ) -> |bytes|::BufferAppendOutcome
+        requires position <= end_pos && end_pos <= raw_quoted.length
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates by end_pos - position {
+        transition position >= end_pos {
+            true -> |bytes|::BufferAppendOutcome::Ok { buffer: move destination },
+            false -> {
+                let byte: u8 = raw_quoted[position];
+                match byte == 92u8 {
+                    false ->
+                        match |bytes|::buffer_append_byte(move destination, byte) {
+                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                            |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> step(raw_quoted, position + 1u64, end_pos, move appended)
+                        },
+                    true ->
+                        match end_pos >= 2u64 && position <= end_pos - 2u64 {
+                            false -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+                            true -> {
+                                let escape_byte: u8 = raw_quoted[position + 1u64];
+                                let after_escape: u64 = position + 2u64;
+                                match escape_byte == 117u8 {
+                                    true ->
+                                        match end_pos >= 4u64 && after_escape <= end_pos - 4u64 {
+                                            false -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+                                            true -> {
+                                                let high_unit: i32 = parse_four_hex(raw_quoted, after_escape, end_pos);
+                                                match high_unit < 0i32 {
+                                                    true -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+                                                    false -> {
+                                                        let after_first: u64 = after_escape + 4u64;
+                                                        match high_unit >= 55296i32 && high_unit <= 56319i32 && end_pos >= 6u64 && after_first <= end_pos - 6u64
+                                                                && raw_quoted[after_first] == 92u8 && raw_quoted[after_first + 1u64] == 117u8 {
+                                                            true -> {
+                                                                let low_unit: i32 = parse_four_hex(raw_quoted, after_first + 2u64, end_pos);
+                                                                match low_unit >= 56320i32 && low_unit <= 57343i32 {
+                                                                    false -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+                                                                    true -> {
+                                                                        let combined: u64 = 65536u64 +| ((((high_unit - 55296i32) as u64) << 10) | ((low_unit - 56320i32) as u64));
+                                                                        match append_codepoint_utf8(move destination, combined) {
+                                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                                                            |bytes|::BufferAppendOutcome::Ok { buffer as appended } ->
+                                                                                step(raw_quoted, after_first + 6u64, end_pos, move appended)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match high_unit >= 55296i32 && high_unit <= 57343i32 {
+                                                                    true -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+                                                                    false ->
+                                                                        match append_codepoint_utf8(move destination, high_unit as u64) {
+                                                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                                                |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                                                            |bytes|::BufferAppendOutcome::Ok { buffer as appended } ->
+                                                                                step(raw_quoted, after_first, end_pos, move appended)
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    false -> {
+                                        let decoded: u8 = match escape_byte {
+                                            34u8 -> 34u8,
+                                            92u8 -> 92u8,
+                                            47u8 -> 47u8,
+                                            98u8 -> 8u8,
+                                            102u8 -> 12u8,
+                                            110u8 -> 10u8,
+                                            114u8 -> 13u8,
+                                            116u8 -> 9u8,
+                                            _ -> 255u8
+                                        };
+                                        match escape_byte == 34u8 || escape_byte == 92u8 || escape_byte == 47u8 || escape_byte == 98u8 || escape_byte == 102u8
+                                                || escape_byte == 110u8 || escape_byte == 114u8 || escape_byte == 116u8 {
+                                            false -> |bytes|::BufferAppendOutcome::Failed { buffer: move destination },
+                                            true ->
+                                                match |bytes|::buffer_append_byte(move destination, decoded) {
+                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
+                                                        |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                                                    |bytes|::BufferAppendOutcome::Ok { buffer as appended } ->
+                                                        step(raw_quoted, after_escape, end_pos, move appended)
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_object_string_field_to_buffer(
+    object_json: @[u8],
+    key: @[u8],
+    destination: |bytes|::DynamicBytes
+) -> JsonStringFieldOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let span: JsonSpan = find_object_field_raw(object_json, key);
+    transition span.found && span.end <= object_json.length && span.start <= span.end {
+        false -> JsonStringFieldOutcome::Missing { buffer: move destination },
+        true -> {
+            let raw_slice: @[u8] = @object_json[span.start..span.end];
+            match raw_slice.length == 4u64 && |bytes|::slice_equal(raw_slice, "null") {
+                true -> JsonStringFieldOutcome::Missing { buffer: move destination },
+                false ->
+                    match decode_json_string_to_buffer(raw_slice, move destination) {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> JsonStringFieldOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as decoded } -> JsonStringFieldOutcome::Found { buffer: move decoded }
+                    }
+            }
+        }
+    }
+}
+
+public machine parse_object_u64_field(
+    object_json: @[u8],
+    key: @[u8]
+) -> JsonOptionalU64
+    reaches none {
+    let span: JsonSpan = find_object_field_raw(object_json, key);
+    transition span.found && span.end <= object_json.length && span.start < span.end {
+        false -> JsonOptionalU64 { found: false, value: 0u64 },
+        true ->
+            match |bytes|::parse_u64_decimal(@object_json[span.start..span.end]) {
+                |bytes|::U64ParseOutcome::Ok { value } -> JsonOptionalU64 { found: true, value: value },
+                |bytes|::U64ParseOutcome::Invalid -> JsonOptionalU64 { found: false, value: 0u64 }
+            }
+    }
+}
+
+public machine parse_object_i64_field(
+    object_json: @[u8],
+    key: @[u8]
+) -> JsonOptionalI64
+    reaches none {
+    let span: JsonSpan = find_object_field_raw(object_json, key);
+    transition span.found && span.end <= object_json.length && span.start < span.end {
+        false -> JsonOptionalI64 { found: false, value: 0i64 },
+        true ->
+            match |bytes|::parse_i64_decimal(@object_json[span.start..span.end]) {
+                |bytes|::I64ParseOutcome::Ok { value } -> JsonOptionalI64 { found: true, value: value },
+                |bytes|::I64ParseOutcome::Invalid -> JsonOptionalI64 { found: false, value: 0i64 }
+            }
+    }
+}
+
+public machine parse_object_bool_field(
+    object_json: @[u8],
+    key: @[u8]
+) -> JsonOptionalBool
+    reaches none {
+    let span: JsonSpan = find_object_field_raw(object_json, key);
+    transition span.found && span.end <= object_json.length && span.start < span.end {
+        false -> JsonOptionalBool { found: false, value: false },
+        true -> {
+            let raw_slice: @[u8] = @object_json[span.start..span.end];
+            match |bytes|::slice_equal(raw_slice, "true") {
+                true -> JsonOptionalBool { found: true, value: true },
+                false ->
+                    match |bytes|::slice_equal(raw_slice, "false") {
+                        true -> JsonOptionalBool { found: true, value: false },
+                        false -> JsonOptionalBool { found: false, value: false }
+                    }
+            }
+        }
+    }
+}
+
+public machine append_json_nullable_string_field(
+    buffer: |bytes|::DynamicBytes,
+    depth: u64,
+    key: @[u8],
+    present: bool8,
+    value: @[u8],
+    trailing_comma: bool8
+) -> |bytes|::BufferAppendOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+        |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
+            match present {
+                true ->
+                    match append_json_string(move prefix, value) {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+                    },
+                false ->
+                    match |bytes|::buffer_append_bytes(move prefix, "null") {
+                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
+                        |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
+                    }
+            }
+    }
+}

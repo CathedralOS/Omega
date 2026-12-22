@@ -21,8 +21,8 @@ calling Build's authority. [Staged Build inputs](../../wiki/spec/packages/staged
 Find and run consumers with existing tooling:
 
 ```text
-mbx xtask sample-gate --filter <consumer>
-mbx xtask qualify --samples <consumer-path> --output <new-directory>
+./target/release/xtask sample-gate --filter <consumer>
+./target/release/xtask qualify --samples <consumer-path> --output <new-directory>
 ```
 
 Consumers stay at their paths. `samples/programs/scientific/w100`, for example,

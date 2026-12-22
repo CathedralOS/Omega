@@ -1,0 +1,2746 @@
+// Indexes `build.omg` package roots under `source/subsystems/`, validates
+// direct registrations, cycles, and nested-root overlaps, and checks
+// cross-subsystem dependency grants.
+
+use byte_buffers.omg;
+use dependencies.omg;
+use package_dirs.omg;
+use runtime.omg;
+use source_graph.omg;
+use source_packages_composition.omg;
+use source_packages_contracts.omg;
+use source_pipeline.omg;
+use subsystems_rules.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const PACKAGE_STRIDE: u64 = 16u64;
+const BFS_UNVISITED: u64 = 18446744073709551615u64;
+const PACKAGE_MODULE_INDEX: u64 = 0u64;
+const PACKAGE_DIRECTORY_LENGTH: u64 = 8u64;
+
+const EDGE_METADATA_STRIDE: u64 = 16u64;
+const NESTED_STRIDE: u64 = 48u64;
+const NESTED_CONSUMER: u64 = 0u64;
+const NESTED_CHILD: u64 = 8u64;
+const NESTED_MODULE_INDEX: u64 = 16u64;
+const NESTED_LINE: u64 = 24u64;
+const NESTED_TARGET_OFFSET: u64 = 32u64;
+const NESTED_TARGET_LENGTH: u64 = 40u64;
+
+public data Packages {
+    entries: |runtime|::RecordList;
+}
+
+public data PackagesCreateOutcome {
+    case Ok(packages: Packages);
+    case Failed;
+}
+
+public data PackageNameResolution [copy] {
+    case NotFound;
+    case FromProduct(module_index: u64);
+    case FromCatalog;
+}
+
+public data PackageProviderResolution [copy] {
+    case NotFound;
+    case Found(path_index: u64);
+}
+
+public machine packages_release(
+    packages: Packages
+)
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let Packages { entries } = move packages;
+    |runtime|::record_list_release(move entries);
+}
+
+public machine packages_count(
+    packages: @Packages
+) -> u64
+    reaches none {
+    packages.entries.count
+}
+
+public machine packages_directory_span(
+    packages: @Packages,
+    graph: @|source_graph|::SourceGraph,
+    package_index: u64
+) -> |runtime|::TextSpan
+    reaches none {
+    let module_index: u64 = |runtime|::record_list_get_u64(@packages.entries, package_index, PACKAGE_MODULE_INDEX);
+    let directory_length: u64 = |runtime|::record_list_get_u64(@packages.entries, package_index, PACKAGE_DIRECTORY_LENGTH);
+    let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+    let bounded_length: u64 = match directory_length <= file_span.length {
+        true -> directory_length,
+        false -> 0u64
+    };
+    |runtime|::TextSpan { offset: file_span.offset, length: bounded_length }
+}
+
+public machine packages_module_index(
+    packages: @Packages,
+    package_index: u64
+) -> u64
+    reaches none {
+    |runtime|::record_list_get_u64(@packages.entries, package_index, PACKAGE_MODULE_INDEX)
+}
+
+public machine packages_collect(
+    graph: @|source_graph|::SourceGraph
+) -> PackagesCreateOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let total_modules: u64 = |source_graph|::source_graph_module_count(graph);
+    let manifest_count: u64 = count_manifests(graph, 0u64, total_modules, 0u64);
+    transition |runtime|::record_list_create(PACKAGE_STRIDE, |byte_buffers|::max_u64(manifest_count, 16u64)) {
+        |runtime|::RecordListCreateOutcome::Failed -> PackagesCreateOutcome::Failed,
+        |runtime|::RecordListCreateOutcome::Ok { list as init_entries } -> {
+            mutable next_entries: |runtime|::RecordList = move init_entries;
+            |runtime|::record_list_commit_head_capacity(@mutable next_entries);
+            populate_manifests(graph, 0u64, total_modules, @mutable next_entries);
+            sort_packages(graph, @mutable next_entries);
+            PackagesCreateOutcome::Ok { packages: Packages { entries: move next_entries } }
+        }
+    }
+
+    machine count_manifests(
+        graph: @|source_graph|::SourceGraph,
+        module_index: u64,
+        total: u64,
+        accumulated: u64
+    ) -> u64
+        reaches none
+        terminates? {
+        transition module_index < total {
+            false -> accumulated,
+            true -> {
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                let manifest_increment: u64 = match |byte_buffers|::ends_with(file, "/build.omg") {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                count_manifests(graph, module_index +| 1u64, total, accumulated +| manifest_increment)
+            }
+        }
+    }
+
+    machine populate_manifests(
+        graph: @|source_graph|::SourceGraph,
+        module_index: u64,
+        total: u64,
+        entries: @mutable |runtime|::RecordList
+    )
+        reaches none
+        terminates? {
+        transition module_index < total {
+            false -> {},
+            true -> {
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                match |byte_buffers|::ends_with(file, "/build.omg") && file.length >= 10u64 {
+                    true -> {
+                        let slot: u64 = entries.count;
+                        match ((slot +| 1u64) *| PACKAGE_STRIDE) <= entries.storage.length {
+                            true -> {
+                                entries.count = slot +| 1u64;
+                                |runtime|::record_list_set_u64(entries, slot, PACKAGE_MODULE_INDEX, module_index);
+                                |runtime|::record_list_set_u64(entries, slot, PACKAGE_DIRECTORY_LENGTH, file.length - 10u64);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                populate_manifests(graph, module_index +| 1u64, total, entries)
+            }
+        }
+    }
+
+    machine package_directory_span_at(
+        graph: @|source_graph|::SourceGraph,
+        entries: @|runtime|::RecordList,
+        slot: u64
+    ) -> |runtime|::TextSpan
+        reaches none {
+        let module_index_slot: u64 = |runtime|::record_list_get_u64(entries, slot, PACKAGE_MODULE_INDEX);
+        let directory_length: u64 = |runtime|::record_list_get_u64(entries, slot, PACKAGE_DIRECTORY_LENGTH);
+        let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index_slot);
+        let bounded_length: u64 = match directory_length <= file_span.length {
+            true -> directory_length,
+            false -> 0u64
+        };
+        |runtime|::TextSpan { offset: file_span.offset, length: bounded_length }
+    }
+
+    machine swap_packages(
+        entries: @mutable |runtime|::RecordList,
+        left_slot: u64,
+        right_slot: u64
+    )
+        reaches none {
+        transition left_slot == right_slot {
+            true -> {},
+            false -> {
+                let left_mod: u64 = |runtime|::record_list_get_u64(entries, left_slot, PACKAGE_MODULE_INDEX);
+                let left_length: u64 = |runtime|::record_list_get_u64(entries, left_slot, PACKAGE_DIRECTORY_LENGTH);
+                let right_mod: u64 = |runtime|::record_list_get_u64(entries, right_slot, PACKAGE_MODULE_INDEX);
+                let right_length: u64 = |runtime|::record_list_get_u64(entries, right_slot, PACKAGE_DIRECTORY_LENGTH);
+                |runtime|::record_list_set_u64(entries, left_slot, PACKAGE_MODULE_INDEX, right_mod);
+                |runtime|::record_list_set_u64(entries, left_slot, PACKAGE_DIRECTORY_LENGTH, right_length);
+                |runtime|::record_list_set_u64(entries, right_slot, PACKAGE_MODULE_INDEX, left_mod);
+                |runtime|::record_list_set_u64(entries, right_slot, PACKAGE_DIRECTORY_LENGTH, left_length);
+            }
+        }
+    }
+
+    machine package_less(
+        graph: @|source_graph|::SourceGraph,
+        entries: @|runtime|::RecordList,
+        left_slot: u64,
+        right_slot: u64
+    ) -> bool8
+        reaches none {
+        |runtime|::arena_compare_spans(
+            @graph.arena,
+            package_directory_span_at(graph, entries, left_slot),
+            package_directory_span_at(graph, entries, right_slot)
+        ) < 0i8
+    }
+
+    machine sift_down_pkg(
+        graph: @|source_graph|::SourceGraph,
+        entries: @mutable |runtime|::RecordList,
+        root_slot: u64,
+        heap_end: u64
+    )
+        terminates?
+        reaches none {
+        let left_child: u64 = (root_slot *| 2u64) +| 1u64;
+        transition left_child < heap_end {
+            false -> {},
+            true -> {
+                let right_child: u64 = left_child +| 1u64;
+                let pick_right: bool8 = right_child < heap_end && package_less(graph, entries, left_child, right_child);
+                let best_child: u64 = match pick_right {
+                    true -> right_child,
+                    false -> left_child
+                };
+                match package_less(graph, entries, root_slot, best_child) {
+                    false -> {},
+                    true -> {
+                        swap_packages(entries, root_slot, best_child);
+                        sift_down_pkg(graph, entries, best_child, heap_end)
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify_pkg(
+        graph: @|source_graph|::SourceGraph,
+        entries: @mutable |runtime|::RecordList,
+        remaining: u64,
+        total: u64
+    )
+        terminates?
+        reaches none {
+        transition remaining > 0u64 {
+            false -> {},
+            true -> {
+                let start: u64 = remaining - 1u64;
+                sift_down_pkg(graph, entries, start, total);
+                heapify_pkg(graph, entries, start, total)
+            }
+        }
+    }
+
+    machine drain_heap_pkg(
+        graph: @|source_graph|::SourceGraph,
+        entries: @mutable |runtime|::RecordList,
+        heap_end: u64
+    )
+        terminates?
+        reaches none {
+        transition heap_end > 1u64 {
+            false -> {},
+            true -> {
+                let next_end: u64 = heap_end - 1u64;
+                swap_packages(entries, 0u64, next_end);
+                sift_down_pkg(graph, entries, 0u64, next_end);
+                drain_heap_pkg(graph, entries, next_end)
+            }
+        }
+    }
+
+    machine sort_packages(
+        graph: @|source_graph|::SourceGraph,
+        entries: @mutable |runtime|::RecordList
+    )
+        terminates?
+        reaches none {
+        let total: u64 = entries.count;
+        transition total > 1u64 {
+            false -> {},
+            true -> {
+                heapify_pkg(graph, entries, total >> 1, total);
+                drain_heap_pkg(graph, entries, total);
+            }
+        }
+    }
+}
+
+public machine packages_index(
+    packages: @Packages,
+    graph: @|source_graph|::SourceGraph,
+    directory: @[u8]
+) -> |byte_buffers|::FindOutcome
+    terminates?
+    reaches none {
+    search(packages, graph, directory, 0u64, packages.entries.count)
+
+    machine search(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        directory: @[u8],
+        low: u64,
+        high: u64
+    ) -> |byte_buffers|::FindOutcome
+        reaches none
+        terminates? {
+        transition low < high {
+            false -> |byte_buffers|::FindOutcome::NotFound,
+            true -> {
+                let midpoint: u64 = low +| ((high - low) >> 1);
+                let directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, midpoint);
+                let ordering: i8 = |byte_buffers|::paged_compare_range_with_slice(@graph.arena.storage, directory_span.offset, directory_span.length, directory);
+                match ordering < 0i8 {
+                    true -> search(packages, graph, directory, midpoint +| 1u64, high),
+                    false ->
+                        match ordering > 0i8 {
+                            true -> search(packages, graph, directory, low, midpoint),
+                            false -> |byte_buffers|::FindOutcome::Found { index: midpoint }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine packages_owner(
+    packages: @Packages,
+    graph: @|source_graph|::SourceGraph,
+    file: @[u8]
+) -> |byte_buffers|::FindOutcome
+    terminates?
+    reaches none {
+    walk_ancestors(packages, graph, file)
+
+    machine walk_ancestors(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        current_path: @[u8]
+    ) -> |byte_buffers|::FindOutcome
+        reaches none
+        terminates? {
+        transition |byte_buffers|::rfind_byte(current_path, 47u8) {
+            |byte_buffers|::FindOutcome::NotFound -> |byte_buffers|::FindOutcome::NotFound,
+            |byte_buffers|::FindOutcome::Found { index as slash_position } ->
+                match slash_position <= current_path.length {
+                    false -> |byte_buffers|::FindOutcome::NotFound,
+                    true -> {
+                        let parent: @[u8] = @current_path[0..slash_position];
+                        match packages_index(packages, graph, parent) {
+                            |byte_buffers|::FindOutcome::Found { index as package_index } -> |byte_buffers|::FindOutcome::Found { index: package_index },
+                            |byte_buffers|::FindOutcome::NotFound -> walk_ancestors(packages, graph, parent)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine packages_name_resolve(
+    packages: @Packages,
+    graph: @|source_graph|::SourceGraph,
+    directory: @[u8]
+) -> PackageNameResolution
+    terminates?
+    reaches none {
+    transition packages_index(packages, graph, directory) {
+        |byte_buffers|::FindOutcome::Found { index as package_index } -> {
+            let module_index_slot: u64 = packages_module_index(packages, package_index);
+            match |source_graph|::source_graph_module_has_product(graph, module_index_slot) {
+                true -> PackageNameResolution::FromProduct { module_index: module_index_slot },
+                false -> catalog_lookup(directory)
+            }
+        },
+        |byte_buffers|::FindOutcome::NotFound -> catalog_lookup(directory)
+    }
+
+    machine catalog_lookup(
+        directory: @[u8]
+    ) -> PackageNameResolution
+        reaches none {
+        match (|package_dirs|::catalog_name(directory)).length > 0u64 {
+            true -> PackageNameResolution::FromCatalog,
+            false -> PackageNameResolution::NotFound
+        }
+    }
+}
+
+public machine packages_provider(
+    packages: @Packages,
+    graph: @|source_graph|::SourceGraph,
+    file: @[u8],
+    name: @[u8]
+) -> PackageProviderResolution
+    terminates?
+    reaches none {
+    transition packages_owner(packages, graph, file) {
+        |byte_buffers|::FindOutcome::NotFound -> PackageProviderResolution::NotFound,
+        |byte_buffers|::FindOutcome::Found { index as owner_package_index } -> {
+            let owner_mod: u64 = packages_module_index(packages, owner_package_index);
+            let path_start: u64 = |source_graph|::source_graph_module_path_start(graph, owner_mod);
+            let path_count: u64 = |source_graph|::source_graph_module_path_count(graph, owner_mod);
+            scan_owner_paths(packages, graph, name, path_start, path_count, false, path_start)
+        }
+    }
+
+    machine scan_owner_paths(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        name: @[u8],
+        path_index: u64,
+        remaining: u64,
+        found_one: bool8,
+        first_path_index: u64
+    ) -> PackageProviderResolution
+        reaches none
+        terminates? {
+        transition remaining > 0u64 {
+            false ->
+                match found_one {
+                    true -> PackageProviderResolution::Found { path_index: first_path_index },
+                    false -> PackageProviderResolution::NotFound
+                },
+            true -> {
+                let directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(graph, path_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let directory_end: u64 = directory_span.offset +| directory_span.length;
+                let directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
+                    true -> @graph_base[directory_span.offset..directory_end],
+                    false -> @graph_base[0..0]
+                };
+                let is_match: bool8 = match packages_name_resolve(packages, graph, directory) {
+                    PackageNameResolution::NotFound -> false,
+                    PackageNameResolution::FromProduct { module_index } -> {
+                        let product_span: |runtime|::TextSpan = |source_graph|::source_graph_module_product_span(graph, module_index);
+                        let product_end: u64 = product_span.offset +| product_span.length;
+                        let product_name: @[u8] = match product_end <= graph_base.length && product_span.offset <= product_end {
+                            true -> @graph_base[product_span.offset..product_end],
+                            false -> @graph_base[0..0]
+                        };
+                        |byte_buffers|::slice_equal(product_name, name)
+                    },
+                    PackageNameResolution::FromCatalog -> |byte_buffers|::slice_equal(|package_dirs|::catalog_name(directory), name)
+                };
+                match is_match {
+                    false -> scan_owner_paths(packages, graph, name, path_index +| 1u64, remaining - 1u64, found_one, first_path_index),
+                    true ->
+                        match found_one {
+                            true -> PackageProviderResolution::NotFound,
+                            false -> scan_owner_paths(packages, graph, name, path_index +| 1u64, remaining - 1u64, true, path_index)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine forbidden_path(
+    consumer: @[u8],
+    current: @[u8],
+    provider: @[u8]
+) -> bool8
+    reaches none {
+    let source_subsystem: @[u8] = "source/subsystems/source";
+    let frontend: @[u8] = "source/subsystems/compiler/source-to-psi";
+    let native: @[u8] = "source/subsystems/compiler/psi-to-code";
+    let interpreter_root: @[u8] = "source/subsystems/interpreter";
+    let psi_root: @[u8] = "source/subsystems/compiler/psi";
+    let package_manager_root: @[u8] = "source/subsystems/package-manager";
+    |runtime|::under(provider, "source/subsystems") && (|source_pipeline|::forbidden_stage_edge(consumer, provider) || (|runtime|::under(consumer, psi_root)
+        && (|runtime|::under(provider, source_subsystem) || |runtime|::under(provider, frontend) || |runtime|::under(provider, native) || |runtime|::under(
+        provider,
+        interpreter_root
+    ) || |runtime|::under(provider, package_manager_root))) || (!|runtime|::under(consumer, psi_root) && |runtime|::under(consumer, native) && (|runtime|::under(
+        provider,
+        source_subsystem
+    ) || |runtime|::under(provider, frontend) || |runtime|::under(provider, interpreter_root) || |runtime|::under(provider, package_manager_root))
+        && !|source_packages_contracts|::provider_handoff(current, provider)) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native)
+        && |runtime|::under(consumer, frontend) && (|runtime|::under(provider, native) || |runtime|::under(provider, interpreter_root) || |runtime|::under(
+        provider,
+        package_manager_root
+    ))) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native) && !|runtime|::under(consumer, frontend) && |runtime|::under(
+        consumer,
+        source_subsystem
+    ) && !|runtime|::under(provider, source_subsystem)) || (!|runtime|::under(consumer, psi_root) && !|runtime|::under(consumer, native) && !|runtime|::under(
+        consumer,
+        frontend
+    ) && !|runtime|::under(consumer, source_subsystem) && |runtime|::under(consumer, package_manager_root) && (|runtime|::under(provider, source_subsystem)
+        || |runtime|::under(provider, frontend) || |runtime|::under(provider, native) || |runtime|::under(provider, interpreter_root))) || (!|runtime|::under(
+        consumer,
+        psi_root
+    ) && !|runtime|::under(consumer, native) && !|runtime|::under(consumer, frontend) && !|runtime|::under(consumer, source_subsystem) && !|runtime|::under(
+        consumer,
+        package_manager_root
+    ) && |runtime|::under(consumer, interpreter_root) && (|runtime|::under(provider, source_subsystem) || |runtime|::under(provider, frontend)
+        || |runtime|::under(provider, native))))
+}
+
+machine shared_input_permits(
+    file: @[u8],
+    dependency: @[u8]
+) -> bool8
+    reaches none {
+    (|byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena") && |runtime|::under(
+        file,
+        "source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic"
+    )) || (|byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/layouts/geometry") && (|runtime|::under(
+        file,
+        "source/subsystems/compiler/source-to-psi"
+    ) || |runtime|::under(file, "source/subsystems/compiler/psi-to-code"))) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/psi/semantics/default-integer-layouts"
+    ) && (|runtime|::under(file, "source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices") || |runtime|::under(
+        file,
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection"
+    ) || |runtime|::under(file, "source/subsystems/compiler/psi-to-code/targets/calling-conventions"))) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/source-to-psi/representations/source-files/custody"
+    ) && |runtime|::under(file, "source/subsystems/compiler/build/evaluation/host/requests")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/psi"
+    ) && |runtime|::under(file, "source/subsystems/compiler/build/evaluation/host/requests")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/psi-to-code/targets/target"
+    ) && |runtime|::under(file, "source/subsystems/compiler/build")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/psi/execution-inputs/target-layouts"
+    ) && |runtime|::under(file, "source/subsystems/compiler/build")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/psi/semantics/execution/control-graph"
+    ) && |runtime|::under(file, "source/subsystems/compiler/psi/artifact/wire")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/build/inputs/source/core-artifact-store"
+    ) && |runtime|::under(file, "source/subsystems/compiler/source-to-psi/driver/parse_source_batch")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/build/model"
+    ) && |runtime|::under(file, "source/subsystems/compiler/source-to-psi/representations/evaluation-receipts")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library"
+    ) && |runtime|::under(file, "source/subsystems/package-manager/project/bundled-build-store")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/package-manager/source-acquisition/local"
+    ) && |runtime|::under(file, "source/subsystems/package-manager/project/bundled-build-store")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/interpreter/host/native-worker"
+    ) && |runtime|::under(file, "source/subsystems/interpreter/host/native-sponsor")) || (|byte_buffers|::slice_equal(
+        dependency,
+        "source/subsystems/source/lexer-literals"
+    ) && (|runtime|::under(file, "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens") || |runtime|::under(
+        file,
+        "source/subsystems/compiler/source-to-psi/source-syntax"
+    )))
+}
+
+machine rule_scope_is_psi_or_package_manager(
+    path: @[u8]
+) -> bool8
+    reaches none {
+    let matched_index: i64 = |subsystems_rules|::find_subsystem_rule_index(path);
+    transition matched_index >= 0i64 {
+        false -> false,
+        true -> {
+            let scope: @[u8] = |subsystems_rules|::subsystem_rule_owner(matched_index as u64);
+            |byte_buffers|::slice_equal(scope, "source/subsystems/compiler/psi") || |byte_buffers|::slice_equal(scope, "source/subsystems/package-manager")
+        }
+    }
+}
+
+public machine packages_permits_dependency(
+    packages: @Packages,
+    graph: @|source_graph|::SourceGraph,
+    file: @[u8],
+    dependency: @[u8],
+    has_imported: bool8,
+    imported: @[u8]
+) -> bool8
+    terminates?
+    reaches none {
+    let owner_found: |byte_buffers|::FindOutcome = packages_owner(packages, graph, file);
+    let composition_permits: bool8 = match owner_found {
+        |byte_buffers|::FindOutcome::NotFound -> false,
+        |byte_buffers|::FindOutcome::Found { index as owner_index } -> {
+            let root_span: |runtime|::TextSpan = packages_directory_span(packages, graph, owner_index);
+            let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+            let root_end: u64 = root_span.offset +| root_span.length;
+            let root: @[u8] = match root_end <= graph_base.length && root_span.offset <= root_end {
+                true -> @graph_base[root_span.offset..root_end],
+                false -> @graph_base[0..0]
+            };
+            let grant: u64 = |source_packages_composition|::permits(root, dependency);
+            match grant == |source_packages_composition|::GRANT_PERMITTED {
+                true -> true,
+                false ->
+                    match grant == |source_packages_composition|::GRANT_DENIED {
+                        true -> false,
+                        false ->
+                            (|runtime|::under(root, "source/subsystems/compiler/psi/semantics") || |runtime|::under(root, "source/subsystems/package-manager"))
+                                && match packages_index(packages, graph, dependency) {
+                                |byte_buffers|::FindOutcome::Found { index as _ } -> true,
+                                |byte_buffers|::FindOutcome::NotFound -> false
+                            } && match packages_owner(packages, graph, dependency) {
+                                |byte_buffers|::FindOutcome::NotFound -> false,
+                                |byte_buffers|::FindOutcome::Found { index as dependency_parent_index } -> {
+                                    let dependency_span: |runtime|::TextSpan = packages_directory_span(packages, graph, dependency_parent_index);
+                                    let dependency_end: u64 = dependency_span.offset +| dependency_span.length;
+                                    let dependency_directory: @[u8] = match dependency_end <= graph_base.length && dependency_span.offset <= dependency_end {
+                                        true -> @graph_base[dependency_span.offset..dependency_end],
+                                        false -> @graph_base[0..0]
+                                    };
+                                    |byte_buffers|::slice_equal(dependency_directory, root)
+                                }
+                            } && rule_scope_is_psi_or_package_manager(file) && rule_scope_is_psi_or_package_manager(dependency)
+                    }
+            }
+        }
+    };
+    let contracts_permits: bool8 = match owner_found {
+        |byte_buffers|::FindOutcome::NotFound -> false,
+        |byte_buffers|::FindOutcome::Found { index as owner_index } -> {
+            let root_span: |runtime|::TextSpan = packages_directory_span(packages, graph, owner_index);
+            let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+            let root_end: u64 = root_span.offset +| root_span.length;
+            let owner_root: @[u8] = match root_end <= graph_base.length && root_span.offset <= root_end {
+                true -> @graph_base[root_span.offset..root_end],
+                false -> @graph_base[0..0]
+            };
+            |source_packages_contracts|::permits(owner_root, dependency, file, has_imported, imported)
+        }
+    };
+    composition_permits || contracts_permits || (|runtime|::under(file, "source/subsystems/compiler/build") && |runtime|::under(
+        dependency,
+        "source/subsystems/compiler/build"
+    )) || |source_pipeline|::local_dependency(file, dependency) || shared_input_permits(file, dependency)
+}
+
+// --- Validation & BFS cycle/chain/nested check ---
+
+data ImportStepOutcome {
+    case Ok(nested_arena: |runtime|::TextArena, nested_list: |runtime|::RecordList, violations: |dependencies|::ViolationList);
+    case Failed(nested_arena: |runtime|::TextArena, nested_list: |runtime|::RecordList, violations: |dependencies|::ViolationList);
+}
+
+data NestedChildOutcome {
+    case Found(owner: u64);
+    case NotFound;
+    case Failed;
+}
+
+public machine packages_validate(
+    packages: @Packages,
+    graph: @|source_graph|::SourceGraph,
+    violations: |dependencies|::ViolationList
+) -> |dependencies|::ViolationListOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let package_count: u64 = packages_count(packages);
+    let total_paths: u64 = graph.paths.count;
+    let total_modules: u64 = |source_graph|::source_graph_module_count(graph);
+    transition |runtime|::record_list_create(EDGE_METADATA_STRIDE, |byte_buffers|::max_u64(package_count, 16u64)) {
+        |runtime|::RecordListCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+        |runtime|::RecordListCreateOutcome::Ok { list as edge_metadata_init } ->
+            match |runtime|::record_list_create(8u64, |byte_buffers|::max_u64(total_paths, 32u64)) {
+                |runtime|::RecordListCreateOutcome::Failed -> {
+                    |runtime|::record_list_release(move edge_metadata_init);
+                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                },
+                |runtime|::RecordListCreateOutcome::Ok { list as flat_edges_init } ->
+                    match |runtime|::arena_create(|byte_buffers|::max_u64(total_modules *| 32u64, 4096u64)) {
+                        |runtime|::TextArenaCreateOutcome::Failed -> {
+                            |runtime|::record_list_release(move edge_metadata_init);
+                            |runtime|::record_list_release(move flat_edges_init);
+                            |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                        },
+                        |runtime|::TextArenaCreateOutcome::Ok { arena as nested_arena_init } ->
+                            match |runtime|::record_list_create(NESTED_STRIDE, 64u64) {
+                                |runtime|::RecordListCreateOutcome::Failed -> {
+                                    |runtime|::record_list_release(move edge_metadata_init);
+                                    |runtime|::record_list_release(move flat_edges_init);
+                                    |runtime|::arena_release(move nested_arena_init);
+                                    |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                },
+                                |runtime|::RecordListCreateOutcome::Ok { list as nested_init } ->
+                                    run_validation(
+                                        packages,
+                                        graph,
+                                        package_count,
+                                        total_modules,
+                                        move edge_metadata_init,
+                                        move flat_edges_init,
+                                        move nested_arena_init,
+                                        move nested_init,
+                                        move violations
+                                    )
+                            }
+                    }
+            }
+    }
+
+    machine push_site_format(
+        violations: |dependencies|::ViolationList,
+        file: @[u8],
+        site_kind: u64,
+        site_value: u64,
+        middle: @[u8],
+        argument_text: @[u8],
+        suffix: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_create(file.length +| middle.length +| argument_text.length +| suffix.length +| 64u64) {
+            |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |runtime|::TextArenaCreateOutcome::Ok { arena } ->
+                match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ":", move arena) {
+                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                        |runtime|::arena_release(move arena_on_error);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as first_span } -> {
+                        let outcome: |dependencies|::ViolationListOutcome = push_arena1_joined4(
+                            @first_arena,
+                            first_span,
+                            move violations,
+                            middle,
+                            argument_text,
+                            suffix
+                        );
+                        |runtime|::arena_release(move first_arena);
+                        outcome
+                    }
+                }
+        }
+    }
+
+    machine push_arena1_joined4(
+        arena: @|runtime|::TextArena,
+        first_span: |runtime|::TextSpan,
+        violations: |dependencies|::ViolationList,
+        middle: @[u8],
+        argument_text: @[u8],
+        suffix: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+        let first_end: u64 = first_span.offset +| first_span.length;
+        let prefix: @[u8] = match first_end <= base.length && first_span.offset <= first_end {
+            true -> @base[first_span.offset..first_end],
+            false -> @base[0..0]
+        };
+        |dependencies|::violations_push_joined4(move violations, prefix, middle, argument_text, suffix)
+    }
+
+    machine push_arena2_joined4(
+        arena: @|runtime|::TextArena,
+        first_span: |runtime|::TextSpan,
+        second_span: |runtime|::TextSpan,
+        violations: |dependencies|::ViolationList,
+        root: @[u8],
+        suffix: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+        let first_end: u64 = first_span.offset +| first_span.length;
+        let second_end: u64 = second_span.offset +| second_span.length;
+        let first_part: @[u8] = match first_end <= base.length && first_span.offset <= first_end {
+            true -> @base[first_span.offset..first_end],
+            false -> @base[0..0]
+        };
+        let second_part: @[u8] = match second_end <= base.length && second_span.offset <= second_end {
+            true -> @base[second_span.offset..second_end],
+            false -> @base[0..0]
+        };
+        |dependencies|::violations_push_joined4(move violations, first_part, second_part, root, suffix)
+    }
+
+    machine push_joined6(
+        violations: |dependencies|::ViolationList,
+        first_part: @[u8],
+        second_part: @[u8],
+        third_part: @[u8],
+        fourth_part: @[u8],
+        fifth_part: @[u8],
+        sixth_part: @[u8]
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let total: u64 = first_part.length +| second_part.length +| third_part.length +| fourth_part.length +| fifth_part.length +| sixth_part.length;
+        transition |byte_buffers|::buffer_allocate(total +| 16u64) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                mutable scratch: |byte_buffers|::DynamicBytes = move buffer;
+                let wrote_first: bool8 = |byte_buffers|::buffer_write_joined3(@mutable scratch, first_part, second_part, third_part);
+                let wrote_second: bool8 = |byte_buffers|::buffer_write_joined3(@mutable scratch, fourth_part, fifth_part, sixth_part);
+                match wrote_first && wrote_second {
+                    false -> {
+                        |byte_buffers|::buffer_release(move scratch);
+                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                    },
+                    true -> {
+                        let scratch_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@scratch.run);
+                        let outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                            move violations,
+                            @scratch_backing_bytes[0..|byte_buffers|::min_u64(scratch.length, scratch_backing_bytes.length)]
+                        );
+                        |byte_buffers|::buffer_release(move scratch);
+                        outcome
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_validation(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_count: u64,
+        total_modules: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        validate_packages_loop(
+            packages,
+            graph,
+            0u64,
+            package_count,
+            total_modules,
+            move edge_metadata,
+            move flat_edges,
+            move nested_arena,
+            move nested_list,
+            move violations
+        )
+    }
+
+    machine cleanup_and_fail(
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        |runtime|::record_list_release(move edge_metadata);
+        |runtime|::record_list_release(move flat_edges);
+        |runtime|::arena_release(move nested_arena);
+        |runtime|::record_list_release(move nested_list);
+        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+    }
+
+    machine validate_packages_loop<'graph>(
+        packages: @Packages,
+        graph: @'graph |source_graph|::SourceGraph,
+        package_index: u64,
+        package_count: u64,
+        total_modules: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition package_index < package_count {
+            false ->
+                validate_modules_loop(
+                    packages,
+                    graph,
+                    package_count,
+                    0u64,
+                    total_modules,
+                    move edge_metadata,
+                    move flat_edges,
+                    move nested_arena,
+                    move nested_list,
+                    move violations
+                ),
+            true -> {
+                let module_index_slot: u64 = packages_module_index(packages, package_index);
+                let directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, package_index);
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index_slot);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let directory_end: u64 = directory_span.offset +| directory_span.length;
+                let directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
+                    true -> @graph_base[directory_span.offset..directory_end],
+                    false -> @graph_base[0..0]
+                };
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                let has_product: bool8 = |source_graph|::source_graph_module_has_product(graph, module_index_slot);
+                match has_product {
+                    false ->
+                        match |dependencies|::violations_push_joined2(move violations, file, ": missing unambiguous package declaration") {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move failed_violations),
+                            |dependencies|::ViolationListOutcome::Ok { list as violations_after_owner } ->
+                                start_package_edges(
+                                    packages,
+                                    graph,
+                                    package_index,
+                                    module_index_slot,
+                                    package_count,
+                                    total_modules,
+                                    move edge_metadata,
+                                    move flat_edges,
+                                    move nested_arena,
+                                    move nested_list,
+                                    move violations_after_owner
+                                )
+                        },
+                    true -> {
+                        let product_span: |runtime|::TextSpan = |source_graph|::source_graph_module_product_span(graph, module_index_slot);
+                        let product_end: u64 = product_span.offset +| product_span.length;
+                        let product_name: @[u8] = match product_end <= graph_base.length && product_span.offset <= product_end {
+                            true -> @graph_base[product_span.offset..product_end],
+                            false -> @graph_base[0..0]
+                        };
+                        let canonical: @[u8] = |package_dirs|::owner_directory_for_name(product_name);
+                        match canonical.length > 0u64 && !|byte_buffers|::slice_equal(directory, canonical) {
+                            false ->
+                                start_package_edges(
+                                    packages,
+                                    graph,
+                                    package_index,
+                                    module_index_slot,
+                                    package_count,
+                                    total_modules,
+                                    move edge_metadata,
+                                    move flat_edges,
+                                    move nested_arena,
+                                    move nested_list,
+                                    move violations
+                                ),
+                            true ->
+                                match push_joined6(move violations, file, ": package `", product_name, "` is owned by `", canonical, "`") {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                        cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move failed_violations),
+                                    |dependencies|::ViolationListOutcome::Ok { list as violations_after_owner } ->
+                                        start_package_edges(
+                                            packages,
+                                            graph,
+                                            package_index,
+                                            module_index_slot,
+                                            package_count,
+                                            total_modules,
+                                            move edge_metadata,
+                                            move flat_edges,
+                                            move nested_arena,
+                                            move nested_list,
+                                            move violations_after_owner
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine start_package_edges(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_index: u64,
+        module_index_slot: u64,
+        package_count: u64,
+        total_modules: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let edge_start: u64 = flat_edges.count;
+        let path_start: u64 = |source_graph|::source_graph_module_path_start(graph, module_index_slot);
+        let path_count: u64 = |source_graph|::source_graph_module_path_count(graph, module_index_slot);
+        validate_package_edges(
+            packages,
+            graph,
+            package_index,
+            module_index_slot,
+            package_count,
+            total_modules,
+            edge_start,
+            path_start,
+            path_count,
+            move edge_metadata,
+            move flat_edges,
+            move nested_arena,
+            move nested_list,
+            move violations
+        )
+    }
+
+    machine validate_package_edges(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_index: u64,
+        module_index_slot: u64,
+        package_count: u64,
+        total_modules: u64,
+        edge_start: u64,
+        path_index: u64,
+        remaining: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition remaining > 0u64 {
+            false -> {
+                let edge_count: u64 = flat_edges.count -| edge_start;
+                match |runtime|::record_list_push_zeroed(move edge_metadata) {
+                    |runtime|::RecordListPushOutcome::Failed { list as failed_metadata } ->
+                        cleanup_and_fail(move failed_metadata, move flat_edges, move nested_arena, move nested_list, move violations),
+                    |runtime|::RecordListPushOutcome::Ok { list as pushed_metadata, index as metadata_index } -> {
+                        mutable updated_meta: |runtime|::RecordList = move pushed_metadata;
+                        |runtime|::record_list_set_u64(@mutable updated_meta, metadata_index, 0u64, edge_start);
+                        |runtime|::record_list_set_u64(@mutable updated_meta, metadata_index, 8u64, edge_count);
+                        validate_packages_loop(
+                            packages,
+                            graph,
+                            package_index +| 1u64,
+                            package_count,
+                            total_modules,
+                            move updated_meta,
+                            move flat_edges,
+                            move nested_arena,
+                            move nested_list,
+                            move violations
+                        )
+                    }
+                }
+            },
+            true -> {
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index_slot);
+                let directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(graph, path_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                let site_kind: u64 = |source_graph|::source_graph_path_site_kind(graph, path_index);
+                let site_value: u64 = |source_graph|::source_graph_path_site_value(graph, path_index);
+                let directory_end: u64 = directory_span.offset +| directory_span.length;
+                let target_directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
+                    true -> @graph_base[directory_span.offset..directory_end],
+                    false -> @graph_base[0..0]
+                };
+                match packages_index(packages, graph, target_directory) {
+                    |byte_buffers|::FindOutcome::Found { index as target_package } ->
+                        match |runtime|::record_list_push_zeroed(move flat_edges) {
+                            |runtime|::RecordListPushOutcome::Failed { list as failed_files } ->
+                                cleanup_and_fail(move edge_metadata, move failed_files, move nested_arena, move nested_list, move violations),
+                            |runtime|::RecordListPushOutcome::Ok { list as pushed_flat_edges, index as flat_index } -> {
+                                mutable updated_flat: |runtime|::RecordList = move pushed_flat_edges;
+                                |runtime|::record_list_set_u64(@mutable updated_flat, flat_index, 0u64, target_package);
+                                check_ambiguous_edge(
+                                    packages,
+                                    graph,
+                                    package_index,
+                                    module_index_slot,
+                                    package_count,
+                                    total_modules,
+                                    site_kind,
+                                    site_value,
+                                    edge_start,
+                                    path_index,
+                                    remaining,
+                                    move edge_metadata,
+                                    move updated_flat,
+                                    move nested_arena,
+                                    move nested_list,
+                                    move violations
+                                )
+                            }
+                        },
+                    |byte_buffers|::FindOutcome::NotFound -> {
+                        let is_external: bool8 = (|runtime|::under(target_directory, "source/foundation") || |runtime|::under(
+                            target_directory,
+                            "source/library"
+                        )) && (|package_dirs|::catalog_name(target_directory)).length > 0u64;
+                        match is_external {
+                            true ->
+                                check_ambiguous_edge(
+                                    packages,
+                                    graph,
+                                    package_index,
+                                    module_index_slot,
+                                    package_count,
+                                    total_modules,
+                                    site_kind,
+                                    site_value,
+                                    edge_start,
+                                    path_index,
+                                    remaining,
+                                    move edge_metadata,
+                                    move flat_edges,
+                                    move nested_arena,
+                                    move nested_list,
+                                    move violations
+                                ),
+                            false ->
+                                match push_site_format(move violations, file, site_kind, site_value, " unresolved Build package path `", target_directory, "`") {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                        cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move failed_violations),
+                                    |dependencies|::ViolationListOutcome::Ok { list as violations_after_unresolved } ->
+                                        check_ambiguous_edge(
+                                            packages,
+                                            graph,
+                                            package_index,
+                                            module_index_slot,
+                                            package_count,
+                                            total_modules,
+                                            site_kind,
+                                            site_value,
+                                            edge_start,
+                                            path_index,
+                                            remaining,
+                                            move edge_metadata,
+                                            move flat_edges,
+                                            move nested_arena,
+                                            move nested_list,
+                                            move violations_after_unresolved
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_ambiguous_edge(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_index: u64,
+        module_index_slot: u64,
+        package_count: u64,
+        total_modules: u64,
+        site_kind: u64,
+        site_value: u64,
+        edge_start: u64,
+        path_index: u64,
+        remaining: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index_slot);
+        let directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(graph, path_index);
+        let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+        let file_end: u64 = file_span.offset +| file_span.length;
+        let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+            true -> @graph_base[file_span.offset..file_end],
+            false -> @graph_base[0..0]
+        };
+        let directory_end: u64 = directory_span.offset +| directory_span.length;
+        let target_directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
+            true -> @graph_base[directory_span.offset..directory_end],
+            false -> @graph_base[0..0]
+        };
+        transition packages_name_resolve(packages, graph, target_directory) {
+            PackageNameResolution::NotFound ->
+                validate_package_edges(
+                    packages,
+                    graph,
+                    package_index,
+                    module_index_slot,
+                    package_count,
+                    total_modules,
+                    edge_start,
+                    path_index +| 1u64,
+                    remaining -| 1u64,
+                    move edge_metadata,
+                    move flat_edges,
+                    move nested_arena,
+                    move nested_list,
+                    move violations
+                ),
+            PackageNameResolution::FromProduct { module_index } -> {
+                let product_span: |runtime|::TextSpan = |source_graph|::source_graph_module_product_span(graph, module_index);
+                let product_end: u64 = product_span.offset +| product_span.length;
+                let product_name: @[u8] = match product_end <= graph_base.length && product_span.offset <= product_end {
+                    true -> @graph_base[product_span.offset..product_end],
+                    false -> @graph_base[0..0]
+                };
+                match check_provider_for_name(packages, graph, file, site_kind, site_value, product_name, move violations) {
+                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                        cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move failed_violations),
+                    |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
+                        validate_package_edges(
+                            packages,
+                            graph,
+                            package_index,
+                            module_index_slot,
+                            package_count,
+                            total_modules,
+                            edge_start,
+                            path_index +| 1u64,
+                            remaining -| 1u64,
+                            move edge_metadata,
+                            move flat_edges,
+                            move nested_arena,
+                            move nested_list,
+                            move next_violations
+                        )
+                }
+            },
+            PackageNameResolution::FromCatalog ->
+                match check_provider_for_name(packages, graph, file, site_kind, site_value, |package_dirs|::catalog_name(target_directory), move violations) {
+                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                        cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move failed_violations),
+                    |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
+                        validate_package_edges(
+                            packages,
+                            graph,
+                            package_index,
+                            module_index_slot,
+                            package_count,
+                            total_modules,
+                            edge_start,
+                            path_index +| 1u64,
+                            remaining -| 1u64,
+                            move edge_metadata,
+                            move flat_edges,
+                            move nested_arena,
+                            move nested_list,
+                            move next_violations
+                        )
+                }
+        }
+
+        machine check_provider_for_name(
+            packages: @Packages,
+            graph: @|source_graph|::SourceGraph,
+            file: @[u8],
+            site_kind: u64,
+            site_value: u64,
+            dependency_name: @[u8],
+            violations: |dependencies|::ViolationList
+        ) -> |dependencies|::ViolationListOutcome
+            terminates?
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition packages_provider(packages, graph, file, dependency_name) {
+                PackageProviderResolution::Found { path_index as _ } -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+                PackageProviderResolution::NotFound ->
+                    push_site_format(move violations, file, site_kind, site_value, " ambiguous direct dependency `", dependency_name, "`")
+            }
+        }
+    }
+
+    machine validate_modules_loop<'graph>(
+        packages: @Packages,
+        graph: @'graph |source_graph|::SourceGraph,
+        package_count: u64,
+        module_index: u64,
+        total_modules: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition module_index < total_modules {
+            false -> check_paths(packages, graph, package_count, move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations),
+            true -> {
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                match packages_owner(packages, graph, file) {
+                    |byte_buffers|::FindOutcome::NotFound ->
+                        match |dependencies|::violations_push_joined2(move violations, file, ": no enclosing build.omg") {
+                            |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move failed_violations),
+                            |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
+                                validate_modules_loop(
+                                    packages,
+                                    graph,
+                                    package_count,
+                                    module_index +| 1u64,
+                                    total_modules,
+                                    move edge_metadata,
+                                    move flat_edges,
+                                    move nested_arena,
+                                    move nested_list,
+                                    move next_violations
+                                )
+                        },
+                    |byte_buffers|::FindOutcome::Found { index as owner_index } -> {
+                        let import_start: u64 = |source_graph|::source_graph_module_import_start(graph, module_index);
+                        let import_count: u64 = |source_graph|::source_graph_module_import_count(graph, module_index);
+                        validate_module_imports(
+                            packages,
+                            graph,
+                            package_count,
+                            module_index,
+                            total_modules,
+                            owner_index,
+                            import_start,
+                            import_count,
+                            move edge_metadata,
+                            move flat_edges,
+                            move nested_arena,
+                            move nested_list,
+                            move violations
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_module_imports(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_count: u64,
+        module_index: u64,
+        total_modules: u64,
+        owner_index: u64,
+        import_index: u64,
+        remaining: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition remaining > 0u64 {
+            false ->
+                validate_modules_loop(
+                    packages,
+                    graph,
+                    package_count,
+                    module_index +| 1u64,
+                    total_modules,
+                    move edge_metadata,
+                    move flat_edges,
+                    move nested_arena,
+                    move nested_list,
+                    move violations
+                ),
+            true -> {
+                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+                let root_span: |runtime|::TextSpan = packages_directory_span(packages, graph, owner_index);
+                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let file_end: u64 = file_span.offset +| file_span.length;
+                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                    true -> @graph_base[file_span.offset..file_end],
+                    false -> @graph_base[0..0]
+                };
+                let root_end: u64 = root_span.offset +| root_span.length;
+                let root: @[u8] = match root_end <= graph_base.length && root_span.offset <= root_end {
+                    true -> @graph_base[root_span.offset..root_end],
+                    false -> @graph_base[0..0]
+                };
+                let line: u64 = |source_graph|::source_graph_import_line(graph, import_index);
+                let has_package: bool8 = |source_graph|::source_graph_import_has_package(graph, import_index);
+                let import_package_span: |runtime|::TextSpan = |source_graph|::source_graph_import_package_span(graph, import_index);
+                let package_end: u64 = import_package_span.offset +| import_package_span.length;
+                let import_package: @[u8] = match package_end <= graph_base.length && import_package_span.offset <= package_end {
+                    true -> @graph_base[import_package_span.offset..package_end],
+                    false -> @graph_base[0..0]
+                };
+                match has_package && |byte_buffers|::slice_equal(import_package, "omega") {
+                    true ->
+                        validate_module_imports(
+                            packages,
+                            graph,
+                            package_count,
+                            module_index,
+                            total_modules,
+                            owner_index,
+                            import_index +| 1u64,
+                            remaining - 1u64,
+                            move edge_metadata,
+                            move flat_edges,
+                            move nested_arena,
+                            move nested_list,
+                            move violations
+                        ),
+                    false ->
+                        match has_package {
+                            false ->
+                                match check_resolved_import(
+                                        packages,
+                                        graph,
+                                        module_index,
+                                        owner_index,
+                                        owner_index,
+                                        line,
+                                        import_index,
+                                        move nested_arena,
+                                        move nested_list,
+                                        move violations
+                                    ) {
+                                    ImportStepOutcome::Failed { nested_arena as failed_nested_arena, nested_list as failed_nested_list, violations as failed_violations } ->
+                                        cleanup_and_fail(
+                                            move edge_metadata,
+                                            move flat_edges,
+                                            move failed_nested_arena,
+                                            move failed_nested_list,
+                                            move failed_violations
+                                        ),
+                                    ImportStepOutcome::Ok { nested_arena as next_nested_arena, nested_list as next_nested_list, violations as next_violations } ->
+                                        validate_module_imports(
+                                            packages,
+                                            graph,
+                                            package_count,
+                                            module_index,
+                                            total_modules,
+                                            owner_index,
+                                            import_index +| 1u64,
+                                            remaining - 1u64,
+                                            move edge_metadata,
+                                            move flat_edges,
+                                            move next_nested_arena,
+                                            move next_nested_list,
+                                            move next_violations
+                                        )
+                                },
+                            true ->
+                                match packages_provider(packages, graph, file, import_package) {
+                                    PackageProviderResolution::NotFound -> {
+                                        mutable digits: [u8; 24];
+                                        let digit_count: u64 = |byte_buffers|::format_u64(line, @mutable digits[..]);
+                                        match |runtime|::arena_create(file.length +| import_package.length +| root.length +| 96u64) {
+                                            |runtime|::TextArenaCreateOutcome::Failed ->
+                                                cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations),
+                                            |runtime|::TextArenaCreateOutcome::Ok { arena as message_arena } ->
+                                                match |runtime|::arena_push_joined3(move message_arena, file, ":", @digits[0..digit_count]) {
+                                                    |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
+                                                        |runtime|::arena_release(move arena_on_error);
+                                                        cleanup_and_fail(
+                                                            move edge_metadata,
+                                                            move flat_edges,
+                                                            move nested_arena,
+                                                            move nested_list,
+                                                            move violations
+                                                        )
+                                                    },
+                                                    |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as first_span } ->
+                                                        match |runtime|::arena_push_joined3(
+                                                                move first_arena,
+                                                                ": no unique direct registration for `{",
+                                                                import_package,
+                                                                "}` in "
+                                                            ) {
+                                                            |runtime|::TextArenaPushOutcome::Failed { arena as failed_second_arena } -> {
+                                                                |runtime|::arena_release(move failed_second_arena);
+                                                                cleanup_and_fail(
+                                                                    move edge_metadata,
+                                                                    move flat_edges,
+                                                                    move nested_arena,
+                                                                    move nested_list,
+                                                                    move violations
+                                                                )
+                                                            },
+                                                            |runtime|::TextArenaPushOutcome::Ok { arena as second_arena, span as second_span } -> {
+                                                                let violation_outcome: |dependencies|::ViolationListOutcome = push_arena2_joined4(
+                                                                    @second_arena,
+                                                                    first_span,
+                                                                    second_span,
+                                                                    move violations,
+                                                                    root,
+                                                                    "/build.omg"
+                                                                );
+                                                                |runtime|::arena_release(move second_arena);
+                                                                match violation_outcome {
+                                                                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                                                        cleanup_and_fail(
+                                                                            move edge_metadata,
+                                                                            move flat_edges,
+                                                                            move nested_arena,
+                                                                            move nested_list,
+                                                                            move failed_violations
+                                                                        ),
+                                                                    |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
+                                                                        validate_module_imports(
+                                                                            packages,
+                                                                            graph,
+                                                                            package_count,
+                                                                            module_index,
+                                                                            total_modules,
+                                                                            owner_index,
+                                                                            import_index +| 1u64,
+                                                                            remaining - 1u64,
+                                                                            move edge_metadata,
+                                                                            move flat_edges,
+                                                                            move nested_arena,
+                                                                            move nested_list,
+                                                                            move next_violations
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    },
+                                    PackageProviderResolution::Found { path_index as provider_path_index } -> {
+                                        let provider_directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(
+                                            graph,
+                                            provider_path_index
+                                        );
+                                        let provider_end: u64 = provider_directory_span.offset +| provider_directory_span.length;
+                                        let provider_directory: @[u8] = match provider_end <= graph_base.length && provider_directory_span.offset <= provider_end {
+                                            true -> @graph_base[provider_directory_span.offset..provider_end],
+                                            false -> @graph_base[0..0]
+                                        };
+                                        match packages_index(packages, graph, provider_directory) {
+                                            |byte_buffers|::FindOutcome::NotFound ->
+                                                validate_module_imports(
+                                                    packages,
+                                                    graph,
+                                                    package_count,
+                                                    module_index,
+                                                    total_modules,
+                                                    owner_index,
+                                                    import_index +| 1u64,
+                                                    remaining - 1u64,
+                                                    move edge_metadata,
+                                                    move flat_edges,
+                                                    move nested_arena,
+                                                    move nested_list,
+                                                    move violations
+                                                ),
+                                            |byte_buffers|::FindOutcome::Found { index as provider_index } ->
+                                                match |source_pipeline|::check_package_import(file, line, provider_directory, move violations) {
+                                                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                                        cleanup_and_fail(
+                                                            move edge_metadata,
+                                                            move flat_edges,
+                                                            move nested_arena,
+                                                            move nested_list,
+                                                            move failed_violations
+                                                        ),
+                                                    |dependencies|::ViolationListOutcome::Ok { list as violations_after_package_import } ->
+                                                        match check_resolved_import(
+                                                                packages,
+                                                                graph,
+                                                                module_index,
+                                                                owner_index,
+                                                                provider_index,
+                                                                line,
+                                                                import_index,
+                                                                move nested_arena,
+                                                                move nested_list,
+                                                                move violations_after_package_import
+                                                            ) {
+                                                            ImportStepOutcome::Failed { nested_arena as failed_nested_arena, nested_list as failed_nested_list, violations as failed_violations } ->
+                                                                cleanup_and_fail(
+                                                                    move edge_metadata,
+                                                                    move flat_edges,
+                                                                    move failed_nested_arena,
+                                                                    move failed_nested_list,
+                                                                    move failed_violations
+                                                                ),
+                                                            ImportStepOutcome::Ok { nested_arena as next_nested_arena, nested_list as next_nested_list, violations as next_violations } ->
+                                                                validate_module_imports(
+                                                                    packages,
+                                                                    graph,
+                                                                    package_count,
+                                                                    module_index,
+                                                                    total_modules,
+                                                                    owner_index,
+                                                                    import_index +| 1u64,
+                                                                    remaining - 1u64,
+                                                                    move edge_metadata,
+                                                                    move flat_edges,
+                                                                    move next_nested_arena,
+                                                                    move next_nested_list,
+                                                                    move next_violations
+                                                                )
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_resolved_import(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        module_index: u64,
+        owner_index: u64,
+        provider_index: u64,
+        line: u64,
+        import_index: u64,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> ImportStepOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
+        let provider_span: |runtime|::TextSpan = packages_directory_span(packages, graph, provider_index);
+        let import_path_span: |runtime|::TextSpan = |source_graph|::source_graph_import_path_span(graph, import_index);
+        let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+        let file_end: u64 = file_span.offset +| file_span.length;
+        let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+            true -> @graph_base[file_span.offset..file_end],
+            false -> @graph_base[0..0]
+        };
+        let provider_end: u64 = provider_span.offset +| provider_span.length;
+        let provider_directory: @[u8] = match provider_end <= graph_base.length && provider_span.offset <= provider_end {
+            true -> @graph_base[provider_span.offset..provider_end],
+            false -> @graph_base[0..0]
+        };
+        let import_path_end: u64 = import_path_span.offset +| import_path_span.length;
+        let import_path: @[u8] = match import_path_end <= graph_base.length && import_path_span.offset <= import_path_end {
+            true -> @graph_base[import_path_span.offset..import_path_end],
+            false -> @graph_base[0..0]
+        };
+        transition |runtime|::arena_push_joined3(move nested_arena, provider_directory, "/", import_path) {
+            |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
+                ImportStepOutcome::Failed {
+                    nested_arena: move arena_on_error,
+                    nested_list: move nested_list,
+                    violations: move violations
+                },
+            |runtime|::TextArenaPushOutcome::Ok { arena as next_nested_arena, span as target_span } ->
+                match |runtime|::arena_copy_to_new_buffer(@next_nested_arena, target_span) {
+                    |byte_buffers|::BufferCreateOutcome::Failed ->
+                        ImportStepOutcome::Failed {
+                            nested_arena: move next_nested_arena,
+                            nested_list: move nested_list,
+                            violations: move violations
+                        },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as target_bytes } -> {
+                        let target_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@target_bytes.run);
+                        let target: @[u8] = @target_backing_bytes[0..|byte_buffers|::min_u64(target_bytes.length, target_backing_bytes.length)];
+                        let search_outcome: |byte_buffers|::FindOutcome = |source_graph|::source_graph_binary_search_file(graph, target);
+                        match search_outcome {
+                            |byte_buffers|::FindOutcome::Found { index as _ } -> {
+                                |byte_buffers|::buffer_release(move target_bytes);
+                                continue_after_exists(
+                                    packages,
+                                    graph,
+                                    module_index,
+                                    owner_index,
+                                    provider_index,
+                                    line,
+                                    target_span,
+                                    move next_nested_arena,
+                                    move nested_list,
+                                    move violations
+                                )
+                            },
+                            |byte_buffers|::FindOutcome::NotFound -> {
+                                let push_outcome: |dependencies|::ViolationListOutcome = push_site_format(
+                                    move violations,
+                                    file,
+                                    |source_graph|::DEPENDENCY_SITE_LINE,
+                                    line,
+                                    " unresolved import `",
+                                    target,
+                                    "`"
+                                );
+                                |byte_buffers|::buffer_release(move target_bytes);
+                                match push_outcome {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                        ImportStepOutcome::Failed {
+                                            nested_arena: move next_nested_arena,
+                                            nested_list: move nested_list,
+                                            violations: move failed_violations
+                                        },
+                                    |dependencies|::ViolationListOutcome::Ok { list as violations_after_exists } ->
+                                        continue_after_exists(
+                                            packages,
+                                            graph,
+                                            module_index,
+                                            owner_index,
+                                            provider_index,
+                                            line,
+                                            target_span,
+                                            move next_nested_arena,
+                                            move nested_list,
+                                            move violations_after_exists
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine owner_or_neg1(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        target: @[u8]
+    ) -> i64
+        terminates?
+        reaches none {
+        transition packages_owner(packages, graph, target) {
+            |byte_buffers|::FindOutcome::NotFound -> -1i64,
+            |byte_buffers|::FindOutcome::Found { index as actual_index } ->
+                match actual_index <= 9223372036854775807u64 {
+                    true -> actual_index as i64,
+                    false -> -1i64
+                }
+        }
+    }
+
+    machine lookup_nested_child(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        arena: @|runtime|::TextArena,
+        target_span: |runtime|::TextSpan,
+        provider_index: u64
+    ) -> NestedChildOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |runtime|::arena_copy_to_new_buffer(arena, target_span) {
+            |byte_buffers|::BufferCreateOutcome::Failed -> NestedChildOutcome::Failed,
+            |byte_buffers|::BufferCreateOutcome::Ok { buffer as target_bytes } -> {
+                let target_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@target_bytes.run);
+                let target: @[u8] = @target_backing_bytes[0..|byte_buffers|::min_u64(target_bytes.length, target_backing_bytes.length)];
+                let resolved_owner: i64 = owner_or_neg1(packages, graph, target);
+                |byte_buffers|::buffer_release(move target_bytes);
+                match resolved_owner >= 0i64 && (resolved_owner as u64) != provider_index {
+                    true -> NestedChildOutcome::Found { owner: resolved_owner as u64 },
+                    false -> NestedChildOutcome::NotFound
+                }
+            }
+        }
+    }
+
+    machine continue_after_exists(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        module_index: u64,
+        owner_index: u64,
+        provider_index: u64,
+        line: u64,
+        target_span: |runtime|::TextSpan,
+        next_nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations_after_exists: |dependencies|::ViolationList
+    ) -> ImportStepOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition lookup_nested_child(packages, graph, @next_nested_arena, target_span, provider_index) {
+            NestedChildOutcome::Failed ->
+                ImportStepOutcome::Failed {
+                    nested_arena: move next_nested_arena,
+                    nested_list: move nested_list,
+                    violations: move violations_after_exists
+                },
+            NestedChildOutcome::Found { owner as actual_index } ->
+                match |runtime|::record_list_push_zeroed(move nested_list) {
+                    |runtime|::RecordListPushOutcome::Failed { list as failed_nested_list } ->
+                        ImportStepOutcome::Failed {
+                            nested_arena: move next_nested_arena,
+                            nested_list: move failed_nested_list,
+                            violations: move violations_after_exists
+                        },
+                    |runtime|::RecordListPushOutcome::Ok { list as pushed_nested_list, index as nested_slot_index } -> {
+                        mutable updated_nested: |runtime|::RecordList = move pushed_nested_list;
+                        |runtime|::record_list_set_u64(@mutable updated_nested, nested_slot_index, NESTED_CONSUMER, owner_index);
+                        |runtime|::record_list_set_u64(@mutable updated_nested, nested_slot_index, NESTED_CHILD, actual_index);
+                        |runtime|::record_list_set_u64(@mutable updated_nested, nested_slot_index, NESTED_MODULE_INDEX, module_index);
+                        |runtime|::record_list_set_u64(@mutable updated_nested, nested_slot_index, NESTED_LINE, line);
+                        |runtime|::record_list_set_u64(@mutable updated_nested, nested_slot_index, NESTED_TARGET_OFFSET, target_span.offset);
+                        |runtime|::record_list_set_u64(@mutable updated_nested, nested_slot_index, NESTED_TARGET_LENGTH, target_span.length);
+                        ImportStepOutcome::Ok {
+                            nested_arena: move next_nested_arena,
+                            nested_list: move updated_nested,
+                            violations: move violations_after_exists
+                        }
+                    }
+                },
+            NestedChildOutcome::NotFound ->
+                ImportStepOutcome::Ok {
+                    nested_arena: move next_nested_arena,
+                    nested_list: move nested_list,
+                    violations: move violations_after_exists
+                }
+        }
+    }
+
+    machine check_paths(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_count: u64,
+        edge_metadata: |runtime|::RecordList,
+        flat_edges: |runtime|::RecordList,
+        nested_arena: |runtime|::TextArena,
+        nested_list: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let safe_package_slots: u64 = |byte_buffers|::max_u64(package_count, 16u64);
+        let safe_trace_slots: u64 = |byte_buffers|::max_u64(package_count +| 1u64, 16u64);
+        let safe_nested_slots: u64 = |byte_buffers|::max_u64(nested_list.count, 16u64);
+        transition |runtime|::record_list_create(8u64, safe_package_slots) {
+            |runtime|::RecordListCreateOutcome::Failed ->
+                cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations),
+            |runtime|::RecordListCreateOutcome::Ok { list as parents_init } ->
+                match |runtime|::record_list_create(8u64, safe_package_slots) {
+                    |runtime|::RecordListCreateOutcome::Failed -> {
+                        |runtime|::record_list_release(move parents_init);
+                        cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations)
+                    },
+                    |runtime|::RecordListCreateOutcome::Ok { list as queue_init } ->
+                        match |runtime|::record_list_create(8u64, safe_trace_slots) {
+                            |runtime|::RecordListCreateOutcome::Failed -> {
+                                |runtime|::record_list_release(move parents_init);
+                                |runtime|::record_list_release(move queue_init);
+                                cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations)
+                            },
+                            |runtime|::RecordListCreateOutcome::Ok { list as trace_init } ->
+                                match |runtime|::record_list_create(8u64, safe_nested_slots) {
+                                    |runtime|::RecordListCreateOutcome::Failed -> {
+                                        |runtime|::record_list_release(move parents_init);
+                                        |runtime|::record_list_release(move queue_init);
+                                        |runtime|::record_list_release(move trace_init);
+                                        cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations)
+                                    },
+                                    |runtime|::RecordListCreateOutcome::Ok { list as active_init } -> {
+                                        mutable parents_work: |runtime|::RecordList = move parents_init;
+                                        mutable active_work: |runtime|::RecordList = move active_init;
+                                        init_u64_array(@mutable parents_work, package_count, BFS_UNVISITED);
+                                        init_u64_array(@mutable active_work, nested_list.count, 1u64);
+                                        let outcome: |dependencies|::ViolationListOutcome = bfs_starts(
+                                            packages,
+                                            graph,
+                                            package_count,
+                                            @edge_metadata,
+                                            @flat_edges,
+                                            @nested_arena,
+                                            @nested_list,
+                                            0u64,
+                                            move parents_work,
+                                            move queue_init,
+                                            move trace_init,
+                                            move active_work,
+                                            move violations
+                                        );
+                                        |runtime|::record_list_release(move edge_metadata);
+                                        |runtime|::record_list_release(move flat_edges);
+                                        |runtime|::arena_release(move nested_arena);
+                                        |runtime|::record_list_release(move nested_list);
+                                        outcome
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine init_u64_array(
+        list: @mutable |runtime|::RecordList,
+        count: u64,
+        fill_value: u64
+    )
+        terminates?
+        reaches none {
+        list.count = count;
+        fill_step(list, 0u64, count, fill_value);
+
+        machine fill_step(
+            list: @mutable |runtime|::RecordList,
+            slot: u64,
+            count: u64,
+            fill_value: u64
+        )
+            reaches none
+            terminates? {
+            transition slot < count {
+                false -> {},
+                true -> {
+                    |runtime|::record_list_set_u64(list, slot, 0u64, fill_value);
+                    fill_step(list, slot +| 1u64, count, fill_value)
+                }
+            }
+        }
+    }
+
+    machine fill_u64_array(
+        list: @mutable |runtime|::RecordList,
+        count: u64,
+        fill_value: u64
+    )
+        terminates?
+        reaches none {
+        fill_existing(list, 0u64, count, fill_value);
+
+        machine fill_existing(
+            list: @mutable |runtime|::RecordList,
+            slot: u64,
+            count: u64,
+            fill_value: u64
+        )
+            reaches none
+            terminates? {
+            transition slot < count {
+                false -> {},
+                true -> {
+                    |runtime|::record_list_set_u64(list, slot, 0u64, fill_value);
+                    fill_existing(list, slot +| 1u64, count, fill_value)
+                }
+            }
+        }
+    }
+
+    machine bfs_starts(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_count: u64,
+        edge_metadata: @|runtime|::RecordList,
+        flat_edges: @|runtime|::RecordList,
+        nested_arena: @|runtime|::TextArena,
+        nested_list: @|runtime|::RecordList,
+        start_package: u64,
+        parents: |runtime|::RecordList,
+        queue: |runtime|::RecordList,
+        trace: |runtime|::RecordList,
+        active_nested: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition start_package < package_count {
+            false -> {
+                |runtime|::record_list_release(move parents);
+                |runtime|::record_list_release(move queue);
+                |runtime|::record_list_release(move trace);
+                |runtime|::record_list_release(move active_nested);
+                |dependencies|::ViolationListOutcome::Ok { list: move violations }
+            },
+            true -> {
+                let start_edge_count: u64 = |runtime|::record_list_get_u64(edge_metadata, start_package, 8u64);
+                match start_edge_count == 0u64 {
+                    true ->
+                        bfs_starts(
+                            packages,
+                            graph,
+                            package_count,
+                            edge_metadata,
+                            flat_edges,
+                            nested_arena,
+                            nested_list,
+                            start_package +| 1u64,
+                            move parents,
+                            move queue,
+                            move trace,
+                            move active_nested,
+                            move violations
+                        ),
+                    false -> {
+                        mutable next_parents: |runtime|::RecordList = move parents;
+                        mutable next_queue: |runtime|::RecordList = move queue;
+                        fill_u64_array(@mutable next_parents, package_count, BFS_UNVISITED);
+                        |runtime|::record_list_set_u64(@mutable next_parents, start_package, 0u64, start_package);
+                        next_queue.count = 1u64;
+                        |runtime|::record_list_set_u64(@mutable next_queue, 0u64, 0u64, start_package);
+                        let start_directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, start_package);
+                        let start_module: u64 = packages_module_index(packages, start_package);
+                        let start_file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, start_module);
+                        let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                        let start_directory_end: u64 = start_directory_span.offset +| start_directory_span.length;
+                        let start_directory: @[u8] = match start_directory_end <= graph_base.length && start_directory_span.offset <= start_directory_end {
+                            true -> @graph_base[start_directory_span.offset..start_directory_end],
+                            false -> @graph_base[0..0]
+                        };
+                        let start_file_end: u64 = start_file_span.offset +| start_file_span.length;
+                        let start_file: @[u8] = match start_file_end <= graph_base.length && start_file_span.offset <= start_file_end {
+                            true -> @graph_base[start_file_span.offset..start_file_end],
+                            false -> @graph_base[0..0]
+                        };
+                        bfs_pop(
+                            packages,
+                            graph,
+                            package_count,
+                            edge_metadata,
+                            flat_edges,
+                            nested_arena,
+                            nested_list,
+                            start_package,
+                            start_directory,
+                            start_file,
+                            0u64,
+                            move next_parents,
+                            move next_queue,
+                            move trace,
+                            move active_nested,
+                            move violations
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine bfs_pop(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_count: u64,
+        edge_metadata: @|runtime|::RecordList,
+        flat_edges: @|runtime|::RecordList,
+        nested_arena: @|runtime|::TextArena,
+        nested_list: @|runtime|::RecordList,
+        start_package: u64,
+        start_directory: @[u8],
+        start_file: @[u8],
+        queue_head: u64,
+        parents: |runtime|::RecordList,
+        queue: |runtime|::RecordList,
+        trace: |runtime|::RecordList,
+        active_nested: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition queue_head < queue.count {
+            false -> {
+                let after_nested: |dependencies|::ViolationListOutcome = check_nested_for_start(
+                    packages,
+                    graph,
+                    start_directory,
+                    @parents,
+                    nested_arena,
+                    nested_list,
+                    0u64,
+                    @mutable active_nested,
+                    move violations
+                );
+                match after_nested {
+                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
+                        |runtime|::record_list_release(move parents);
+                        |runtime|::record_list_release(move queue);
+                        |runtime|::record_list_release(move trace);
+                        |runtime|::record_list_release(move active_nested);
+                        |dependencies|::ViolationListOutcome::Failed { list: move failed_violations }
+                    },
+                    |dependencies|::ViolationListOutcome::Ok { list as violations_after_nested } ->
+                        bfs_starts(
+                            packages,
+                            graph,
+                            package_count,
+                            edge_metadata,
+                            flat_edges,
+                            nested_arena,
+                            nested_list,
+                            start_package +| 1u64,
+                            move parents,
+                            move queue,
+                            move trace,
+                            move active_nested,
+                            move violations_after_nested
+                        )
+                }
+            },
+            true -> {
+                let current_node: u64 = |runtime|::record_list_get_u64(@queue, queue_head, 0u64);
+                let edge_start: u64 = |runtime|::record_list_get_u64(edge_metadata, current_node, 0u64);
+                let edge_count: u64 = |runtime|::record_list_get_u64(edge_metadata, current_node, 8u64);
+                bfs_edges(
+                    packages,
+                    graph,
+                    package_count,
+                    edge_metadata,
+                    flat_edges,
+                    nested_arena,
+                    nested_list,
+                    start_package,
+                    start_directory,
+                    start_file,
+                    queue_head,
+                    current_node,
+                    edge_start,
+                    edge_count,
+                    move parents,
+                    move queue,
+                    move trace,
+                    move active_nested,
+                    move violations
+                )
+            }
+        }
+    }
+
+    machine bfs_edges(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_count: u64,
+        edge_metadata: @|runtime|::RecordList,
+        flat_edges: @|runtime|::RecordList,
+        nested_arena: @|runtime|::TextArena,
+        nested_list: @|runtime|::RecordList,
+        start_package: u64,
+        start_directory: @[u8],
+        start_file: @[u8],
+        queue_head: u64,
+        current_node: u64,
+        edge_position: u64,
+        remaining_edges: u64,
+        parents: |runtime|::RecordList,
+        queue: |runtime|::RecordList,
+        trace: |runtime|::RecordList,
+        active_nested: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let sentinel: u64 = BFS_UNVISITED;
+        transition remaining_edges > 0u64 {
+            false ->
+                bfs_pop(
+                    packages,
+                    graph,
+                    package_count,
+                    edge_metadata,
+                    flat_edges,
+                    nested_arena,
+                    nested_list,
+                    start_package,
+                    start_directory,
+                    start_file,
+                    queue_head +| 1u64,
+                    move parents,
+                    move queue,
+                    move trace,
+                    move active_nested,
+                    move violations
+                ),
+            true -> {
+                let target_package: u64 = |runtime|::record_list_get_u64(flat_edges, edge_position, 0u64);
+                let target_parent: u64 = |runtime|::record_list_get_u64(@parents, target_package, 0u64);
+                match target_package != start_package && target_parent != sentinel {
+                    true ->
+                        bfs_edges(
+                            packages,
+                            graph,
+                            package_count,
+                            edge_metadata,
+                            flat_edges,
+                            nested_arena,
+                            nested_list,
+                            start_package,
+                            start_directory,
+                            start_file,
+                            queue_head,
+                            current_node,
+                            edge_position +| 1u64,
+                            remaining_edges - 1u64,
+                            move parents,
+                            move queue,
+                            move trace,
+                            move active_nested,
+                            move violations
+                        ),
+                    false -> {
+                        let current_directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, current_node);
+                        let provider_directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, target_package);
+                        let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                        let current_directory_end: u64 = current_directory_span.offset +| current_directory_span.length;
+                        let current_directory: @[u8] = match current_directory_end <= graph_base.length && current_directory_span.offset <= current_directory_end {
+                            true -> @graph_base[current_directory_span.offset..current_directory_end],
+                            false -> @graph_base[0..0]
+                        };
+                        let provider_directory_end: u64 = provider_directory_span.offset +| provider_directory_span.length;
+                        let provider_directory: @[u8] = match provider_directory_end <= graph_base.length && provider_directory_span.offset <= provider_directory_end {
+                            true -> @graph_base[provider_directory_span.offset..provider_directory_end],
+                            false -> @graph_base[0..0]
+                        };
+                        let is_violation: bool8 = target_package == start_package || forbidden_path(start_directory, current_directory, provider_directory);
+                        match is_violation {
+                            false ->
+                                enqueue_and_continue(
+                                    packages,
+                                    graph,
+                                    package_count,
+                                    edge_metadata,
+                                    flat_edges,
+                                    nested_arena,
+                                    nested_list,
+                                    start_package,
+                                    start_directory,
+                                    start_file,
+                                    queue_head,
+                                    current_node,
+                                    target_package,
+                                    edge_position,
+                                    remaining_edges,
+                                    move parents,
+                                    move queue,
+                                    move trace,
+                                    move active_nested,
+                                    move violations
+                                ),
+                            true -> {
+                                mutable next_trace: |runtime|::RecordList = move trace;
+                                let violation_outcome: |dependencies|::ViolationListOutcome = format_chain_violation(
+                                    packages,
+                                    graph,
+                                    start_package,
+                                    start_file,
+                                    current_node,
+                                    target_package,
+                                    @parents,
+                                    @mutable next_trace,
+                                    move violations
+                                );
+                                match violation_outcome {
+                                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
+                                        |runtime|::record_list_release(move parents);
+                                        |runtime|::record_list_release(move queue);
+                                        |runtime|::record_list_release(move next_trace);
+                                        |runtime|::record_list_release(move active_nested);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move failed_violations }
+                                    },
+                                    |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
+                                        enqueue_and_continue(
+                                            packages,
+                                            graph,
+                                            package_count,
+                                            edge_metadata,
+                                            flat_edges,
+                                            nested_arena,
+                                            nested_list,
+                                            start_package,
+                                            start_directory,
+                                            start_file,
+                                            queue_head,
+                                            current_node,
+                                            target_package,
+                                            edge_position,
+                                            remaining_edges,
+                                            move parents,
+                                            move queue,
+                                            move next_trace,
+                                            move active_nested,
+                                            move next_violations
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_and_continue(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        package_count: u64,
+        edge_metadata: @|runtime|::RecordList,
+        flat_edges: @|runtime|::RecordList,
+        nested_arena: @|runtime|::TextArena,
+        nested_list: @|runtime|::RecordList,
+        start_package: u64,
+        start_directory: @[u8],
+        start_file: @[u8],
+        queue_head: u64,
+        current_node: u64,
+        target_package: u64,
+        edge_position: u64,
+        remaining_edges: u64,
+        parents: |runtime|::RecordList,
+        queue: |runtime|::RecordList,
+        trace: |runtime|::RecordList,
+        active_nested: |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        mutable next_parents: |runtime|::RecordList = move parents;
+        mutable next_queue: |runtime|::RecordList = move queue;
+        match target_package != start_package {
+            true -> {
+                |runtime|::record_list_set_u64(@mutable next_parents, target_package, 0u64, current_node);
+                let queue_slot: u64 = next_queue.count;
+                next_queue.count = queue_slot +| 1u64;
+                |runtime|::record_list_set_u64(@mutable next_queue, queue_slot, 0u64, target_package);
+                bfs_edges(
+                    packages,
+                    graph,
+                    package_count,
+                    edge_metadata,
+                    flat_edges,
+                    nested_arena,
+                    nested_list,
+                    start_package,
+                    start_directory,
+                    start_file,
+                    queue_head,
+                    current_node,
+                    edge_position +| 1u64,
+                    remaining_edges -| 1u64,
+                    move next_parents,
+                    move next_queue,
+                    move trace,
+                    move active_nested,
+                    move violations
+                )
+            },
+            false ->
+                bfs_edges(
+                    packages,
+                    graph,
+                    package_count,
+                    edge_metadata,
+                    flat_edges,
+                    nested_arena,
+                    nested_list,
+                    start_package,
+                    start_directory,
+                    start_file,
+                    queue_head,
+                    current_node,
+                    edge_position +| 1u64,
+                    remaining_edges -| 1u64,
+                    move next_parents,
+                    move next_queue,
+                    move trace,
+                    move active_nested,
+                    move violations
+                )
+        }
+    }
+
+    machine format_chain_violation(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        start_package: u64,
+        start_file: @[u8],
+        current_node: u64,
+        target_package: u64,
+        parents: @|runtime|::RecordList,
+        trace: @mutable |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        trace.count = 1u64;
+        |runtime|::record_list_set_u64(trace, 0u64, 0u64, target_package);
+        let collected_trace: bool8 = collect_trace(current_node, start_package, parents, trace, packages_count(packages));
+        let trace_count: u64 = trace.count;
+        let reason: @[u8] = match target_package == start_package {
+            true -> ": dependency cycle: ",
+            false -> ": forbidden dependency chain: "
+        };
+        let trace_bytes: u64 = measure_trace_bytes(packages, graph, trace, trace_count, 0u64, 0u64);
+        let separator_bytes: u64 = match trace_count > 1u64 {
+            true -> (trace_count - 1u64) *| 4u64,
+            false -> 0u64
+        };
+        let exact_bytes: u64 = start_file.length +| reason.length +| trace_bytes +| separator_bytes +| 1u64;
+        transition collected_trace {
+            false -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+            true ->
+                match |byte_buffers|::buffer_allocate(exact_bytes) {
+                    |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+                    |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                        mutable scratch: |byte_buffers|::DynamicBytes = move buffer;
+                        let wrote_header: bool8 = |byte_buffers|::buffer_write_joined2(@mutable scratch, start_file, reason);
+                        match wrote_header {
+                            false -> {
+                                |byte_buffers|::buffer_release(move scratch);
+                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                            },
+                            true ->
+                                match write_trace_reversed(packages, graph, trace, trace_count, @mutable scratch) {
+                                    false -> {
+                                        |byte_buffers|::buffer_release(move scratch);
+                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                    },
+                                    true -> {
+                                        let scratch_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@scratch.run);
+                                        let outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                                            move violations,
+                                            @scratch_backing_bytes[0..|byte_buffers|::min_u64(scratch.length, scratch_backing_bytes.length)]
+                                        );
+                                        |byte_buffers|::buffer_release(move scratch);
+                                        outcome
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+
+        machine measure_trace_bytes(
+            packages: @Packages,
+            graph: @|source_graph|::SourceGraph,
+            trace: @|runtime|::RecordList,
+            trace_count: u64,
+            position: u64,
+            accumulated: u64
+        ) -> u64
+            reaches none
+            terminates? {
+            transition position < trace_count {
+                false -> accumulated,
+                true -> {
+                    let node_package: u64 = |runtime|::record_list_get_u64(trace, position, 0u64);
+                    let directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, node_package);
+                    measure_trace_bytes(packages, graph, trace, trace_count, position +| 1u64, accumulated +| directory_span.length)
+                }
+            }
+        }
+
+        machine collect_trace(
+            cursor: u64,
+            start_package: u64,
+            parents: @|runtime|::RecordList,
+            trace: @mutable |runtime|::RecordList,
+            fuel: u64
+        ) -> bool8
+            terminates by fuel
+            reaches none {
+            transition fuel > 0u64 {
+                false -> false,
+                true ->
+                    match cursor != start_package {
+                        true -> {
+                            let slot: u64 = trace.count;
+                            match ((slot +| 1u64) *| 8u64) <= trace.storage.length && cursor < parents.count {
+                                false -> false,
+                                true -> {
+                                    trace.count = slot +| 1u64;
+                                    |runtime|::record_list_set_u64(trace, slot, 0u64, cursor);
+                                    collect_trace(|runtime|::record_list_get_u64(parents, cursor, 0u64), start_package, parents, trace, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            let slot: u64 = trace.count;
+                            match ((slot +| 1u64) *| 8u64) <= trace.storage.length {
+                                false -> false,
+                                true -> {
+                                    trace.count = slot +| 1u64;
+                                    |runtime|::record_list_set_u64(trace, slot, 0u64, start_package);
+                                    true
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine write_trace_reversed(
+            packages: @Packages,
+            graph: @|source_graph|::SourceGraph,
+            trace: @|runtime|::RecordList,
+            remaining: u64,
+            scratch: @mutable |byte_buffers|::DynamicBytes
+        ) -> bool8
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory
+            terminates by remaining {
+            transition remaining > 0u64 {
+                false -> true,
+                true -> {
+                    let index: u64 = remaining - 1u64;
+                    let package_index: u64 = |runtime|::record_list_get_u64(trace, index, 0u64);
+                    let directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, package_index);
+                    let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                    let directory_end: u64 = directory_span.offset +| directory_span.length;
+                    let directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
+                        true -> @graph_base[directory_span.offset..directory_end],
+                        false -> @graph_base[0..0]
+                    };
+                    let wrote_separator: bool8 = match remaining < trace.count {
+                        true -> ensure_write(scratch, " -> "),
+                        false -> true
+                    };
+                    match wrote_separator {
+                        false -> false,
+                        true ->
+                            match ensure_write(scratch, directory) {
+                                false -> false,
+                                true -> write_trace_reversed(packages, graph, trace, index, scratch)
+                            }
+                    }
+                }
+            }
+        }
+
+        machine ensure_write(
+            scratch: @mutable |byte_buffers|::DynamicBytes,
+            bytes: @[u8]
+        ) -> bool8
+            crashes? Trap
+            crashes? Abort
+            reaches |virtual_memory|::OsPageMemory {
+            transition scratch.length +| bytes.length <= scratch.run.count {
+                true -> |byte_buffers|::buffer_write_bytes(scratch, bytes),
+                false -> false
+            }
+        }
+    }
+
+    machine check_nested_for_start(
+        packages: @Packages,
+        graph: @|source_graph|::SourceGraph,
+        start_directory: @[u8],
+        parents: @|runtime|::RecordList,
+        nested_arena: @|runtime|::TextArena,
+        nested_list: @|runtime|::RecordList,
+        nested_index: u64,
+        active_nested: @mutable |runtime|::RecordList,
+        violations: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationListOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        let sentinel: u64 = BFS_UNVISITED;
+        transition nested_index < nested_list.count {
+            false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
+            true -> {
+                let is_active: u64 = |runtime|::record_list_get_u64(active_nested, nested_index, 0u64);
+                match is_active == 0u64 {
+                    true ->
+                        check_nested_for_start(
+                            packages,
+                            graph,
+                            start_directory,
+                            parents,
+                            nested_arena,
+                            nested_list,
+                            nested_index +| 1u64,
+                            active_nested,
+                            move violations
+                        ),
+                    false -> {
+                        let consumer: u64 = |runtime|::record_list_get_u64(nested_list, nested_index, NESTED_CONSUMER);
+                        let child: u64 = |runtime|::record_list_get_u64(nested_list, nested_index, NESTED_CHILD);
+                        let consumer_parent: u64 = |runtime|::record_list_get_u64(parents, consumer, 0u64);
+                        let child_parent: u64 = |runtime|::record_list_get_u64(parents, child, 0u64);
+                        match consumer_parent == sentinel || child_parent == sentinel {
+                            true ->
+                                check_nested_for_start(
+                                    packages,
+                                    graph,
+                                    start_directory,
+                                    parents,
+                                    nested_arena,
+                                    nested_list,
+                                    nested_index +| 1u64,
+                                    active_nested,
+                                    move violations
+                                ),
+                            false -> {
+                                |runtime|::record_list_set_u64(active_nested, nested_index, 0u64, 0u64);
+                                let module_index_slot: u64 = |runtime|::record_list_get_u64(nested_list, nested_index, NESTED_MODULE_INDEX);
+                                let line: u64 = |runtime|::record_list_get_u64(nested_list, nested_index, NESTED_LINE);
+                                let target_span: |runtime|::TextSpan = |runtime|::TextSpan {
+                                    offset: |runtime|::record_list_get_u64(nested_list, nested_index, NESTED_TARGET_OFFSET),
+                                    length: |runtime|::record_list_get_u64(nested_list, nested_index, NESTED_TARGET_LENGTH)
+                                };
+                                let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index_slot);
+                                let child_span: |runtime|::TextSpan = packages_directory_span(packages, graph, child);
+                                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                                let file_end: u64 = file_span.offset +| file_span.length;
+                                let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
+                                    true -> @graph_base[file_span.offset..file_end],
+                                    false -> @graph_base[0..0]
+                                };
+                                let child_end: u64 = child_span.offset +| child_span.length;
+                                let child_directory: @[u8] = match child_end <= graph_base.length && child_span.offset <= child_end {
+                                    true -> @graph_base[child_span.offset..child_end],
+                                    false -> @graph_base[0..0]
+                                };
+                                match |runtime|::arena_copy_to_new_buffer(nested_arena, target_span) {
+                                    |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
+                                    |byte_buffers|::BufferCreateOutcome::Ok { buffer as target_bytes } -> {
+                                        let target_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@target_bytes.run);
+                                        let target: @[u8] = @target_backing_bytes[0..|byte_buffers|::min_u64(target_bytes.length, target_backing_bytes.length)];
+                                        mutable digits: [u8; 24];
+                                        let digit_count: u64 = |byte_buffers|::format_u64(line, @mutable digits[..]);
+                                        let needed: u64 = file.length +| digit_count +| target.length +| child_directory.length +| start_directory.length +| 96u64;
+                                        let buffer_outcome: |byte_buffers|::BufferCreateOutcome = |byte_buffers|::buffer_allocate(needed);
+                                        match buffer_outcome {
+                                            |byte_buffers|::BufferCreateOutcome::Failed -> {
+                                                |byte_buffers|::buffer_release(move target_bytes);
+                                                |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                            },
+                                            |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
+                                                mutable message_work: |byte_buffers|::DynamicBytes = move buffer;
+                                                let wrote_first: bool8 = |byte_buffers|::buffer_write_joined3(
+                                                    @mutable message_work,
+                                                    file,
+                                                    ":",
+                                                    @digits[0..digit_count]
+                                                );
+                                                let wrote_second: bool8 = |byte_buffers|::buffer_write_joined3(
+                                                    @mutable message_work,
+                                                    ": import `",
+                                                    target,
+                                                    "` crosses active nested package root `"
+                                                );
+                                                let wrote_third: bool8 = |byte_buffers|::buffer_write_joined3(
+                                                    @mutable message_work,
+                                                    child_directory,
+                                                    "` in `",
+                                                    start_directory
+                                                );
+                                                let wrote_fourth: bool8 = |byte_buffers|::buffer_write_bytes(
+                                                    @mutable message_work,
+                                                    "`; use its declared package"
+                                                );
+                                                |byte_buffers|::buffer_release(move target_bytes);
+                                                match wrote_first && wrote_second && wrote_third && wrote_fourth {
+                                                    false -> {
+                                                        |byte_buffers|::buffer_release(move message_work);
+                                                        |dependencies|::ViolationListOutcome::Failed { list: move violations }
+                                                    },
+                                                    true -> {
+                                                        let message_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@message_work.run);
+                                                        let push_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
+                                                            move violations,
+                                                            @message_backing_bytes[0..|byte_buffers|::min_u64(message_work.length, message_backing_bytes.length)]
+                                                        );
+                                                        |byte_buffers|::buffer_release(move message_work);
+                                                        match push_outcome {
+                                                            |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
+                                                                |dependencies|::ViolationListOutcome::Failed { list: move failed_violations },
+                                                            |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
+                                                                check_nested_for_start(
+                                                                    packages,
+                                                                    graph,
+                                                                    start_directory,
+                                                                    parents,
+                                                                    nested_arena,
+                                                                    nested_list,
+                                                                    nested_index +| 1u64,
+                                                                    active_nested,
+                                                                    move next_violations
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

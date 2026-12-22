@@ -105,4 +105,4 @@ fi
 git -C "$repo" submodule update --init --recursive ||
   echo "submodule samples/apps/squalr skipped"
 
-step "done; check with: cargo xtask doctor"
+step "done; build pure-Omega xtask with: omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg && ./target/release/xtask doctor"

@@ -29,31 +29,35 @@ refresh). It covers two distinct measurement suites:
   and `floor` fixed overhead separately). Never let an unweighted geometric mean
   over small workloads veto real wins on large workloads or target stages.
 
-## Quick start: Single-command driver (`mbx xtask bench`)
+## Quick start: Single-command driver (`./target/release/xtask bench`)
 
 Instead of passing 15+ `--run-directories-*` and `--run-program` grants manually,
-use `mbx xtask bench` (which orchestrates `tools/bench/build.omg` with all mounts,
+use `target/release/xtask bench` (built from `tools/xtask/build.omg` with
+`omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`;
+wrap with `mbx reserve --cpus <N> -- ./target/release/xtask ...` when enforcing a
+host CPU ceiling), which orchestrates `tools/bench/build.omg` with all mounts,
 auto-discovers `target/release/omega` and `lexing_lexer_timing`, computes SHA-256
-digests natively in Rust, and validates the dashboard JSON):
+digests, and validates the dashboard JSON:
 
 ```bash
-# Build release compiler and optional Rust Psi 00 lexer comparator
+# Build release compiler, optional Rust Psi 00 lexer comparator, and pure-Omega xtask
 mbx build --release -p omega
+omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run
 
 # Run suite/v1 (--mode build), runtime/v1, the 5 real-app pillars, or all
-mbx xtask bench suite --mode build --runs 3
-mbx xtask bench runtime --runs 5
-mbx xtask bench pillars --runs 3
-mbx xtask bench pillars --only squalr --runs 3
-mbx xtask bench all --data-file wiki/benchmarks/data/<host>.json --build-wall-s <sec> --replace-apps
+./target/release/xtask bench suite --mode build --runs 3
+./target/release/xtask bench runtime --runs 5
+./target/release/xtask bench pillars --runs 3
+./target/release/xtask bench pillars --only squalr --runs 3
+./target/release/xtask bench all --data-file wiki/benchmarks/data/<host>.json --build-wall-s <sec> --replace-apps
 
 # Roll pinned real-app revisions in tools/bench/apps.json to upstream HEAD
-mbx xtask bench roll all
-mbx xtask bench roll squalr
+./target/release/xtask bench roll all
+./target/release/xtask bench roll squalr
 
 # Validate all wiki/benchmarks/data/*.json files and dashboard JS syntax
-mbx xtask bench validate
+./target/release/xtask bench validate
 ```
 
 The direct `omega run` invocations below remain supported for manual runs and

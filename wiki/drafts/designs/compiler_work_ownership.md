@@ -462,7 +462,7 @@ the next engineering hour where a user would notice a faster check or build.
 1. Record commits, host, target, worker and memory limits, input sizes and
    exact commands. Build one release compiler per revision with
    `mbx build --release -p omega`.
-   Start with `mbx xtask bench suite --runs 5` and the
+   Start with `mbx reserve --cpus 4 -- ./target/release/xtask bench suite --runs 5` and the
    [benchmark protocol](../../../tools/bench/README.md). Compare `floor`,
    `generics_heavy`, `codegen_heavy` and the file and join scaling cases.
    Where available, replay the historical workloads above. Include a real

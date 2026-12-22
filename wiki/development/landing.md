@@ -14,7 +14,7 @@ required.
 ## Prepare and publish
 
 Work in a detached `worker-N` pool slot from
-`mbx xtask worktree acquire <lane>-<topic>`, keeping its warm build cache. Never
+`./target/release/xtask worktree acquire <lane>-<topic>`, keeping its warm build cache. Never
 develop in the primary checkout or create local named branches.
 
 Run only the checks that prove your change: for compiler code, run unit tests
@@ -29,10 +29,10 @@ and any explicit review rule; do not wait for coordinator approval unless asked.
 Write descriptions following
 [Explain the change](../../AGENTS.md#explain-the-change): open with the problem
 and user-visible result in plain English, then give the mechanism, validation,
-and limits. Generate the `Agent:` line with `mbx xtask provenance` and place it
+and limits. Generate the `Agent:` line with `./target/release/xtask provenance` and place it
 at the end of both commit and PR bodies. Compiler-lane PRs also require `Gate:`,
 `Spec:`, and `Proof:` lines. The audit covers the worktree's work interval,
-starting at acquisition or `mbx xtask worktree begin`. Active checkouts adopt a
+starting at acquisition or `./target/release/xtask worktree begin`. Active checkouts adopt a
 provable local start once. Fetches, checkpoints, and rebases never move it; a
 missing or ambiguous start fails. Empty intervals never silently become
 whole-session audits; pass `--full-session` only intentionally.
@@ -43,7 +43,7 @@ descriptions in a UTF-8 file instead of pasting prose into shell commands:
 ```text
 git rev-parse HEAD
 git push origin HEAD:refs/heads/work/NAME
-mbx xtask check-rules --base origin/main --title "lane: statement" --body-file PR_BODY
+./target/release/xtask check-rules --base origin/main --title "lane: statement" --body-file PR_BODY
 gh pr create --base main --head work/NAME --title "lane: statement" --body-file PR_BODY
 ```
 

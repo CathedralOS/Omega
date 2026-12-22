@@ -173,7 +173,6 @@ members = [
     "source-rust/subsystems/source",
     "source-rust/subsystems/package-manager",
     "source-rust/subsystems/package-manager/review/evidence",
-    "tools/xtask",
     "samples/programs/scientific/capture-check",
 ]
 resolver = "3"

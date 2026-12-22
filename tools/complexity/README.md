@@ -1,7 +1,7 @@
 # Advisory Complexity Comparison Runner (`tools/complexity/`)
 
 `tools/complexity/` is a pure-Omega advisory comparison runner executed via
-`omega run` locally or on the LAN VMs through `mbx xtask vm` (under
+`omega run` locally or on the LAN VMs through `./target/release/xtask vm` (under
 `~/omega-agent/bin/vm-heavy`). It replaces the retired self-hosted GitHub
 Actions workflows so heavy advisory reports and qualification runs stay off
 GitHub runners ([AGENTS.md](../../AGENTS.md#heavy-checks-run-on-the-lan-vms)).
@@ -80,21 +80,21 @@ To include up to three changed baseline sample projects
   ... -- --extra samples/programs/basics/standalone
 ```
 
-## Running on a LAN VM (`mbx xtask vm`)
+## Running on a LAN VM (`./target/release/xtask vm`)
 
-Use `mbx xtask vm complexity` (which prepares commit-pinned baseline and
+Use `./target/release/xtask vm complexity` (which prepares commit-pinned baseline and
 candidate worktrees on `omega-linux`, runs the comparison inside a single
 `~/omega-agent/bin/vm-heavy` lock hold, fetches `summary.md` and per-entry
 artifacts locally, and optionally comments on a pull request) or launch the
-pure-Omega runner directly via `mbx xtask vm start`:
+pure-Omega runner directly via `./target/release/xtask vm start`:
 
 ```bash
-# Single-command LAN VM orchestration (see `mbx xtask vm complexity --help`):
-mbx xtask vm complexity --pr <N>
-mbx xtask vm complexity --base origin/main --head HEAD --out complexity-report
+# Single-command LAN VM orchestration (see `./target/release/xtask vm complexity --help`):
+./target/release/xtask vm complexity --pr <N>
+./target/release/xtask vm complexity --base origin/main --head HEAD --out complexity-report
 
 # Or run the pure-Omega runner directly on omega-linux under vm-heavy:
-mbx xtask vm start omega-linux complexity-advisory -- \
+./target/release/xtask vm start omega-linux complexity-advisory -- \
   env OMEGA_LIBRARY_ROOT="$HOME/omega-baseline/source/library" \
   "$HOME/omega-baseline/target/release/omega" run --psi-work-budget 100000000 \
     --run-directories-readonly "$HOME/omega-baseline/source-rust/application/tests/fixtures/complexity/valid/traversal"::/baseline_traversal \
@@ -110,14 +110,14 @@ mbx xtask vm start omega-linux complexity-advisory -- \
       --analysis-limit 250000 \
       --out /out
 
-mbx xtask vm follow omega-linux complexity-advisory
+./target/release/xtask vm follow omega-linux complexity-advisory
 ```
 
 ## Wasm qualification on a LAN VM
 
 Wasm/Psi differential qualification runs on `omega-linux` through
-`mbx xtask vm qualify` instead of a self-hosted GitHub Actions workflow:
+`./target/release/xtask vm qualify` instead of a self-hosted GitHub Actions workflow:
 
 ```bash
-mbx xtask vm qualify --host omega-linux --target wasm32_wasi
+./target/release/xtask vm qualify --host omega-linux --target wasm32_wasi
 ```

@@ -36,7 +36,7 @@ packed `support/` bytes (including the profile-1 prefix), and evaluator tape
 under `GammaComposedV2`.
 
 To verify the pinned hashes from the checkout root, build the repository's
-xtask first. The helper uses `target/debug/xtask` by default, or the executable
+xtask first (with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`). The helper uses `target/release/xtask` by default, or the executable
 named by `OMEGA_XTASK_BIN` for a separate build directory.
 
 ```sh

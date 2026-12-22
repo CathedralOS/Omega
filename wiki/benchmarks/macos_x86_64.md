@@ -74,7 +74,7 @@ Build the release compiler and comparator. Pass the comparator executable path p
 ```bash
 mbx build --release -p omega < /dev/null
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run < /dev/null
-mbx xtask bench suite --mode build --runs 3 < /dev/null
-mbx xtask bench runtime --runs 3 --rust-lexer "$RUST_LEXER" < /dev/null
-mbx xtask bench validate < /dev/null
+./target/release/xtask bench suite --mode build --runs 3 < /dev/null
+./target/release/xtask bench runtime --runs 3 --rust-lexer "$RUST_LEXER" < /dev/null
+./target/release/xtask bench validate < /dev/null
 ```

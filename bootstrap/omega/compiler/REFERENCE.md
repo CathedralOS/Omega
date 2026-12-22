@@ -266,7 +266,7 @@ fails the check.
 [Origin verifier](../../../tests/bootstrap/independent/deployment_origins/)
 
 The manifest, not directory enumeration or path order, selects and orders D's
-members. `mbx xtask source-closure` validates every
+members. `./target/release/xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
 The second line of `omega_compiler.epsilon.sources` is
@@ -480,7 +480,7 @@ The [type-row control](../../../tests/bootstrap/independent/hosted/build_rows/bu
 
 ```sh
 work=$(mktemp -d)
-mbx xtask source-closure bootstrap/omega/compiler/omega_compiler.epsilon.sources "$work/compiler.epsilon"
+./target/release/xtask source-closure bootstrap/omega/compiler/omega_compiler.epsilon.sources "$work/compiler.epsilon"
 cat "$work/compiler.epsilon" tests/bootstrap/independent/hosted/build_rows/build_type_rows.epsilon > "$work/source.epsilon"
 src_len=$(wc -c < "$work/source.epsilon")
 printf 'EEREQ\001\000\000\001\000\000\000' > "$work/check.eereq"

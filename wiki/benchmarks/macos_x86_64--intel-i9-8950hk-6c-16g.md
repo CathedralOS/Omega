@@ -13,7 +13,7 @@ history keeps earlier revisions.
 - **Build profile:** `mbx build --release -p omega` (built outside timed runs)
 - **Release `omega` SHA-256:** `5bdae65aff68c9aaab97b6df7ab41ad40e5dd119aaead2dceb32d8a7faedc897` (`156,995,280` bytes)
 - **Rust `Psi 00` lexer comparator SHA-256:** `d8a1d84732809d9b333320202f7d636af06bae745f89f8a8cc81bf748979fe1e` (`rust_lexer`, `3,156,336` bytes)
-- **Conditions:** `suite/v1`, `runtime/v1`, and the available real-app pillars ran sequentially via `mbx xtask bench` with no concurrent repo builds; host is a developer laptop (not an isolated lab). Raw TSVs and binaries stay in ignored `build/bench-out/`.
+- **Conditions:** `suite/v1`, `runtime/v1`, and the available real-app pillars ran sequentially via `./target/release/xtask bench` with no concurrent repo builds; host is a developer laptop (not an isolated lab). Raw TSVs and binaries stay in ignored `build/bench-out/`.
 
 ---
 
@@ -124,14 +124,14 @@ Formal Lean 4 / Mathlib proof corpus checked via `omega --check` (`62.5 s` total
 mbx build --release -p omega < /dev/null
 
 # Run suite/v1, runtime/v1, and available real-app pillars
-mbx xtask bench suite --mode build --runs 3 --out-dir build/bench-out < /dev/null
-mbx xtask bench runtime --runs 5 --build-rust-lexer --out-dir build/bench-out < /dev/null
-mbx xtask bench pillars --only omega_self_host --runs 3 --out-dir build/bench-out < /dev/null
-mbx xtask bench pillars --only squalr --runs 3 --out-dir build/bench-out < /dev/null
-mbx xtask bench pillars --only omega_proofs --runs 3 --out-dir build/bench-out < /dev/null
+./target/release/xtask bench suite --mode build --runs 3 --out-dir build/bench-out < /dev/null
+./target/release/xtask bench runtime --runs 5 --build-rust-lexer --out-dir build/bench-out < /dev/null
+./target/release/xtask bench pillars --only omega_self_host --runs 3 --out-dir build/bench-out < /dev/null
+./target/release/xtask bench pillars --only squalr --runs 3 --out-dir build/bench-out < /dev/null
+./target/release/xtask bench pillars --only omega_proofs --runs 3 --out-dir build/bench-out < /dev/null
 
 # Collect and validate dashboard JSON
-mbx xtask bench collect \
+./target/release/xtask bench collect \
   --omega target/release/omega \
   --data-file wiki/benchmarks/data/macos_x86_64--intel-i9-8950hk-6c-16g.json \
   --build-wall-s 1802.3 \
@@ -142,5 +142,5 @@ mbx xtask bench collect \
   --app-json build/bench-out/pillars/omega_proofs.json \
   --replace-apps \
   --skip-js-check < /dev/null
-mbx xtask bench validate --skip-js-check < /dev/null
+./target/release/xtask bench validate --skip-js-check < /dev/null
 ```

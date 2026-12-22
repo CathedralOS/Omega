@@ -37,7 +37,7 @@ This crate also owns the live storage ledgers under `memory/`: the
 `terminal_interpreter::extents` and `terminal_interpreter::storage_access`.
 
 Three crates under `host/` and `numeric-imports/` stay separate to satisfy
-`mbx xtask check-boundary`:
+`./target/release/xtask check-boundary`:
 
 - `retained-image-runtime` is the only runtime crate allowed to read the
   completed native image (`native-artifact`); the host runtime cannot.

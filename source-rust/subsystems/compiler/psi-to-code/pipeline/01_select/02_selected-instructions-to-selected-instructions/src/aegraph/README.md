@@ -246,7 +246,7 @@ From a checkout with `mbx` and the Omega toolchain, run
 mbx test -p selected-instructions-to-selected-instructions --lib aegraph -- --nocapture
 omega build --compare-tests source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/build.omg
 mbx build --release -p omega
-mbx xtask bench runtime --runs 3
+./target/release/xtask bench runtime --runs 3
 ```
 
 The first command prints both tree-only and sharing-aware results for the same synthetic inputs. Add `--features dag-profile` before `--lib` to see a `DAG choice` line whenever the second pass changes a reachable node. The row reports work, node counts and estimated peak liveness before emission. The runtime command refers to the historical five-kernel run. For the later comparison, use the CPU settings above for the two affected kernels. To inspect the Arm case, substitute the example body in a scratch copy of `run_numerical` from the numerical kernel, compile for `macos_arm64`, and inspect the function with `llvm-objdump -d`. For the static comparison, pass just its instructions before `ret` to `llvm-mca -mtriple=arm64-apple-darwin -mcpu=apple-m4 -iterations=100` and repeat with `-mcpu=neoverse-v2`.

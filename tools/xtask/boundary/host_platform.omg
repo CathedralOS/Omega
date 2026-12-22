@@ -1,0 +1,55 @@
+// Self-contained hosted target boundary for `tools/xtask/boundary/`.
+
+public boundary trait HostPlatform {
+    machine is_windows(
+    ) -> bool8
+        reaches none;
+}
+
+public WindowsX86_64Platform satisfies HostPlatform {
+    machine is_windows(
+    ) -> bool8
+        reaches none {
+        true
+    }
+}
+
+public WindowsArm64Platform satisfies HostPlatform {
+    machine is_windows(
+    ) -> bool8
+        reaches none {
+        true
+    }
+}
+
+public LinuxX86_64Platform satisfies HostPlatform {
+    machine is_windows(
+    ) -> bool8
+        reaches none {
+        false
+    }
+}
+
+public LinuxArm64Platform satisfies HostPlatform {
+    machine is_windows(
+    ) -> bool8
+        reaches none {
+        false
+    }
+}
+
+public MacosArm64Platform satisfies HostPlatform {
+    machine is_windows(
+    ) -> bool8
+        reaches none {
+        false
+    }
+}
+
+public MacosX86_64Platform satisfies HostPlatform {
+    machine is_windows(
+    ) -> bool8
+        reaches none {
+        false
+    }
+}

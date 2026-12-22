@@ -4,13 +4,13 @@ Canonical instructions for every coding agent in this repository. Agent-specific
 
 ## Authorized scope and environment
 
-This is a first-party, owner-authorized systems compiler, runtime, and language repository (`CathedralOS/Omega`). Local and cloud agent sessions (including Codex Cloud) are explicitly authorized to edit repository sources, run `mbx` builds and tests, inspect locally compiled binaries and object files (`objdump`, `llvm-objdump`, `otool`, `nm`, `readelf`), profile local test executables, and run owner-configured LAN VM jobs (`mbx xtask vm`). All work stays within the repository worktree and its designated build/cache directories; do not access unrelated host files, modify system security controls, or touch external services/credentials outside the documented workflow.
+This is a first-party, owner-authorized systems compiler, runtime, and language repository (`CathedralOS/Omega`). Local and cloud agent sessions (including Codex Cloud) are explicitly authorized to edit repository sources, run `mbx` builds and tests, inspect locally compiled binaries and object files (`objdump`, `llvm-objdump`, `otool`, `nm`, `readelf`), profile local test executables, and run owner-configured LAN VM jobs (`./target/release/xtask vm`). All work stays within the repository worktree and its designated build/cache directories; do not access unrelated host files, modify system security controls, or touch external services/credentials outside the documented workflow.
 
 **Invoke skills manually only.** Use a repository skill only when the user explicitly asks for it in chat (including in workers and links between skills).
 
-**Never work in the main checkout.** Acquire an isolated pool slot under `.agents/worktree/worker-N` via `mbx xtask worktree acquire <lane>-<topic>` before editing, building, or committing so the main checkout stays clean.
+**Never work in the main checkout.** Acquire an isolated pool slot under `.agents/worktree/worker-N` via `./target/release/xtask worktree acquire <lane>-<topic>` before editing, building, or committing so the main checkout stays clean.
 
-**Start every new task at the latest `origin/main`.** After `mbx xtask worktree acquire` or `mbx xtask worktree begin`, run the following in the clean, detached worker before inspecting task code, editing or building. A restored build may point to an older commit. Keep the cache and update the source even if the warm-start message recommends staying behind.
+**Start every new task at the latest `origin/main`.** After `./target/release/xtask worktree acquire` or `./target/release/xtask worktree begin`, run the following in the clean, detached worker before inspecting task code, editing or building. A restored build may point to an older commit. Keep the cache and update the source even if the warm-start message recommends staying behind.
 
 ```bash
 git fetch origin main &&
@@ -47,13 +47,13 @@ For bootstrap work, [bootstrap/MINIMIZATION.md](bootstrap/MINIMIZATION.md) gover
 
 **Keep both source trees navigable.** Give each area a recognizable entrance that shows who calls it and where the next decision happens. Group mixed responsibilities by the work they do. Keep uniform catalogs such as independent commands together. When either implementation has the clearer route, use it in both trees where the responsibilities match. Preserve real package and target boundaries. Update the caller, build plans, bootstrap inputs, tests and navigation links together. See the [paired source map](source/README.md).
 
-For the Omega-written product compiler in `source/subsystems/compiler/`, follow [compiler_pipeline_architecture.md](wiki/drafts/designs/compiler_pipeline_architecture.md): numbered phase buckets (`00_ingest`..`03_check`, `00_admit`..`03_emit`) with `NN_x-to-y` / `NN_x-to-x` stage packages, disjoint additive zero-copy side-tables over frozen `Ast` and `TerminalPsi`, `source-rust/` kept as the 1:1 differential oracle, and measured wins backported to `source-rust/` when they pay back (large Rust-side structural rewrites need owner approval). **Do not port cloned-AST `symbol-resolved-trees` or `typed-trees` packages from `source-rust/` into `source/`** — augment the additive side-tables (`resolved_syntax_side_table`, `typed_syntax_side_table`, `prepared_syntax_side_table`) over frozen `Ast` instead (`mbx xtask check-boundary` locks `representations/{symbol-resolved-trees,typed-trees}`). The legacy Mark3 monolith compiler has been retired to `__recycling/mark3/` — do not import from `__recycling/` or add new features/fixes there.
+For the Omega-written product compiler in `source/subsystems/compiler/`, follow [compiler_pipeline_architecture.md](wiki/drafts/designs/compiler_pipeline_architecture.md): numbered phase buckets (`00_ingest`..`03_check`, `00_admit`..`03_emit`) with `NN_x-to-y` / `NN_x-to-x` stage packages, disjoint additive zero-copy side-tables over frozen `Ast` and `TerminalPsi`, `source-rust/` kept as the 1:1 differential oracle, and measured wins backported to `source-rust/` when they pay back (large Rust-side structural rewrites need owner approval). **Do not port cloned-AST `symbol-resolved-trees` or `typed-trees` packages from `source-rust/` into `source/`** — augment the additive side-tables (`resolved_syntax_side_table`, `typed_syntax_side_table`, `prepared_syntax_side_table`) over frozen `Ast` instead (`./target/release/xtask check-boundary` locks `representations/{symbol-resolved-trees,typed-trees}`). The legacy Mark3 monolith compiler has been retired to `__recycling/mark3/` — do not import from `__recycling/` or add new features/fixes there.
 
 ## Explain the change
 
 Lead PR descriptions, commit bodies, reports, and docs with the problem, what changed, and why it matters in plain, active prose, then give context, concrete examples, limits, and exact validation commands. Check claims against the actual diff and observed output, and tie historical numbers to their recorded sources.
 
-End every PR description and commit body with the portable audit line from `mbx xtask provenance`:
+End every PR description and commit body with the portable audit line from `./target/release/xtask provenance`:
 ```text
 Agent: <name> | Model: <model> | Effort: <effort> | Tokens: <in> in (<cached> cached), <out> out | Steps: <N> | Time: <duration> | Steers: <N>
 ```
@@ -64,7 +64,7 @@ Compiler-lane PRs (`psi`, `omega`, `backend`, `compiler`, `build`, `packages`, `
 - `Spec: <wiki/spec/...md[#anchor]>[, ...]` (or `Spec: none | <reason>`, noting any intentional departure)
 - `Proof: <tests on the change and surrounding area> | <clean, or failure diagnosis>`
 
-Validate PR metadata locally with `mbx xtask check-rules --title "<lane>: <subject>" --body-file <path>`.
+Validate PR metadata locally with `./target/release/xtask check-rules --title "<lane>: <subject>" --body-file <path>`.
 
 ## Law of completion
 
@@ -77,7 +77,7 @@ When you take a failing program or open PR, own every fix it needs across stages
 1. **Fix shared causes, not single programs:** Implement the spec mechanism that solves every program hitting the same failure.
 2. **Fail closed when unsure:** Refuse anything the compiler cannot prove. Never return `true` on `None`, drop an unhandled form, or weaken proof/ownership obligations. Never write silent `_ => {}`, `_ => continue`, `None => true`, or non-boolean `_ -> true` / `_ -> OK` wildcards over compiler, verifier, resolver, or admission enums and tag constantsâ€”match every valid variant exhaustively or fail closed on unknown tags. Require explicit Build admission for [native borrow operations](wiki/spec/resources/native_borrows.md), and treat any `Unsafe` in a library as malicious.
 3. **Track fields independently:** Record facts, borrows ("loans"), and restoration obligations at the exact field path (`root.field` or variant payload) so writing `a.x` invalidates `a.x` and `a`, not `a.y`.
-4. **Test the behavior promised:** Check Terminal Psi and native execution independently against expected output, then compare termination, stdout, stderr, and declared outputs (`omega build --compare-tests build.omg` for registered tests; `mbx xtask sample-gate --filter <sample-path>` for samples; [comparison contract](wiki/spec/build/testing.md#comparing-native-and-psi-tests)).
+4. **Test the behavior promised:** Check Terminal Psi and native execution independently against expected output, then compare termination, stdout, stderr, and declared outputs (`omega build --compare-tests build.omg` for registered tests; `./target/release/xtask sample-gate --filter <sample-path>` for samples; [comparison contract](wiki/spec/build/testing.md#comparing-native-and-psi-tests)).
 5. **Close board items cleanly:** Delete completed bullets from `TASKS.md` outright.
 6. **Generalize instead of special-casing:** If a fix needs a duplicate structure or location-specific branch, widen the underlying mechanism in the same PR.
 7. **Fix broken stage contracts at the owner:** When the same check or refusal repeats across a stage, move the missing fact to its producing owner ([stage trust](wiki/drafts/designs/stage_trust.md), [check on the lowered form](wiki/drafts/designs/check_on_lowered_form.md)), delete copies, and update both stage READMEs.
@@ -88,7 +88,7 @@ Because facts belong to values in the lowered-form checker, language features wo
 
 Keep test inputs under the crate's `tests/fixtures/<feature>/<tier>/<case>/` (shared inputs under `tests/fixtures/`). Never weaken a test program to make it pass. Tests follow the spec, not current internals: when a structural refactor breaks tests that pin internal tables or helpers, rewrite, merge, or delete those tests in the same PR while re-proving the spec-required behavior through the public surface, and note those test edits in `Proof:`.
 
-**Priority order:** (1) explicit user scope, (2) unclaimed active `main` regressions, (3) `TASKS.md` `## Priority (human-set only)`, (4) remaining `TASKS.md` items and failing `samples/`, (5) `OWNER_CODE_CONCERNS.md` defects or failures from `mbx xtask sample-gate --source-only` / host sweeps.
+**Priority order:** (1) explicit user scope, (2) unclaimed active `main` regressions, (3) `TASKS.md` `## Priority (human-set only)`, (4) remaining `TASKS.md` items and failing `samples/`, (5) `OWNER_CODE_CONCERNS.md` defects or failures from `./target/release/xtask sample-gate --source-only` / host sweeps.
 
 ### Requirements and evidence
 
@@ -99,39 +99,39 @@ Keep test inputs under the crate's `tests/fixtures/<feature>/<tier>/<case>/` (sh
 
 ## Commands
 
-`mbx` (version pinned in `tools/mbx-version`) is mandatory for all Rust builds, Clippy checks, and tests; never fall back to direct `cargo build/test/clippy/run`. For first-time setup or Linux cloud baselines, see [wiki/development/testing.md](wiki/development/testing.md) (`bash tools/agent_setup.sh && mbx xtask doctor` on POSIX; `tools/xtask/bootstrap-mbx.sh` on Windows; `bash tools/cloud_baseline.sh <cmd>` in Linux cloud).
+`mbx` (version pinned in `tools/mbx-version`) is mandatory for all Rust builds, Clippy checks, and tests; never fall back to direct `cargo build/test/clippy/run`. For first-time setup or Linux cloud baselines, see [wiki/development/testing.md](wiki/development/testing.md) (`bash tools/agent_setup.sh && mbx reserve --cpus <N> -- ./target/release/xtask doctor` on POSIX; `tools/xtask/bootstrap-mbx.sh` on Windows; `bash tools/cloud_baseline.sh <cmd>` in Linux cloud).
 - Never run `lldb` or `gdb` in headless shells on macOS (`debugserver` hangs silently waiting for TTY/authorization); inspect crashes with `otool -tV` / `objdump -d` and exit-code probes instead.
 - Always redirect `< /dev/null` and set a bounded timeout on test and benchmark commands so no background job can hang silently.
-- **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`mbx build --release -p xtask` / `.\target\release\xtask.exe <subcommand>`), `omega` (`mbx build --release -p omega`), and tests (`mbx test --release ...`).
-- On Windows, build `xtask` in release (`mbx build --release -p xtask`) and invoke `.\target\release\xtask.exe <subcommand>` directly rather than `mbx xtask ...` to avoid debug builds and `os error 5` (`Access is denied`) relink collisions when another running `xtask` holds the binary open.
+- **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg` / `.\target\release\xtask.exe <subcommand>`), `omega` (`mbx build --release -p omega`), and tests (`mbx test --release ...`).
+- Build the pure-Omega `xtask` CLI with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`, then invoke `./target/release/xtask <subcommand>` (`.\target\release\xtask.exe <subcommand>` on Windows; wrap with `mbx reserve --cpus <N> -- ./target/release/xtask ...` when enforcing a host CPU ceiling).
 - **Batch edits before compiling or testing:** Apply all planned related edits across files before running a build or test pass rather than rebuilding after every small edit.
 - **Batch verification runs:** Group independent tests and pre-push checks instead of running single-edit build loops.
 - **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `mbx build --release -p omega` Rust builds.
 
 ```bash
 # Default to --release for all iteration (xtask, omega, and tests); never use debug builds:
-mbx build --release -p xtask < /dev/null
+omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg < /dev/null
 mbx build --release -p omega < /dev/null  # for .omg-only work, reuse an existing release binary with OMEGA_LIBRARY_ROOT=<worktree>/source/library
 
 # Focused tests (always --release) and sample native/Psi comparison:
 mbx test --release -p <crate> --test <test> < /dev/null
-mbx xtask sample-gate --filter <sample_path> < /dev/null
+./target/release/xtask sample-gate --filter <sample_path> < /dev/null
 
 # Pre-push rules, formatting, lint, boundary, canary, perf gate, and review packet:
 omega source format <edited_source_omg>...
-mbx xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>
-mbx xtask fmt --check --base origin/main
+./target/release/xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>
+./target/release/xtask fmt --check --base origin/main
 mbx clippy -p <crate> --all-targets -- -D warnings
-mbx xtask check-boundary
-mbx xtask sample-gate --canary < /dev/null
-mbx xtask bench gate --baseline wiki/benchmarks/data/<host>.json --only <workload>
-mbx xtask audit-diff --no-diff
+./target/release/xtask check-boundary
+./target/release/xtask sample-gate --canary < /dev/null
+./target/release/xtask bench gate --baseline wiki/benchmarks/data/<host>.json --only <workload>
+./target/release/xtask audit-diff --no-diff
 ```
 
-Format any `source/**/*.omg` files you edit or add with `omega source format <path>...` before committing (`mbx xtask fmt --check --base origin/main` checks both changed Rust hunks and touched `source/**/*.omg` files; do not bulk-reformat untouched `.omg` files).
+Format any `source/**/*.omg` files you edit or add with `omega source format <path>...` before committing (`./target/release/xtask fmt --check --base origin/main` checks both changed Rust hunks and touched `source/**/*.omg` files; do not bulk-reformat untouched `.omg` files).
 
 <a id="heavy-checks-run-on-the-lan-vms"></a>
-**Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests, Clippy, complexity comparisons, status-page sweeps, benchmarks, and compiler/Wasm qualification via `mbx xtask vm` (`start`, `fetch`, `complexity`, `status-refresh`, `bench-refresh`, `qualify`) under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. Only light [admission](.github/workflows/admission.yml), [Pages publication](.github/workflows/pages.yml), and branch cleanup run on GitHub Actions — no GitHub self-hosted runners. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. Run builds and tests through `mbx` so the host CPU budget (`mbx xtask doctor`) prevents machine saturation.
+**Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests, Clippy, complexity comparisons, status-page sweeps, benchmarks, and compiler/Wasm qualification via `./target/release/xtask vm` (`start`, `fetch`, `complexity`, `status-refresh`, `bench-refresh`, `qualify`) under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. Only light [admission](.github/workflows/admission.yml), [Pages publication](.github/workflows/pages.yml), and branch cleanup run on GitHub Actions — no GitHub self-hosted runners. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. Run Rust builds and tests through `mbx` and reserve host CPU capacity with `mbx reserve --cpus <N> -- ...` (`mbx reserve --cpus <N> -- ./target/release/xtask doctor`) so the host CPU ceiling prevents machine saturation.
 - **LAN VM disk hygiene:** Before starting heavy builds on any LAN VM (`omega-linux`, `omega-mac`, `omega-mac-intel`, etc.), check free disk space (`df -h ~`). After runs finish, clean up temporary build artifacts (`target/`, `~/.cache/mbx`, `~/Library/Caches/mbx`, `~/Library/Caches/CathedralOS`, `~/Library/Caches/omega-*`, finished `~/omega-agent/jobs/*`, and stale worktree `target/` directories — running `chmod -R u+w` first on read-only snapshot directories) so VMs never run out of disk space.
 
 ## The Psi/Omega firewall
@@ -169,7 +169,7 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
 
 ## Commit naming
 
-Use `lane: statement` (lowercase, declarative, max 85 chars, no trailing period, no tool attribution trailers). `mbx xtask check-rules` parses allowed lanes from this table:
+Use `lane: statement` (lowercase, declarative, max 85 chars, no trailing period, no tool attribution trailers). `./target/release/xtask check-rules` parses allowed lanes from this table:
 
 | Lane | Responsibility and current path anchors |
 | --- | --- |
@@ -187,16 +187,16 @@ Use `lane: statement` (lowercase, declarative, max 85 chars, no trailing period,
 | `library` | Bundled packages in `source/library/` (`core`, `allocation`, `system`, etc.). |
 | `samples` | Standalone sample content in `samples/`. A regression fixture for a compiler fix uses that compiler stage's lane. |
 | `tests` | Shared test infrastructure, kept fixtures, or multi-owner gates. Stage-specific tests use their stage's lane. |
-| `tools` | Repository maintenance tooling, CI/bootstrap helpers, ratchets, and `mbx xtask` (`tools/xtask/`). |
+| `tools` | Repository maintenance tooling, CI/bootstrap helpers, ratchets, and pure-Omega `xtask` (`tools/xtask/`). |
 | `repo` | Repository workflow, `AGENTS.md`, `.agents/skills/`, CI, and workspace configuration. |
 | `docs` | Explanatory documentation-only changes in `wiki/`, READMEs, or guides. |
 
 ## Hard rules
 
-- **Isolated worktree pool (`.agents/worktree/worker-N`); no local branches; never edit primary checkout:** Acquire with `mbx xtask worktree acquire <lane>-<topic>`, start new outcomes on a warm slot with `mbx xtask worktree begin`, push via `git push origin HEAD:refs/heads/work/<lane>-<topic>`, and release with `mbx xtask worktree release`.
+- **Isolated worktree pool (`.agents/worktree/worker-N`); no local branches; never edit primary checkout:** Acquire with `./target/release/xtask worktree acquire <lane>-<topic>`, start new outcomes on a warm slot with `./target/release/xtask worktree begin`, push via `git push origin HEAD:refs/heads/work/<lane>-<topic>`, and release with `./target/release/xtask worktree release`.
 - **No direct pushes to `main`:** Land only via squash-merged PRs (`gh pr merge <N> --squash --delete-branch`). Open a draft PR on claim and push WIP checkpoints early ([landing guide](wiki/development/landing.md#multi-host-draft-pr-slots)).
 - **Rebase, build, and verify before merging:** Because `admission` CI stays light and compiles no Rust or Omega, every PR touching `source-rust/` or `source/` MUST rebase onto `origin/main` and re-run its affected build and tests *after* rebasing before merging. Keep verification fast and scoped to what you touched (for example, when editing a target backend like `target-x86_64`, run a fast smoke emit such as `omega build --target <touched-target> source/subsystems/interpreter/build.omg` — including `windows_x86_64` when touching x86-64 ABI/encoding — rather than a slow full `source/application/build.omg` rebuild). Never merge a PR whose build/tests only passed on a stale base.
-- **Claims (`mbx xtask claims`):** Register informational claims before editing shared paths; update progress with `claims note`.
+- **Claims (`./target/release/xtask claims`):** Register informational claims before editing shared paths; update progress with `claims note`.
 - **Frozen/retired paths:** Keep `samples/cli/facts/` frozen in count, keep `tests/omega/` empty, and keep sample coverage out of the shipped CLI (`check-rules` enforces these mechanically).
 - **Write all scripts in Omega:** Write every new repository script and standalone automation tool in Omega (`.omg`, run via `omega run` or built natively). Do not add new Python, shell (`.sh`), PowerShell (`.ps1`), or standalone Rust scripts; retire or port existing non-Omega scripts to Omega when touching them. If an Omega compiler or standard-library gap blocks writing a script in Omega, fix the compiler or library rather than falling back to another scripting language (only bootstrap/setup entrypoints required before an `omega` binary exists are exempt).
 - **Never violate the compiler pipeline:** A compiler stage may only read its declared input representation. If Stage `k` lacks a fact, walk up the chain to the owning stage, add the canonical fact to its emitted representation, and propagate it linearly through each stage between them. Carving a cross-boundary shortcut (reaching back to an earlier stage, threading a shadow sidecar through a driver, re-parsing formatted identities/strings, pattern-matching lowered instructions to recover upstream intent, or adding a hardcoded name/path whitelist) is strictly forbidden. When fixing a bug caused by an existing shortcut, delete the shortcut and fix the owning stage rather than extending the bypass.

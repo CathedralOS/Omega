@@ -20,7 +20,7 @@ history keeps earlier revisions.
 
 - **Compiler build wall time:** `12m 28s` (`748.1 s`, `mbx build --release -p omega`, under concurrent workstation activity)
 
-### Real-Application Benchmarks · 5 Pillars (`mbx xtask bench pillars --runs 3`)
+### Real-Application Benchmarks · 5 Pillars (`./target/release/xtask bench pillars --runs 3`)
 
 #### 1. Omega Self-Host (`@ 123e121590b`, `4/4 CHECKED`)
 
@@ -117,7 +117,7 @@ mbx build --release -p omega
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run
 
 # Run suite/v1 + runtime/v1 + all 5 real-app pillars + collect + validate in one command
-mbx xtask bench all `
+.\target\release\xtask.exe bench all `
   --mode build `
   --runs 3 `
   --runtime-runs 5 `

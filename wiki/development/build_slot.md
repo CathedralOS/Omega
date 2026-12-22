@@ -58,9 +58,9 @@ controls both the pool and the ceiling:
   cores, so the pool and bounded test threads remain the only count limits.
 
 The dedicated VMs leave the reserve at zero, so their budget covers every CPU
-and mbx applies nothing there. `mbx xtask doctor` reports the mechanism and
+and mbx applies nothing there. `mbx reserve --cpus <N> -- ./target/release/xtask doctor` reports the mechanism and
 value in its `host-ceiling` line, and warns when the budget asks for a ceiling
-that its own process does not carry (an older mbx, or `cargo xtask doctor`
+that its own process does not carry (an older mbx, or `./target/release/xtask doctor`
 run without mbx).
 
 Why a Windows job per mbx rather than one named, shared job: a process already
@@ -141,25 +141,25 @@ while it ran.
   there. `omega-remote` routes every command that names `mbx`, `cargo` or a
   built binary through it. Wait, or use the other VM. For a deliberate overlap,
   start the command with `OMEGA_REMOTE_SHARE=1`.
-- `mbx xtask vm` starts a job under `vm-heavy`, watches its progress, fetches
+- `./target/release/xtask vm` starts a job under `vm-heavy`, watches its progress, fetches
   result artifacts back, and orchestrates optional measurement workflows across
   the LAN VMs (`omega-linux`, `omega-win`, `omega-mac`), so nobody has to ssh
   in, grep logs, or wait on a GitHub Actions self-hosted runner. Run it from
   any checkout:
 
   ```sh
-  mbx xtask vm start omega-linux both-output both-output.sh  # or: -- <command...>
-  mbx xtask vm status omega-linux both-output    # state, elapsed, counts, last lines
-  mbx xtask vm follow omega-linux both-output    # stream the log until the job ends
-  mbx xtask vm fetch omega-linux both-output artifacts build/out  # pull job outputs
-  mbx xtask vm status omega-linux                # lock holder and every job
+  ./target/release/xtask vm start omega-linux both-output both-output.sh  # or: -- <command...>
+  ./target/release/xtask vm status omega-linux both-output    # state, elapsed, counts, last lines
+  ./target/release/xtask vm follow omega-linux both-output    # stream the log until the job ends
+  ./target/release/xtask vm fetch omega-linux both-output artifacts build/out  # pull job outputs
+  ./target/release/xtask vm status omega-linux                # lock holder and every job
 
   # Optional LAN-VM orchestrations (collect results locally; commit updates for Pages):
-  mbx xtask vm complexity --pr 14757             # advisory Psi work comparison on omega-linux
-  mbx xtask vm status-refresh                    # sample-gate across LAN VMs -> status-pack
-  mbx xtask vm bench-refresh --host omega-mac \
+  ./target/release/xtask vm complexity --pr 14757             # advisory Psi work comparison on omega-linux
+  ./target/release/xtask vm status-refresh                    # sample-gate across LAN VMs -> status-pack
+  ./target/release/xtask vm bench-refresh --host omega-mac \
     --data-file wiki/benchmarks/data/macos_arm64--apple-m4-10c-16g.json
-  mbx xtask vm qualify --target wasm32_wasi      # Wasm/native qualification on a LAN VM
+  ./target/release/xtask vm qualify --target wasm32_wasi      # Wasm/native qualification on a LAN VM
   ```
 
   `start` copies the script to `~/omega-agent/jobs/<label>/job.sh` on the VM,
@@ -187,7 +187,7 @@ while it ran.
   owner's to add.
 - Linux sample comparison attributes a dynamically linked program's exit
   inside libc through `strace -k` stack traces (see
-  [process_exit.rs](../../tools/xtask/src/samples/application/process_exit.rs)).
+  [process_exit.omg](../../tools/xtask/samples/application/process_exit.omg)).
   Ubuntu 24.04's arm64 `strace` 6.8-0ubuntu2 is built without stack-trace
   support, so `omega-linux-arm64` reported every such exit as unavailable.
   On 2026-12-15 the guest got a libunwind build in `/usr/local/bin`, which

@@ -28,7 +28,7 @@ chain. Git history preserves retired gates and fixtures.
 
 Test the changed code and a small radius around it: if it passes, land; if it
 fails, fix it. There is no fixture corpus or ledger—the `tests/omega/` corpus
-(`corpus_runner`, `cargo xtask corpus`, `cargo xtask corpus-gate`, row
+(`corpus_runner`, `./target/release/xtask corpus`, `./target/release/xtask corpus-gate`, row
 measurements, and published ledger) was deleted on 2026-11-13
 ([tests/README.md](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/README.md)
 explains recovery from history). Test programs live beside their tests under
@@ -111,7 +111,7 @@ for details.
 
 ### Current Rust qualification
 
-`mbx xtask qualify` runs up to 200 named samples through the CLI sample gate and
+`./target/release/xtask qualify` runs up to 200 named samples through the CLI sample gate and
 saves full evidence. Pass exact paths via `--samples samples/project,...` and a
 fresh directory via `--output` (existing directories fail to prevent mixing).
 Expectations validate before building the compiler. `--target <host>` defaults
@@ -140,7 +140,7 @@ exercise the verifier on fixed inputs. They do not certify each requested
 sample's optimizations or establish parity with the Omega compiler.
 
 ```sh
-mbx xtask qualify \
+./target/release/xtask qualify \
   --samples samples/cli/facts/core/length/local \
   --output build/qualification-local
 ```
@@ -216,7 +216,7 @@ expectations or controls. Keep your starting base until published: a new `main`
 SHA alone never justifies pulling, rebasing, rebuilding, or re-reviewing—only
 real conflicts, prerequisites, or edits to affected code do.
 
-Use [`mbx xtask qualify`](#current-rust-qualification) when a release or
+Use [`./target/release/xtask qualify`](#current-rust-qualification) when a release or
 trust-boundary task asks for sample qualification; routine PRs need scoped
 evidence and passing admission. After justified edits, rerun affected checks and
 keep original identities on reused results:
@@ -285,7 +285,7 @@ test reads, never a matrix.
 
 ## Sample check gate
 
-`mbx xtask sample-gate` builds and runs samples against native and Psi oracles
+`./target/release/xtask sample-gate` builds and runs samples against native and Psi oracles
 using role-aware [project discovery](../../samples/README.md#project-roles-and-discovery)
 (including nested roots and non-`main.omg` entries; libraries qualify via
 consumers; external submodules use their own gates).
@@ -325,8 +325,8 @@ diagnostic fragments. Projects with `expected_native_error.txt` must pass
 `--check` and fail native build with every non-empty line present
 (`native-rejected`).
 
-Useful selectors: `mbx xtask sample-gate --programs-only` (skip probes/controls),
-`mbx xtask sample-gate --facts` (only `samples/cli/facts`), `--filter` (path
+Useful selectors: `./target/release/xtask sample-gate --programs-only` (skip probes/controls),
+`./target/release/xtask sample-gate --facts` (only `samples/cli/facts`), `--filter` (path
 fragments, comma-separated or repeated), and `--exact` (exact repo-relative
 paths such as `--exact --filter samples/cli/facts/core/float_comparison_route`,
 checking missing paths before building). Default concurrency runs one worker per
@@ -335,12 +335,12 @@ each compiler's Rayon pool (respecting smaller `RAYON_NUM_THREADS`).
 `--out <file.json>` writes a structured report.
 
 For fast triage:
-- `mbx xtask sample-gate --source-only --out build/source.json` runs
+- `./target/release/xtask sample-gate --source-only --out build/source.json` runs
   `omega --check` and checks intended rejections (`checked`).
-- `mbx xtask sample-gate --check-only --out build/check.json` adds package
+- `./target/release/xtask sample-gate --check-only --out build/check.json` adds package
   review (`reviewed` for locked projects, `checked` for staged). Verify fixes
   with the full gate.
-- `mbx xtask sample-gate --summarize build/check.json` clusters failures by
+- `./target/release/xtask sample-gate --summarize build/check.json` clusters failures by
   first diagnostic (grouping quoted names) so you can reproduce and fix the
   largest shared root cause in one PR, verifying native behavior on each target
   host.
@@ -357,7 +357,7 @@ host providers as regressions.
 ## Bootstrap gates
 
 Run topology and Alpha-to-Beta checks from the repo root (building the verifier
-first with `mbx build -p xtask`):
+first with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`):
 
 ```sh
 sh tools/bootstrap/check-chain-hygiene.sh
@@ -374,24 +374,24 @@ Only the user triggers a full checkout baseline; agents run scoped checks under
 [validation scope](#validation-scope) instead.
 
 ```bash
-mbx xtask check-boundary
-mbx xtask fmt --check
+./target/release/xtask check-boundary
+./target/release/xtask fmt --check
 mbx clippy --workspace --all-targets -- -D warnings
 mbx check --workspace --all-targets
 mbx nextest run --workspace --lib --no-fail-fast
 ```
 
-`mbx xtask check-boundary` audits Cargo production path edges (including
+`./target/release/xtask check-boundary` audits Cargo production path edges (including
 optional, build, and target dependencies): numbered-stage direction, lexer and
 parser walls, and source/package/interpreter reachability from
 `native-compiler`. Source stages may link representations they read but never
 another stage's crate; stages 04, 05, and 06 build products through issuer
 crates linkable only by that stage and its representation (even in tests).
 Package dependency editing has a scoped Build-text-reader allowance, and
-`mbx xtask check-boundary --ownership` isolates package/Build routing. Because
+`./target/release/xtask check-boundary --ownership` isolates package/Build routing. Because
 crates only reach each other via `Cargo.toml`, dependency edges enforce the
-firewall without item-level audits ([dependency rules](../../tools/xtask/src/boundary/dependencies.rs)
-· [transitive graph checks](../../tools/xtask/src/boundary/linear_pipeline.rs)).
+firewall without item-level audits ([dependency rules](../../tools/xtask/boundary/dependencies.omg)
+· [transitive graph checks](../../tools/xtask/boundary/linear_pipeline.omg)).
 
 Both modes also parse the Omega files under `source/subsystems/` and report
 file, manifest, import and registration counts.
@@ -407,17 +407,17 @@ The two compiler roots expose `source_to_psi_envelope.omg` and
 permission applies to direct registrations under the declared directories
 of that compiler half. Stage and driver imports retain their own rules.
 
-The [repository audit](../../tools/xtask/src/boundary/source_graph.rs)
+The [repository audit](../../tools/xtask/boundary/source_graph.omg)
 recognizes direct local and bundled dependency calls in the Build entry,
 including simple immutable bindings. It reports calls it cannot resolve,
 including registrations in other helper files. This scan never executes Build.
 
-Use [evaluated boundaries](../../tools/xtask/src/boundary/evaluated.rs) to
+Use [evaluated boundaries](../../tools/xtask/boundary/evaluated.omg) to
 check the dependencies selected by a specific subsystem Build invocation.
 
 ```sh
-mbx xtask check-boundary --evaluate source/subsystems/compiler/psi/artifact/wire/build.omg
-mbx xtask check-boundary --evaluate source/subsystems/source/build.omg --target linux_arm64
+./target/release/xtask check-boundary --evaluate source/subsystems/compiler/psi/artifact/wire/build.omg
+./target/release/xtask check-boundary --evaluate source/subsystems/source/build.omg --target linux_arm64
 ```
 
 The first run builds the planner-enabled tool. It opens the named
@@ -431,7 +431,7 @@ To audit overlapping roots together, list their entries after `--evaluate`.
 Use `--all-hosted` to request all six hosted targets in one opening per root.
 
 ```sh
-mbx xtask check-boundary --evaluate source/subsystems/compiler/psi/artifact/wire/build.omg source/subsystems/compiler/psi/artifact/codec/build.omg --all-hosted
+./target/release/xtask check-boundary --evaluate source/subsystems/compiler/psi/artifact/wire/build.omg source/subsystems/compiler/psi/artifact/codec/build.omg --all-hosted
 ```
 
 Each root runs its own Build and checks each requested target. The offline
@@ -462,7 +462,7 @@ scoped, never as a full baseline.
 
 ## Library cross-target check
 
-`mbx xtask check-portable-services` reads `std` source (under a second, no
+`./target/release/xtask check-portable-services` reads `std` source (under a second, no
 build) to verify every portable call enforces the same refusals and limits
 across all hosted targets
 ([three layers](../spec/build/platform_services.md#three-layers)). For each
@@ -479,7 +479,7 @@ reports without failing (admission does not run this check).
 
 ## Requirements and commands
 
-`mbx xtask doctor` verifies the environment in one pass: compiles/links/runs a
+`mbx reserve --cpus <N> -- ./target/release/xtask doctor` verifies the environment in one pass: compiles/links/runs a
 probe binary (catching stale Xcode linkers), checks the pinned Rust toolchain,
 mbx and cargo-nextest versions, the claims ref, and `pull.rebase`. Exit 1 flags
 failures; warnings print remedies. On Linux, `bash tools/agent_setup.sh`
@@ -624,7 +624,7 @@ completed artifacts, bootstrapping with `build_script_execution = false` and
 collection disabled (Windows uses Git Bash and bundled LLD).
 
 Install mbx alone with `bash tools/agent_setup.sh --mbx-only` (or
-`--install-dir DIRECTORY`). `mbx xtask doctor` checks the qualified patch
+`--install-dir DIRECTORY`). `mbx reserve --cpus <N> -- ./target/release/xtask doctor` checks the qualified patch
 identity and warns on unqualified newer versions. Verify checksum caching on a
 host with:
 

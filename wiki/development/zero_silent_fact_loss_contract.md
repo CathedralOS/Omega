@@ -46,7 +46,7 @@ Per [Terminal Psi Product Contract (`#semantic-boundary`)](../spec/terminal-psi/
 
 ### Firewall D — Data-Oriented Substrate and Mechanical Ratchets
 
-All fact transport structures adhere to Omega's data-oriented substrate and mechanical ratchets (`mbx xtask check-rules` and `mbx xtask check-boundary`):
+All fact transport structures adhere to Omega's data-oriented substrate and mechanical ratchets (`./target/release/xtask check-rules` and `./target/release/xtask check-boundary`):
 
 - Reuse frozen representations, dense IDs, `Arc` zero-copy slices, and flat CSR arenas; never introduce a heavyweight universal fact database.
 - Zero new Rust crates under `source-rust/` (`workspace_crate_count.txt` ceiling `<= 175`).
