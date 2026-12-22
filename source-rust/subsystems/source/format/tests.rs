@@ -540,3 +540,97 @@ domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpa
         formatted
     );
 }
+
+#[track_caller]
+fn assert_formats_to(input: &str, expected: &str) {
+    let formatted = format_text(input).expect("format array literal");
+    assert_eq!(formatted, expected);
+    assert_eq!(format_text(&formatted).expect("re-format"), expected);
+}
+
+#[test]
+fn packs_wide_scalar_literal_arrays_within_max_width() {
+    let cases = [
+        // sixty-four bytes
+        (
+            "machine main() {\n    let values: Values = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];\n}\n",
+            "machine main() {\n    let values: Values = [\n        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,\n        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,\n        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8\n    ];\n}\n",
+        ),
+        // comma ends exactly at the limit
+        (
+            "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 1000u16, 1u8];\n}\n",
+            "machine main() {\n    let values: Values = [\n        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 1000u16,\n        1u8\n    ];\n}\n",
+        ),
+        // comma would pass the limit
+        (
+            "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10000u16, 1u8];\n}\n",
+            "machine main() {\n    let values: Values = [\n        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8,\n        10000u16, 1u8\n    ];\n}\n",
+        ),
+        // final item needs no comma
+        (
+            "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10000u16];\n}\n",
+            "machine main() {\n    let values: Values = [\n        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10000u16\n    ];\n}\n",
+        ),
+    ];
+    for (input, expected) in cases {
+        assert_formats_to(input, expected);
+    }
+}
+
+#[test]
+fn packs_negative_float_radix_and_boolean_literals_without_trailing_comma() {
+    let cases = [
+        // negative with trailing comma
+        (
+            "machine main() {\n    let values: Values = [-1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32];\n}\n",
+            "machine main() {\n    let values: Values = [\n        -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32\n    ];\n}\n",
+        ),
+        // mixed literals
+        (
+            "machine main() {\n    let values: Values = [-1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false];\n}\n",
+            "machine main() {\n    let values: Values = [\n        -1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false, -1i32, 0x1b, 1.5, -2.5, true, false\n    ];\n}\n",
+        ),
+    ];
+    for (input, expected) in cases {
+        assert_formats_to(input, expected);
+    }
+}
+
+#[test]
+fn keeps_non_scalar_or_commented_arrays_vertical_and_short_arrays_inline() {
+    let cases = [
+        // comment
+        (
+            "machine main() {\n    let values: Values = [\n10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, // last byte\n 0u8];\n}\n",
+            "machine main() {\n    let values: Values = [\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8, // last byte\n        0u8\n    ];\n}\n",
+        ),
+        // identifier
+        (
+            "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, terminator];\n}\n",
+            "machine main() {\n    let values: Values = [\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        terminator\n    ];\n}\n",
+        ),
+        // negated identifier
+        (
+            "machine main() {\n    let values: Values = [10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, 10i32, -offset];\n}\n",
+            "machine main() {\n    let values: Values = [\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        10i32,\n        -offset\n    ];\n}\n",
+        ),
+        // expression
+        (
+            "machine main() {\n    let values: Values = [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 1u8 + 2u8];\n}\n",
+            "machine main() {\n    let values: Values = [\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        10u8,\n        1u8 + 2u8\n    ];\n}\n",
+        ),
+        // struct literals
+        (
+            "machine main() {\n    let values: Values = [Pair { left: 1u64, right: 2u64 }, Pair { left: 1u64, right: 2u64 }, Pair { left: 1u64, right: 2u64 }];\n}\n",
+            "machine main() {\n    let values: Values = [\n        Pair { left: 1u64, right: 2u64 },\n        Pair { left: 1u64, right: 2u64 },\n        Pair { left: 1u64, right: 2u64 }\n    ];\n}\n",
+        ),
+        // short
+        (
+            "machine main() {\n    let values: Values = [1u8, 2u8, 3u8];\n}\n",
+            "machine main() {\n    let values: Values = [1u8, 2u8, 3u8];\n}\n",
+        ),
+    ];
+    for (input, expected) in cases {
+        assert_formats_to(input, expected);
+    }
+}

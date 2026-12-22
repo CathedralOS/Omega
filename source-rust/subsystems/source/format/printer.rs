@@ -1639,6 +1639,22 @@ impl<'a> Printer<'a> {
             return;
         }
 
+        if !has_internal_comments
+            && !has_multiline_items
+            && self.items_are_scalar_literals(first_item_range_index, item_range_limit_index)
+        {
+            self.format_packed_array(
+                open_bracket_index,
+                close_bracket_index,
+                first_item_range_index,
+                item_range_limit_index,
+                indent,
+            );
+            self.scratch_item_token_ranges
+                .truncate(first_item_range_index);
+            return;
+        }
+
         // Multiline vertical array literal.
         self.emit_token_text(open_bracket_index);
         self.emit_trailing_comment(open_bracket_index);
@@ -1673,6 +1689,71 @@ impl<'a> Printer<'a> {
         self.emit_token_text(close_bracket_index);
         self.scratch_item_token_ranges
             .truncate(first_item_range_index);
+    }
+
+    /// True when every item is one numeric or boolean literal, or `-` followed by one numeric literal.
+    fn items_are_scalar_literals(
+        &self,
+        first_item_range_index: usize,
+        item_range_limit_index: usize,
+    ) -> bool {
+        self.scratch_item_token_ranges[first_item_range_index..item_range_limit_index]
+            .iter()
+            .all(|&(item_start_token_index, item_end_token_index, _)| {
+                match &self.tokens[item_start_token_index..item_end_token_index] {
+                    [literal] => matches!(
+                        literal.kind,
+                        TokenKind::NumericLiteral(_)
+                            | TokenKind::Keyword(KeywordKind::True | KeywordKind::False)
+                    ),
+                    [sign, literal] => {
+                        sign.kind == TokenKind::Punctuation(PunctuationKind::Minus)
+                            && matches!(literal.kind, TokenKind::NumericLiteral(_))
+                    }
+                    _ => false,
+                }
+            })
+    }
+
+    /// Fills rows with comment-free scalar items, breaking before an item that would pass `max_width`.
+    fn format_packed_array(
+        &mut self,
+        open_bracket_index: usize,
+        close_bracket_index: usize,
+        first_item_range_index: usize,
+        item_range_limit_index: usize,
+        indent: usize,
+    ) {
+        let item_indent = indent + self.rules.indent_width;
+        self.emit_token_text(open_bracket_index);
+        self.push_newline();
+        self.start_line(item_indent);
+        for item_range_index in first_item_range_index..item_range_limit_index {
+            let (item_start_token_index, item_end_token_index, following_comma_token_index) =
+                self.scratch_item_token_ranges[item_range_index];
+            let is_last_item = item_range_index + 1 == item_range_limit_index;
+            let emitted_comma_token_index = following_comma_token_index.filter(|_| {
+                !is_last_item || !matches!(self.rules.trailing_comma, TrailingComma::Never)
+            });
+            if item_range_index > first_item_range_index {
+                let item_width_bytes = self
+                    .measure_inline_byte_width(item_start_token_index, item_end_token_index)
+                    + usize::from(emitted_comma_token_index.is_some());
+                if self.output_byte_column() + 1 + item_width_bytes > self.rules.max_width {
+                    self.push_newline();
+                    self.start_line(item_indent);
+                } else {
+                    self.output.push(' ');
+                }
+            }
+            self.format_inline_tokens(item_start_token_index, item_end_token_index, item_indent);
+            if let Some(comma_token_index) = emitted_comma_token_index {
+                self.emit_token_text(comma_token_index);
+            }
+        }
+        self.push_newline();
+        self.start_line(indent);
+        self.emit_token_text(close_bracket_index);
     }
 
     fn format_record_or_block_brace(

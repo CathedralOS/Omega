@@ -2309,6 +2309,53 @@ public machine split_transition_arms(
     }
 }
 
+// True when every item is one numeric or boolean literal, or `-` followed by one numeric literal.
+public machine items_are_scalar_literals(
+    tokens: @[|stream|::CodeToken],
+    scratch: @[ListItem],
+    base: u64,
+    item_count: u64
+) -> bool8 {
+    scan_scalar_items(tokens, scratch, base, item_count, 0)
+
+    machine scan_scalar_items(
+        tokens: @[|stream|::CodeToken],
+        scratch: @[ListItem],
+        base: u64,
+        item_count: u64,
+        item_index: u64
+    ) -> bool8
+        requires item_index <= item_count
+        terminates by item_count - item_index {
+        transition item_index < item_count {
+            true ->
+                match base <= scratch.length && item_index < scratch.length - base {
+                    true ->
+                        match is_scalar_literal(tokens, scratch[base + item_index]) {
+                            true -> scan_scalar_items(tokens, scratch, base, item_count, item_index + 1),
+                            _ -> false
+                        },
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine is_scalar_literal(
+        tokens: @[|stream|::CodeToken],
+        item: ListItem
+    ) -> bool8 {
+        let item_start: u64 = item.start as u64;
+        let item_end: u64 = item.end as u64;
+        let first_kind: u8 = tok_kind(tokens, item_start);
+        match {
+            item_start + 1 == item_end -> |stream|::is_numeric(first_kind) || first_kind == |stream|::FK_KW_TRUE || first_kind == |stream|::FK_KW_FALSE,
+            item_start + 2 == item_end -> first_kind == |stream|::FK_MINUS && |stream|::is_numeric(tok_kind(tokens, item_start + 1)),
+            _ -> false
+        }
+    }
+}
+
 // --- Width & comment / multiline queries ------------------------------------
 
 public machine measure_inline_width(

@@ -794,8 +794,9 @@ machine start_bracket_list(
             let has_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, lb_next, rbracket);
             let current_column: u64 = |printer_emit|::col(out_buffer);
             let fits: bool8 = !has_comments && !has_multiline && flat <= rules.array_width && current_column <= rules.max_width && flat <= rules.max_width - current_column;
-            match fits {
-                true -> {
+            let packs: bool8 = !fits && !has_comments && !has_multiline && |scan_mod|::items_are_scalar_literals(tokens, scratch, items.base, items.len);
+            match {
+                fits -> {
                     |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbracket, output_bytes, out_buffer);
                     |printer_emit|::emit_inline_list_items(
                         source_bytes,
@@ -812,6 +813,25 @@ machine start_bracket_list(
                         out_buffer
                     );
                     |printer_emit|::emit_token_text(source_bytes, tokens, comments, rbracket, output_bytes, out_buffer);
+                    $scratch_top = saved_top;
+                },
+                packs -> {
+                    |printer_emit|::emit_packed_array(
+                        source_bytes,
+                        tokens,
+                        token_count,
+                        comments,
+                        generic_close,
+                        rules,
+                        scratch,
+                        lbracket,
+                        rbracket,
+                        items.base,
+                        items.len,
+                        indent,
+                        output_bytes,
+                        out_buffer
+                    );
                     $scratch_top = saved_top;
                 },
                 _ ->
