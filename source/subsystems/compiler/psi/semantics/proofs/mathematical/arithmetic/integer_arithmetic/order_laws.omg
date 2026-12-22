@@ -70,7 +70,7 @@ machine prove_int_le_refl(
     let r: u32 = |ico|::term_refl(arena, terms, integer, bound_0);
     let pair: u32 = |ico|::term_pair(arena, terms, z, r);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, pair);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_eq_to_le : Π(a y : Int). Id Int a y -> int_le a y
@@ -96,7 +96,7 @@ machine prove_int_eq_to_le(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, equality, pair);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_lt_to_le : Π(a y : Int). int_lt a y -> int_le a y
@@ -149,7 +149,7 @@ machine prove_int_lt_to_le(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, lt, pair);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_le_trans : Π(a y z : Int). int_le a y -> int_le y z -> int_le a z
@@ -214,7 +214,7 @@ machine prove_int_le_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_add_monotone : Π(a y z : Int). int_le a y -> int_le (int_add a z) (int_add y z)
@@ -276,7 +276,7 @@ machine prove_int_add_monotone(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_lt_le_trans : Π(a y z : Int). int_lt a y -> int_le y z -> int_lt a z
@@ -318,7 +318,7 @@ machine prove_int_lt_le_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_le_lt_trans : Π(a y z : Int). int_le a y -> int_lt y z -> int_lt a z
@@ -363,7 +363,7 @@ machine prove_int_le_lt_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt_trans : Π(a y z : Int). int_lt a y -> int_lt y z -> int_lt a z
@@ -406,7 +406,7 @@ machine prove_int_lt_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt_irrefl
@@ -582,7 +582,7 @@ machine prove_int_lt_to_add_one_le(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, prem, bound_0);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_add_one_le_to_lt
@@ -608,7 +608,7 @@ machine prove_int_add_one_le_to_lt(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, prem, bound_0);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_add_monotone_both : Π(a y z w : Int). int_le a y -> int_le z w -> int_le (a + z) (y + w)
@@ -675,7 +675,7 @@ machine prove_int_add_monotone_both(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_sub_le_antitone : Π(x a y : Int). int_le a y -> int_le (x - y) (x - a)
@@ -764,7 +764,7 @@ machine prove_int_sub_le_antitone(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_sub_antitone : Π(x a y : Int). int_lt a y -> int_lt (x - y) (x - a)
@@ -852,7 +852,7 @@ machine prove_int_sub_antitone(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_sub_monotone_antitone : Π(a y z w : Int). a <= y -> w <= z -> (a - z) <= (y - w)
@@ -905,7 +905,7 @@ machine prove_int_sub_monotone_antitone(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_sub_cancel_add_left : Π(a y z : Int). (a + z) <= y -> a <= (y - z)
@@ -952,7 +952,7 @@ machine prove_int_sub_cancel_add_left(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_sub_cancel_add_right : Π(a y z : Int). y <= (a + z) -> (y - z) <= a
@@ -999,7 +999,7 @@ machine prove_int_sub_cancel_add_right(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_double_zero
@@ -1248,7 +1248,7 @@ machine prove_int_even_before_odd(
     let applied_2: u32 = |ico|::term_apply(arena, terms, applied, ox);
     let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, equality);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, applied_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt x y -> int_lt (int_odd x) (int_double y)
@@ -1346,7 +1346,7 @@ machine prove_int_odd_before_next_even(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_26);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt x y -> int_lt (int_neg y) (int_neg x)
@@ -1394,7 +1394,7 @@ machine prove_int_negate_order(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_9);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // negsucc_succ_add_nat
@@ -1551,7 +1551,7 @@ machine prove_int_zero_lt_one(
     let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, one_app);
     let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, dz);
     let evidence: u32 = |ico|::term_apply(arena, terms, applied_4, ev0);
-    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt 0 x -> int_lt 0 (int_double x)
@@ -1589,7 +1589,7 @@ machine prove_int_pos_double(
     let applied_7: u32 = |ico|::term_apply(arena, terms, applied_6, p2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt 0 x -> int_lt 0 (int_odd x)
@@ -1624,7 +1624,7 @@ machine prove_int_pos_odd(
     let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, p2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_5);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt x y -> int_lt (int_double x) (int_double y)
@@ -1665,7 +1665,7 @@ machine prove_int_double_before_double(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt x y -> int_lt (int_double x) (int_odd y)
@@ -1706,7 +1706,7 @@ machine prove_int_double_before_odd(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt x y -> int_lt (int_odd x) (int_odd y)
@@ -1747,7 +1747,7 @@ machine prove_int_odd_before_odd(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // Transport either argument of an integer relation along an equality.
@@ -1805,7 +1805,7 @@ machine substitution(
     let transported: u32 = |ico|::proof_transport(arena, terms, memo, work, integer, predicate, source, destination, v1, v0);
     let intro: u32 = |ico|::term_lambda2(arena, terms, eq, premise_type, transported);
     let evidence: u32 = |ico|::wrap_lambdas(arena, terms, integer, intro, 3);
-    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: relation })
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Application { declaration: relation, arguments: 2 })
 }
 
 machine divisor_cases(

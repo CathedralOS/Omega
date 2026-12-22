@@ -59,7 +59,7 @@ machine prove_int_le_bool_true_to_le(
     let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2_4, pair);
     let two_disc: u32 = |ico|::proof_two_disc(arena, terms, memo, work, false, apply2_4, bound_0);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_nonneg, two_one, apply2_3, ascribe, two_disc);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_le_to_le_bool_true
@@ -131,7 +131,7 @@ machine prove_int_le_bool_false_to_lt(
     let two_disc: u32 = |ico|::proof_two_disc(arena, terms, memo, work, true, apply2_4, bound_0);
     let derived: u32 = lt_rev_from_sub_negsucc(arena, terms, memo, work, core, order, bound_4, bound_3, bound_2, bound_1);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_nonneg, two_zero, apply2_3, two_disc, derived);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt_to_le_bool_false
@@ -240,7 +240,7 @@ machine prove_int_lt_bool_true_to_lt(
     let apply2_9: u32 = |ico|::term_apply2(arena, terms, core.int_lt, bound_4, bound_3);
     let two_disc_2: u32 = |ico|::proof_two_disc(arena, terms, memo, work, false, apply2_9, bound_0);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_pos, two_one, apply2_3, applied_2, two_disc_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
 }
 
 // int_lt_to_lt_bool_true
@@ -357,7 +357,7 @@ machine prove_int_lt_bool_false_to_le(
     let applied_7: u32 = |ico|::term_apply(arena, terms, applied_6, bound_4);
     let applied_8: u32 = |ico|::term_apply(arena, terms, applied_7, lt);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_pos, two_zero, apply2_3, applied_5, applied_8);
-    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Application { declaration: core.int_le, arguments: 2 })
 }
 
 // int_le_to_lt_bool_false

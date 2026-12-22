@@ -1,0 +1,813 @@
+// Transport positive binary successor, addition and multiplication into Int.
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+
+public data PosHomomorphisms [copy] {
+    pos_to_nat: u32;
+    pos_to_nat_eq_int: u32;
+    pos_to_int_add: u32;
+    pos_to_int_mul: u32;
+    pos_to_int_pos: u32;
+}
+
+public machine emit(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    order: |ico|::IntegerOrderLaws,
+    mul: |ico|::IntegerMulLaws,
+    add: |ico|::IntegerBinaryAddLaws,
+    ops: |ico|::BinaryOps,
+    arith: |ico|::BinaryArithOps,
+    bridge: |ico|::BinaryIntBridge,
+    out: @mutable PosHomomorphisms
+) {
+    let pos_to_nat: u32 = prove_pos_to_nat(arena, terms, memo, work, decls, core, ops);
+    let pos_to_nat_eq_int: u32 = prove_pos_to_nat_eq_int(arena, terms, memo, work, decls, core, ops, bridge, pos_to_nat);
+    let pos_to_int_succ: u32 = prove_pos_to_int_succ(arena, terms, memo, work, decls, core, add, ops, arith, bridge);
+    let pos_to_int_add_pair: u32 = prove_pos_to_int_add_pair(arena, terms, memo, work, decls, core, order, add, ops, arith, bridge, pos_to_int_succ);
+    let pos_to_int_add: u32 = prove_pos_to_int_add(arena, terms, decls, core, ops, arith, bridge, pos_to_int_add_pair);
+    let pos_to_int_mul: u32 = prove_pos_to_int_mul(arena, terms, memo, work, decls, core, order, mul, add, ops, arith, bridge, pos_to_int_add);
+    let pos_to_int_pos: u32 = prove_pos_to_int_pos(arena, terms, memo, work, decls, core, order, add, ops, bridge);
+
+    out.pos_to_nat = pos_to_nat;
+    out.pos_to_nat_eq_int = pos_to_nat_eq_int;
+    out.pos_to_int_add = pos_to_int_add;
+    out.pos_to_int_mul = pos_to_int_mul;
+    out.pos_to_int_pos = pos_to_int_pos;
+}
+
+machine prove_pos_to_nat(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    ops: |ico|::BinaryOps
+) -> u32 {
+    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
+    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
+    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
+
+    let prec: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
+    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
+    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
+    let c1: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, constant_zero_3);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, core.nat_double, bound_0);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1);
+    let c0: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction);
+    let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, apply1);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1_2);
+    let cx1: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_2);
+    let args_1: [u32; 5] = [m, c1, c0, cx1, bound_0];
+    let apply_many: u32 = |ico|::term_apply_many(arena, terms, prec, @args_1[..]);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many);
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
+}
+
+machine prove_pos_to_nat_eq_int(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    ops: |ico|::BinaryOps,
+    bridge: |ico|::BinaryIntBridge,
+    pos_to_nat: u32
+) -> u32 {
+    let p: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, pos_to_nat, bound_0);
+    let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, apply1);
+    let apply1_3: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_0);
+    let identity: u32 = |ico|::term_id(arena, terms, integer, apply1_2, apply1_3);
+    let statement: u32 = |ico|::term_pi(arena, terms, p, identity);
+
+    let prec: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
+    let m: u32 = |ico|::term_lambda(arena, terms, p, identity);
+    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
+    let c1: u32 = |ico|::term_refl(arena, terms, integer, constant_zero);
+    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
+    let apply1_4: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply1_4);
+    let apply1_5: u32 = |ico|::term_apply1(arena, terms, pos_to_nat, bound_1);
+    let apply1_6: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, apply1_5);
+    let apply1_7: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_1);
+    let cong: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction, apply1_6, apply1_7, bound_0);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, identity, cong);
+    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, p, abstraction_2);
+    let apply1_8: u32 = |ico|::term_apply1(arena, terms, core.int_odd, bound_0);
+    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, apply1_8);
+    let cong_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_4, apply1_6, apply1_7, bound_0);
+    let abstraction_5: u32 = |ico|::term_lambda(arena, terms, identity, cong_2);
+    let abstraction_6: u32 = |ico|::term_lambda(arena, terms, p, abstraction_5);
+    let args_1: [u32; 5] = [m, c1, abstraction_3, abstraction_6, bound_0];
+    let apply_many: u32 = |ico|::term_apply_many(arena, terms, prec, @args_1[..]);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, p, apply_many);
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
+}
+
+machine prove_pos_to_int_succ(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    add: |ico|::IntegerBinaryAddLaws,
+    ops: |ico|::BinaryOps,
+    arith: |ico|::BinaryArithOps,
+    bridge: |ico|::BinaryIntBridge
+) -> u32 {
+    let p: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_0);
+    let apply1_2: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply1);
+    let apply1_3: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_0);
+    let apply1_4: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_3);
+    let identity: u32 = |ico|::term_id(arena, terms, integer, apply1_2, apply1_4);
+    let statement: u32 = |ico|::term_pi(arena, terms, p, identity);
+
+    let prec: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
+    let m: u32 = |ico|::term_lambda(arena, terms, p, identity);
+    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
+    let apply1_5: u32 = |ico|::term_apply1(arena, terms, core.int_succ, constant_zero);
+    let c1: u32 = |ico|::term_refl(arena, terms, integer, apply1_5);
+    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
+    let pr: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_1);
+    let apply1_6: u32 = |ico|::term_apply1(arena, terms, core.int_double, pr);
+    let apply1_7: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_6);
+    let apply1_8: u32 = |ico|::term_apply1(arena, terms, core.int_odd, pr);
+    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, add.int_succ_double);
+    let refl: u32 = |ico|::term_refl(arena, terms, integer, apply1_6);
+    let refl_2: u32 = |ico|::term_refl(arena, terms, integer, apply1_8);
+    let args_1: [u32; 5] = [pr, apply1_6, apply1_8, refl, refl_2];
+    let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_2, @args_1[..]);
+    let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_7, apply1_8, apply_many);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, identity, sym);
+    let c0: u32 = |ico|::term_lambda(arena, terms, p, abstraction);
+    let apply1_9: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, apply1_9);
+    let apply1_10: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_1);
+    let apply1_11: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply1_10);
+    let apply1_12: u32 = |ico|::term_apply1(arena, terms, core.int_succ, pr);
+    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_11, apply1_12, bound_0);
+    let apply1_13: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_8);
+    let apply1_14: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_12);
+    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, add.int_succ_odd);
+    let refl_3: u32 = |ico|::term_refl(arena, terms, integer, apply1_12);
+    let refl_4: u32 = |ico|::term_refl(arena, terms, integer, apply1_14);
+    let args_2: [u32; 7] = [pr, apply1_12, apply1_8, apply1_14, refl_2, refl_3, refl_4];
+    let apply_many_2: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_2[..]);
+    let e2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_13, apply1_14, apply_many_2);
+    let apply1_15: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_11);
+    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_15, apply1_14, apply1_13, e1, e2);
+    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, identity, trans);
+    let cx1: u32 = |ico|::term_lambda(arena, terms, p, abstraction_3);
+    let args_3: [u32; 5] = [m, c1, c0, cx1, bound_0];
+    let apply_many_3: u32 = |ico|::term_apply_many(arena, terms, prec, @args_3[..]);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, p, apply_many_3);
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
+}
+
+machine prove_pos_to_int_add_pair(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    order: |ico|::IntegerOrderLaws,
+    add: |ico|::IntegerBinaryAddLaws,
+    ops: |ico|::BinaryOps,
+    arith: |ico|::BinaryArithOps,
+    bridge: |ico|::BinaryIntBridge,
+    pos_to_int_succ: u32
+) -> u32 {
+    let p: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, bound_1, bound_0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2);
+    let apply1_2: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_1);
+    let apply1_3: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_0);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_2, apply1_3);
+    let identity: u32 = |ico|::term_id(arena, terms, integer, apply1, apply2_2);
+    let binder: u32 = |ico|::term_pi(arena, terms, p, identity);
+    let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
+    let apply2_3: u32 = |ico|::term_apply2(arena, terms, arith.pos_add_carry, bound_2, bound_0);
+    let apply1_4: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_3);
+    let apply1_5: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_2);
+    let apply2_4: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_5, apply1_3);
+    let apply1_6: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_4);
+    let identity_2: u32 = |ico|::term_id(arena, terms, integer, apply1_4, apply1_6);
+    let binder_2: u32 = |ico|::term_pi(arena, terms, p, identity_2);
+    let sigma: u32 = |ico|::term_sigma(arena, terms, binder, binder_2);
+    let statement: u32 = |ico|::term_pi(arena, terms, p, sigma);
+
+    let prec: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
+    let x1: u32 = |ico|::term_shift(arena, terms, memo, work, bound_0, 0, 1);
+    let apply2_5: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, x1, bound_0);
+    let apply1_7: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_5);
+    let apply1_8: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, x1);
+    let apply2_6: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_8, apply1_3);
+    let identity_3: u32 = |ico|::term_id(arena, terms, integer, apply1_7, apply2_6);
+    let binder_3: u32 = |ico|::term_pi(arena, terms, p, identity_3);
+    let x2: u32 = |ico|::term_shift(arena, terms, memo, work, bound_0, 0, 2);
+    let apply2_7: u32 = |ico|::term_apply2(arena, terms, arith.pos_add_carry, x2, bound_0);
+    let apply1_9: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_7);
+    let apply1_10: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, x2);
+    let apply2_8: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_10, apply1_3);
+    let apply1_11: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_8);
+    let identity_4: u32 = |ico|::term_id(arena, terms, integer, apply1_9, apply1_11);
+    let binder_4: u32 = |ico|::term_pi(arena, terms, p, identity_4);
+    let sigma_2: u32 = |ico|::term_sigma(arena, terms, binder_3, binder_4);
+    let mx: u32 = |ico|::term_lambda(arena, terms, p, sigma_2);
+    let apply1_12: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_0);
+    let apply1_13: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply1_12);
+    let apply1_14: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_3);
+    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
+    let apply2_9: u32 = |ico|::term_apply2(arena, terms, core.int_add, constant_zero, apply1_3);
+    let apply1_15: u32 = |ico|::term_apply1(arena, terms, pos_to_int_succ, bound_0);
+    let apply2_10: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_3, constant_zero);
+    let apply2_11: u32 = |ico|::term_apply2(arena, terms, order.int_add_comm, constant_zero, apply1_3);
+    let refl: u32 = |ico|::term_refl(arena, terms, integer, apply1_14);
+    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply2_9, apply2_10, apply1_14, apply2_11, refl);
+    let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_9, apply1_14, trans);
+    let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_13, apply1_14, apply2_9, apply1_15, sym);
+    let p_add: u32 = |ico|::term_lambda(arena, terms, p, trans_2);
+    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
+    let apply2_12: u32 = |ico|::term_apply2(arena, terms, arith.pos_add_carry, constant_zero_2, bound_0);
+    let apply1_16: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_12);
+    let apply1_17: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_9);
+    let identity_5: u32 = |ico|::term_id(arena, terms, integer, apply1_16, apply1_17);
+    let my: u32 = |ico|::term_lambda(arena, terms, p, identity_5);
+    let apply2_13: u32 = |ico|::term_apply2(arena, terms, core.int_add, constant_zero, constant_zero);
+    let apply1_18: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_13);
+    let y1: u32 = |ico|::term_refl(arena, terms, integer, apply1_18);
+    let dpb: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_2);
+    let apply1_19: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply1_19);
+    let apply1_20: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_1);
+    let apply1_21: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply1_20);
+    let apply1_22: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_2);
+    let apply1_23: u32 = |ico|::term_apply1(arena, terms, pos_to_int_succ, bound_1);
+    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction, apply1_21, apply1_22, apply1_23);
+    let apply1_24: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_2);
+    let apply1_25: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_24);
+    let apply1_26: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_22);
+    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, add.int_succ_odd);
+    let refl_2: u32 = |ico|::term_refl(arena, terms, integer, apply1_24);
+    let refl_3: u32 = |ico|::term_refl(arena, terms, integer, apply1_22);
+    let refl_4: u32 = |ico|::term_refl(arena, terms, integer, apply1_26);
+    let args_1: [u32; 7] = [
+        apply1_2,
+        apply1_22,
+        apply1_24,
+        apply1_26,
+        refl_2,
+        refl_3,
+        refl_4
+    ];
+    let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_1[..]);
+    let e2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_25, apply1_26, apply_many);
+    let apply1_27: u32 = |ico|::term_apply1(arena, terms, core.int_succ, bound_0);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, apply1_27);
+    let apply1_28: u32 = |ico|::term_apply1(arena, terms, core.int_succ, dpb);
+    let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, add.int_succ_double);
+    let refl_5: u32 = |ico|::term_refl(arena, terms, integer, dpb);
+    let args_2: [u32; 5] = [apply1_2, dpb, apply1_24, refl_5, refl_2];
+    let apply_many_2: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_2[..]);
+    let sym_2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_28, apply1_24, apply_many_2);
+    let e3: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_24, apply1_28, sym_2);
+    let apply2_14: u32 = |ico|::term_apply2(arena, terms, core.int_add, constant_zero, dpb);
+    let apply2_15: u32 = |ico|::term_apply2(arena, terms, core.int_add, dpb, constant_zero);
+    let apply2_16: u32 = |ico|::term_apply2(arena, terms, order.int_add_comm, constant_zero, dpb);
+    let refl_6: u32 = |ico|::term_refl(arena, terms, integer, apply1_28);
+    let trans_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply2_14, apply2_15, apply1_28, apply2_16, refl_6);
+    let sym_3: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_14, apply1_28, trans_3);
+    let e4: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_28, apply2_14, sym_3);
+    let apply1_29: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_21);
+    let apply1_30: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_28);
+    let apply1_31: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_14);
+    let trans_4: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_29, apply1_26, apply1_25, e1, e2);
+    let trans_5: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_29, apply1_25, apply1_30, trans_4, e3);
+    let trans_6: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_29, apply1_30, apply1_31, trans_5, e4);
+    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, identity_5, trans_6);
+    let y0: u32 = |ico|::term_lambda(arena, terms, p, abstraction_3);
+    let apply1_32: u32 = |ico|::term_apply1(arena, terms, core.int_odd, bound_0);
+    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, apply1_32);
+    let e1_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_4, apply1_21, apply1_22, apply1_23);
+    let apply1_33: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_26);
+    let apply1_34: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_22);
+    let refl_7: u32 = |ico|::term_refl(arena, terms, integer, apply1_34);
+    let args_3: [u32; 5] = [apply1_22, apply1_26, apply1_34, refl_4, refl_7];
+    let apply_many_3: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_3[..]);
+    let e2_2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_33, apply1_34, apply_many_3);
+    let e3_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_26, apply1_25, e2);
+    let apply2_17: u32 = |ico|::term_apply2(arena, terms, core.int_add, constant_zero, apply1_24);
+    let apply2_18: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_24, constant_zero);
+    let apply2_19: u32 = |ico|::term_apply2(arena, terms, order.int_add_comm, constant_zero, apply1_24);
+    let refl_8: u32 = |ico|::term_refl(arena, terms, integer, apply1_25);
+    let trans_7: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply2_17, apply2_18, apply1_25, apply2_19, refl_8);
+    let sym_4: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_17, apply1_25, trans_7);
+    let e4_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_25, apply2_17, sym_4);
+    let apply1_35: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_21);
+    let apply1_36: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_25);
+    let apply1_37: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_17);
+    let trans_8: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_35, apply1_34, apply1_33, e1_2, e2_2);
+    let trans_9: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_35, apply1_33, apply1_36, trans_8, e3_2);
+    let trans_10: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_35, apply1_36, apply1_37, trans_9, e4_2);
+    let abstraction_5: u32 = |ico|::term_lambda(arena, terms, identity_5, trans_10);
+    let yx1: u32 = |ico|::term_lambda(arena, terms, p, abstraction_5);
+    let args_4: [u32; 5] = [my, y1, y0, yx1, bound_0];
+    let apply_many_4: u32 = |ico|::term_apply_many(arena, terms, prec, @args_4[..]);
+    let p_car: u32 = |ico|::term_lambda(arena, terms, p, apply_many_4);
+    let x1_2: u32 = |ico|::term_shift(arena, terms, memo, work, constant_zero_2, 0, 1);
+    let apply2_20: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, x1_2, bound_0);
+    let apply1_38: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_20);
+    let apply1_39: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, x1_2);
+    let apply2_21: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_39, apply1_3);
+    let identity_6: u32 = |ico|::term_id(arena, terms, integer, apply1_38, apply2_21);
+    let binder_5: u32 = |ico|::term_pi(arena, terms, p, identity_6);
+    let x2_2: u32 = |ico|::term_shift(arena, terms, memo, work, constant_zero_2, 0, 2);
+    let apply2_22: u32 = |ico|::term_apply2(arena, terms, arith.pos_add_carry, x2_2, bound_0);
+    let apply1_40: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_22);
+    let apply1_41: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, x2_2);
+    let apply2_23: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_41, apply1_3);
+    let apply1_42: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_23);
+    let identity_7: u32 = |ico|::term_id(arena, terms, integer, apply1_40, apply1_42);
+    let binder_6: u32 = |ico|::term_pi(arena, terms, p, identity_7);
+    let sigma_3: u32 = |ico|::term_sigma(arena, terms, binder_5, binder_6);
+    let pair: u32 = |ico|::term_pair(arena, terms, p_add, p_car);
+    let c1: u32 = |ico|::term_ascribe(arena, terms, sigma_3, pair);
+    let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
+    let xa: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, bound_3);
+    let apply2_24: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, xa, bound_0);
+    let apply1_43: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_24);
+    let apply1_44: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, xa);
+    let apply2_25: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_44, apply1_3);
+    let identity_8: u32 = |ico|::term_id(arena, terms, integer, apply1_43, apply2_25);
+    let my_2: u32 = |ico|::term_lambda(arena, terms, p, identity_8);
+    let dpa: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_5);
+    let apply1_45: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_5);
+    let apply1_46: u32 = |ico|::term_apply1(arena, terms, core.int_succ, dpa);
+    let apply2_26: u32 = |ico|::term_apply2(arena, terms, core.int_add, dpa, constant_zero);
+    let refl_9: u32 = |ico|::term_refl(arena, terms, integer, dpa);
+    let refl_10: u32 = |ico|::term_refl(arena, terms, integer, apply1_45);
+    let args_5: [u32; 5] = [apply1_5, dpa, apply1_45, refl_9, refl_10];
+    let apply_many_5: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_5[..]);
+    let sym_5: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_46, apply1_45, apply_many_5);
+    let refl_11: u32 = |ico|::term_refl(arena, terms, integer, apply1_46);
+    let y1_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_45, apply1_46, apply2_26, sym_5, refl_11);
+    let bound_4: u32 = |ico|::term_variable(arena, terms, 4);
+    let pa: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_4);
+    let apply2_27: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, bound_4, bound_1);
+    let apply1_47: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_27);
+    let apply2_28: u32 = |ico|::term_apply2(arena, terms, core.int_add, pa, apply1_2);
+    let fst: u32 = |ico|::term_fst(arena, terms, bound_3);
+    let applied: u32 = |ico|::term_apply(arena, terms, fst, bound_1);
+    let e1_3: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction, apply1_47, apply2_28, applied);
+    let apply1_48: u32 = |ico|::term_apply1(arena, terms, core.int_double, pa);
+    let apply2_29: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_48, dpb);
+    let apply1_49: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply2_28);
+    let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, add.int_add_dd);
+    let refl_12: u32 = |ico|::term_refl(arena, terms, integer, apply1_48);
+    let refl_13: u32 = |ico|::term_refl(arena, terms, integer, apply1_49);
+    let refl_14: u32 = |ico|::term_refl(arena, terms, integer, apply2_28);
+    let args_6: [u32; 10] = [
+        apply1_48,
+        dpb,
+        apply1_49,
+        pa,
+        apply1_2,
+        apply2_28,
+        refl_12,
+        refl_5,
+        refl_13,
+        refl_14
+    ];
+    let apply_many_6: u32 = |ico|::term_apply_many(arena, terms, constant_zero_5, @args_6[..]);
+    let e2_3: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_29, apply1_49, apply_many_6);
+    let apply1_50: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_47);
+    let trans_11: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_50, apply1_49, apply2_29, e1_3, e2_3);
+    let abstraction_6: u32 = |ico|::term_lambda(arena, terms, identity_8, trans_11);
+    let y0_2: u32 = |ico|::term_lambda(arena, terms, p, abstraction_6);
+    let e1_4: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_4, apply1_47, apply2_28, applied);
+    let apply2_30: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_48, apply1_24);
+    let apply1_51: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply2_28);
+    let constant_zero_6: u32 = |ico|::term_constant_zero(arena, terms, add.int_add_do);
+    let refl_15: u32 = |ico|::term_refl(arena, terms, integer, apply1_51);
+    let args_7: [u32; 10] = [
+        apply1_48,
+        apply1_24,
+        apply1_51,
+        pa,
+        apply1_2,
+        apply2_28,
+        refl_12,
+        refl_2,
+        refl_15,
+        refl_14
+    ];
+    let apply_many_7: u32 = |ico|::term_apply_many(arena, terms, constant_zero_6, @args_7[..]);
+    let e2_4: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_30, apply1_51, apply_many_7);
+    let apply1_52: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_47);
+    let trans_12: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_52, apply1_51, apply2_30, e1_4, e2_4);
+    let abstraction_7: u32 = |ico|::term_lambda(arena, terms, identity_8, trans_12);
+    let yx1_2: u32 = |ico|::term_lambda(arena, terms, p, abstraction_7);
+    let args_8: [u32; 5] = [my_2, y1_2, y0_2, yx1_2, bound_0];
+    let apply_many_8: u32 = |ico|::term_apply_many(arena, terms, prec, @args_8[..]);
+    let p_add_2: u32 = |ico|::term_lambda(arena, terms, p, apply_many_8);
+    let apply2_31: u32 = |ico|::term_apply2(arena, terms, arith.pos_add_carry, xa, bound_0);
+    let apply1_53: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_31);
+    let apply1_54: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_25);
+    let identity_9: u32 = |ico|::term_id(arena, terms, integer, apply1_53, apply1_54);
+    let my_3: u32 = |ico|::term_lambda(arena, terms, p, identity_9);
+    let apply1_55: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_2);
+    let apply1_56: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply1_55);
+    let apply1_57: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_5);
+    let apply1_58: u32 = |ico|::term_apply1(arena, terms, pos_to_int_succ, bound_2);
+    let e1_5: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction, apply1_56, apply1_57, apply1_58);
+    let apply1_59: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_45);
+    let apply1_60: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_57);
+    let refl_16: u32 = |ico|::term_refl(arena, terms, integer, apply1_57);
+    let refl_17: u32 = |ico|::term_refl(arena, terms, integer, apply1_60);
+    let args_9: [u32; 7] = [
+        apply1_5,
+        apply1_57,
+        apply1_45,
+        apply1_60,
+        refl_10,
+        refl_16,
+        refl_17
+    ];
+    let apply_many_9: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_9[..]);
+    let e2_5: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_59, apply1_60, apply_many_9);
+    let e3_3: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_45, apply1_46, sym_5);
+    let apply1_61: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_56);
+    let apply1_62: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_26);
+    let trans_13: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_61, apply1_60, apply1_59, e1_5, e2_5);
+    let y1_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_61, apply1_59, apply1_62, trans_13, e3_3);
+    let apply1_63: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_49);
+    let args_10: [u32; 5] = [apply2_28, apply1_49, apply1_51, refl_13, refl_15];
+    let apply_many_10: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_10[..]);
+    let e2_6: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_63, apply1_51, apply_many_10);
+    let e3_4: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_49, apply2_29, e2_3);
+    let apply1_64: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_29);
+    let trans_14: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_52, apply1_51, apply1_63, e1_4, e2_6);
+    let trans_15: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_52, apply1_63, apply1_64, trans_14, e3_4);
+    let abstraction_8: u32 = |ico|::term_lambda(arena, terms, identity_9, trans_15);
+    let y0_3: u32 = |ico|::term_lambda(arena, terms, p, abstraction_8);
+    let apply2_32: u32 = |ico|::term_apply2(arena, terms, arith.pos_add_carry, bound_4, bound_1);
+    let apply1_65: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_32);
+    let apply1_66: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_28);
+    let snd: u32 = |ico|::term_snd(arena, terms, bound_3);
+    let applied_2: u32 = |ico|::term_apply(arena, terms, snd, bound_1);
+    let e1_6: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction, apply1_65, apply1_66, applied_2);
+    let apply1_67: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_51);
+    let apply1_68: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_66);
+    let refl_18: u32 = |ico|::term_refl(arena, terms, integer, apply1_66);
+    let refl_19: u32 = |ico|::term_refl(arena, terms, integer, apply1_68);
+    let args_11: [u32; 7] = [
+        apply2_28,
+        apply1_66,
+        apply1_51,
+        apply1_68,
+        refl_15,
+        refl_18,
+        refl_19
+    ];
+    let apply_many_11: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_11[..]);
+    let e2_7: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_67, apply1_68, apply_many_11);
+    let e3_5: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_51, apply2_30, e2_4);
+    let apply1_69: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_65);
+    let apply1_70: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_30);
+    let trans_16: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_69, apply1_68, apply1_67, e1_6, e2_7);
+    let trans_17: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_69, apply1_67, apply1_70, trans_16, e3_5);
+    let abstraction_9: u32 = |ico|::term_lambda(arena, terms, identity_9, trans_17);
+    let yx1_3: u32 = |ico|::term_lambda(arena, terms, p, abstraction_9);
+    let args_12: [u32; 5] = [my_3, y1_3, y0_3, yx1_3, bound_0];
+    let apply_many_12: u32 = |ico|::term_apply_many(arena, terms, prec, @args_12[..]);
+    let p_car_2: u32 = |ico|::term_lambda(arena, terms, p, apply_many_12);
+    let pair_2: u32 = |ico|::term_pair(arena, terms, p_add_2, p_car_2);
+    let abstraction_10: u32 = |ico|::term_lambda(arena, terms, sigma_2, pair_2);
+    let c0: u32 = |ico|::term_lambda(arena, terms, p, abstraction_10);
+    let xa_2: u32 = |ico|::term_apply1(arena, terms, ops.pos_x1, bound_3);
+    let apply2_33: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, xa_2, bound_0);
+    let apply1_71: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_33);
+    let apply1_72: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, xa_2);
+    let apply2_34: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_72, apply1_3);
+    let identity_10: u32 = |ico|::term_id(arena, terms, integer, apply1_71, apply2_34);
+    let my_4: u32 = |ico|::term_lambda(arena, terms, p, identity_10);
+    let apply2_35: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_45, constant_zero);
+    let y1_4: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_61, apply1_60, apply2_35, e1_5, e2_5);
+    let apply1_73: u32 = |ico|::term_apply1(arena, terms, core.int_odd, pa);
+    let apply2_36: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_73, dpb);
+    let constant_zero_7: u32 = |ico|::term_constant_zero(arena, terms, add.int_add_od);
+    let refl_20: u32 = |ico|::term_refl(arena, terms, integer, apply1_73);
+    let args_13: [u32; 10] = [
+        apply1_73,
+        dpb,
+        apply1_51,
+        pa,
+        apply1_2,
+        apply2_28,
+        refl_20,
+        refl_5,
+        refl_15,
+        refl_14
+    ];
+    let apply_many_13: u32 = |ico|::term_apply_many(arena, terms, constant_zero_7, @args_13[..]);
+    let e2_8: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_36, apply1_51, apply_many_13);
+    let trans_18: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_52, apply1_51, apply2_36, e1_4, e2_8);
+    let abstraction_11: u32 = |ico|::term_lambda(arena, terms, identity_10, trans_18);
+    let y0_4: u32 = |ico|::term_lambda(arena, terms, p, abstraction_11);
+    let apply2_37: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_73, apply1_24);
+    let constant_zero_8: u32 = |ico|::term_constant_zero(arena, terms, add.int_add_oo);
+    let args_14: [u32; 12] = [
+        apply1_73,
+        apply1_24,
+        apply1_68,
+        pa,
+        apply1_2,
+        apply2_28,
+        apply1_66,
+        refl_20,
+        refl_2,
+        refl_19,
+        refl_14,
+        refl_18
+    ];
+    let apply_many_14: u32 = |ico|::term_apply_many(arena, terms, constant_zero_8, @args_14[..]);
+    let e2_9: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_37, apply1_68, apply_many_14);
+    let trans_19: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_69, apply1_68, apply2_37, e1_6, e2_9);
+    let abstraction_12: u32 = |ico|::term_lambda(arena, terms, identity_10, trans_19);
+    let yx1_4: u32 = |ico|::term_lambda(arena, terms, p, abstraction_12);
+    let args_15: [u32; 5] = [my_4, y1_4, y0_4, yx1_4, bound_0];
+    let apply_many_15: u32 = |ico|::term_apply_many(arena, terms, prec, @args_15[..]);
+    let p_add_3: u32 = |ico|::term_lambda(arena, terms, p, apply_many_15);
+    let apply2_38: u32 = |ico|::term_apply2(arena, terms, arith.pos_add_carry, xa_2, bound_0);
+    let apply1_74: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_38);
+    let apply1_75: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_34);
+    let identity_11: u32 = |ico|::term_id(arena, terms, integer, apply1_74, apply1_75);
+    let my_5: u32 = |ico|::term_lambda(arena, terms, p, identity_11);
+    let e1_7: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_4, apply1_56, apply1_57, apply1_58);
+    let apply1_76: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_60);
+    let apply1_77: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_57);
+    let refl_21: u32 = |ico|::term_refl(arena, terms, integer, apply1_77);
+    let args_16: [u32; 5] = [apply1_57, apply1_60, apply1_77, refl_17, refl_21];
+    let apply_many_16: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_16[..]);
+    let e2_10: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_76, apply1_77, apply_many_16);
+    let e3_6: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_60, apply1_59, e2_5);
+    let apply1_78: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_56);
+    let apply1_79: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_35);
+    let trans_20: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_78, apply1_77, apply1_76, e1_7, e2_10);
+    let y1_5: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_78, apply1_76, apply1_79, trans_20, e3_6);
+    let e3_7: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_51, apply2_36, e2_8);
+    let apply1_80: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_36);
+    let trans_21: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_69, apply1_67, apply1_80, trans_16, e3_7);
+    let abstraction_13: u32 = |ico|::term_lambda(arena, terms, identity_11, trans_21);
+    let y0_5: u32 = |ico|::term_lambda(arena, terms, p, abstraction_13);
+    let e1_8: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_4, apply1_65, apply1_66, applied_2);
+    let apply1_81: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_68);
+    let apply1_82: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_66);
+    let refl_22: u32 = |ico|::term_refl(arena, terms, integer, apply1_82);
+    let args_17: [u32; 5] = [apply1_66, apply1_68, apply1_82, refl_19, refl_22];
+    let apply_many_17: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_17[..]);
+    let e2_11: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_81, apply1_82, apply_many_17);
+    let e3_8: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_2, apply1_68, apply2_37, e2_9);
+    let apply1_83: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_65);
+    let apply1_84: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply2_37);
+    let trans_22: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_83, apply1_82, apply1_81, e1_8, e2_11);
+    let trans_23: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_83, apply1_81, apply1_84, trans_22, e3_8);
+    let abstraction_14: u32 = |ico|::term_lambda(arena, terms, identity_11, trans_23);
+    let yx1_5: u32 = |ico|::term_lambda(arena, terms, p, abstraction_14);
+    let args_18: [u32; 5] = [my_5, y1_5, y0_5, yx1_5, bound_0];
+    let apply_many_18: u32 = |ico|::term_apply_many(arena, terms, prec, @args_18[..]);
+    let p_car_3: u32 = |ico|::term_lambda(arena, terms, p, apply_many_18);
+    let pair_3: u32 = |ico|::term_pair(arena, terms, p_add_3, p_car_3);
+    let abstraction_15: u32 = |ico|::term_lambda(arena, terms, sigma_2, pair_3);
+    let cx1: u32 = |ico|::term_lambda(arena, terms, p, abstraction_15);
+    let args_19: [u32; 5] = [mx, c1, c0, cx1, bound_0];
+    let apply_many_19: u32 = |ico|::term_apply_many(arena, terms, prec, @args_19[..]);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, p, apply_many_19);
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Sigma)
+}
+
+machine prove_pos_to_int_add(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    ops: |ico|::BinaryOps,
+    arith: |ico|::BinaryArithOps,
+    bridge: |ico|::BinaryIntBridge,
+    pos_to_int_add_pair: u32
+) -> u32 {
+    let p: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, bound_1, bound_0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2);
+    let apply1_2: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_1);
+    let apply1_3: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_0);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_2, apply1_3);
+    let identity: u32 = |ico|::term_id(arena, terms, integer, apply1, apply2_2);
+    let binder: u32 = |ico|::term_pi(arena, terms, p, identity);
+    let statement: u32 = |ico|::term_pi(arena, terms, p, binder);
+
+    let apply1_4: u32 = |ico|::term_apply1(arena, terms, pos_to_int_add_pair, bound_0);
+    let fst: u32 = |ico|::term_fst(arena, terms, apply1_4);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, p, fst);
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
+}
+
+machine prove_pos_to_int_mul(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    order: |ico|::IntegerOrderLaws,
+    mul: |ico|::IntegerMulLaws,
+    add: |ico|::IntegerBinaryAddLaws,
+    ops: |ico|::BinaryOps,
+    arith: |ico|::BinaryArithOps,
+    bridge: |ico|::BinaryIntBridge,
+    pos_to_int_add: u32
+) -> u32 {
+    let p: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, arith.pos_mul, bound_1, bound_0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2);
+    let apply1_2: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_1);
+    let apply1_3: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_0);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_mul, apply1_2, apply1_3);
+    let identity: u32 = |ico|::term_id(arena, terms, integer, apply1, apply2_2);
+    let binder: u32 = |ico|::term_pi(arena, terms, p, identity);
+    let statement: u32 = |ico|::term_pi(arena, terms, p, binder);
+
+    let prec: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
+    let apply2_3: u32 = |ico|::term_apply2(arena, terms, arith.pos_mul, bound_0, bound_1);
+    let apply1_4: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_3);
+    let apply2_4: u32 = |ico|::term_apply2(arena, terms, core.int_mul, apply1_3, apply1_2);
+    let identity_2: u32 = |ico|::term_id(arena, terms, integer, apply1_4, apply2_4);
+    let mx: u32 = |ico|::term_lambda(arena, terms, p, identity_2);
+    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
+    let apply2_5: u32 = |ico|::term_apply2(arena, terms, core.int_mul, constant_zero, apply1_3);
+    let apply1_5: u32 = |ico|::term_apply1(arena, terms, mul.int_mul_one_left, apply1_3);
+    let c1: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_5, apply1_3, apply1_5);
+    let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
+    let py: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_2);
+    let apply1_6: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply1_6);
+    let apply2_6: u32 = |ico|::term_apply2(arena, terms, arith.pos_mul, bound_1, bound_2);
+    let apply1_7: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_6);
+    let apply2_7: u32 = |ico|::term_apply2(arena, terms, core.int_mul, apply1_2, py);
+    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction, apply1_7, apply2_7, bound_0);
+    let apply1_8: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_2);
+    let apply2_8: u32 = |ico|::term_apply2(arena, terms, core.int_mul, apply1_8, py);
+    let apply1_9: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply2_7);
+    let apply2_9: u32 = |ico|::term_apply2(arena, terms, mul.int_double_mul, apply1_2, py);
+    let e2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_8, apply1_9, apply2_9);
+    let apply1_10: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply1_7);
+    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_10, apply1_9, apply2_8, e1, e2);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, identity_2, trans);
+    let c0: u32 = |ico|::term_lambda(arena, terms, p, abstraction_2);
+    let apply1_11: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, apply2_6);
+    let e1_2: u32 = |ico|::term_apply2(arena, terms, pos_to_int_add, bound_2, apply1_11);
+    let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
+    let apply1_12: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_3);
+    let apply2_10: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_12, apply1_6);
+    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, apply2_10);
+    let e2_2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_3, apply1_7, apply2_7, bound_0);
+    let apply2_11: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_12, bound_0);
+    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, apply2_11);
+    let e3: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_4, apply1_9, apply2_8, e2);
+    let e4: u32 = |ico|::term_apply2(arena, terms, order.int_add_comm, py, apply2_8);
+    let apply1_13: u32 = |ico|::term_apply1(arena, terms, core.int_succ, apply1_8);
+    let apply2_12: u32 = |ico|::term_apply2(arena, terms, core.int_mul, apply1_13, py);
+    let apply2_13: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply2_8, py);
+    let apply2_14: u32 = |ico|::term_apply2(arena, terms, mul.int_mul_succ_left, apply1_8, py);
+    let e5: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_12, apply2_13, apply2_14);
+    let apply2_15: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_0, apply1_12);
+    let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, apply2_15);
+    let apply1_14: u32 = |ico|::term_apply1(arena, terms, core.int_odd, apply1_2);
+    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, add.int_succ_double);
+    let refl: u32 = |ico|::term_refl(arena, terms, integer, apply1_8);
+    let refl_2: u32 = |ico|::term_refl(arena, terms, integer, apply1_14);
+    let args_1: [u32; 5] = [apply1_2, apply1_8, apply1_14, refl, refl_2];
+    let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_2, @args_1[..]);
+    let e6: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_5, apply1_13, apply1_14, apply_many);
+    let apply2_16: u32 = |ico|::term_apply2(arena, terms, arith.pos_add, bound_2, apply1_11);
+    let apply1_15: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, apply2_16);
+    let apply2_17: u32 = |ico|::term_apply2(arena, terms, core.int_add, py, apply1_10);
+    let apply2_18: u32 = |ico|::term_apply2(arena, terms, core.int_add, py, apply1_9);
+    let apply2_19: u32 = |ico|::term_apply2(arena, terms, core.int_add, py, apply2_8);
+    let apply2_20: u32 = |ico|::term_apply2(arena, terms, core.int_mul, apply1_14, py);
+    let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_15, apply2_17, apply2_18, e1_2, e2_2);
+    let trans_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_15, apply2_18, apply2_19, trans_2, e3);
+    let trans_4: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_15, apply2_19, apply2_13, trans_3, e4);
+    let trans_5: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_15, apply2_13, apply2_12, trans_4, e5);
+    let trans_6: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply1_15, apply2_12, apply2_20, trans_5, e6);
+    let abstraction_6: u32 = |ico|::term_lambda(arena, terms, identity_2, trans_6);
+    let cx1: u32 = |ico|::term_lambda(arena, terms, p, abstraction_6);
+    let args_2: [u32; 5] = [mx, c1, c0, cx1, bound_1];
+    let apply_many_2: u32 = |ico|::term_apply_many(arena, terms, prec, @args_2[..]);
+    let abstraction_7: u32 = |ico|::term_lambda(arena, terms, p, apply_many_2);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, p, abstraction_7);
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
+}
+
+machine prove_pos_to_int_pos(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    core: |ico|::IntegerCore,
+    order: |ico|::IntegerOrderLaws,
+    add: |ico|::IntegerBinaryAddLaws,
+    ops: |ico|::BinaryOps,
+    bridge: |ico|::BinaryIntBridge
+) -> u32 {
+    let p: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
+    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_0);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_lt, constant_zero, apply1);
+    let statement: u32 = |ico|::term_pi(arena, terms, p, apply2);
+
+    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
+    let prec: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
+    let m: u32 = |ico|::term_lambda(arena, terms, p, apply2);
+    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
+    let c1: u32 = |ico|::term_apply1(arena, terms, order.int_le_refl, constant_zero_2);
+    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
+    let pr: u32 = |ico|::term_apply1(arena, terms, bridge.pos_to_int, bound_1);
+    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, order.int_lt_to_le);
+    let args_1: [u32; 3] = [constant_zero, pr, bound_0];
+    let le0: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_1[..]);
+    let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_monotone_both);
+    let args_2: [u32; 6] = [constant_zero_2, pr, constant_zero, pr, bound_0, le0];
+    let p1: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_2[..]);
+    let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_subst_left);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, constant_zero_2, constant_zero);
+    let apply2_3: u32 = |ico|::term_apply2(arena, terms, core.int_add, pr, pr);
+    let apply1_2: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_right, constant_zero_2);
+    let args_3: [u32; 5] = [apply2_2, constant_zero_2, apply2_3, apply1_2, p1];
+    let p2: u32 = |ico|::term_apply_many(arena, terms, constant_zero_5, @args_3[..]);
+    let constant_zero_6: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_subst_right);
+    let apply1_3: u32 = |ico|::term_apply1(arena, terms, core.int_double, pr);
+    let apply1_4: u32 = |ico|::term_apply1(arena, terms, order.int_double_eq_add, pr);
+    let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply1_3, apply2_3, apply1_4);
+    let args_4: [u32; 5] = [constant_zero_2, apply2_3, apply1_3, sym, p2];
+    let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_6, @args_4[..]);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, apply_many);
+    let c0: u32 = |ico|::term_lambda(arena, terms, p, abstraction);
+    let args_5: [u32; 6] = [constant_zero, pr, constant_zero, pr, le0, le0];
+    let d_nn_raw: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_5[..]);
+    let args_6: [u32; 5] = [constant_zero, apply2_3, apply1_3, sym, d_nn_raw];
+    let d_nn: u32 = |ico|::term_apply_many(arena, terms, constant_zero_6, @args_6[..]);
+    let args_7: [u32; 6] = [
+        constant_zero,
+        apply1_3,
+        constant_zero_2,
+        constant_zero_2,
+        d_nn,
+        c1
+    ];
+    let p1_2: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_7[..]);
+    let apply2_4: u32 = |ico|::term_apply2(arena, terms, core.int_add, constant_zero, constant_zero_2);
+    let apply2_5: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply1_3, constant_zero_2);
+    let apply1_5: u32 = |ico|::term_apply1(arena, terms, core.int_odd, pr);
+    let constant_zero_7: u32 = |ico|::term_constant_zero(arena, terms, add.int_succ_double);
+    let refl: u32 = |ico|::term_refl(arena, terms, integer, apply1_3);
+    let refl_2: u32 = |ico|::term_refl(arena, terms, integer, apply1_5);
+    let args_8: [u32; 5] = [pr, apply1_3, apply1_5, refl, refl_2];
+    let apply_many_2: u32 = |ico|::term_apply_many(arena, terms, constant_zero_7, @args_8[..]);
+    let args_9: [u32; 5] = [apply2_4, apply2_5, apply1_5, apply_many_2, p1_2];
+    let apply_many_3: u32 = |ico|::term_apply_many(arena, terms, constant_zero_6, @args_9[..]);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, apply2, apply_many_3);
+    let cx1: u32 = |ico|::term_lambda(arena, terms, p, abstraction_2);
+    let args_10: [u32; 5] = [m, c1, c0, cx1, bound_0];
+    let apply_many_4: u32 = |ico|::term_apply_many(arena, terms, prec, @args_10[..]);
+    let evidence: u32 = |ico|::term_lambda(arena, terms, p, apply_many_4);
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Application { declaration: core.int_lt, arguments: 2 })
+}
