@@ -1,0 +1,220 @@
+// Place VZeroUpper only on paths that have executed wide vector code.
+// Each old instruction and the terminator have one settlement position.
+use instruction.omg as inst;
+use ymm_module.omg as ym;
+
+public data Position [copy] {
+    zero_before: bool8;
+    index: u32;
+}
+
+public data Result [copy] {
+    valid: bool8;
+    count: u64;
+    next_id: u32;
+    exit_dirty: bool8;
+}
+
+public data Effect [copy] {
+    case Invalid;
+    case Preserve;
+    case Dirty;
+    case Clear;
+    case Foreign;
+    case CleanEntry;
+}
+
+public machine effect(
+    item: |inst|::BlockInstructionItem,
+    policies: @[|ym|::Policy]
+) -> Effect {
+    transition {
+        item.kind_tag == |inst|::INST_VZEROUPPER -> Effect::Clear,
+        |inst|::foreign_boundary(item) -> Effect::Foreign,
+        |inst|::is_call(item.kind_tag) -> {
+            match item.target {
+                |inst|::Target::Direct { index } -> {
+                    transition index < policies.length {
+                        false -> Effect::Invalid,
+                        true -> {
+                            let contract: |ym|::Policy = policies[index];
+                            transition {
+                                contract.requires_clean_entry -> Effect::CleanEntry,
+                                item.wide || (contract.may_dirty_ymm && !contract.emit_before_return) -> Effect::Dirty,
+                                _ -> Effect::Preserve
+                            }
+                        }
+                    }
+                },
+                _ -> Effect::Invalid
+            }
+        },
+        item.wide -> Effect::Dirty,
+        _ -> Effect::Preserve
+    }
+}
+
+const LIMIT: u64 = 4294967295u64;
+
+public machine rewrite(
+    input: @[|inst|::BlockInstructionItem],
+    policies: @[|ym|::Policy],
+    entry_dirty: bool8,
+    clean_exit: bool8,
+    next_id: u32,
+    output: @mutable [|inst|::BlockInstructionItem],
+    positions: @mutable [Position]
+) -> Result {
+    let invalid: Result = Result { next_id: next_id, .. };
+    transition {
+        input.length > LIMIT || positions.length <= input.length -> invalid,
+        _ -> {
+            let plan: Result = scan(input, policies, positions, 0, 0, entry_dirty, clean_exit, 0);
+            transition {
+                !plan.valid || plan.count > output.length || plan.count > LIMIT -> invalid,
+                plan.count < input.length || plan.count - input.length > LIMIT - (next_id as u64) -> invalid,
+                _ -> {
+                    let result: Result = emit(input, positions, output, 0, 0, next_id, plan.exit_dirty);
+                    transition result.valid && result.count == plan.count {
+                        true -> result,
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A matching save belongs to this call only if no intervening instruction
+// changed the state. Never move a clear above the operation that dirtied it.
+machine anchor(
+    input: @[|inst|::BlockInstructionItem],
+    floor: u64,
+    end: u64,
+    operation: u32,
+    fallback: u64
+) -> u64
+    requires floor <= end && end <= input.length
+    terminates by end - floor {
+    transition end > floor {
+        false -> fallback,
+        true -> {
+            let slot: u64 = end - 1;
+            let item: |inst|::BlockInstructionItem = input[slot];
+            transition item.kind_tag == |inst|::INST_SAVE_FLOATING_CONTROL && item.has_boundary_operation && item.boundary_operation_id == operation {
+                true -> slot,
+                false -> anchor(input, floor, slot, operation, fallback)
+            }
+        }
+    }
+}
+
+machine scan(
+    input: @[|inst|::BlockInstructionItem],
+    policies: @[|ym|::Policy],
+    positions: @mutable [Position],
+    i: u64,
+    floor: u64,
+    dirty: bool8,
+    clean_exit: bool8,
+    added: u64
+) -> Result
+    requires floor <= i && i <= input.length && input.length < positions.length
+    requires input.length <= LIMIT && added <= i
+    terminates by input.length - i {
+    positions[i] = Position { .. };
+    transition i < input.length {
+        false -> {
+            let clear: bool8 = dirty && clean_exit;
+            positions[i].zero_before = clear;
+            transition clear {
+                true -> Result { valid: true, count: i + added + 1, exit_dirty: false, .. },
+                false -> Result { valid: true, count: i + added, exit_dirty: dirty, .. }
+            }
+        },
+        true -> {
+            let item: |inst|::BlockInstructionItem = input[i];
+            match effect(item, policies) {
+                Effect::Invalid -> Result { .. },
+                Effect::Preserve -> scan(input, policies, positions, i + 1, floor, dirty, clean_exit, added),
+                Effect::Clear -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added),
+                Effect::Dirty -> scan(input, policies, positions, i + 1, i + 1, true, clean_exit, added),
+                Effect::CleanEntry -> {
+                    positions[i].zero_before = dirty;
+                    transition dirty {
+                        true -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added + 1),
+                        false -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added)
+                    }
+                },
+                Effect::Foreign -> {
+                    transition dirty {
+                        false -> scan(input, policies, positions, i + 1, i + 1, false, clean_exit, added),
+                        true -> {
+                            let slot: u64 = match item.kind_tag == |inst|::INST_NORMALIZED_FOREIGN_CALL && item.has_boundary_operation {
+                                true -> anchor(input, floor, i, item.boundary_operation_id, i),
+                                false -> i
+                            };
+                            transition slot >= floor && slot <= i {
+                                false -> Result { .. },
+                                true -> {
+                                    positions[slot].zero_before = true;
+                                    // A foreign callee can dirty the upper halves again.
+                                    scan(input, policies, positions, i + 1, i + 1, true, clean_exit, added + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit(
+    input: @[|inst|::BlockInstructionItem],
+    positions: @mutable [Position],
+    output: @mutable [|inst|::BlockInstructionItem],
+    i: u64,
+    cursor: u64,
+    id: u32,
+    exit_dirty: bool8
+) -> Result
+    requires i <= input.length && input.length < positions.length
+    terminates by input.length - i {
+    let clear: bool8 = positions[i].zero_before;
+    transition {
+        clear && (cursor >= output.length || id == 4294967295u32) -> Result { .. },
+        _ -> {
+            let out: u64 = match clear && cursor < output.length {
+                true -> {
+                    output[cursor] = |inst|::BlockInstructionItem { instruction_id: id, kind_tag: |inst|::INST_VZEROUPPER, .. };
+                    cursor + 1
+                },
+                false -> cursor
+            };
+            let next: u32 = match clear && id < 4294967295u32 {
+                true -> id + 1u32,
+                false -> id
+            };
+            transition out <= 4294967295u64 {
+                false -> Result { .. },
+                true -> {
+                    positions[i].index = out as u32;
+                    transition {
+                        i == input.length -> Result {
+                                valid: true,
+                                count: out,
+                                next_id: next,
+                                exit_dirty: exit_dirty
+                            },
+                        i >= input.length || out >= output.length -> Result { .. },
+                        _ -> {
+                            output[out] = input[i];
+                            emit(input, positions, output, i + 1, out + 1, next, exit_dirty)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
