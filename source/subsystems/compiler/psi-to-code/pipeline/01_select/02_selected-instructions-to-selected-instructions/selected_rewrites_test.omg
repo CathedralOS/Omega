@@ -1,6 +1,5 @@
 use aegraph/aegraph_ranges.omg as ranges;
 use progress_measure.omg as pm;
-use selected_rewrites/analysis/condition_state.omg as cs;
 use selected_rewrites/analysis/place_storage.omg as ps;
 use selected_rewrites/analysis/window_hazards.omg as wh;
 use {address_mode_fold}/address_mode_fold.omg as address_mode;
@@ -188,91 +187,8 @@ public machine test_window_hazards_and_place_storage()
     require_ok(!|ps|::extent_reached_by(13u32, 4u32, false, seq_acc, @rows[..]));
 }
 
-public machine test_condition_state_and_progress_measure()
+public machine test_rewrite_progress_measure()
     crashes? Trap {
-    require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
-    require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
-
-    // Diamond CFG: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3.
-    // Block 0 writes unit at pos 2; blocks 1 & 2 do not write; target block 3 uniquely sees (0, 2).
-    let pred_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 4u64];
-    let pred_sources: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
-    let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
-    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
-    mutable cone: [bool8; 4];
-    mutable stack: [u64; 4];
-    require_ok(|cs|::compute_backward_cone(4u64, @pred_offsets[..], @pred_sources[..], 3u64, @mutable cone[..], @mutable stack[..]));
-    require_ok(cone[0u64] && cone[1u64] && cone[2u64] && cone[3u64]);
-
-    let writes_unique: [|cs|::BlockLastWrite; 4] = [
-        |cs|::BlockLastWrite { has_write: true, inst_pos: 2u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 }
-    ];
-    mutable events: [|cs|::LatticeEvent; 4];
-    let r_ok: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @cone[..],
-        @writes_unique[..],
-        @mutable events[..]
-    );
-    require_ok(r_ok.ok && r_ok.block_idx == 0u64 && r_ok.inst_pos == 2u64);
-
-    // If block 1 also writes at pos 0, target block 3 sees two conflicting writers -> fails closed.
-    let writes_conflict: [|cs|::BlockLastWrite; 4] = [
-        |cs|::BlockLastWrite { has_write: true, inst_pos: 2u64 },
-        |cs|::BlockLastWrite { has_write: true, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 },
-        |cs|::BlockLastWrite { has_write: false, inst_pos: 0u64 }
-    ];
-    let r_conflict: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @cone[..],
-        @writes_conflict[..],
-        @mutable events[..]
-    );
-    require_ok(!r_conflict.ok);
-
-    // Out-of-range predecessor in backward cone must fail closed.
-    let bad_preds: [u64; 4] = [0u64, 0u64, 1u64, 99u64];
-    require_ok(!|cs|::compute_backward_cone(4u64, @pred_offsets[..], @bad_preds[..], 3u64, @mutable cone[..], @mutable stack[..]));
-
-    // Out-of-range successor or malformed CSR span must fail solve_reaching_event even if another path reached target.
-    let bad_succ_targets: [u64; 4] = [1u64, 99u64, 3u64, 3u64];
-    let r_bad_succ: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @succ_offsets[..],
-        @bad_succ_targets[..],
-        @cone[..],
-        @writes_unique[..],
-        @mutable events[..]
-    );
-    require_ok(!r_bad_succ.ok);
-
-    let bad_succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 9u64, 4u64];
-    let r_bad_csr: |cs|::ReachingEventResult = |cs|::solve_reaching_event(
-        4u64,
-        0u64,
-        3u64,
-        @bad_succ_offsets[..],
-        @succ_targets[..],
-        @cone[..],
-        @writes_unique[..],
-        @mutable events[..]
-    );
-    require_ok(!r_bad_csr.ok);
-
     // Progress measure matching Rust test `ranks_reset_at_block_entry_and_follow_each_function_revision`:
     // Block 0: 3 calls each using+defining vreg 0 -> ranks 0 + 1 + 2 = 3.
     // Block 1: 2 calls each using+defining vreg 0 -> ranks 0 + 1 = 1. Total = 4.
@@ -749,8 +665,6 @@ public machine test_range_progress_and_hazards()
     mutable slots: [|pm|::RankSlot; 2];
     let meas: |pm|::MeasureResult = |pm|::function_contribution(0u64, 0u64, @empty_b[..], @empty_i[..], @empty_o[..], @mutable slots[..], 1u64);
     require_ok(meas.ok && meas.total == 0u64);
-    require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
-    require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
     let acc: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
         origin: 0u64,
         place: 1u64,
@@ -920,7 +834,7 @@ public machine test_selected_rewrites_cases()
     crashes? Trap {
     test_selection_uses_exact_operation_bounds();
     test_window_hazards_and_place_storage();
-    test_condition_state_and_progress_measure();
+    test_rewrite_progress_measure();
     test_address_and_condition_queries();
     test_rewrite_predicates();
     test_aegraph_dp_extract();

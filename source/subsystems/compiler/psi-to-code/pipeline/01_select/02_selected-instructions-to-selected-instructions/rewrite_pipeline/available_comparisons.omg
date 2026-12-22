@@ -9,6 +9,20 @@ use {selected_analyses_dataflow}/dataflow/reachability.omg;
 const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
 const REGISTERS: u64 = |ir|::MAX_SELECTED_VREGS;
 
+// The constant folder needs one actual writer. Compare removal can
+// instead use any path proving the same comparison.
+public data Query [copy] {
+    case Reaching;
+    case Redundant;
+    case Equivalent;
+}
+
+public data ConstantFlags [copy] {
+    known: bool8;
+    left: u64;
+    right: u64;
+}
+
 data Operand [copy] {
     literal: bool8;
     value: u64;
@@ -16,6 +30,8 @@ data Operand [copy] {
 
 data Condition [copy] {
     known: bool8;
+    block: u64;
+    position: u64;
     opcode: u8;
     left: Operand;
     right: Operand;
@@ -28,7 +44,7 @@ data Definition [copy] {
 }
 
 data Analysis {
-    equivalent: bool8;
+    query: Query;
     definitions: [Definition; REGISTERS];
     reached: [bool8; BLOCKS];
     input: [Condition; BLOCKS];
@@ -89,7 +105,7 @@ machine operand(
     state: @Analysis,
     reg: u64
 ) -> Operand {
-    match state.equivalent && reg < REGISTERS && state.definitions[reg].literal {
+    match !(state.query in Query::Redundant) && reg < REGISTERS && state.definitions[reg].literal {
         true -> Operand { literal: true, value: state.definitions[reg].bits },
         false -> Operand { literal: false, value: reg }
     }
@@ -97,7 +113,9 @@ machine operand(
 
 machine comparison(
     state: @Analysis,
-    inst: |ir|::SelectedInstructionEntry
+    inst: |ir|::SelectedInstructionEntry,
+    block: u64,
+    position: u64
 ) -> Condition {
     let right: Operand = match inst.opcode {
         |ir|::SEL_OP_CMP_RR -> operand(state, inst.source_right_vreg),
@@ -106,6 +124,8 @@ machine comparison(
     };
     Condition {
         known: true,
+        block: block,
+        position: position,
         opcode: inst.opcode,
         left: operand(state, inst.source_left_vreg),
         right: right
@@ -115,10 +135,15 @@ machine comparison(
 machine agree(
     a: Condition,
     b: Condition,
-    equivalent: bool8
+    query: Query
 ) -> bool8 {
-    a.known && b.known && (equivalent || a.opcode == b.opcode) && a.left.literal == b.left.literal && a.left.value == b.left.value && a.right.literal == b.right.literal
-        && a.right.value == b.right.value
+    match {
+        !a.known || !b.known -> false,
+        query in Query::Reaching -> a.block == b.block && a.position == b.position,
+        _ ->
+            ((query in Query::Equivalent) || a.opcode == b.opcode) && a.left.literal == b.left.literal && a.left.value == b.left.value && a.right.literal == b.right.literal
+                && a.right.value == b.right.value
+    }
 }
 
 machine depends_on(
@@ -132,6 +157,7 @@ machine transfer(
     state: @Analysis,
     rows: @mutable [|ir|::SelectedInstructionEntry],
     i: u64,
+    block: u64,
     incoming: Condition,
     publish: bool8
 ) -> Condition
@@ -144,8 +170,8 @@ machine transfer(
             let op: u8 = inst.opcode;
             let next: Condition = match {
                 |flags|::scalar_compare(inst) && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0 -> {
-                    let candidate: Condition = comparison(state, inst);
-                    match publish && agree(incoming, candidate, state.equivalent) {
+                    let candidate: Condition = comparison(state, inst, block, i);
+                    match publish && agree(incoming, candidate, state.query) {
                         true -> {
                             rows[i] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
                         },
@@ -153,13 +179,12 @@ machine transfer(
                     };
                     candidate
                 },
-                inst.writes_flags || op == |ir|::SEL_OP_CMP_RR || op == |ir|::SEL_OP_CMP_RI || op == |ir|::SEL_OP_CMP_ZERO || op == |ir|::SEL_OP_TEST_RR || op == |ir|::SEL_OP_TEST_RI || op == |ir|::SEL_OP_CALL_DIRECT || op == |ir|::SEL_OP_CALL_EXTERNAL ->
-                    Condition { .. },
+                |flags|::clobbers(inst) -> Condition { .. },
                 |uses|::writes_destination(op) && depends_on(incoming, inst.destination_vreg) -> Condition { .. },
                 inst.high_result_vreg != 0 && depends_on(incoming, inst.high_result_vreg) -> Condition { .. },
                 _ -> incoming
             };
-            transfer(state, rows, i + 1, next, publish)
+            transfer(state, rows, i + 1, block, next, publish)
         }
     }
 }
@@ -173,7 +198,7 @@ machine offer(
     let tail: u64 = state.tail;
     transition {
         target >= count || target >= BLOCKS -> false,
-        state.reached[target] && (!state.input[target].known || agree(state.input[target], facts, state.equivalent)) -> true,
+        state.reached[target] && (!state.input[target].known || agree(state.input[target], facts, state.query)) -> true,
         tail >= 2 * BLOCKS -> false,
         _ -> {
             state.input[target] = match
@@ -216,7 +241,7 @@ machine solve(
                         first > |ir|::MAX_SELECTED_INSTRUCTIONS || len > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
                         slot > targets.length || (arms as u64) > targets.length - slot || arms > 2 -> false,
                         _ -> {
-                            let output: Condition = transfer(state, @mutable program.instructions[first..first + len], 0, state.input[local], false);
+                            let output: Condition = transfer(state, @mutable program.instructions[first..first + len], 0, local, state.input[local], false);
                             transition {
                                 arms >= 1 && slot < targets.length && !offer(state, targets[slot] as u64, spans.length, output) -> false,
                                 arms == 2 && slot + 1 < targets.length && !offer(state, targets[slot + 1] as u64, spans.length, output) -> false,
@@ -254,13 +279,14 @@ machine visit_blocks(
                     match publish {
                         false -> {
                             state.reached[local] = false;
-                            match state.equivalent {
+                            state.input[local] = Condition { .. };
+                            match !(state.query in Query::Redundant) {
                                 true -> index_definitions(state, @program.instructions[first..first + len], 0),
                                 false -> {}
                             };
                         },
                         true -> {
-                            _ = transfer(state, @mutable program.instructions[first..first + len], 0, state.input[local], true);
+                            _ = transfer(state, @mutable program.instructions[first..first + len], 0, local, state.input[local], true);
                         }
                     };
                     visit_blocks(program, start, count, state, local + 1, publish)
@@ -270,27 +296,51 @@ machine visit_blocks(
     }
 }
 
-public machine remove_repeated(
+machine save_incoming(
+    state: @Analysis,
+    incoming: @mutable [ConstantFlags],
+    i: u64
+) -> bool8
+    requires i <= incoming.length && incoming.length <= BLOCKS
+    terminates by incoming.length - i {
+    transition i < incoming.length {
+        false -> true,
+        true -> {
+            let fact: Condition = state.input[i];
+            incoming[i] = match
+            state.reached[i] && fact.known && fact.left.literal && fact.right.literal {
+                true -> ConstantFlags { known: true, left: fact.left.value, right: fact.right.value }, false -> ConstantFlags { .. }
+            }
+            ;
+            save_incoming(state, incoming, i + 1)
+        }
+    }
+}
+
+public machine analyze(
     program: @mutable |ir|::SelectedInstructionProgram,
     start: u64,
     entry: u64,
     parameters: u64,
     spans: @[|reachability|::BlockSuccessorSpan],
     targets: @[u32],
-    equivalent: bool8
+    query: Query,
+    incoming: @mutable [ConstantFlags]
 ) -> bool8
     requires start <= BLOCKS && spans.length <= BLOCKS - start {
     mutable state: Analysis;
-    state.equivalent = equivalent;
+    state.query = query;
     state.tail = 0;
-    match equivalent {
+    match !(query in Query::Redundant) {
         true -> reset(@mutable state, parameters, 0),
         false -> {}
     };
     transition {
+        (query in Query::Reaching) && incoming.length != spans.length -> false,
         !visit_blocks(program, start, spans.length, @mutable state, 0, false) -> false,
         !offer(@mutable state, entry, spans.length, Condition { .. }) -> false,
         !solve(program, start, spans, targets, @mutable state, 0) -> false,
+        (query in Query::Reaching) && incoming.length <= BLOCKS -> save_incoming(@state, incoming, 0),
         _ -> visit_blocks(program, start, spans.length, @mutable state, 0, true)
     }
 }
