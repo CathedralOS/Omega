@@ -17,6 +17,7 @@ mod program;
 mod support;
 
 mod block_valued_arms;
+mod const_arg_specialization;
 mod copied_readers;
 mod entry_names;
 mod incoming_reference_match;

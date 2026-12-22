@@ -328,6 +328,16 @@ fn rewritten_plan_with_inlined_callees(
     functions: Vec<selected_instructions::SelectedFunction>,
     inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
 ) -> selected_instructions::SelectedInstructionPlan {
+    rewritten_plan_with_call_rewrites(input, functions, inlined_callees, Vec::new())
+        .expect("plan without specialized clones cannot fail contract update")
+}
+
+fn rewritten_plan_with_call_rewrites(
+    input: &selected_instructions::SelectedInstructionPlan,
+    functions: Vec<selected_instructions::SelectedFunction>,
+    inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
+    specialized_clones: Vec<selected_instructions::SpecializedCalleeRecord>,
+) -> Result<selected_instructions::SelectedInstructionPlan, StructuralRewriteError> {
     use std::sync::Arc;
 
     let mut contracts = Arc::clone(&input.contracts);
@@ -362,14 +372,21 @@ fn rewritten_plan_with_inlined_callees(
     if !inlined_callees.is_empty() {
         contracts = Arc::new(contracts.with_inlined_callees(inlined_callees));
     }
-    selected_instructions::SelectedInstructionPlan {
+    if !specialized_clones.is_empty() {
+        contracts = Arc::new(
+            contracts
+                .with_specialized_clones(specialized_clones)
+                .map_err(StructuralRewriteError::custody_because)?,
+        );
+    }
+    Ok(selected_instructions::SelectedInstructionPlan {
         contracts,
         psi: input.psi,
         work_schedule: input.work_schedule,
         target: input.target,
         entry: input.entry,
         functions: functions.into(),
-    }
+    })
 }
 fn slice_executes_at_stage(rows: SelectedStageRuleRows) -> bool {
     matches!(

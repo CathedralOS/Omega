@@ -287,3 +287,69 @@ fn external_roots_are_mandatory_and_additional_exclusions_are_canonical() {
         external.clone().with_entry_exclusions(vec![], &summary)
     );
 }
+
+#[test]
+fn specialized_clones_extend_abi_and_publication_rosters_and_map_back_to_original() {
+    let entry = MachineId::new(1).unwrap();
+    let helper = MachineId::new(2).unwrap();
+    let clone = MachineId::new(3).unwrap();
+    let mut helper_abi = abi();
+    helper_abi.machine = helper;
+    let original = SelectedProgramContracts::new(
+        Default::default(),
+        Some(TargetProfile::WindowsX64),
+        Arc::from([abi(), helper_abi]),
+        target_vocabulary::NativePublicationFacts::seal(
+            vec![
+                target_vocabulary::NativeFunctionPublication {
+                    call_targets: Vec::new(),
+                    machine: entry,
+                    operation_count: 0,
+                    sites: Vec::new(),
+                    byte_literals: Vec::new(),
+                },
+                target_vocabulary::NativeFunctionPublication {
+                    call_targets: Vec::new(),
+                    machine: helper,
+                    operation_count: 0,
+                    sites: Vec::new(),
+                    byte_literals: Vec::new(),
+                },
+            ],
+            Default::default(),
+        )
+        .unwrap(),
+        execution(entry),
+    )
+    .unwrap();
+
+    let updated = original
+        .with_specialized_clones(vec![SpecializedCalleeRecord {
+            clone,
+            original: helper,
+        }])
+        .unwrap();
+    assert_eq!(updated.original_machine(clone), helper);
+    assert_eq!(updated.original_machine(helper), helper);
+    assert!(updated.function_abi(clone).is_some());
+    assert!(updated.publication().function(clone).is_some());
+    assert_ne!(original.identity_bytes(), updated.identity_bytes());
+
+    // Fail closed on duplicate or colliding clone IDs.
+    assert!(
+        updated
+            .with_specialized_clones(vec![SpecializedCalleeRecord {
+                clone,
+                original: helper,
+            }])
+            .is_err()
+    );
+    assert!(
+        original
+            .with_specialized_clones(vec![SpecializedCalleeRecord {
+                clone: helper,
+                original: helper,
+            }])
+            .is_err()
+    );
+}

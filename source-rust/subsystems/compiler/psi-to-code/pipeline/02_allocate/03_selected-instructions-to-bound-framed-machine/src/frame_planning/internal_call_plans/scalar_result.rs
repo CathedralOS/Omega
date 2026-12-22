@@ -35,7 +35,7 @@ pub(super) fn result<'a>(
         let matches = match row.target {
             target_vocabulary::publication::ScalarCallOrigin::Authored(callee) => {
                 installed_boundary.is_none()
-                    && source::call_target_matches(callee, contract.call.target)
+                    && source::call_target_matches(source, callee, contract.call.target)
             }
             target_vocabulary::publication::ScalarCallOrigin::Boundary(boundary) => {
                 installed_boundary == Some(boundary)

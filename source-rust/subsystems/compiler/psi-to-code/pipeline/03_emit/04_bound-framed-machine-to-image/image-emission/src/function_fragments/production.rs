@@ -59,8 +59,15 @@ pub fn prepare_object_for_image(
             .ok_or(Error::Mismatch("missing placed fragment"))?;
         let attachment = fragment.attachment;
         let provenance = &fragment.provenance;
-        let abstracted =
-            facts_index.unique(machine, "shared function has no unique current source")?;
+        let original_machine = source
+            .emission_facts()
+            .physical
+            .contracts
+            .original_machine(machine);
+        let abstracted = facts_index.unique(
+            original_machine,
+            "shared function has no unique current source",
+        )?;
         let abi = source::function_abi(source, machine)?;
         let offset = location.text_offset;
         let frame =

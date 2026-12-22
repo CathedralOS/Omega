@@ -214,8 +214,13 @@ fn validate(
         .zip(&artifact.functions)
         .zip(&sections.functions)
     {
+        let original_machine = source
+            .emission_facts()
+            .physical
+            .contracts
+            .original_machine(placed.machine);
         let abstracted = facts_index.unique(
-            placed.machine,
+            original_machine,
             "shared function has no unique current source",
         )?;
         let abi = source::function_abi(source, placed.machine)?;

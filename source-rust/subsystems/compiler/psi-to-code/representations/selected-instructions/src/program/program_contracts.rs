@@ -15,6 +15,14 @@ pub struct InlinedCalleeRecord {
     pub call_operation: OperationId,
 }
 
+/// Evidence that an internal callee machine was cloned and specialized for
+/// compile-time constant arguments during selected-instruction rewrites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SpecializedCalleeRecord {
+    pub clone: MachineId,
+    pub original: MachineId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProgramContracts {
     pub borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts,
@@ -28,6 +36,7 @@ pub struct SelectedProgramContracts {
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>, // Sorted unique by `MachineId`.
     inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
+    specialized_clones: Option<Arc<[SpecializedCalleeRecord]>>, // Sorted unique by `clone`.
     // Reuse selection's closed-world entry census in later rewrites.
     // Absent execution facts require normalization on every entry.
     external_entries: Option<ExternalEntries>,
@@ -130,6 +139,7 @@ impl SelectedProgramContracts {
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             selected_value_ranges: None,
             inlined_callees: None,
+            specialized_clones: None,
             external_entries: None,
             metadata_identity: digest.finish(),
         })
@@ -194,6 +204,102 @@ impl SelectedProgramContracts {
 
     pub fn inlined_callees(&self) -> &[InlinedCalleeRecord] {
         self.inlined_callees.as_deref().unwrap_or(&[])
+    }
+
+    pub fn specialized_clones(&self) -> &[SpecializedCalleeRecord] {
+        self.specialized_clones.as_deref().unwrap_or(&[])
+    }
+
+    /// Maps a specialized clone back to its original authored `MachineId`, or
+    /// returns `machine` unchanged when it is not a clone.
+    pub fn original_machine(&self, machine: MachineId) -> MachineId {
+        self.specialized_clones
+            .as_deref()
+            .and_then(|rows| {
+                rows.binary_search_by_key(&machine, |record| record.clone)
+                    .ok()
+                    .map(|position| rows[position].original)
+            })
+            .unwrap_or(machine)
+    }
+
+    /// Registers newly created constant-specialized callee clones by cloning
+    /// each original machine's ABI and publication facts under its fresh clone
+    /// `MachineId` while keeping all rosters strictly sorted and validated.
+    pub fn with_specialized_clones(
+        &self,
+        mut records: Vec<SpecializedCalleeRecord>,
+    ) -> Result<Self, &'static str> {
+        if records.is_empty() {
+            return Ok(self.clone());
+        }
+        records.sort_unstable_by_key(|record| record.clone);
+        if records
+            .windows(2)
+            .any(|pair| pair[0].clone == pair[1].clone)
+        {
+            return Err("specialized callee clones repeat a clone machine id");
+        }
+        let mut next_abis: Vec<LegalizedFunctionAbi> = self.function_abis.to_vec();
+        let mut next_publications: Vec<target_vocabulary::NativeFunctionPublication> =
+            self.publication.functions().to_vec();
+        for record in &records {
+            if record.clone == record.original {
+                return Err("specialized callee clone cannot alias its original machine id");
+            }
+            if self.function_abi(record.clone).is_some()
+                || self.publication.function(record.clone).is_some()
+            {
+                return Err("specialized callee clone collides with an existing machine id");
+            }
+            let original_abi = self
+                .function_abi(record.original)
+                .ok_or("specialized callee original has no function ABI")?;
+            let original_publication = self
+                .publication
+                .function(record.original)
+                .ok_or("specialized callee original has no publication facts")?;
+            let mut cloned_abi = original_abi.clone();
+            cloned_abi.machine = record.clone;
+            next_abis.push(cloned_abi);
+            let mut cloned_publication = original_publication.clone();
+            cloned_publication.machine = record.clone;
+            next_publications.push(cloned_publication);
+        }
+        next_abis.sort_unstable_by_key(|row| row.machine);
+        next_publications.sort_unstable_by_key(|row| row.machine);
+        let next_publication =
+            target_vocabulary::NativePublicationFacts::seal_with_boundary_owners(
+                next_publications,
+                self.publication.code_catalogs().clone(),
+                self.publication.boundary_owners().to_vec(),
+            )?;
+        let mut updated = Self::new(
+            self.borrowed_storage_layouts.clone(),
+            self.profile,
+            next_abis.into(),
+            next_publication,
+            self.execution.clone(),
+        )?;
+        updated.allow_opportunistic_vector_registers = self.allow_opportunistic_vector_registers;
+        updated.allow_auto_vectorization = self.allow_auto_vectorization;
+        updated.x86_deployment_features = self.x86_deployment_features;
+        updated.proved_value_ranges = self.proved_value_ranges.clone();
+        updated.selected_value_ranges = self.selected_value_ranges.clone();
+        updated.inlined_callees = self.inlined_callees.clone();
+        updated.external_entries = self.external_entries.clone();
+        if let Some(existing) = &self.specialized_clones {
+            records.extend_from_slice(existing);
+            records.sort_unstable_by_key(|record| record.clone);
+            if records
+                .windows(2)
+                .any(|pair| pair[0].clone == pair[1].clone)
+            {
+                return Err("specialized callee clone collides with an existing clone");
+            }
+        }
+        updated.specialized_clones = Some(records.into());
+        Ok(updated)
     }
 
     /// Add selection-specific exclusions to the mandatory external roots.
