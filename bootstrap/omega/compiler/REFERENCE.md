@@ -1416,7 +1416,8 @@ arguments and the destination of a store whose value moves that destination.
 Moves in a terminal transition target stay in that arm. Moves in a subject
 or guard persist into the targets that follow it. At a continuing join the
 checker conservatively declines a later use if any checked path moved the
-record. A fixed affine field can move from an immutable owned record local.
+record. A fixed affine field can move from a readable owned record local,
+whether declared with `let` or `mutable`.
 The checker retires its byte range and permits disjoint sibling accesses.
 Reading the parent or any overlapping field then fails. Moving from a
 borrow and partial initialization remain outside this subset.

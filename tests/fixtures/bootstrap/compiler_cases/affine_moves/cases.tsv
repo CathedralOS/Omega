@@ -27,7 +27,7 @@ after-call	refuse	2
 return-again	refuse	2
 borrow-after	refuse	2
 move-borrow	refuse	2
-projection	refuse	2
+projection	exit	42
 ref	refuse	2
 wrong	refuse	2
 implicit-reuse	refuse	2
@@ -44,3 +44,5 @@ borrowed-still	refuse	2
 borrow-move	refuse	1
 field-loan	refuse	1
 borrow-mut	refuse	1
+projection-reuse	refuse	2
+projection-parent	refuse	2

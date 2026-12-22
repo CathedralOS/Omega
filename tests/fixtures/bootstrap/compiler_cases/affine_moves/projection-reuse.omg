@@ -1,0 +1,20 @@
+data Item {
+    value: u8;
+}
+
+machine read(
+    x: Item
+) -> u8 {
+    x.value
+}
+
+data Outer {
+    child: Item;
+}
+
+machine main(
+) -> u8 {
+    mutable x: Outer = Outer { child: Item { value: 42 } };
+    let first: Item = move x.child;
+    read(x.child)
+}

@@ -1,4 +1,18 @@
-data Item { value: u8; }
-data Outer { child: Item; }
-machine make() -> Item { mutable x: Outer; move x.child }
-machine main() -> u8 { let x: Item = make(); x.value }
+data Item {
+    value: u8;
+}
+data Outer {
+    child: Item;
+}
+
+machine make(
+) -> Item {
+    mutable x: Outer = Outer { child: Item { value: 42 } };
+    move x.child
+}
+
+machine main(
+) -> u8 {
+    let x: Item = make();
+    x.value
+}
