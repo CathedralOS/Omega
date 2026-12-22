@@ -11,6 +11,7 @@ use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use lower/lower_syntax.omg as lowerer;
+use lower/positivity.omg;
 use read/proofs/parameter_bounds.omg as pbounds;
 use read/proofs/predicate_summaries.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -5924,6 +5925,75 @@ public machine test_inductive_search_outgrows_its_small_table()
                 declare_variants(resolved, parent, index +| 1u32, remaining - 1)
             }
         }
+    }
+}
+
+public machine test_field_occurrences_outgrow_their_small_table()
+    satisfies InductiveFieldTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let owner: u32 = 7;
+    let owner_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0, 0);
+    let returns_owner: u32 = callable(@mutable typed.pool, |tside|::TYPE_U64, owner_type);
+    let accepts_owner: u32 = callable(@mutable typed.pool, owner_type, |tside|::TYPE_U64);
+    require_ok(returns_owner != 0 && accepts_owner != 0 && returns_owner != accepts_owner);
+    check_field(@typed.pool, owner, returns_owner, |lpir|::LOWER_REFUSAL_NONE, true);
+    check_field(@typed.pool, owner, accepts_owner, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, false);
+
+    // A result use of the owner must not hide its input use.
+    let accepts_and_returns: u32 = callable(@mutable typed.pool, owner_type, owner_type);
+    check_field(@typed.pool, owner, accepts_and_returns, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, false);
+
+    // These chains need more rows than the small table has. The callable is
+    // the last type each one reaches.
+    let accepted: u32 = wrap(@mutable typed.pool, returns_owner, |positivity|::SMALL_PENDING_ROWS + 8);
+    let refused: u32 = wrap(@mutable typed.pool, accepts_owner, |positivity|::SMALL_PENDING_ROWS + 8);
+    check_field(@typed.pool, owner, accepted, |lpir|::LOWER_REFUSAL_NONE, true);
+    check_field(@typed.pool, owner, refused, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, false);
+    let other: u32 = owner + 1;
+    check_field(@typed.pool, other, refused, |lpir|::LOWER_REFUSAL_NONE, false);
+
+    // An invalid child still refuses after a longer visit.
+    let invalid: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, 0, 0, 0);
+    check_field(@typed.pool, owner, invalid, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, false);
+
+    machine callable(
+        pool: @mutable |tside|::TypePool,
+        input: u32,
+        output: u32
+    ) -> u32
+        crashes? Trap {
+        let first: u32 = pool.args_count;
+        require_ok(|tside|::append_type_arg(pool, input));
+        |tside|::intern_type(pool, |tside|::TY_KIND_MACHINE, first, 1, output)
+    }
+
+    machine wrap(
+        pool: @mutable |tside|::TypePool,
+        inner: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> inner,
+            true -> {
+                let outer: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_SLICE, inner, 0, 0);
+                wrap(pool, outer, remaining - 1)
+            }
+        }
+    }
+
+    machine check_field(
+        pool: @|tside|::TypePool,
+        owner: u32,
+        field_type: u32,
+        refusal: u8,
+        recursive_result: bool8
+    )
+        crashes? Trap {
+        let result: |positivity|::Occurrences = |positivity|::occurrences(pool, owner, field_type);
+        require_ok(field_type != 0 && result.refusal == refusal && result.recursive_result == recursive_result);
     }
 }
 
