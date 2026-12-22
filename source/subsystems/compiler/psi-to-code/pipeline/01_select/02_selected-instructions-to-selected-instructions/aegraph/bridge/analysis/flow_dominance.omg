@@ -2,9 +2,6 @@
 // signed/unsigned comparison-interval derivation over captured control flow.
 // Mirrors `aegraph/byte_site_replay/bindings/flow.rs` (`#15766`) 1:1.
 
-public const FLOW_MAX_BLOCKS: u64 = 64u64;
-public const FLOW_BLOCK_NONE: u64 = 64u64;
-
 public const FLOW_FLAGS_X86: u32 = 96u32;
 public const FLOW_PC_X86: u32 = 98u32;
 public const FLOW_FLAGS_ARM64: u32 = 97u32;
@@ -67,15 +64,6 @@ public data FlowBoundsResult [copy] {
     high: i64;
 }
 
-public data FlowWorkspace {
-    reached: [bool8; 64];
-    pred_valid: [bool8; 64];
-    pred_block: [u64; 64];
-    pred_ordinal: [u8; 64];
-    seen: [bool8; 64];
-    stack: [u64; 128];
-}
-
 // Mirrors `flow.rs::comparison` 1:1.
 public machine flow_classify_comparison(
     inp: FlowComparisonInput
@@ -131,144 +119,85 @@ public machine flow_classify_comparison(
     }
 }
 
-machine clear_flow_preds_loop(
-    block_count: u64,
-    reached: @mutable [bool8],
-    pred_valid: @mutable [bool8],
-    pred_block: @mutable [u64],
-    pred_ordinal: @mutable [u8],
-    idx: u64
-)
-    requires block_count <= reached.length
-    requires block_count <= pred_valid.length
-    requires block_count <= pred_block.length
-    requires block_count <= pred_ordinal.length
-    requires idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
-        true -> {
-            reached[idx] = false;
-            pred_valid[idx] = false;
-            pred_block[idx] = 0u64;
-            pred_ordinal[idx] = 0u8;
-            clear_flow_preds_loop(block_count, reached, pred_valid, pred_block, pred_ordinal, idx + 1u64)
-        },
-        _ -> {}
-    }
+// Exactly one incoming edge can justify a bound. Even two edges from
+// the same source have different branch ordinals.
+public data Predecessor [copy] {
+    case Absent;
+    case Unique(parent: u64, ordinal: u8);
+    case Multiple;
 }
 
-machine record_edge_pred(
-    block_count: u64,
-    parent: u64,
-    ordinal: u8,
-    target: u64,
-    reached: @mutable [bool8],
-    pred_valid: @mutable [bool8],
-    pred_block: @mutable [u64],
-    pred_ordinal: @mutable [u8]
-) -> bool8
-    requires block_count <= reached.length
-    requires block_count <= pred_valid.length
-    requires block_count <= pred_block.length
-    requires block_count <= pred_ordinal.length {
-    match target < block_count {
-        false -> false,
-        true -> {
-            match !reached[target] {
-                true -> {
-                    pred_valid[target] = true;
-                    pred_block[target] = parent;
-                    pred_ordinal[target] = ordinal;
-                },
-                _ -> {
-                    pred_valid[target] = false;
-                }
-            };
-            reached[target] = true;
-            true
-        }
-    }
-}
-
-machine build_flow_preds_loop(
-    block_count: u64,
-    blocks: @[FlowBlockSpec],
-    reached: @mutable [bool8],
-    pred_valid: @mutable [bool8],
-    pred_block: @mutable [u64],
-    pred_ordinal: @mutable [u8],
-    idx: u64
-) -> bool8
-    requires block_count <=
-    blocks.length
-    requires block_count <= reached.length
-    requires block_count <= pred_valid.length
-    requires block_count <= pred_block.length
-    requires block_count <= pred_ordinal.length
-    requires idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
-        true -> {
-            let blk: FlowBlockSpec = blocks[idx];
-            match blk.has_test && blk.succ_count != 2u8 {
-                true -> false,
-                _ -> {
-                    let ok0: bool8 = match blk.succ_count >= 1u8 {
-                        true -> record_edge_pred(block_count, idx, 0u8, blk.succ0, reached, pred_valid, pred_block, pred_ordinal),
-                        _ -> true
-                    };
-                    let ok1: bool8 = match ok0 && blk.succ_count >= 2u8 {
-                        true -> record_edge_pred(block_count, idx, 1u8, blk.succ1, reached, pred_valid, pred_block, pred_ordinal),
-                        _ -> ok0
-                    };
-                    match ok1 && blk.succ_count <= 2u8 {
-                        true -> build_flow_preds_loop(block_count, blocks, reached, pred_valid, pred_block, pred_ordinal, idx + 1u64),
-                        _ -> false
-                    }
-                }
-            }
-        },
-        _ -> true
-    }
-}
-
-// Mirrors `Flow::parse` unique-predecessor recording 1:1 over caller-owned
-// per-block slices of length >= `block_count`.
-public machine flow_build_predecessors_into(
-    entry: u64,
-    block_count: u64,
-    blocks: @[FlowBlockSpec],
-    reached: @mutable [bool8],
-    pred_valid: @mutable [bool8],
-    pred_block: @mutable [u64],
-    pred_ordinal: @mutable [u8]
-) -> bool8 {
-    match block_count == 0u64 || block_count > 4294967295u64 || block_count > blocks.length || block_count > reached.length || block_count > pred_valid.length
-            || block_count > pred_block.length || block_count > pred_ordinal.length || entry >= block_count {
-        true -> false,
-        _ -> {
-            clear_flow_preds_loop(block_count, reached, pred_valid, pred_block, pred_ordinal, 0u64);
-            build_flow_preds_loop(block_count, blocks, reached, pred_valid, pred_block, pred_ordinal, 0u64)
-        }
-    }
-}
-
-// Legacy fixed-64 facade delegating to `flow_build_predecessors_into`.
 public machine flow_build_predecessors(
     entry: u64,
     block_count: u64,
     blocks: @[FlowBlockSpec],
-    ws: @mutable FlowWorkspace
+    preds: @mutable [Predecessor]
 ) -> bool8 {
-    flow_build_predecessors_into(
-        entry,
-        block_count,
-        blocks,
-        @mutable ws.reached[..],
-        @mutable ws.pred_valid[..],
-        @mutable ws.pred_block[..],
-        @mutable ws.pred_ordinal[..]
+    match entry < block_count && block_count <= 4294967295 && block_count <= blocks.length && block_count <= preds.length {
+        false -> false,
+        true -> {
+            clear(@mutable preds[..block_count], 0);
+            build(@blocks[..block_count], @mutable preds[..block_count], 0)
+        }
+    }
+
+    machine clear(
+        preds: @mutable [Predecessor],
+        i: u64
     )
+        requires i <= preds.length
+        terminates by preds.length - i {
+        transition i < preds.length {
+            false -> {},
+            true -> {
+                preds[i] = Predecessor::Absent;
+                clear(preds, i + 1)
+            }
+        }
+    }
+
+    machine record(
+        preds: @mutable [Predecessor],
+        target: u64,
+        parent: u64,
+        ordinal: u8
+    ) -> bool8 {
+        match target < preds.length {
+            false -> false,
+            true -> {
+                let previous: Predecessor = preds[target];
+                preds[target] = match previous {
+                    Predecessor::Absent -> Predecessor::Unique { parent: parent, ordinal: ordinal },
+                    Predecessor::Unique { .. } -> Predecessor::Multiple,
+                    Predecessor::Multiple -> Predecessor::Multiple
+                };
+                true
+            }
+        }
+    }
+
+    machine build(
+        blocks: @[FlowBlockSpec],
+        preds: @mutable [Predecessor],
+        i: u64
+    ) -> bool8
+        requires i <=
+        blocks.length
+        terminates by
+        blocks.length - i {
+        transition i < blocks.length {
+            false -> true,
+            true -> {
+                let block: FlowBlockSpec = blocks[i];
+                transition {
+                    block.succ_count > 2 || (block.has_test && block.succ_count != 2) -> false,
+                    block.succ_count >= 1 && !record(preds, block.succ0, i, 0) -> false,
+                    block.succ_count == 2 && !record(preds, block.succ1, i, 1) -> false,
+                    _ -> build(blocks, preds, i + 1)
+                }
+            }
+        }
+    }
 }
 
 machine clear_flow_seen_loop(
@@ -361,7 +290,7 @@ machine flow_reaches_into(
 
 // Mirrors `Flow::dominates` (`#15766`) 1:1 over caller-owned scratch slices
 // (`seen.length >= block_count`, `dfs_stack.length >= 2 * block_count`).
-public machine flow_dominates_into(
+public machine flow_dominates(
     entry: u64,
     block_count: u64,
     blocks: @[FlowBlockSpec],
@@ -385,18 +314,6 @@ public machine flow_dominates_into(
                 dfs_stack
             )
     }
-}
-
-// Legacy fixed-64 facade delegating to `flow_dominates_into`.
-public machine flow_dominates(
-    entry: u64,
-    block_count: u64,
-    blocks: @[FlowBlockSpec],
-    writer: u64,
-    consumer: u64,
-    ws: @mutable FlowWorkspace
-) -> bool8 {
-    flow_dominates_into(entry, block_count, blocks, writer, consumer, @mutable ws.seen[..], @mutable ws.stack[..])
 }
 
 machine i64_max(
@@ -447,9 +364,7 @@ machine flow_bounds_walk_loop(
     source: u64,
     flags: u32,
     def_pos: u64,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8],
+    preds: @[Predecessor],
     block: u64,
     low: i64,
     high: i64,
@@ -460,9 +375,7 @@ machine flow_bounds_walk_loop(
 ) -> FlowBoundsResult
     requires block_count <=
     blocks.length
-    requires block_count <= pred_valid.length
-    requires block_count <= pred_block.length
-    requires block_count <= pred_ordinal.length
+    requires block_count <= preds.length
     terminates by steps_left {
     let invalid: FlowBoundsResult = FlowBoundsResult { valid: false, low: 0i64, high: 0i64 };
     transition steps_left > 0u64 {
@@ -484,12 +397,15 @@ machine flow_bounds_walk_loop(
                         _ -> invalid
                     }
                 },
-                _ ->
-                    match block < block_count && pred_valid[block] {
-                        false -> invalid,
-                        true -> {
-                            let parent: u64 = pred_block[block];
-                            let ordinal: u8 = pred_ordinal[block];
+                _ -> {
+                    let incoming: Predecessor = match block < block_count {
+                        true -> preds[block],
+                        false -> Predecessor::Absent
+                    };
+                    match incoming {
+                        Predecessor::Absent -> invalid,
+                        Predecessor::Multiple -> invalid,
+                        Predecessor::Unique { parent, ordinal } -> {
                             match parent < block_count {
                                 false -> invalid,
                                 true -> {
@@ -504,9 +420,7 @@ machine flow_bounds_walk_loop(
                                                 source,
                                                 flags,
                                                 def_pos,
-                                                pred_valid,
-                                                pred_block,
-                                                pred_ordinal,
+                                                preds,
                                                 parent,
                                                 low,
                                                 high,
@@ -537,9 +451,7 @@ machine flow_bounds_walk_loop(
                                                                                 source,
                                                                                 flags,
                                                                                 def_pos,
-                                                                                pred_valid,
-                                                                                pred_block,
-                                                                                pred_ordinal,
+                                                                                preds,
                                                                                 parent,
                                                                                 low,
                                                                                 high,
@@ -558,9 +470,7 @@ machine flow_bounds_walk_loop(
                                                                         source,
                                                                         flags,
                                                                         def_pos,
-                                                                        pred_valid,
-                                                                        pred_block,
-                                                                        pred_ordinal,
+                                                                        preds,
                                                                         parent,
                                                                         low,
                                                                         high,
@@ -581,9 +491,7 @@ machine flow_bounds_walk_loop(
                                                                         source,
                                                                         flags,
                                                                         def_pos,
-                                                                        pred_valid,
-                                                                        pred_block,
-                                                                        pred_ordinal,
+                                                                        preds,
                                                                         parent,
                                                                         low,
                                                                         i64_min(high, lim_i64 - 1i64),
@@ -601,9 +509,7 @@ machine flow_bounds_walk_loop(
                                                                         source,
                                                                         flags,
                                                                         def_pos,
-                                                                        pred_valid,
-                                                                        pred_block,
-                                                                        pred_ordinal,
+                                                                        preds,
                                                                         parent,
                                                                         i64_max(low, lim_i64),
                                                                         high,
@@ -621,14 +527,15 @@ machine flow_bounds_walk_loop(
                             }
                         }
                     }
+                }
             },
         _ -> invalid
     }
 }
 
 // Mirrors `Flow::bounds` 1:1 over caller-owned predecessor slices (assumes
-// `flow_build_predecessors_into` already succeeded).
-public machine flow_derive_bounds_into(
+// `flow_build_predecessors` already succeeded).
+public machine flow_derive_bounds(
     entry: u64,
     block_count: u64,
     blocks: @[FlowBlockSpec],
@@ -638,13 +545,11 @@ public machine flow_derive_bounds_into(
     flags: u32,
     has_def: bool8,
     def_pos: u64,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8]
+    preds: @[Predecessor]
 ) -> FlowBoundsResult {
     let invalid: FlowBoundsResult = FlowBoundsResult { valid: false, low: 0i64, high: 0i64 };
-    match block_count == 0u64 || block_count > 4294967295u64 || block_count > blocks.length || block_count > pred_valid.length || block_count > pred_block.length
-            || block_count > pred_ordinal.length || (flags != FLOW_FLAGS_X86 && flags != FLOW_FLAGS_ARM64) || !has_def {
+    match block_count == 0u64 || block_count > 4294967295u64 || block_count > blocks.length || block_count > preds.length || (flags != FLOW_FLAGS_X86
+            && flags != FLOW_FLAGS_ARM64) || !has_def {
         true -> invalid,
         _ ->
             match entry < block_count && entry + 1u64 < block_starts.length {
@@ -663,9 +568,7 @@ public machine flow_derive_bounds_into(
                                 source,
                                 flags,
                                 def_pos,
-                                pred_valid,
-                                pred_block,
-                                pred_ordinal,
+                                preds,
                                 target_block,
                                 FLOW_I64_MIN,
                                 FLOW_I64_MAX,
@@ -678,35 +581,6 @@ public machine flow_derive_bounds_into(
                 }
             }
     }
-}
-
-// Legacy fixed-64 facade delegating to `flow_derive_bounds_into`.
-public machine flow_derive_bounds(
-    entry: u64,
-    block_count: u64,
-    blocks: @[FlowBlockSpec],
-    block_starts: @[u64],
-    target_block: u64,
-    source: u64,
-    flags: u32,
-    has_def: bool8,
-    def_pos: u64,
-    ws: @FlowWorkspace
-) -> FlowBoundsResult {
-    flow_derive_bounds_into(
-        entry,
-        block_count,
-        blocks,
-        block_starts,
-        target_block,
-        source,
-        flags,
-        has_def,
-        def_pos,
-        @ws.pred_valid[..],
-        @ws.pred_block[..],
-        @ws.pred_ordinal[..]
-    )
 }
 
 // =========================================================================
@@ -907,7 +781,7 @@ machine flow_reaches_sum_into(
                                 true ->
                                     match wblk.block == cblk.block {
                                         true -> writer < consumer,
-                                        false -> flow_dominates_into(entry, block_count, blocks, wblk.block, cblk.block, seen, dfs_stack)
+                                        false -> flow_dominates(entry, block_count, blocks, wblk.block, cblk.block, seen, dfs_stack)
                                     }
                             };
                             match reaches {
@@ -926,7 +800,7 @@ machine flow_reaches_sum_into(
 // scratch slices (`seen.length >= block_count`, `dfs_stack.length >= 2 * block_count`).
 // Returns the nonzero subtracted amount when the retained single-row decrement
 // is eligible to provide headroom, or 0 otherwise.
-public machine flow_check_kept_decrement_into(
+public machine flow_check_kept_decrement(
     entry: u64,
     block_count: u64,
     blocks: @[FlowBlockSpec],
@@ -997,34 +871,6 @@ public machine flow_check_kept_decrement_into(
     }
 }
 
-// Legacy fixed-64 facade delegating to `flow_check_kept_decrement_into`.
-public machine flow_check_kept_decrement(
-    entry: u64,
-    block_count: u64,
-    blocks: @[FlowBlockSpec],
-    block_starts: @[u64],
-    rows: @[SumRowInfo],
-    regs: @[SumRegInfo],
-    span_block: u64,
-    span_start: u64,
-    span_width: u64,
-    ws: @mutable FlowWorkspace
-) -> u64 {
-    flow_check_kept_decrement_into(
-        entry,
-        block_count,
-        blocks,
-        block_starts,
-        rows,
-        regs,
-        span_block,
-        span_start,
-        span_width,
-        @mutable ws.seen[..],
-        @mutable ws.stack[..]
-    )
-}
-
 data UpperOpt [copy] {
     found: bool8;
     value: u64;
@@ -1044,9 +890,7 @@ machine walk_pred_unsigned_guard_loop(
     flags: u32,
     cur_block: u64,
     steps_left: u64,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8],
+    preds: @[Predecessor],
     seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> UpperOpt
@@ -1055,21 +899,19 @@ machine walk_pred_unsigned_guard_loop(
     blocks.length
     requires block_count <= guards.length
     requires block_count + 1u64 <= block_starts.length
-    requires block_count <= pred_valid.length
-    requires block_count <= pred_block.length
-    requires block_count <= pred_ordinal.length
+    requires block_count <= preds.length
     requires block_count <= seen.length
     requires 2u64 * block_count <= dfs_stack.length
     terminates by steps_left {
     let none: UpperOpt = UpperOpt { found: false, value: 0u64 };
     transition steps_left > 0u64 && cur_block != entry && cur_block != defining_block && cur_block < block_count {
         false -> none,
-        true ->
-            match pred_valid[cur_block] {
-                false -> none,
-                true -> {
-                    let parent: u64 = pred_block[cur_block];
-                    let ordinal: u8 = pred_ordinal[cur_block];
+        true -> {
+            let incoming: Predecessor = preds[cur_block];
+            match incoming {
+                Predecessor::Absent -> none,
+                Predecessor::Multiple -> none,
+                Predecessor::Unique { parent, ordinal } -> {
                     transition parent < block_count && parent + 1u64 < block_starts.length {
                         false -> none,
                         true -> {
@@ -1077,7 +919,7 @@ machine walk_pred_unsigned_guard_loop(
                             let edge_matches: bool8 = guard.valid && guard.source == source && guard.flags == flags && guard.unsigned && ((ordinal == 0u8) == guard.taken_less);
                             let dom_ok: bool8 = match edge_matches {
                                 false -> false,
-                                true -> flow_dominates_into(entry, block_count, blocks, parent, consumer_block, seen, dfs_stack)
+                                true -> flow_dominates(entry, block_count, blocks, parent, consumer_block, seen, dfs_stack)
                             };
                             let p_end: u64 = block_starts[parent + 1u64];
                             let reach_ok: bool8 = match dom_ok && p_end >= 2u64 {
@@ -1114,9 +956,7 @@ machine walk_pred_unsigned_guard_loop(
                                         flags,
                                         parent,
                                         steps_left - 1u64,
-                                        pred_valid,
-                                        pred_block,
-                                        pred_ordinal,
+                                        preds,
                                         seen,
                                         dfs_stack
                                     )
@@ -1125,6 +965,7 @@ machine walk_pred_unsigned_guard_loop(
                     }
                 }
             }
+        }
     }
 }
 
@@ -1173,9 +1014,7 @@ machine eval_upper_stack_loop(
     vals: @mutable [u64],
     val_len: u64,
     budget_left: u64,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8],
+    preds: @[Predecessor],
     seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> UpperOpt
@@ -1184,9 +1023,7 @@ machine eval_upper_stack_loop(
     blocks.length
     requires block_count <= guards.length
     requires block_count + 1u64 <= block_starts.length
-    requires block_count <= pred_valid.length
-    requires block_count <= pred_block.length
-    requires block_count <= pred_ordinal.length
+    requires block_count <= preds.length
     requires block_count <= seen.length
     requires 2u64 * block_count <= dfs_stack.length
     requires task_len <= tasks.length
@@ -1235,9 +1072,7 @@ machine eval_upper_stack_loop(
                                                 vals,
                                                 val_len - 1u64,
                                                 budget_left - 1u64,
-                                                pred_valid,
-                                                pred_block,
-                                                pred_ordinal,
+                                                preds,
                                                 seen,
                                                 dfs_stack
                                             )
@@ -1283,9 +1118,7 @@ machine eval_upper_stack_loop(
                                                         vals,
                                                         val_len + 1u64,
                                                         budget_left - 1u64,
-                                                        pred_valid,
-                                                        pred_block,
-                                                        pred_ordinal,
+                                                        preds,
                                                         seen,
                                                         dfs_stack
                                                     )
@@ -1311,9 +1144,7 @@ machine eval_upper_stack_loop(
                                                         flags,
                                                         cblk.block,
                                                         block_count,
-                                                        pred_valid,
-                                                        pred_block,
-                                                        pred_ordinal,
+                                                        preds,
                                                         seen,
                                                         dfs_stack
                                                     )
@@ -1338,9 +1169,7 @@ machine eval_upper_stack_loop(
                                                                 vals,
                                                                 val_len + 1u64,
                                                                 budget_left - 1u64,
-                                                                pred_valid,
-                                                                pred_block,
-                                                                pred_ordinal,
+                                                                preds,
                                                                 seen,
                                                                 dfs_stack
                                                             )
@@ -1365,9 +1194,7 @@ machine eval_upper_stack_loop(
                                                                 vals,
                                                                 val_len,
                                                                 budget_left - 1u64,
-                                                                pred_valid,
-                                                                pred_block,
-                                                                pred_ordinal,
+                                                                preds,
                                                                 seen,
                                                                 dfs_stack
                                                             )
@@ -1409,9 +1236,7 @@ machine eval_upper_stack_loop(
                                                                                 vals,
                                                                                 val_len,
                                                                                 budget_left - 1u64,
-                                                                                pred_valid,
-                                                                                pred_block,
-                                                                                pred_ordinal,
+                                                                                preds,
                                                                                 seen,
                                                                                 dfs_stack
                                                                             )
@@ -1444,9 +1269,7 @@ machine eval_upper_at_into(
     source: u64,
     consumer: u64,
     flags: u32,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8],
+    preds: @[Predecessor],
     seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
     eval_tasks: @mutable [SumEvalTask],
@@ -1457,9 +1280,7 @@ machine eval_upper_at_into(
     blocks.length
     requires block_count <= guards.length
     requires block_count + 1u64 <= block_starts.length
-    requires block_count <= pred_valid.length
-    requires block_count <= pred_block.length
-    requires block_count <= pred_ordinal.length
+    requires block_count <= preds.length
     requires block_count <= seen.length
     requires 2u64 * block_count <= dfs_stack.length {
     transition eval_tasks.length == 0u64 || eval_vals.length == 0u64 {
@@ -1484,9 +1305,7 @@ machine eval_upper_at_into(
                 eval_vals,
                 0u64,
                 budget,
-                pred_valid,
-                pred_block,
-                pred_ordinal,
+                preds,
                 seen,
                 dfs_stack
             )
@@ -1514,7 +1333,7 @@ machine find_kept_decrement_loop(
 // Mirrors `sums.rs::Input::sum_bounds` + `correspondence/facts.rs` discharge
 // checks for `ExactAddI64` (`UnsignedSum`) and `ExactAddI64Immediate` (`UnsignedIncrement`)
 // over caller-owned predecessor, DFS, and upper-bound evaluation slices.
-public machine flow_prove_erased_unsigned_add_into(
+public machine flow_prove_erased_unsigned_add(
     entry: u64,
     block_count: u64,
     blocks: @[FlowBlockSpec],
@@ -1525,9 +1344,7 @@ public machine flow_prove_erased_unsigned_add_into(
     kept_decrements: @[KeptDecrementEntry],
     site: SumRowInfo,
     flags: u32,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8],
+    preds: @[Predecessor],
     seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
     eval_tasks: @mutable [SumEvalTask],
@@ -1540,8 +1357,8 @@ public machine flow_prove_erased_unsigned_add_into(
         discharged: false
     };
     transition block_count > 0u64 && block_count <= 4294967295u64 && block_count <= blocks.length && block_count <= guards.length && block_count + 1u64 <= block_starts.length
-            && block_count <= pred_valid.length && block_count <= pred_block.length && block_count <= pred_ordinal.length && block_count <= seen.length
-            && 2u64 * block_count <= dfs_stack.length && site.write_count >= 1u8 && site.write0 < regs.length {
+            && block_count <= preds.length && block_count <= seen.length && 2u64 * block_count <= dfs_stack.length && site.write_count >= 1u8
+            && site.write0 < regs.length {
         false -> none,
         true -> {
             let dst_reg: SumRegInfo = regs[site.write0];
@@ -1568,9 +1385,7 @@ public machine flow_prove_erased_unsigned_add_into(
                                                 site.read0,
                                                 position,
                                                 flags,
-                                                pred_valid,
-                                                pred_block,
-                                                pred_ordinal,
+                                                preds,
                                                 seen,
                                                 dfs_stack,
                                                 eval_tasks,
@@ -1590,9 +1405,7 @@ public machine flow_prove_erased_unsigned_add_into(
                                                         site.read1,
                                                         position,
                                                         flags,
-                                                        pred_valid,
-                                                        pred_block,
-                                                        pred_ordinal,
+                                                        preds,
                                                         seen,
                                                         dfs_stack,
                                                         eval_tasks,
@@ -1662,41 +1475,4 @@ public machine flow_prove_erased_unsigned_add_into(
             }
         }
     }
-}
-
-// Legacy fixed-64 facade delegating to `flow_prove_erased_unsigned_add_into`.
-public machine flow_prove_erased_unsigned_add(
-    entry: u64,
-    block_count: u64,
-    blocks: @[FlowBlockSpec],
-    guards: @[FlowUnsignedGuard],
-    block_starts: @[u64],
-    rows: @[SumRowInfo],
-    regs: @[SumRegInfo],
-    kept_decrements: @[KeptDecrementEntry],
-    site: SumRowInfo,
-    flags: u32,
-    ws: @mutable FlowWorkspace
-) -> SumBoundResult {
-    mutable eval_tasks: [SumEvalTask; 64];
-    mutable eval_vals: [u64; 64];
-    flow_prove_erased_unsigned_add_into(
-        entry,
-        block_count,
-        blocks,
-        guards,
-        block_starts,
-        rows,
-        regs,
-        kept_decrements,
-        site,
-        flags,
-        @ws.pred_valid[..],
-        @ws.pred_block[..],
-        @ws.pred_ordinal[..],
-        @mutable ws.seen[..],
-        @mutable ws.stack[..],
-        @mutable eval_tasks[..],
-        @mutable eval_vals[..]
-    )
 }

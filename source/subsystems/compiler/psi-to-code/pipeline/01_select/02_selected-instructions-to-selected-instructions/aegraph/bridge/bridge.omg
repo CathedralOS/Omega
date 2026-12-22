@@ -9,7 +9,6 @@
 use schedule/placement.omg as pl;
 use schedule/pressure_and_accept.omg as pa;
 use analysis/algebra_values.omg as av;
-use analysis/flow_dominance.omg as fd;
 use analysis/known_bits_and_entry_ranges.omg as kb;
 use analysis/region_partition.omg as rp;
 use analysis/shared_literal_group.omg as slg;
@@ -92,109 +91,6 @@ public machine ab_algebra_bounds_slice(
     local_syms: @mutable [u32]
 ) -> |av|::Interval128 {
     |av|::algebra_bounds_slice(ws, value_id, local_terms, local_syms)
-}
-
-public machine ab_flow_classify_comparison(
-    inp: |fd|::FlowComparisonInput
-) -> |fd|::FlowTest {
-    |fd|::flow_classify_comparison(inp)
-}
-
-public machine ab_flow_build_predecessors_into(
-    entry: u64,
-    block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
-    reached: @mutable [bool8],
-    pred_valid: @mutable [bool8],
-    pred_block: @mutable [u64],
-    pred_ordinal: @mutable [u8]
-) -> bool8 {
-    |fd|::flow_build_predecessors_into(entry, block_count, blocks, reached, pred_valid, pred_block, pred_ordinal)
-}
-
-public machine ab_flow_dominates_into(
-    entry: u64,
-    block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
-    writer: u64,
-    consumer: u64,
-    seen: @mutable [bool8],
-    dfs_stack: @mutable [u64]
-) -> bool8 {
-    |fd|::flow_dominates_into(entry, block_count, blocks, writer, consumer, seen, dfs_stack)
-}
-
-public machine ab_flow_derive_bounds_into(
-    entry: u64,
-    block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
-    block_starts: @[u64],
-    target_block: u64,
-    source: u64,
-    flags: u32,
-    has_def: bool8,
-    def_pos: u64,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8]
-) -> |fd|::FlowBoundsResult {
-    |fd|::flow_derive_bounds_into(entry, block_count, blocks, block_starts, target_block, source, flags, has_def, def_pos, pred_valid, pred_block, pred_ordinal)
-}
-
-public machine ab_flow_check_kept_decrement_into(
-    entry: u64,
-    block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
-    block_starts: @[u64],
-    rows: @[|fd|::SumRowInfo],
-    regs: @[|fd|::SumRegInfo],
-    span_block: u64,
-    span_start: u64,
-    span_width: u64,
-    seen: @mutable [bool8],
-    dfs_stack: @mutable [u64]
-) -> u64 {
-    |fd|::flow_check_kept_decrement_into(entry, block_count, blocks, block_starts, rows, regs, span_block, span_start, span_width, seen, dfs_stack)
-}
-
-public machine ab_flow_prove_erased_unsigned_add_into(
-    entry: u64,
-    block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
-    guards: @[|fd|::FlowUnsignedGuard],
-    block_starts: @[u64],
-    rows: @[|fd|::SumRowInfo],
-    regs: @[|fd|::SumRegInfo],
-    kept_decrements: @[|fd|::KeptDecrementEntry],
-    site: |fd|::SumRowInfo,
-    flags: u32,
-    pred_valid: @[bool8],
-    pred_block: @[u64],
-    pred_ordinal: @[u8],
-    seen: @mutable [bool8],
-    dfs_stack: @mutable [u64],
-    eval_tasks: @mutable [|fd|::SumEvalTask],
-    eval_vals: @mutable [u64]
-) -> |fd|::SumBoundResult {
-    |fd|::flow_prove_erased_unsigned_add_into(
-        entry,
-        block_count,
-        blocks,
-        guards,
-        block_starts,
-        rows,
-        regs,
-        kept_decrements,
-        site,
-        flags,
-        pred_valid,
-        pred_block,
-        pred_ordinal,
-        seen,
-        dfs_stack,
-        eval_tasks,
-        eval_vals
-    )
 }
 
 public machine ab_known_bits_unknown(
@@ -304,50 +200,6 @@ public machine ab_is_typed_scalar_single_def(
     reg_index: u64
 ) -> bool8 {
     |sc|::is_typed_scalar_single_def(registers, reg_index)
-}
-
-public machine ab_shift_check_pair_slice(
-    class_count: u64,
-    classes: @[|sc|::ShiftGraphClassSpan],
-    actions: @[|sc|::ShiftGraphAction],
-    roots: @[u64],
-    leaves: @[u64],
-    source_reg: u64,
-    shift_amount: u32,
-    reachable: @mutable [bool8],
-    stack: @mutable [u64]
-) -> u8 {
-    |sc|::shift_check_pair_slice(class_count, classes, actions, roots, leaves, source_reg, shift_amount, reachable, stack)
-}
-
-public machine ab_shift_check_masked_pair_slice(
-    class_count: u64,
-    classes: @[|sc|::ShiftGraphClassSpan],
-    actions: @[|sc|::ShiftGraphAction],
-    roots: @[u64],
-    leaves: @[u64],
-    source_reg: u64,
-    mask_width: u32,
-    shift_amount: u32,
-    reachable: @mutable [bool8],
-    stack: @mutable [u64]
-) -> u8 {
-    |sc|::shift_check_masked_pair_slice(class_count, classes, actions, roots, leaves, source_reg, mask_width, shift_amount, reachable, stack)
-}
-
-public machine ab_call_resolve_dominating_literal_slice(
-    entry_block: u64,
-    block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
-    block_starts: @[u64],
-    registers: @[|sc|::ShiftRegisterInfo],
-    rows: @[|sc|::ShiftRegionRow],
-    call_row: u64,
-    input_reg: u64,
-    seen: @mutable [bool8],
-    dfs_stack: @mutable [u64]
-) -> |sc|::CallLiteralResult {
-    |sc|::call_resolve_dominating_literal_slice(entry_block, block_count, blocks, block_starts, registers, rows, call_row, input_reg, seen, dfs_stack)
 }
 
 public machine ab_is_foldable_producer_kind(
