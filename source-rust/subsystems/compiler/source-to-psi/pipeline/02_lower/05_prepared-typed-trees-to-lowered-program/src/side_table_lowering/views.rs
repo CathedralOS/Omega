@@ -614,7 +614,6 @@ impl BodyLowerer<'_, '_> {
                 kind: ExpressionKind::EstablishAccessReference {
                     access: language_core::ReferenceAccess::Mutable,
                     place: Box::new(place),
-                    resident: None,
                 },
             }));
         }
