@@ -91,6 +91,57 @@ public machine test_typed_page_reuse_across_blocks()
     check(page.expr_count == 0 && page.expr_types[0] == 0);
 }
 
+public machine test_typed_work_rows_are_empty_between_files()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable page: |type_batch|::TypedPage;
+    typed.expr_types[0] = 2;
+    typed.expr_types[1] = 3;
+    typed.member_fields[1] = 4;
+    typed.selection_ids[1] = 5;
+    typed.call_targets[1] = 6;
+    typed.inferred_calls[1] = 7;
+    typed.default_trait_applications[1] = 8;
+    typed.membership_domains[1] = 9;
+    typed.expr_meaning_kinds[1] = 10;
+    typed.expr_result_routes[1] = 11;
+    typed.static_types[0] = 12;
+    |type_batch|::publish_expressions(@mutable typed, @mutable page, 2);
+    check(page.expr_types[0] == 2 && page.expr_types[1] == 3 && page.static_types[0] == 12);
+    check(page.member_fields[1] == 4);
+    check(page.selection_ids[1] == 5);
+    check(page.call_targets[1] == 6);
+    check(page.inferred_calls[1] == 7);
+    check(page.default_trait_applications[1] == 8);
+    check(page.membership_domains[1] == 9);
+    check(page.expr_meaning_kinds[1] == 10);
+    check(page.expr_result_routes[1] == 11);
+    check_empty(@typed, 0);
+    check_empty(@typed, 1);
+    // A one-row file reads its own prefix and nothing after it.
+    |type_batch|::load_expressions(@page, @mutable typed, 1);
+    check(typed.expr_types[0] == 2 && typed.static_types[0] == 12);
+    check_empty(@typed, 1);
+    |type_batch|::clear_expressions(@mutable typed, 1);
+    check_empty(@typed, 0);
+    |type_batch|::load_expressions(@page, @mutable typed, 2);
+    check(typed.expr_types[1] == 3 && typed.member_fields[1] == 4 && typed.selection_ids[1] == 5);
+    check(typed.call_targets[1] == 6 && typed.inferred_calls[1] == 7 && typed.default_trait_applications[1] == 8);
+    check(typed.membership_domains[1] == 9 && typed.expr_meaning_kinds[1] == 10 && typed.expr_result_routes[1] == 11);
+
+    machine check_empty(
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        crashes? Trap
+        requires slot < |types|::MAX_EXPR_TYPES {
+        check(typed.expr_types[slot] == 0 && typed.member_fields[slot] == 0 && typed.selection_ids[slot] == 0);
+        check(typed.call_targets[slot] == 0 && typed.inferred_calls[slot] == 0 && typed.default_trait_applications[slot] == 0);
+        check(typed.membership_domains[slot] == 0 && typed.expr_meaning_kinds[slot] == 0 && typed.expr_result_routes[slot] == 0);
+    }
+}
+
 public machine test_type_shared_aliases_and_independent_roots()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {

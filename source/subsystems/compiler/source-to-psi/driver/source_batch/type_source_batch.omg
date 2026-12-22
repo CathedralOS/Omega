@@ -1316,6 +1316,140 @@ public machine load_page(
     typed.expr_result_routes = page.expr_result_routes;
 }
 
+// The snapshots above cover a workspace whose expression domain is unknown.
+// During a batch each file owns the prefix [0, count) of every expression
+// column. Initialization leaves the work table's columns empty and every
+// visit empties the rows it used, so a smaller file cannot read facts left
+// by a larger one.
+machine load_fixed_rows(
+    page: @TypedPage,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.static_types = page.static_types;
+    typed.type_ref_types = page.type_ref_types;
+    typed.fact_indices = page.fact_indices;
+    typed.fact_values = page.fact_values;
+    typed.fact_targets = page.fact_targets;
+}
+
+machine clear_fixed_rows(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+    typed.type_ref_types = zero_value::<[u32; |tside|::MAX_TYPE_REF_TYPES]>();
+    typed.fact_indices = zero_value::<[|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    typed.fact_values = zero_value::<[|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+    typed.fact_targets = zero_value::<[u32; |machine_decl|::CONTRACT_ROW_CAPACITY]>();
+}
+
+public machine load_expressions(
+    page: @TypedPage,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    count: u64
+)
+    requires count <= |tside|::MAX_EXPR_TYPES {
+    load_fixed_rows(page, typed);
+    load_expression_rows(page, typed, count);
+}
+
+machine load_expression_rows(
+    page: @TypedPage,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    count: u64
+)
+    requires count <= |tside|::MAX_EXPR_TYPES
+    terminates by count {
+    transition count != 0 {
+        true -> {
+            let slot: u64 = count - 1;
+            typed.expr_types[slot] = page.expr_types[slot];
+            typed.member_fields[slot] = page.member_fields[slot];
+            typed.call_targets[slot] = page.call_targets[slot];
+            typed.selection_ids[slot] = page.selection_ids[slot];
+            typed.inferred_calls[slot] = page.inferred_calls[slot];
+            typed.default_trait_applications[slot] = page.default_trait_applications[slot];
+            typed.membership_domains[slot] = page.membership_domains[slot];
+            typed.expr_meaning_kinds[slot] = page.expr_meaning_kinds[slot];
+            typed.expr_result_routes[slot] = page.expr_result_routes[slot];
+            load_expression_rows(page, typed, slot)
+        },
+        false -> {}
+    }
+}
+
+public machine publish_expressions(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    page: @mutable TypedPage,
+    count: u64
+)
+    requires count <= |tside|::MAX_EXPR_TYPES {
+    page.static_types = typed.static_types;
+    page.type_ref_types = typed.type_ref_types;
+    page.fact_indices = typed.fact_indices;
+    page.fact_values = typed.fact_values;
+    page.fact_targets = typed.fact_targets;
+    publish_expression_rows(typed, page, count);
+}
+
+machine publish_expression_rows(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    page: @mutable TypedPage,
+    count: u64
+)
+    requires count <= |tside|::MAX_EXPR_TYPES
+    terminates by count {
+    transition count != 0 {
+        true -> {
+            let slot: u64 = count - 1;
+            page.expr_types[slot] = typed.expr_types[slot];
+            page.member_fields[slot] = typed.member_fields[slot];
+            page.call_targets[slot] = typed.call_targets[slot];
+            page.selection_ids[slot] = typed.selection_ids[slot];
+            page.inferred_calls[slot] = typed.inferred_calls[slot];
+            page.default_trait_applications[slot] = typed.default_trait_applications[slot];
+            page.membership_domains[slot] = typed.membership_domains[slot];
+            page.expr_meaning_kinds[slot] = typed.expr_meaning_kinds[slot];
+            page.expr_result_routes[slot] = typed.expr_result_routes[slot];
+            clear_expression(typed, slot);
+            publish_expression_rows(typed, page, slot)
+        },
+        false -> {}
+    }
+}
+
+// A stage that only reads the types empties the rows it loaded.
+public machine clear_expressions(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    count: u64
+)
+    requires count <= |tside|::MAX_EXPR_TYPES
+    terminates by count {
+    transition count != 0 {
+        true -> {
+            let slot: u64 = count - 1;
+            clear_expression(typed, slot);
+            clear_expressions(typed, slot)
+        },
+        false -> {}
+    }
+}
+
+machine clear_expression(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    slot: u64
+)
+    requires slot < |tside|::MAX_EXPR_TYPES {
+    typed.expr_types[slot] = 0;
+    typed.member_fields[slot] = 0;
+    typed.call_targets[slot] = 0;
+    typed.selection_ids[slot] = 0;
+    typed.inferred_calls[slot] = 0;
+    typed.default_trait_applications[slot] = 0;
+    typed.membership_domains[slot] = 0;
+    typed.expr_meaning_kinds[slot] = 0;
+    typed.expr_result_routes[slot] = 0;
+}
+
 machine retain_policy_operators(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -1392,7 +1526,10 @@ machine visit(
     page.headers_only = binding.headers_only;
     page.member_owner = binding.member_owner;
     let count: u64 = roots.count;
+    let expressions: u64 = roots.tables.expressions.count;
+    let fresh: bool8 = phase in Pass::Aliases && !work.retry;
     transition {
+        expressions > |tside|::MAX_EXPR_TYPES -> ModuleResult::Capacity,
         count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
         phase in Pass::Mathematics && !has_mathematical_definition(roots, count) -> ModuleResult::Complete,
@@ -1402,17 +1539,25 @@ machine visit(
             page.module_scope = |rside|::SYMBOL_NONE;
             ModuleResult::Complete
         },
+        !fresh && page.expr_count != expressions -> ModuleResult::InvalidPage { source_id: id },
         _ -> {
             load_binding(binding, resolved);
+            match fresh {
+                true -> {
+                    // The first pass publishes this page without reading it.
+                    resize_page(page, expressions);
+                    clear_fixed_rows(typed);
+                },
+                false -> load_expressions(page, typed, expressions)
+            };
             match phase {
                 Pass::Aliases -> {
                     page.module_scope = binding.module_scope;
                     page.source_id = id;
                     page.generation = binding.generation;
                     match work.retry {
-                        true -> load_page(page, typed),
+                        true -> {},
                         false -> {
-                            clear_typed_page(typed);
                             _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed, false);
                         }
                     };
@@ -1425,11 +1570,9 @@ machine visit(
                     type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed, work);
                 },
                 Pass::Members -> {
-                    load_page(page, typed);
                     type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
                 },
                 Pass::Signatures -> {
-                    load_page(page, typed);
                     type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
                     match |type_declarations|::installed_numeric_policy(typed, binding.module_scope) && |tside|::is_ok(typed) {
                         true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
@@ -1437,16 +1580,13 @@ machine visit(
                     };
                 },
                 Pass::Mathematics -> {
-                    load_page(page, typed);
                     type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
                 },
                 Pass::Bodies { headers_only } -> {
-                    load_page(page, typed);
                     type_page_bodies(source, roots, resolved, @binding.root_syms[..], count, headers_only, typed);
                 }
             };
-            save_page(typed, page);
-            page.expr_count = roots.tables.expressions.count;
+            publish_expressions(typed, page, expressions);
             transition |tside|::is_ok(typed) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: typed.refusal }

@@ -958,12 +958,14 @@ machine visit(
         binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
         resolved.has_file_selection && scope == |rside|::SYMBOL_NONE -> ModuleResult::Complete,
+        types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
         _ -> {
             |typing|::load_binding(binding, resolved);
-            |typing|::load_page(types, typed);
+            |typing|::load_expressions(types, typed, count);
             |prepare|::load_expressions(facts, prepared, count);
             emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
             |prepare|::clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count);
+            |typing|::clear_expressions(typed, count);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
@@ -995,6 +997,7 @@ public machine lower_with_entry(
             mutable prior: |typing|::TypedPage;
             mutable prior_facts: |prepare|::PreparedPage;
             |typing|::save_page(typed, @mutable prior);
+            |typing|::clear_typed_page(typed);
             |prepare|::save_page(prepared, @mutable prior_facts);
             prepared.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
             prepared.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
