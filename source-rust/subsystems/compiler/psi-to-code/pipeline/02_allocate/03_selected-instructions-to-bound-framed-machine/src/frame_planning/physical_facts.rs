@@ -8,6 +8,71 @@ pub fn for_emission(
     super::assembly_returns::validate(frame)?;
     let program = &frame.instructions;
     let layout = frame.frame.plan();
+    if worker_budget::current_workers() > 1 && program.functions.len() > 1 {
+        let (left, right) = worker_budget::join(
+            || {
+                worker_budget::join(
+                    || {
+                        let stack = crate::stack_demand::plan_physical_stack_program(frame);
+                        let termination =
+                            installation_admission::selected::verify_privileged_termination(
+                                installations.installed_entry_execution(),
+                                program,
+                            )
+                            .map_err(|error| error.to_string());
+                        let cpu = installation_admission::selected::cpu_origins::capture(program);
+                        (stack, termination, cpu)
+                    },
+                    || installation_admission::selected::fault_origins::capture(program),
+                )
+            },
+            || {
+                worker_budget::join(
+                    || {
+                        let internal_calls =
+                            crate::internal_call_plans::capture(program, layout, semantic);
+                        let boundary_settlements = crate::boundary_settlements::capture(program);
+                        let port_writes = port_writes(program);
+                        let temporary_stack = temporary_stack_bounds(program);
+                        (
+                            internal_calls,
+                            boundary_settlements,
+                            port_writes,
+                            temporary_stack,
+                        )
+                    },
+                    || {
+                        let calls = std::sync::Arc::new(crate::call_origins::capture(program));
+                        let image_origins = crate::image_origins::capture(program.functions.iter());
+                        let foreign_calls = crate::foreign_call_plans::capture(program, layout)
+                            .map(std::sync::Arc::new);
+                        (calls, image_origins, foreign_calls)
+                    },
+                )
+            },
+        );
+        let ((stack, termination, cpu), faults) = left;
+        let (
+            (internal_calls, boundary_settlements, port_writes, temporary_stack),
+            (calls, image_origins, foreign_calls),
+        ) = right;
+        let stack = stack?;
+        return Ok(physical_program::PhysicalEmissionFacts {
+            termination,
+            faults,
+            entry_cpu: std::sync::Arc::clone(&frame.entry_cpu),
+            cpu,
+            internal_calls,
+            boundary_settlements,
+            contracts: std::sync::Arc::clone(&program.contracts),
+            port_writes,
+            temporary_stack,
+            stack,
+            calls,
+            image_origins,
+            foreign_calls,
+        });
+    }
     let stack = crate::stack_demand::plan_physical_stack_program(frame)?;
     Ok(physical_program::PhysicalEmissionFacts {
         termination: installation_admission::selected::verify_privileged_termination(

@@ -1,28 +1,20 @@
 // Support module for installation-admission::selected: correlates every
 // physical instruction 1:1 with its selected instruction and classifies its
 // architectural fault category (call, memory/stack, privileged, or other).
-use super::correlate_native_instruction_sources;
-use selected_instructions::SelectedInstructionKind as Kind;
+use selected_instructions::{SelectedInstructionId, SelectedInstructionKind as Kind};
+use semantic_vocabulary::MachineId;
 
 pub fn capture(
     selected: &post_allocation_machine::PostAllocationMachineProgram,
 ) -> Result<machine_code::fault_origins::PhysicalFaultOrigins, String> {
     use machine_code::fault_origins::*;
     let physical = &selected.machine;
-    let correlated = correlate_native_instruction_sources(
-        selected,
-        physical.functions.iter().flat_map(|function| {
-            function
-                .instructions()
-                .map(move |row| (function.machine, row.instruction))
-        }),
-    )
-    .map_err(|error| error.to_string())?;
     if selected.functions.len() != physical.functions.len() {
         return Err("installed fault analysis changed its exact function roster".into());
     }
-    // Fast path: avoid allocating and sorting two machine-ID vectors when both
-    // function rosters are already aligned and strictly ascending.
+    // Fast path: when both function rosters are already aligned and strictly
+    // ascending, correlate each function directly without allocating or sorting
+    // global index tables.
     let mut aligned_strictly_ascending = true;
     let mut previous_machine = None;
     for (selected_function, physical_function) in
@@ -36,54 +28,110 @@ pub fn capture(
         }
         previous_machine = Some(selected_function.machine);
     }
-    if !aligned_strictly_ascending {
-        let mut machines: Vec<_> = selected
+    let selected_by_machine: Vec<(MachineId, usize)> = if aligned_strictly_ascending {
+        Vec::new()
+    } else {
+        let mut selected_order: Vec<_> = selected
             .functions
             .iter()
-            .map(|function| function.machine)
+            .enumerate()
+            .map(|(index, function)| (function.machine, index))
             .collect();
         let mut physical_machines: Vec<_> = physical
             .functions
             .iter()
             .map(|function| function.machine)
             .collect();
-        if machines.len() > 1 {
-            if !machines.is_sorted() {
-                machines.sort_unstable();
+        if selected_order.len() > 1 {
+            if !selected_order.is_sorted_by_key(|entry| entry.0) {
+                selected_order.sort_unstable_by_key(|entry| entry.0);
             }
             if !physical_machines.is_sorted() {
                 physical_machines.sort_unstable();
             }
         }
-        if machines != physical_machines || machines.windows(2).any(|pair| pair[0] == pair[1]) {
+        let roster_mismatch = selected_order.windows(2).any(|pair| pair[0].0 == pair[1].0)
+            || physical_machines.windows(2).any(|pair| pair[0] == pair[1])
+            || selected_order.iter().zip(physical_machines.iter()).any(
+                |(&(selected_machine, _), &physical_machine)| selected_machine != physical_machine,
+            );
+        if roster_mismatch {
             return Err("installed fault analysis changed its exact function roster".into());
         }
-    }
-    let mut correlated = correlated.into_iter();
+        selected_order
+    };
+
+    let mut selected_rows: Vec<(SelectedInstructionId, Kind)> = Vec::new();
+    let mut seen: Vec<bool> = Vec::new();
     let mut functions = Vec::with_capacity(physical.functions.len());
-    for function in &physical.functions {
-        let mut instructions = Vec::new();
-        for row in function.instructions() {
-            let (machine, instruction) = correlated
-                .next()
-                .ok_or("installed physical instruction has no exact selected source")?;
-            if machine != function.machine {
-                return Err("physical instruction changed its owning machine".into());
+    for (position, physical_function) in physical.functions.iter().enumerate() {
+        let selected_function = if aligned_strictly_ascending {
+            &selected.functions[position]
+        } else {
+            let found = selected_by_machine
+                .binary_search_by_key(&physical_function.machine, |entry| entry.0)
+                .map_err(|_| {
+                    "installed fault analysis changed its exact function roster".to_owned()
+                })?;
+            &selected.functions[selected_by_machine[found].1]
+        };
+        let function_instruction_count: usize = selected_function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum();
+        selected_rows.clear();
+        selected_rows.reserve(function_instruction_count);
+        for block in &selected_function.blocks {
+            for instruction in &block.instructions {
+                selected_rows.push((instruction.id, instruction.kind));
             }
-            let operation = classify(&instruction.kind);
+            let terminator = selected_instructions::terminator_instruction(&block.terminator);
+            selected_rows.push((terminator.id, terminator.kind));
+        }
+        if selected_rows.len() > 1 {
+            if !selected_rows.is_sorted_by_key(|entry| entry.0) {
+                selected_rows.sort_unstable_by_key(|entry| entry.0);
+            }
+            if selected_rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("installed fault analysis has duplicate selected instructions".into());
+            }
+        }
+        seen.clear();
+        seen.resize(selected_rows.len(), false);
+        let mut instructions = Vec::with_capacity(selected_rows.len());
+        let mut next_expected_index = 0usize;
+        for row in physical_function.instructions() {
+            let matched_index = if let Some(&(candidate_id, _)) =
+                selected_rows.get(next_expected_index)
+                && candidate_id == row.instruction
+            {
+                next_expected_index
+            } else {
+                selected_rows
+                    .binary_search_by_key(&row.instruction, |entry| entry.0)
+                    .map_err(|_| {
+                        "installed physical instruction has no exact selected source".to_owned()
+                    })?
+            };
+            next_expected_index = matched_index + 1;
+            if std::mem::replace(&mut seen[matched_index], true) {
+                return Err("installed physical instruction is duplicated".into());
+            }
+            let selected_kind = selected_rows[matched_index].1;
             instructions.push(PhysicalInstructionFaultOrigin {
                 instruction: row.instruction,
-                operation,
-                description: format!("{:?}", instruction.kind),
+                operation: classify(&selected_kind),
+                selected_kind,
             });
         }
+        if instructions.len() != selected_rows.len() {
+            return Err("installed physical closure omits a selected instruction".into());
+        }
         functions.push(PhysicalFunctionFaultOrigins {
-            machine: function.machine,
+            machine: physical_function.machine,
             instructions,
         });
-    }
-    if correlated.next().is_some() {
-        return Err("installed physical closure omits a selected instruction".into());
     }
     Ok(PhysicalFaultOrigins {
         psi: selected.psi,
