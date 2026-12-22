@@ -57,12 +57,14 @@ impl<'a> PermissionStates<'a> {
             .map(|row| (row.id, PermissionSlot::default()))
             .collect();
         machines.sort_unstable_by_key(|row| row.0);
+        let budget = (BASE_POSITIONS + RESERVED_POSITIONS)
+            .max(machines.len().saturating_mul(256).min(8 * 1024 * 1024));
         Self {
             rows,
             types: analysis.dataflow.types,
             owner: analysis.dataflow.shared,
             machines,
-            remaining: AtomicUsize::new(BASE_POSITIONS + RESERVED_POSITIONS),
+            remaining: AtomicUsize::new(budget),
         }
     }
 
@@ -74,6 +76,16 @@ impl<'a> PermissionStates<'a> {
     #[cfg(test)]
     pub(crate) fn exhaust_base(&mut self) {
         *self.remaining.get_mut() = RESERVED_POSITIONS;
+    }
+}
+
+impl Drop for PermissionStates<'_> {
+    fn drop(&mut self) {
+        if self.machines.len() >= 256 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            let machines = std::mem::take(&mut self.machines);
+            machines.into_par_iter().for_each(drop);
+        }
     }
 }
 

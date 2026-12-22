@@ -430,10 +430,35 @@ impl DescriptorRowFamily {
             return;
         }
         self.identity = RowFamilyIdentity::next();
-        for &slot in slots {
-            if let Some(entry) = self.by_slot.get_mut(slot) {
-                *entry = OnceLock::new();
+        if worker_budget::current_workers() > 1 && slots.len() >= 64 {
+            use worker_budget::prelude::*;
+            let mut evicted = Vec::with_capacity(slots.len());
+            for &slot in slots {
+                if let Some(entry) = self.by_slot.get_mut(slot)
+                    && entry.get().is_some()
+                {
+                    evicted.push(std::mem::replace(entry, OnceLock::new()));
+                }
             }
+            if evicted.len() >= 64 {
+                evicted.into_par_iter().for_each(drop);
+            }
+        } else {
+            for &slot in slots {
+                if let Some(entry) = self.by_slot.get_mut(slot) {
+                    *entry = OnceLock::new();
+                }
+            }
+        }
+    }
+}
+
+impl Drop for DescriptorRowFamily {
+    fn drop(&mut self) {
+        if self.by_slot.len() >= 256 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            let entries = std::mem::take(&mut self.by_slot);
+            entries.into_vec().into_par_iter().for_each(drop);
         }
     }
 }
