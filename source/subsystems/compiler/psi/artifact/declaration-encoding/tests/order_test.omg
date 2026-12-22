@@ -1,0 +1,70 @@
+use terms/proposition_table.omg as prop;
+use terms/order.omg;
+use error.omg as err;
+use wire.omg as w;
+
+public trait OrderTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    bytes: @[u8],
+    status: u8
+)
+    crashes? Trap {
+    mutable reader: |w|::WireReader;
+    let statement: |prop|::Statement = |prop|::read(@mutable reader, bytes);
+    match statement.status == |err|::CODEC_OK && reader.offset == bytes.length && |order|::validate(bytes, statement) == status {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_order_uses_scalar_identity_bytes()
+    satisfies OrderTests::run
+    crashes? Trap {
+    check("\x01\0\0\0\x04\x01\0\0\0\x02\0\x01\0\0\0\x02\x01", |err|::CODEC_OK);
+    check("\x01\0\0\0\x04\x01\0\0\0\x02\x01\x01\0\0\0\x02\0", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check("\x01\0\0\0\x05\x01\0\0\0\x02\x01\x01\0\0\0\x02\0", |err|::CODEC_OK);
+}
+
+public machine test_order_requires_flat_connectives()
+    satisfies OrderTests::run
+    crashes? Trap {
+    check("\x03\0\0\0\x01\x02\x07\x02\0\0\0\0\0\0\0\x01\0\0\0", |err|::CODEC_OK);
+    check("\x03\0\0\0\x02\x01\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check("\x03\0\0\0\x01\x07\x01\0\0\0\0\0\0\0\x07\x01\0\0\0\x01\0\0\0", |err|::CODEC_ERR_NESTED_CONJUNCTION);
+    check("\x03\0\0\0\x01\x0a\x01\0\0\0\0\0\0\0\x0a\x01\0\0\0\x01\0\0\0", |err|::CODEC_ERR_NESTED_DISJUNCTION);
+}
+
+public machine test_order_rebases_child_handles()
+    satisfies OrderTests::run
+    crashes? Trap {
+    // Two wrappers use distinct absolute handles. Equal inner terms still repeat.
+    check("\x05\0\0\0\x01\x18\0\0\0\0\x01\x18\x02\0\0\0\x07\x02\0\0\0\x01\0\0\0\x03\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check("\x05\0\0\0\x01\x18\0\0\0\0\x01\x1a\x02\0\0\0\x07\x02\0\0\0\x01\0\0\0\x03\0\0\0", |err|::CODEC_OK);
+    // The single-row falsehood comes before a two-row wrapper of truth.
+    check("\x04\0\0\0\x02\x01\x18\x01\0\0\0\x07\x02\0\0\0\0\0\0\0\x02\0\0\0", |err|::CODEC_OK);
+}
+
+public machine test_ieee_field_order_uses_identity_and_path_values()
+    satisfies OrderTests::run
+    crashes? Trap {
+    // Roots 255 and 256 sort numerically. The same applies to field identities.
+    check("\x01\0\0\0\x0b\x01\x01\xff\0\0\0\0\0\0\0\x01\0\0\0\x04\0\x01\0\0\0\0\0\0\x01\0\0\0\x04", |err|::CODEC_OK);
+    check("\x01\0\0\0\x0b\x01\x01\0\x01\0\0\0\0\0\0\x01\0\0\0\x04\xff\0\0\0\0\0\0\0\x01\0\0\0\x04", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check(
+        "\x01\0\0\0\x0b\x02\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\x01\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\xff\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_NON_CANONICAL_ORDER
+    );
+    check("\x01\0\0\0\x0b\x02\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\xff\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\x01\0\0\0\0\0\0", |err|::CODEC_OK);
+    check(
+        "\x01\0\0\0\x0b\x01\x01\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_NON_CANONICAL_ORDER
+    );
+    check("\x01\0\0\0\x0b\x01\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x04", |err|::CODEC_OK);
+    check("\x01\0\0\0\x0b\x03\x01\0\x01\0\0\0\0\0\0\x01\0\0\0\x04\xff\0\0\0\0\0\0\0\x01\0\0\0\x04", |err|::CODEC_OK);
+}

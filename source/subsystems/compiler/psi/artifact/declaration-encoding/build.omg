@@ -1,3 +1,4 @@
+use tests/order_test.omg;
 use {omega}/build/dependency.omg;
 use declaration_encoding_test.omg as detest;
 use tests/integer_types_crash_routes_test.omg as ictest;
@@ -16,4 +17,5 @@ machine build(
     _ = builder.tests.group::<|prtest|::PlacesResultsTests::run>();
     _ = builder.tests.group::<|invtest|::InvocationsTests::run>();
     _ = builder.tests.group::<|fctest|::FinalCodecsTests::run>();
+    _ = builder.tests.group::<|order_test|::OrderTests::run>();
 }

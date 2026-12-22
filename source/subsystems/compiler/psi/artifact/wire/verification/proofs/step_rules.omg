@@ -1,6 +1,7 @@
 // Check the statement produced by a proof step while its premises
 // are live. Citation normalization and further arithmetic rules remain
 // separate obligations for full proof admission.
+use {psi_declaration_encoding}/terms/order.omg;
 use verification/proofs/equality_and_order.omg as relation;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rule;
 use {psi_declaration_encoding}/terms/proposition_table.omg as prop;
@@ -17,11 +18,11 @@ public machine conclusions_match(
         tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_TRUTH as u64) -> premises.length == 0 && conclusion.tag == |prop|::TRUTH,
         |relation|::checks(tag, index) -> |relation|::conclusions_match(bytes, tag, index, premises, conclusion),
         tag == |rule|::RULE_CONJUNCTION_INTRODUCTION ->
-            conclusion.tag == |prop|::CONJUNCTION && conclusion.children == premises.length && |prop|::matches_children(bytes, conclusion, 0, premises),
+            conclusion.tag == |prop|::CONJUNCTION && conclusion.children == premises.length && |order|::matches_children(bytes, conclusion, 0, premises),
         tag == |rule|::RULE_CONJUNCTION_ELIMINATION ->
             premises.length == 1 && premises[0].tag == |prop|::CONJUNCTION && selected(bytes, premises[0], index, conclusion),
         tag == |rule|::RULE_DISJUNCTION_INTRODUCTION ->
-            premises.length == 1 && conclusion.tag == |prop|::DISJUNCTION && |prop|::matches_children(bytes, conclusion, index, premises),
+            premises.length == 1 && conclusion.tag == |prop|::DISJUNCTION && |order|::matches_children(bytes, conclusion, index, premises),
         tag == |rule|::RULE_DISJUNCTION_ELIMINATION ->
             premises.length != 0 && premises[0].tag == |prop|::DISJUNCTION && premises[0].children == premises.length - 1 && branches_match(
                 bytes,
@@ -30,13 +31,13 @@ public machine conclusions_match(
                 1
             ),
         tag == |rule|::RULE_IMPLICATION_INTRODUCTION ->
-            premises.length == 1 && conclusion.tag == |prop|::IMPLICATION && |prop|::matches_children(bytes, conclusion, 1, premises),
+            premises.length == 1 && conclusion.tag == |prop|::IMPLICATION && |order|::matches_children(bytes, conclusion, 1, premises),
         tag == |rule|::RULE_IMPLICATION_ELIMINATION ->
             match premises.length == 2 {
                 false -> false,
                 true -> {
                     let parts: [|prop|::Statement; 2] = [premises[1], conclusion];
-                    premises[0].tag == |prop|::IMPLICATION && |prop|::matches_children(bytes, premises[0], 0, @parts[..])
+                    premises[0].tag == |prop|::IMPLICATION && |order|::matches_children(bytes, premises[0], 0, @parts[..])
                 }
             },
         _ -> |rule|::proof_rule_layout(tag).payload != |rule|::PAYLOAD_INVALID
@@ -49,7 +50,7 @@ public machine conclusions_match(
         child: |prop|::Statement
     ) -> bool8 {
         let expected: [|prop|::Statement; 1] = [child];
-        |prop|::matches_children(bytes, parent, index, @expected[..])
+        |order|::matches_children(bytes, parent, index, @expected[..])
     }
 
     machine branches_match(

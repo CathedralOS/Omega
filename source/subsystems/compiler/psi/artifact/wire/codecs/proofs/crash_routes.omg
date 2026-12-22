@@ -1,6 +1,7 @@
 // CrashRouteBucket lists in callable, machine and operation contracts.
 // Retain the previous proposition in the original bytes. Every predicate
 // goes through the same postorder table reader as a contract clause.
+use {psi_declaration_encoding}/terms/order.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -91,8 +92,9 @@ machine guards(
                     },
                 guard.value == |tags|::CRASH_GUARD_PREDICATE -> {
                     let predicate: |propositions|::Statement = |propositions|::read(reader, bytes);
+                    let status: u8 = |order|::validate(bytes, predicate);
                     transition {
-                        predicate.status != |codec|::CODEC_OK -> predicate.status,
+                        status != |codec|::CODEC_OK -> status,
                         previous.rows != 0 && !ordered(bytes, previous, predicate) -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                         _ -> guards(reader, bytes, remaining - 1, predicate)
                     }
