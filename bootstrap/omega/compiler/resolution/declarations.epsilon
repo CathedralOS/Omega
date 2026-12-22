@@ -204,12 +204,24 @@ machine OmegaScalarCompiler::read_query(@mutable self, source: @[u8], start: i32
     }
 }
 
+// Declaration and import spans usually come from the loaded file. In a
+// pooled parse the cursor can be elsewhere, so check the actual half-open
+// interval before using its ordinal. Valid source ranges never overlap.
+machine OmegaParser::reference_unit(@mutable self, offset: i32) -> i32 {
+    let unit: i32 = self.unit_index;
+    transition (unit >= 0) && (unit < self.sources.unit_count) &&
+        (self.sources.units[unit].start <= offset) && (offset < self.sources.units[unit].end) {
+        true -> unit
+        _ -> self.sources.unit_at(offset)
+    }
+}
+
 // File qualifiers select from the exact imported file. A bare declaration
 // name belongs to the source unit containing that occurrence.
 machine OmegaScalarCompiler::resolve_declaration(
     @mutable self, source: @[u8], start: i32, end: i32, kind: OmegaDeclarationKind
 ) -> i32 {
-    let unit: i32 = self.parser.sources.unit_at(start);
+    let unit: i32 = self.parser.reference_unit(start);
     transition (unit >= 0) && (start >= 0) && (start < end) && (end <= source.len) {
         true -> reference(unit)
         _ -> -1
@@ -252,7 +264,7 @@ machine OmegaScalarCompiler::validate_imports(@mutable self, source: @[u8], buil
         }
     }
     machine address(index: i32, previous_owner: i32, first: i32, row: OmegaUseSyntax) {
-        let owner: i32 = self.parser.sources.unit_at(row.start);
+        let owner: i32 = self.parser.reference_unit(row.start);
         transition owner >= 0 {
             true -> target(index, previous_owner, first, row, owner, self.imported_file(source, row, owner))
             _ -> fail(row.start)
