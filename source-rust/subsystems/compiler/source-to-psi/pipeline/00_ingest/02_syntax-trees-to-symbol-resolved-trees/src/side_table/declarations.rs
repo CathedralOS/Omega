@@ -108,8 +108,7 @@ pub(super) fn index_scoped_aliases(
                 match bundled {
                     hardware @ (BundledFile::CoreX86_64 | BundledFile::CoreAarch64)
                         if source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
-                                == Some(hardware) =>
+                            && source_map.bundled_core_file(file.source_id) == Some(hardware) =>
                     {
                         let module = symbols.ensure_source_module(file.source_id);
                         symbols.cpu_feature_modules.push((module, hardware));
@@ -117,7 +116,7 @@ pub(super) fn index_scoped_aliases(
                     BundledFile::CoreReflect
                         if file.dependency_scope == source_provenance::DependencyScope::Build
                             && source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
+                            && source_map.bundled_core_file(file.source_id)
                                 == Some(BundledFile::CoreReflect) =>
                     {
                         let module = symbols.ensure_source_module(file.source_id);
@@ -125,7 +124,7 @@ pub(super) fn index_scoped_aliases(
                     }
                     BundledFile::CoreLayout
                         if source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
+                            && source_map.bundled_core_file(file.source_id)
                                 == Some(BundledFile::CoreLayout) =>
                     {
                         let module = symbols.ensure_source_module(file.source_id);
@@ -133,7 +132,7 @@ pub(super) fn index_scoped_aliases(
                     }
                     BundledFile::CoreCodeLayout
                         if source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
+                            && source_map.bundled_core_file(file.source_id)
                                 == Some(BundledFile::CoreCodeLayout) =>
                     {
                         let module = symbols.ensure_source_module(file.source_id);
@@ -141,7 +140,7 @@ pub(super) fn index_scoped_aliases(
                     }
                     BundledFile::CoreExternalBinding
                         if source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
+                            && source_map.bundled_core_file(file.source_id)
                                 == Some(BundledFile::CoreExternalBinding) =>
                     {
                         sink.side_table
@@ -150,14 +149,14 @@ pub(super) fn index_scoped_aliases(
                     }
                     BundledFile::CoreProcessExit
                         if source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
+                            && source_map.bundled_core_file(file.source_id)
                                 == Some(BundledFile::CoreProcessExit) =>
                     {
                         sink.side_table.core_exit_sources.push(file.source_id);
                     }
                     BundledFile::CoreFloatOperations
                         if source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
+                            && source_map.bundled_core_file(file.source_id)
                                 == Some(BundledFile::CoreFloatOperations) =>
                     {
                         sink.side_table
@@ -166,7 +165,7 @@ pub(super) fn index_scoped_aliases(
                     }
                     BundledFile::CoreProcessExitNative
                         if source_map.source_is_selected(file.source_id)
-                            && crate::source_symbols::recognize_bundled_core_file(file)
+                            && source_map.bundled_core_file(file.source_id)
                                 == Some(BundledFile::CoreProcessExitNative) =>
                     {
                         sink.side_table
@@ -176,11 +175,19 @@ pub(super) fn index_scoped_aliases(
                     _ => {}
                 }
             }
-            if file.path == std::path::Path::new(prelude_root) {
+            // Most files sit under an absolute package root and cannot be Build
+            // prelude sources, so compare the leading bytes before components.
+            let maybe_prelude = file
+                .path
+                .as_os_str()
+                .as_encoded_bytes()
+                .starts_with(prelude_root.as_bytes());
+            if maybe_prelude && file.path == std::path::Path::new(prelude_root) {
                 let prelude_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_build_prelude_module(prelude_scope);
                 sink.side_table.prelude_sources.push(file.source_id);
-            } else if source_admission::source_identity::is_build_prelude_path(&file.path)
+            } else if maybe_prelude
+                && source_admission::source_identity::is_build_prelude_path(&file.path)
                 && let Some(namespace) = file
                     .path
                     .parent()
@@ -216,7 +223,7 @@ pub(super) fn index_scoped_aliases(
             if !source_map.source_is_selected(file.source_id) {
                 continue;
             }
-            let core = crate::source_symbols::recognize_bundled_core_file(file);
+            let core = source_map.bundled_core_file(file.source_id);
             if let Some(
                 file_kind @ (BundledFile::CoreReflect
                 | BundledFile::CoreAtomic
@@ -342,9 +349,11 @@ pub(super) fn index_scoped_aliases(
                 continue;
             }
             for product_file in source_map.files() {
+                // Every Build file visits every Product file. Identity settles
+                // almost all pairs, so compare it before path components.
                 if product_file.dependency_scope == source_provenance::DependencyScope::Product
-                    && product_file.package_root == build_file.package_root
                     && product_file.package_identity == build_file.package_identity
+                    && product_file.package_root == build_file.package_root
                 {
                     let product_scope = symbols.ensure_source_module(product_file.source_id);
                     symbols.add_build_package_product_module(build_file.source_id, product_scope);

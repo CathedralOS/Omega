@@ -4,7 +4,7 @@ use super::ResolveSink;
 use super::declarations::item_source_id;
 use super::symbols::{
     NS_CONFORMANCE, NS_DOMAIN, NS_FIELD, NS_MATHEMATICAL, NS_TYPE, NS_VALUE, QualifiedNameLookup,
-    SideTableSymbolIndex, SideTableSymbolKind, contains_double_colon,
+    SideTableSymbolIndex, SideTableSymbolKind, contains_double_colon, names_file_alias,
     with_identifier_path_segments, with_prefix_and_str_path_segments, with_str_path_segments,
 };
 use crate::source_symbols::is_builtin_type_spelling;
@@ -4041,7 +4041,11 @@ fn product_description_operation(
     {
         return None;
     }
-    let alias = semantic_vocabulary::SourceLocator::parse(call.target.as_str(ast))?.alias?;
+    let target = call.target.as_str(ast);
+    if !names_file_alias(target) {
+        return None;
+    }
+    let alias = semantic_vocabulary::SourceLocator::parse(target)?.alias?;
     if symbols
         .lookup_file_alias(sink.side_table, source_id, alias)?
         .target_scope
@@ -4095,8 +4099,9 @@ fn product_description_operation(
         return None;
     }
     let first_text = members.first()?.as_str(ast);
-    if let Some(alias) =
-        semantic_vocabulary::SourceLocator::parse(first_text).and_then(|locator| locator.alias)
+    if names_file_alias(first_text)
+        && let Some(alias) =
+            semantic_vocabulary::SourceLocator::parse(first_text).and_then(|locator| locator.alias)
     {
         if let Some(binding) = symbols.lookup_file_alias(sink.side_table, source_id, alias)
             && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id)
@@ -4278,6 +4283,7 @@ fn resolve_call_expression(
         && call.target_is_static
         && !call.receiver.is_valid()
         && !symbols.build_reflection_modules.is_empty()
+        && names_file_alias(call.target.as_str(ast))
         && semantic_vocabulary::SourceLocator::parse(call.target.as_str(ast))
             .is_some_and(|locator| locator.alias.is_some());
     if !possible_query {
