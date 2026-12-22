@@ -199,19 +199,15 @@ impl ParallelBitmaskScratch {
     }
 }
 
-/// Builds a 1-bit/byte [`BitmaskTokenIndex`] for `source`, reusing `scratch`.
-pub fn index_unit_bitmask_reusing<'source>(
-    source: &'source str,
-    scratch: &mut BitmaskTokenScratch,
-) -> Result<BitmaskTokenIndex<'source>, LexError> {
-    let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
+/// Scans `source` into 1-bit/byte 64-byte chunk token-start bitmasks in `starts_masks`
+/// and returns the exact total token count.
+pub(crate) fn scan_unit_bitmask_into(
+    source: &str,
+    starts_masks: &mut Vec<u64>,
+) -> Result<usize, LexError> {
     starts_masks.clear();
     if source.is_empty() {
-        return Ok(BitmaskTokenIndex {
-            source,
-            starts_masks,
-            token_count: 0,
-        });
+        return Ok(0);
     }
     let chunk_count = source.len().div_ceil(64);
     starts_masks.reserve(chunk_count);
@@ -220,7 +216,7 @@ pub fn index_unit_bitmask_reusing<'source>(
         all(target_arch = "aarch64", target_endian = "little"),
         target_arch = "x86_64"
     ))]
-    let fast_scan_result = scan_bitmask_into_buf_fast(source, &mut starts_masks);
+    let fast_scan_result = scan_bitmask_into_buf_fast(source, starts_masks);
     #[cfg(not(any(
         all(target_arch = "aarch64", target_endian = "little"),
         target_arch = "x86_64"
@@ -231,7 +227,7 @@ pub fn index_unit_bitmask_reusing<'source>(
 
     let scan_result = match fast_scan_result {
         Ok(None) => scan_split_radix_chunks(source, |chunk_index, mask| {
-            simd::write_reserved_mask_slot(&mut starts_masks, chunk_index, mask);
+            simd::write_reserved_mask_slot(starts_masks, chunk_index, mask);
         }),
         Ok(Some(count)) => Ok(count),
         Err(error) => Err(error),
@@ -239,15 +235,29 @@ pub fn index_unit_bitmask_reusing<'source>(
 
     match scan_result {
         Ok(token_count) => {
-            simd::set_initialized_mask_count(&mut starts_masks, chunk_count);
-            Ok(BitmaskTokenIndex {
-                source,
-                starts_masks,
-                token_count,
-            })
+            simd::set_initialized_mask_count(starts_masks, chunk_count);
+            Ok(token_count)
         }
         Err(err) => {
             starts_masks.clear();
+            Err(err)
+        }
+    }
+}
+
+/// Builds a 1-bit/byte [`BitmaskTokenIndex`] for `source`, reusing `scratch`.
+pub fn index_unit_bitmask_reusing<'source>(
+    source: &'source str,
+    scratch: &mut BitmaskTokenScratch,
+) -> Result<BitmaskTokenIndex<'source>, LexError> {
+    let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
+    match scan_unit_bitmask_into(source, &mut starts_masks) {
+        Ok(token_count) => Ok(BitmaskTokenIndex {
+            source,
+            starts_masks,
+            token_count,
+        }),
+        Err(err) => {
             scratch.starts_masks = starts_masks;
             Err(err)
         }
@@ -732,170 +742,6 @@ pub(crate) fn byte_balanced_ranges<'batch>(
         remaining_bytes = remaining_bytes.saturating_sub(batch_bytes);
         first..next_source
     })
-}
-
-/// Shared 64-byte scanner for `BitmaskTokenIndex` and `SimdCompactOffsets`.
-/// A `None` result tells the caller to discard the emitted masks and rescan
-/// with scalar radix boundaries.
-#[inline(always)]
-pub(crate) fn scan_bitmask_chunks<F>(
-    source: &str,
-    mut emit_chunk: F,
-) -> Result<Option<usize>, LexError>
-where
-    F: FnMut(usize, u64),
-{
-    if source.starts_with('\u{feff}') {
-        return Ok(None);
-    }
-    let bytes = source.as_bytes();
-    let len = bytes.len();
-    if len == 0 {
-        return Ok(Some(0));
-    }
-
-    let full_chunks = len / 64;
-    let mut token_count = 0usize;
-    let mut previous_whitespace_carry: u64 = 0;
-    let mut previous_identifier_continuation_carry: u64 = 0;
-    let mut previous_multibyte_punctuation_carry: u64 = 0;
-    let mut previous_colon_carry: u64 = 0;
-    let mut pending_end: usize = 0;
-
-    let mut chunk_idx = 0usize;
-    while chunk_idx < full_chunks {
-        let chunk_start = chunk_idx * 64;
-        let chunk_end = chunk_start + 64;
-
-        // Entire 64-byte chunk lies inside an active comment or string literal: zero SIMD work.
-        if pending_end >= chunk_end {
-            emit_chunk(chunk_idx, 0);
-            previous_whitespace_carry = 0;
-            previous_identifier_continuation_carry = 0;
-            previous_multibyte_punctuation_carry = 0;
-            previous_colon_carry = 0;
-            chunk_idx += 1;
-            continue;
-        }
-
-        let chunk: &[u8; 64] = bytes[chunk_start..chunk_end]
-            .try_into()
-            .expect("aligned 64-byte chunk");
-        let m = simd::classify_chunk64_sol(chunk);
-
-        let boundary_mm =
-            (previous_multibyte_punctuation_carry & ((m.maybe_multi | m.ident_cont) & 1)) != 0
-                && (is_maybe_multi_non_colon(bytes[chunk_start])
-                    || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
-        let boundary_float = (previous_identifier_continuation_carry & (m.maybe_multi & 1)) != 0
-            && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
-
-        if pending_end <= chunk_start && !m.has_complex && !boundary_mm && !boundary_float {
-            let ws_starts = m.ws & !((m.ws << 1) | previous_whitespace_carry);
-            let id_starts =
-                m.ident_cont & !((m.ident_cont << 1) | previous_identifier_continuation_carry);
-            let mut starts = ws_starts | id_starts | !(m.ws | m.ident_cont);
-
-            // Branchless `::` resolution (including across the 64-byte chunk boundary!).
-            // `previous_colon_carry` is 1 iff byte 63 of the previous chunk was a standalone `:`.
-            let col_merged_0 = previous_colon_carry & (m.colon & 1);
-            starts &= !col_merged_0;
-            let eff_colon = m.colon & !col_merged_0;
-            let cc = eff_colon & (eff_colon >> 1);
-            if (cc & (cc >> 1)) == 0 {
-                starts &= !(cc << 1);
-            } else {
-                fixup_colon_runs(eff_colon, &mut starts);
-            }
-
-            let mm_pair = m.maybe_multi & (m.maybe_multi >> 1);
-            if mm_pair != 0 {
-                fixup_mm_pairs(bytes, chunk_start, mm_pair, &mut starts, &mut pending_end);
-            }
-
-            if m.has_digit {
-                if (m.maybe_multi & ((m.ident_cont >> 1) | (m.ident_cont << 1))) != 0 {
-                    fixup_floats_in_chunk(
-                        source,
-                        chunk_start,
-                        m.ident_cont,
-                        m.maybe_multi,
-                        &mut starts,
-                        &mut pending_end,
-                    );
-                }
-                if has_split_radix_in_chunk(source, chunk_start, starts) {
-                    return Ok(None);
-                }
-            }
-
-            if pending_end > chunk_end {
-                previous_whitespace_carry = 0;
-                previous_identifier_continuation_carry = 0;
-                previous_multibyte_punctuation_carry = 0;
-                previous_colon_carry = 0;
-            } else {
-                previous_whitespace_carry = m.ws >> 63;
-                previous_identifier_continuation_carry = m.ident_cont >> 63;
-                previous_multibyte_punctuation_carry = (m.maybe_multi & starts) >> 63;
-                previous_colon_carry = (m.colon & starts) >> 63;
-            }
-
-            token_count += starts.count_ones() as usize;
-            emit_chunk(chunk_idx, starts);
-            chunk_idx += 1;
-            continue;
-        }
-
-        // SIMD-masked path for chunks containing comments, strings, `/`, `#`, boundary tokens,
-        // or resuming mid-chunk: masks out interior comment/string bytes and reuses `m` directly.
-        let (
-            starts,
-            next_whitespace_carry,
-            next_identifier_continuation_carry,
-            next_multibyte_punctuation_carry,
-            next_colon_carry,
-        ) = process_masked_chunk(
-            source,
-            chunk_start,
-            chunk,
-            m,
-            previous_whitespace_carry,
-            previous_identifier_continuation_carry,
-            previous_colon_carry,
-            boundary_mm,
-            boundary_float,
-            &mut pending_end,
-        )?;
-        previous_whitespace_carry = next_whitespace_carry;
-        previous_identifier_continuation_carry = next_identifier_continuation_carry;
-        previous_multibyte_punctuation_carry = next_multibyte_punctuation_carry;
-        previous_colon_carry = next_colon_carry;
-        if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
-            return Ok(None);
-        }
-        token_count += starts.count_ones() as usize;
-        emit_chunk(chunk_idx, starts);
-        chunk_idx += 1;
-    }
-
-    // Final partial chunk (`len % 64` bytes, 1..64 bytes).
-    let tail_start = full_chunks * 64;
-    if tail_start < len {
-        let (starts, _, _, _) = scan_tail_chunk(
-            source,
-            tail_start,
-            len,
-            previous_whitespace_carry,
-            previous_identifier_continuation_carry,
-            previous_multibyte_punctuation_carry | previous_colon_carry,
-            &mut pending_end,
-        )?;
-        token_count += starts.count_ones() as usize;
-        emit_chunk(full_chunks, starts);
-    }
-
-    Ok(Some(token_count))
 }
 
 #[cold]

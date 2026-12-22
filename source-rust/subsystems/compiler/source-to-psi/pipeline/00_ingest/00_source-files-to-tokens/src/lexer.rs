@@ -4,14 +4,12 @@
 // (`simd_compact`)—plus a stack-buffered `PullTokenCursor` (`pull_cursor`) for streaming
 // declaration batches directly into Stage 01 parsing.
 //
-// In `ByteScanner::fill_tokens`, we slide a 72-byte window (64 payload bytes plus 8 bytes
-// of lookahead so unaligned `u64` loads never cross the slice end) through `prepare_chunk`.
-// `simd::classify_chunk64` builds byte-class bitmasks in vector registers, pre-merges
-// unambiguous two-byte punctuation (`::`, `->`, `==`, `+=`, etc.) into `starts`, and drains
-// clean chunks 4 tokens per iteration using `FAST_TOKEN_KIND_U8` (256-byte direct table) and
-// the 128-entry prefix table in `compact_prefixes`. Chunks containing strings, comments,
-// floats, radix literals, or cross-boundary tokens route through `scan_chunk_with_complex_compact`,
-// and any remaining `< 72`-byte tail finishes in `fill_tokens_scalar_compact`.
+// All three representations share the same Stage 1 SIMD scanner (`bitmask_index::scan_unit_bitmask_into`),
+// which emits exact 64-byte chunk token-start bitmasks at 6+ GiB/s (AVX-512 VBMI / AVX2 / NEON).
+// `SimdCompactOffsets` and `TokenStream` then compact those bitmasks into `u32` byte offsets via
+// hoisted `simd::compact_masks_into` (register `vpcompressd` on AVX-512, LUT shuffle on SSSE3/NEON),
+// and `TokenStream` populates its 1-byte `CompactTokenKind` column in a 4-wide zero-bounds-check pass
+// (`simd::fill_kinds_from_starts`) backed by `FAST_TOKEN_KIND_U8` and `compact_prefixes`.
 
 // Scope boundary: source loading has already refused non-UTF-8 bytes, so this crate operates
 // strictly on `&str`. We recognize token boundaries, decode quoted byte escapes, and reject
@@ -51,22 +49,165 @@ pub use simd_compact::{
     lex_units_simd_compact_offsets_parallel_reusing,
 };
 
+use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use compact_prefixes::{
-    FAST_TOKEN_KIND_U8, classify_ident_or_keyword, is_punctuation_pair, resolve_fast_kind_compact,
+    FAST_TOKEN_KIND_U8, FAST_TOKEN_KIND_WITH_SPECIAL, SPECIAL_WIDE_FIRST,
+    classify_ident_or_keyword, classify_ident_or_keyword_compact, classify_punct_pair_compact,
+    resolve_fast_kind_from_word,
 };
 use diagnostics::{Diagnostic, LexRefusalKind};
 use source_text::{SourcePosition, Span};
 use tokens::{
-    CommentKind, CompactTokenKind, IntegerLiteralKind, NumericBase, NumericLiteralKind,
-    PunctuationKind, TokenKind, TokenScratch, TokenStream,
+    CommentKind, CompactTokenKind, DecodedLiteralEntry, IntegerLiteralKind, NumericBase,
+    NumericLiteralKind, PunctuationKind, TokenKind, TokenScratch, TokenStream,
 };
 
-// Across source/ files over 512 bytes the 95th percentile is one token
-// per 3.32 bytes. Leave four spare slots for the SIMD drain.
-fn token_capacity(source_bytes: usize) -> usize {
+thread_local! {
+    static STAGE1_START_MASKS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+const COMPACT_DEC_INT: u8 = CompactTokenKind::from_token_kind(TokenKind::NumericLiteral(
+    NumericLiteralKind::Integer(IntegerLiteralKind {
+        base: NumericBase::Decimal,
+        empty_digits: false,
+        has_suffix: false,
+    }),
+))
+.0;
+
+const COMPACT_DEC_INT_SUFFIX: u8 = CompactTokenKind::from_token_kind(TokenKind::NumericLiteral(
+    NumericLiteralKind::Integer(IntegerLiteralKind {
+        base: NumericBase::Decimal,
+        empty_digits: false,
+        has_suffix: true,
+    }),
+))
+.0;
+
+// Across source/ files over 512 bytes the 95th percentile is one token per 3.32 bytes.
+pub(crate) fn token_capacity(source_bytes: usize) -> usize {
     (source_bytes / 3 + 4).max(16)
+}
+
+#[inline(always)]
+fn classify_number_compact(source: &str, bytes: &[u8], start: usize, end: usize) -> u8 {
+    let first = bytes[start];
+    if first != b'.' && !(first == b'0' && matches!(bytes[start + 1] | 0x20, b'b' | b'o' | b'x')) {
+        let mut cursor = start + 1;
+        while cursor < end {
+            let byte = bytes[cursor];
+            if !byte.is_ascii_digit() && byte != b'_' {
+                break;
+            }
+            cursor += 1;
+        }
+        if cursor == end {
+            return COMPACT_DEC_INT;
+        }
+        let next = bytes[cursor];
+        if next != b'.' && (next | 0x20) != b'e' {
+            return COMPACT_DEC_INT_SUFFIX;
+        }
+    }
+    let mut scanner = ByteScanner::at(source, start + 1);
+    CompactTokenKind::from_token_kind(scanner.scan_number(first)).0
+}
+
+#[inline(always)]
+fn classify_multi_punct_or_comment_compact(
+    source: &str,
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    width: usize,
+) -> u8 {
+    let first = bytes[start];
+    if first == b'/' {
+        let second = bytes[start + 1];
+        if second == b'/' {
+            return CompactTokenKind::COMMENT_LINE;
+        }
+        if second == b'*' {
+            return CompactTokenKind::COMMENT_BLOCK;
+        }
+    }
+    if first == b'.' {
+        if width == 2 && bytes[start + 1] == b'.' {
+            return CompactTokenKind::encode_punctuation(PunctuationKind::DotDot);
+        }
+        if width == 3 && bytes[start + 1] == b'.' && bytes[start + 2] == b'=' {
+            return CompactTokenKind::encode_punctuation(PunctuationKind::DotDotEqual);
+        }
+        return classify_number_compact(source, bytes, start, end);
+    }
+    if width == 2 {
+        let pair = u16::from_le_bytes([first, bytes[start + 1]]);
+        return classify_punct_pair_compact(pair);
+    }
+    match bytes[start + 2] {
+        b'%' => CompactTokenKind::encode_punctuation(PunctuationKind::LessLessWrapping),
+        b'|' => CompactTokenKind::encode_punctuation(PunctuationKind::LessLessSaturating),
+        b'!' => CompactTokenKind::encode_punctuation(PunctuationKind::LessLessTrapping),
+        _ => unreachable!("Stage 1 only emits valid 3-byte punctuation"),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn decode_string_token(
+    source: &str,
+    bytes: &[u8],
+    token_index: usize,
+    start: usize,
+    end: usize,
+    decoded_entries: &mut Vec<DecodedLiteralEntry>,
+    decoded_bytes: &mut Option<Arc<Vec<u8>>>,
+) -> u8 {
+    let out = Arc::make_mut(decoded_bytes.get_or_insert_with(|| Arc::new(Vec::new())));
+    let inner = &bytes[start + 1..end - 1];
+    if simd::find_byte(b'\\', inner).is_none() {
+        out.extend_from_slice(inner);
+    } else {
+        let mut scanner = ByteScanner::at(source, start + 1);
+        let decoded = scanner.scan_quoted(start, out);
+        debug_assert!(decoded.is_ok());
+    }
+    decoded_entries.push(DecodedLiteralEntry {
+        token_index: token_index as u32,
+        byte_end: out.len() as u32,
+    });
+    CompactTokenKind::STRING_LITERAL
+}
+
+#[inline(always)]
+fn classify_special_wide_token(
+    source: &str,
+    bytes: &[u8],
+    token_index: usize,
+    start: usize,
+    end: usize,
+    first: u8,
+    decoded_entries: &mut Vec<DecodedLiteralEntry>,
+    decoded_bytes: &mut Option<Arc<Vec<u8>>>,
+) -> u8 {
+    if first.is_ascii_digit() {
+        return classify_number_compact(source, bytes, start, end);
+    }
+    if first == b'"' {
+        return decode_string_token(
+            source,
+            bytes,
+            token_index,
+            start,
+            end,
+            decoded_entries,
+            decoded_bytes,
+        );
+    }
+    classify_multi_punct_or_comment_compact(source, bytes, start, end, end - start)
 }
 
 /// Scans one admitted source into a 5-byte/token SoA [`TokenStream`], reusing `scratch`.
@@ -77,18 +218,74 @@ pub fn lex_unit_reusing<'source>(
     if source.len() > u32::MAX as usize {
         return Err(LexError::outside_lexical_profile(Span::new(0, 0)));
     }
-    let capacity = token_capacity(source.len());
-    let mut tokens = TokenStream::with_scratch(source, capacity, scratch);
-    match ByteScanner::new(source).fill_tokens(&mut tokens) {
-        Ok(()) => {
-            tokens.finish();
-            Ok(tokens)
-        }
-        Err(error) => {
-            tokens.recycle(scratch);
-            Err(error)
-        }
+    if source.is_empty() {
+        let mut tokens = TokenStream::with_scratch(source, 0, scratch);
+        tokens.finish();
+        return Ok(tokens);
     }
+
+    STAGE1_START_MASKS.with(|cell| {
+        let mut starts_masks = cell.borrow_mut();
+        let token_count = bitmask_index::scan_unit_bitmask_into(source, &mut starts_masks)?;
+        let mut tokens = TokenStream::with_scratch(source, token_count, scratch);
+        let bytes = source.as_bytes();
+        let source_len = bytes.len();
+        tokens.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
+            simd::compact_masks_into(&starts_masks, token_count, starts);
+            starts.push(source_len as u32);
+
+            let fast_count = simd::fill_kinds_from_starts(
+                bytes,
+                starts,
+                token_count,
+                kinds,
+                &FAST_TOKEN_KIND_WITH_SPECIAL,
+                |word, start, width, base| {
+                    resolve_fast_kind_from_word(bytes, start, word, width, base)
+                },
+                |token_index, start, end, first| {
+                    classify_special_wide_token(
+                        source,
+                        bytes,
+                        token_index,
+                        start,
+                        end,
+                        first,
+                        decoded_entries,
+                        decoded_bytes,
+                    )
+                },
+            );
+            for token_index in fast_count..token_count {
+                let start = starts[token_index] as usize;
+                let end = starts[token_index + 1] as usize;
+                let width = end - start;
+                let first = bytes[start];
+                let code = if width == 1 {
+                    FAST_TOKEN_KIND_U8[first as usize]
+                } else if SPECIAL_WIDE_FIRST[first as usize] != 0 {
+                    classify_special_wide_token(
+                        source,
+                        bytes,
+                        token_index,
+                        start,
+                        end,
+                        first,
+                        decoded_entries,
+                        decoded_bytes,
+                    )
+                } else if first <= b' ' {
+                    CompactTokenKind::WHITESPACE
+                } else if first >= b'A' && first != b'|' {
+                    classify_ident_or_keyword_compact(bytes, start, width)
+                } else {
+                    classify_multi_punct_or_comment_compact(source, bytes, start, end, width)
+                };
+                kinds.push(code);
+            }
+        });
+        Ok(tokens)
+    })
 }
 
 /// Scalar reference lexer kept for differential equivalence testing.
@@ -330,308 +527,6 @@ impl<'source> ByteScanner<'source> {
         self.bytes().get(self.offset + distance).copied()
     }
 
-    fn fill_tokens(mut self, tokens: &mut TokenStream<'source>) -> Result<(), LexError> {
-        let bytes = self.source.as_bytes();
-        // One bounds check covers the chunk and its eight bytes of lookahead.
-        while let Some(window) = bytes.array_windows::<72>().nth(self.offset) {
-            let chunk_start = self.offset;
-            let (masks, starts, bad, last_bit) = prepare_chunk(window);
-            let chunk_end = chunk_start + 64;
-
-            let safe_bad = bad & ((1u64 << last_bit) - 1);
-            if safe_bad == 0 && last_bit > 0 {
-                tokens.extend_raw_with(|kinds, starts_buffer| {
-                    simd::drain_clean_chunk_compact(
-                        window,
-                        chunk_start as u32,
-                        starts,
-                        last_bit,
-                        kinds,
-                        starts_buffer,
-                        resolve_fast_kind_compact,
-                    );
-                });
-                self.offset = chunk_start + last_bit as usize;
-                continue;
-            }
-
-            self.scan_chunk_with_complex_compact(
-                window,
-                chunk_start,
-                masks,
-                starts,
-                bad,
-                last_bit,
-                tokens,
-            )?;
-            if self.offset < chunk_end {
-                self.offset = chunk_end;
-            }
-        }
-
-        self.fill_tokens_scalar_compact(tokens)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn scan_chunk_with_complex_compact(
-        &mut self,
-        window: &[u8; 72],
-        chunk_start: usize,
-        masks: simd::ChunkMasks,
-        mut starts: u64,
-        bad: u64,
-        last_bit: u32,
-        tokens: &mut TokenStream<'source>,
-    ) -> Result<(), LexError> {
-        let bytes = self.source.as_bytes();
-        let chunk_end = chunk_start + 64;
-        let mut remaining_bad = bad;
-        while starts != 0 {
-            let stop_bit = if remaining_bad != 0 {
-                remaining_bad.trailing_zeros().min(last_bit)
-            } else {
-                last_bit
-            };
-
-            let mut bit = starts.trailing_zeros() as usize;
-            if bit < stop_bit as usize {
-                let (next_starts, next_bit) = tokens.extend_raw_with(|kinds, starts_buffer| {
-                    simd::drain_run_compact(
-                        window,
-                        chunk_start as u32,
-                        starts,
-                        bit,
-                        stop_bit as usize,
-                        kinds,
-                        starts_buffer,
-                        resolve_fast_kind_compact,
-                    )
-                });
-                starts = next_starts;
-                bit = next_bit;
-            }
-
-            let current_bit = bit;
-            let start = chunk_start + current_bit;
-            let first = simd::load_u8(window, current_bit & 63);
-
-            if current_bit == last_bit as usize && ((remaining_bad >> current_bit) & 1 == 0) {
-                if (((masks.maybe_multi | masks.colon | masks.amp | masks.digit) >> current_bit)
-                    & 1)
-                    != 0
-                {
-                    self.offset = start;
-                    self.scan_complex_in_chunk_compact(
-                        start,
-                        first,
-                        current_bit,
-                        masks.ident_cont,
-                        tokens,
-                    )?;
-                } else if ((masks.ws >> current_bit) & 1) != 0 {
-                    self.offset = chunk_end;
-                    if matches!(window[64], b' ' | b'\t' | b'\r' | b'\n') {
-                        self.extend_ws();
-                    }
-                    tokens.push_raw(CompactTokenKind::WHITESPACE, start);
-                } else if ((masks.ident_cont >> current_bit) & 1) != 0 {
-                    if first == b'r' && current_bit == 63 && matches!(window[64], b'"' | b'#') {
-                        self.offset = chunk_end;
-                        if let Some(raw_end) = self.raw_quote_end() {
-                            return Err(LexError::outside_lexical_profile(Span::new(
-                                start, raw_end,
-                            )));
-                        }
-                    }
-                    self.offset = chunk_end;
-                    if is_identifier_continue(window[64]) {
-                        self.extend_ident();
-                    }
-                    let keyword_or_ident = classify_ident_or_keyword(&bytes[start..self.offset]);
-                    tokens.push_kind(keyword_or_ident, start);
-                } else {
-                    self.offset = start + 1;
-                    tokens.push_raw(FAST_TOKEN_KIND_U8[first as usize], start);
-                }
-                break;
-            }
-
-            if ((masks.maybe_multi | masks.colon | masks.amp) >> (current_bit & 63)) & 1 != 0
-                && first != b'.'
-            {
-                let (punctuation, width) = scan_multi_punct(first, &window[current_bit & 63..]);
-                let end = start + width;
-                tokens.push_kind(TokenKind::Punctuation(punctuation), start);
-                self.offset = end;
-                if end >= chunk_end {
-                    break;
-                }
-                let next_bit = end - chunk_start;
-                let keep = u64::MAX << next_bit;
-                starts &= keep;
-                remaining_bad &= keep;
-                continue;
-            }
-
-            if (masks.digit >> (current_bit & 63)) & 1 != 0 {
-                let remaining = (!masks.ident_cont) >> current_bit;
-                if remaining != 0 {
-                    let run = remaining.trailing_zeros() as usize;
-                    let end_bit = current_bit + run;
-                    let run_mask = ((1u64 << run) - 1) << current_bit;
-                    if (masks.digit & run_mask) == run_mask && window[end_bit & 63] != b'.' {
-                        let end = chunk_start + end_bit;
-                        tokens.push_raw(FAST_TOKEN_KIND_U8[b'0' as usize], start);
-                        self.offset = end;
-                        let keep = u64::MAX << end_bit;
-                        starts &= keep;
-                        remaining_bad &= keep;
-                        continue;
-                    }
-                }
-            }
-
-            self.offset = start;
-            self.scan_complex_in_chunk_compact(
-                start,
-                first,
-                current_bit,
-                masks.ident_cont,
-                tokens,
-            )?;
-            if self.offset >= chunk_end {
-                break;
-            }
-            let next_bit = self.offset - chunk_start;
-            let keep = u64::MAX << next_bit;
-            starts = (starts & keep) | (1u64 << next_bit);
-            remaining_bad &= keep;
-        }
-        Ok(())
-    }
-
-    #[inline(never)]
-    fn scan_complex_in_chunk_compact(
-        &mut self,
-        start: usize,
-        first: u8,
-        bit: usize,
-        ident_cont_mask: u64,
-        tokens: &mut TokenStream<'source>,
-    ) -> Result<(), LexError> {
-        let bytes = self.source.as_bytes();
-        let kind = match first {
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
-                self.offset = start + 1;
-                if first == b'r'
-                    && let Some(end) = self.raw_quote_end()
-                {
-                    return Err(LexError::outside_lexical_profile(Span::new(start, end)));
-                }
-                while self.peek().is_some_and(is_identifier_continue) {
-                    self.offset += 1;
-                }
-                classify_ident_or_keyword(&bytes[start..self.offset])
-            }
-            b'#' => {
-                self.offset = start + 1;
-                TokenKind::Punctuation(PunctuationKind::Hash)
-            }
-            b':' | b'=' | b'!' | b'>' | b'&' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<' => {
-                let (punctuation, width) = scan_multi_punct(first, &bytes[start..]);
-                self.offset = start + width;
-                TokenKind::Punctuation(punctuation)
-            }
-            b'0'..=b'9' => {
-                let remaining = (!ident_cont_mask) >> bit;
-                if remaining != 0 {
-                    let end = start + remaining.trailing_zeros() as usize;
-                    if first != b'0'
-                        && bytes.get(end) != Some(&b'.')
-                        && all_ascii_digits(&bytes[start..end])
-                    {
-                        self.offset = end;
-                        TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
-                            base: NumericBase::Decimal,
-                            empty_digits: false,
-                            has_suffix: false,
-                        }))
-                    } else {
-                        self.offset = start + 1;
-                        self.scan_number(first)
-                    }
-                } else {
-                    self.offset = start + 1;
-                    self.scan_number(first)
-                }
-            }
-            b'.' => {
-                self.offset = start + 1;
-                match bytes.get(self.offset).copied() {
-                    Some(b'0'..=b'9') => self.scan_number(b'.'),
-                    Some(b'.') => {
-                        if bytes.get(self.offset + 1) == Some(&b'=') {
-                            self.offset += 2;
-                            TokenKind::Punctuation(PunctuationKind::DotDotEqual)
-                        } else {
-                            self.offset += 1;
-                            TokenKind::Punctuation(PunctuationKind::DotDot)
-                        }
-                    }
-                    _ => TokenKind::Punctuation(PunctuationKind::Dot),
-                }
-            }
-            b'/' => {
-                self.offset = start + 1;
-                match bytes.get(self.offset).copied() {
-                    Some(b'/') => {
-                        self.offset += 1;
-                        let rest = &bytes[self.offset..];
-                        self.offset += find_byte(b'\n', rest).unwrap_or(rest.len());
-                        TokenKind::Comment(CommentKind::Line)
-                    }
-                    Some(b'*') => {
-                        self.offset += 1;
-                        self.scan_block_comment(start)?;
-                        TokenKind::Comment(CommentKind::Block)
-                    }
-                    Some(b'%') => {
-                        self.offset += 1;
-                        TokenKind::Punctuation(PunctuationKind::SlashWrapping)
-                    }
-                    Some(b'|') => {
-                        self.offset += 1;
-                        TokenKind::Punctuation(PunctuationKind::SlashSaturating)
-                    }
-                    Some(b'!') => {
-                        self.offset += 1;
-                        TokenKind::Punctuation(PunctuationKind::SlashTrapping)
-                    }
-                    Some(b'=') => {
-                        self.offset += 1;
-                        TokenKind::Punctuation(PunctuationKind::SlashEqual)
-                    }
-                    _ => TokenKind::Punctuation(PunctuationKind::Slash),
-                }
-            }
-            b'"' => {
-                self.offset = start + 1;
-                tokens.try_push_decoded(start, |out| self.scan_quoted(start, out))?;
-                return Ok(());
-            }
-            _ => {
-                let character = self.source[start..].chars().next().unwrap();
-                return Err(LexError::outside_lexical_profile(Span::new(
-                    start,
-                    start + character.len_utf8(),
-                )));
-            }
-        };
-        tokens.push_kind(kind, start);
-        Ok(())
-    }
-
     #[inline(never)]
     fn fill_tokens_scalar_compact(
         mut self,
@@ -648,46 +543,6 @@ impl<'source> ByteScanner<'source> {
             }
         }
         Ok(())
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn extend_ws(&mut self) {
-        let bytes = self.bytes();
-        while self.offset + 64 <= bytes.len() {
-            let chunk: &[u8; 64] = bytes[self.offset..self.offset + 64]
-                .try_into()
-                .expect("checked 64-byte window");
-            let ws = simd::classify_chunk64(chunk).ws;
-            let run = (!ws).trailing_zeros() as usize;
-            self.offset += run;
-            if run < 64 {
-                return;
-            }
-        }
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
-            self.offset += 1;
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn extend_ident(&mut self) {
-        let bytes = self.bytes();
-        while self.offset + 64 <= bytes.len() {
-            let chunk: &[u8; 64] = bytes[self.offset..self.offset + 64]
-                .try_into()
-                .expect("checked 64-byte window");
-            let id = simd::classify_chunk64(chunk).ident_cont;
-            let run = (!id).trailing_zeros() as usize;
-            self.offset += run;
-            if run < 64 {
-                return;
-            }
-        }
-        while self.peek().is_some_and(is_identifier_continue) {
-            self.offset += 1;
-        }
     }
 
     pub(crate) fn scan_token(&mut self, start: usize, first: u8) -> Result<TokenKind, LexError> {
@@ -777,81 +632,6 @@ impl<'source> ByteScanner<'source> {
         }
         (self.bytes().get(end) == Some(&b'"')).then_some(end + 1)
     }
-}
-
-#[inline(always)]
-fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
-    let chunk: &[u8; 64] = window[..64].try_into().expect("64-byte prefix");
-    let m = simd::classify_chunk64(chunk);
-
-    let ws_starts = m.ws & !(m.ws << 1);
-    let id_starts = m.ident_cont & !(m.ident_cont << 1);
-    let other = !(m.ws | m.ident_cont);
-    let mut starts = ws_starts | id_starts | other;
-
-    let always_complex = !(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
-    let cc = m.colon & (m.colon >> 1);
-    let aa = m.amp & (m.amp >> 1);
-    let pair_iso = cc | aa;
-    let bad_iso = if ((cc & (cc >> 1)) | (aa & (aa >> 1))) != 0 {
-        pair_iso
-    } else {
-        starts &= !(pair_iso << 1);
-        0
-    };
-    let digit_starts = id_starts & m.digit;
-    let bad_digit_inside = m.digit & (((m.ident_cont & !m.digit) | m.maybe_multi) >> 1);
-    let mut bad_digits = 0u64;
-    if digit_starts != 0 && bad_digit_inside != 0 {
-        let mut ds = digit_starts;
-        while ds != 0 {
-            let d = ds.trailing_zeros() as usize;
-            ds &= ds - 1;
-            let rem = (!m.ident_cont) >> d;
-            if rem == 0 {
-                bad_digits |= 1u64 << d;
-            } else {
-                let run = rem.trailing_zeros() as usize;
-                let end_bit = d + run;
-                let run_mask = ((1u64 << run) - 1) << d;
-                if (m.digit & run_mask) != run_mask || simd::load_u8(window, end_bit) == b'.' {
-                    bad_digits |= 1u64 << d;
-                }
-            }
-        }
-    }
-    let maybe_pair = m.maybe_multi & ((m.maybe_multi | m.digit) >> 1);
-    let mut bad =
-        always_complex | ((always_complex >> 1) & m.ident_cont) | maybe_pair | bad_digits | bad_iso;
-
-    // Pre-merge unambiguous 2-byte punctuation operators (`::`, `->`, `==`, `!=`,
-    // `<=`, `>=`, `&&`, `||`, `+=`, `-=`, etc.) branchlessly into `starts` so they
-    // flow through the fast loop without fragmenting the chunk.
-    if maybe_pair != 0 {
-        let mut pending_pairs = maybe_pair;
-        while pending_pairs != 0 {
-            let punctuation_offset = pending_pairs.trailing_zeros() as usize;
-            let punctuation_word = simd::load_u16_le(window, punctuation_offset);
-            let is_pair = is_punctuation_pair(punctuation_word);
-            let first_byte = punctuation_word as u8;
-            let is_single = !is_pair & (first_byte != b'.') & (first_byte != b'<');
-            let pair_bit = (is_pair as u64) << punctuation_offset;
-            let single_bit = (is_single as u64) << punctuation_offset;
-            let skip_next = is_pair
-                | (punctuation_word == u16::from_le_bytes(*b"<<"))
-                | (punctuation_word == u16::from_le_bytes(*b".."));
-            starts &= !(pair_bit << 1);
-            bad &= !(pair_bit | (pair_bit << 1) | single_bit);
-            pending_pairs &= !((skip_next as u64) << (punctuation_offset + 1));
-            pending_pairs &= pending_pairs - 1;
-        }
-    }
-
-    // Stop the clean drain before the final token start in the 64-byte chunk so a token
-    // extending past byte 63 is re-entered as the start of the next 72-byte window instead
-    // of being truncated at the chunk boundary.
-    let last_bit = 63 - starts.leading_zeros();
-    (m, starts, bad, last_bit)
 }
 
 #[inline(always)]
@@ -1019,12 +799,6 @@ mod tests {
                 *slot = base.wrapping_add(i as u8);
             }
             assert_eq!(
-                simd::classify_chunk64(&chunk),
-                simd::scalar_impl::classify_chunk64(&chunk),
-                "mismatch for byte range {base}..{}",
-                base as usize + 64
-            );
-            assert_eq!(
                 simd::classify_chunk64_sol(&chunk),
                 simd::scalar_impl::classify_chunk64_sol(&chunk),
                 "sol mismatch for byte range {base}..{}",
@@ -1034,7 +808,7 @@ mod tests {
     }
 
     #[test]
-    fn simd_compact_mask64_matches_bit_enumeration_on_all_byte_patterns() {
+    fn simd_compact_masks_matches_bit_enumeration_on_all_byte_patterns() {
         let mut out = Vec::new();
         for pattern in 0u64..256 {
             let mask = pattern
@@ -1042,15 +816,17 @@ mod tests {
                 | (pattern.wrapping_mul(3) << 16)
                 | ((pattern ^ 0xAA) << 32)
                 | ((pattern ^ 0x55) << 56);
+            let masks = [0u64, mask];
+            let token_count = mask.count_ones() as usize;
             out.clear();
-            simd::compact_mask64_into(mask, 1024, &mut out);
+            simd::compact_masks_into(&masks, token_count, &mut out);
             let expected: Vec<u32> = (0u32..64)
                 .filter(|&bit| ((mask >> bit) & 1) != 0)
-                .map(|bit| 1024 + bit)
+                .map(|bit| 64 + bit)
                 .collect();
             assert_eq!(
                 out, expected,
-                "compact_mask64_into mismatch for mask={mask:#018x}"
+                "compact_masks_into mismatch for mask={mask:#018x}"
             );
         }
     }
