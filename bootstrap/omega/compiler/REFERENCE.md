@@ -2760,6 +2760,11 @@ For standalone process entry lowering,
   Each executed binding retains the resolved machine declaration in its
   target's slot. The request must match both its file and its name. Only
   an executed Alpha choice supplies the standalone process.
+- check closed Product provider selections against the named implementation.
+  Each unconstrained type argument must select the same scalar or the same
+  concrete data declaration in both files. Value arguments, open providers,
+  and scoped test specializations remain unsupported. A checked selection
+  alone does not specialize generic member bodies.
   An embedding can call `Main::plan_deployment(deployment, roots, target)`
   with the same exact v2 frame and roots and one concrete target ordinal
   from `build_target`. It returns the root declaration span after replaying
