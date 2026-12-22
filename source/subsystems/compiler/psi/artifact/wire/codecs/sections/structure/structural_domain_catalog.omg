@@ -50,6 +50,8 @@ public data StructuralDomainRow [copy] {
     has_establishment_routes: bool8;
     route_count: u64;
     has_access_policy: bool8;
+    access_policy_consumer_row_count: u64;
+    access_policy_has_auto_cleanup: bool8;
 }
 
 public data DomainCatalogResult [copy] {
@@ -62,6 +64,17 @@ public data EstablishmentRouteWire [copy] {
     tag: u8;
     declaration_identity: u32;
     target_identity: u32;
+}
+
+public data DomainCallerWire [copy] {
+    required: bool8;
+    first_offset: u64;
+    first_length: u64;
+    second_offset: u64;
+    second_length: u64;
+    third_offset: u64;
+    third_length: u64;
+    route: EstablishmentRouteWire;
 }
 
 machine is_valid_byte_predicate_mask(
@@ -311,6 +324,8 @@ machine reset_domain_row(
     row.has_establishment_routes = false;
     row.route_count = 0u64;
     row.has_access_policy = false;
+    row.access_policy_consumer_row_count = 0u64;
+    row.access_policy_has_auto_cleanup = false;
 }
 
 machine decode_domain_row(
@@ -697,6 +712,227 @@ machine decode_establishment_route(
     }
 }
 
+// Encodes one `DomainCaller` (`required: bool`, three counted byte arrays,
+// and an `EstablishmentRouteWire`). Restores `writer.offset` on any error.
+public machine encode_domain_caller(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    required: bool8,
+    first_bytes: @[u8],
+    second_bytes: @[u8],
+    third_bytes: @[u8],
+    route: EstablishmentRouteWire
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let status: u8 = match !is_valid_route_tag(route.tag) {
+        true -> |codec|::CODEC_ERR_INVALID_TAG,
+        false -> {
+            let s0: u8 = |wire|::write_bool(writer, buffer, required);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> encode_counted_bytes(writer, buffer, first_bytes),
+                false -> s0
+            };
+            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                true -> encode_counted_bytes(writer, buffer, second_bytes),
+                false -> s1
+            };
+            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                true -> encode_counted_bytes(writer, buffer, third_bytes),
+                false -> s2
+            };
+            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(writer, buffer, route.tag),
+                false -> s3
+            };
+            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, buffer, route.declaration_identity),
+                false -> s4
+            };
+            match s5 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, buffer, route.target_identity),
+                false -> s5
+            }
+        }
+    };
+    match status == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            status
+        }
+    }
+
+    machine encode_counted_bytes(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        payload: @[u8]
+    ) -> u8 {
+        let len_status: u8 = |wire|::write_len(writer, buffer, payload.length);
+        match len_status == |codec|::CODEC_OK {
+            true -> |wire|::write_bytes(writer, buffer, payload),
+            false -> len_status
+        }
+    }
+}
+
+// Encodes `Optional<DomainCaller>` (Marker 328 `auto_cleanup` field on
+// `DomainAccess`). Restores `writer.offset` on any error.
+public machine encode_optional_domain_caller(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    has_caller: bool8,
+    required: bool8,
+    first_bytes: @[u8],
+    second_bytes: @[u8],
+    third_bytes: @[u8],
+    route: EstablishmentRouteWire
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let status: u8 = match has_caller {
+        false -> |wire|::write_bool(writer, buffer, false),
+        true -> {
+            let s0: u8 = |wire|::write_bool(writer, buffer, true);
+            match s0 == |codec|::CODEC_OK {
+                true -> encode_domain_caller(writer, buffer, required, first_bytes, second_bytes, third_bytes, route),
+                false -> s0
+            }
+        }
+    };
+    match status == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            status
+        }
+    }
+}
+
+// Encodes `List<List<DomainCaller>>` (Marker 328 `consumers` field on
+// `DomainAccess`) from per-row caller counts, a flat caller slice, and a
+// shared byte payload pool. Restores `writer.offset` on any error.
+public machine encode_consumer_caller_rows(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    row_caller_counts: @[u64],
+    callers: @[DomainCallerWire],
+    caller_payload: @[u8]
+) -> u8 {
+    let start_offset: u64 = writer.offset;
+    let count_ok: bool8 = counts_match_total(row_caller_counts, 0u64, 0u64, callers.length);
+    let status: u8 = match !count_ok {
+        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        false -> {
+            let outer_status: u8 = |wire|::write_len(writer, buffer, row_caller_counts.length);
+            match outer_status == |codec|::CODEC_OK {
+                true -> encode_rows(writer, buffer, row_caller_counts, callers, caller_payload, 0u64, 0u64),
+                false -> outer_status
+            }
+        }
+    };
+    match status == |codec|::CODEC_OK {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            writer.offset = start_offset;
+            status
+        }
+    }
+
+    machine counts_match_total(
+        counts: @[u64],
+        row_index: u64,
+        accumulated: u64,
+        expected_total: u64
+    ) -> bool8
+        requires row_index <= counts.length
+        requires accumulated <= expected_total
+        terminates by counts.length - row_index {
+        transition {
+            row_index == counts.length -> accumulated == expected_total,
+            counts[row_index] > expected_total - accumulated -> false,
+            _ -> counts_match_total(counts, row_index + 1u64, accumulated + counts[row_index], expected_total)
+        }
+    }
+
+    machine encode_rows(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        counts: @[u64],
+        callers: @[DomainCallerWire],
+        payload: @[u8],
+        row_index: u64,
+        caller_cursor: u64
+    ) -> u8
+        requires row_index <= counts.length
+        requires caller_cursor <= callers.length
+        terminates by counts.length - row_index {
+        match row_index == counts.length {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let row_count: u64 = counts[row_index];
+                match row_count > callers.length - caller_cursor {
+                    true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    false -> {
+                        let inner_len_status: u8 = |wire|::write_len(writer, buffer, row_count);
+                        match inner_len_status != |codec|::CODEC_OK {
+                            true -> inner_len_status,
+                            false -> {
+                                let row_status: u8 = encode_row_callers(writer, buffer, callers, payload, caller_cursor, row_count);
+                                match row_status != |codec|::CODEC_OK {
+                                    true -> row_status,
+                                    false -> encode_rows(writer, buffer, counts, callers, payload, row_index + 1u64, caller_cursor + row_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_row_callers(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        callers: @[DomainCallerWire],
+        payload: @[u8],
+        caller_cursor: u64,
+        remaining_callers: u64
+    ) -> u8
+        requires caller_cursor <= callers.length
+        requires remaining_callers <= callers.length - caller_cursor
+        terminates by remaining_callers {
+        transition {
+            remaining_callers == 0u64 -> |codec|::CODEC_OK,
+            caller_cursor >= callers.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            _ -> {
+                let caller: DomainCallerWire = callers[caller_cursor];
+                transition {
+                    caller.first_offset > payload.length || caller.first_length > payload.length - caller.first_offset ->
+                        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    caller.second_offset > payload.length || caller.second_length > payload.length - caller.second_offset ->
+                        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    caller.third_offset > payload.length || caller.third_length > payload.length - caller.third_offset ->
+                        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> {
+                        let caller_status: u8 = encode_domain_caller(
+                            writer,
+                            buffer,
+                            caller.required,
+                            @payload[caller.first_offset..caller.first_offset + caller.first_length],
+                            @payload[caller.second_offset..caller.second_offset + caller.second_length],
+                            @payload[caller.third_offset..caller.third_offset + caller.third_length],
+                            caller.route
+                        );
+                        match caller_status != |codec|::CODEC_OK {
+                            true -> caller_status,
+                            false -> encode_row_callers(writer, buffer, callers, payload, caller_cursor + 1u64, remaining_callers - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine decode_optional_access_policy(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -707,10 +943,12 @@ machine decode_optional_access_policy(
         present_result.status != |codec|::CODEC_OK -> present_result.status,
         !present_result.value -> {
             row.has_access_policy = false;
+            row.access_policy_consumer_row_count = 0u64;
+            row.access_policy_has_auto_cleanup = false;
             |codec|::CODEC_OK
         },
         _ -> {
-            let policy_status: u8 = decode_access_policy(reader, bytes);
+            let policy_status: u8 = decode_access_policy(reader, bytes, row);
             match policy_status == |codec|::CODEC_OK {
                 false -> policy_status,
                 true -> {
@@ -724,7 +962,8 @@ machine decode_optional_access_policy(
 
 machine decode_access_policy(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable StructuralDomainRow
 ) -> u8 {
     let schema_image_result: |wire|::ReadSpanResult = |wire|::read_bytes_span(reader, bytes);
     match schema_image_result.status == |codec|::CODEC_OK {
@@ -742,14 +981,26 @@ machine decode_access_policy(
                             match writers_status == |codec|::CODEC_OK {
                                 false -> writers_status,
                                 true -> {
-                                    let observations_status: u8 = decode_region_observations(reader, bytes);
-                                    match observations_status == |codec|::CODEC_OK {
-                                        false -> observations_status,
+                                    let consumers_status: u8 = decode_consumer_caller_rows(reader, bytes, row);
+                                    match consumers_status == |codec|::CODEC_OK {
+                                        false -> consumers_status,
                                         true -> {
-                                            let service_count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-                                            match service_count_result.status == |codec|::CODEC_OK {
-                                                false -> service_count_result.status,
-                                                true -> skip_nonzero_ids(reader, bytes, service_count_result.value)
+                                            let auto_cleanup_status: u8 = decode_optional_domain_caller(reader, bytes, row);
+                                            match auto_cleanup_status == |codec|::CODEC_OK {
+                                                false -> auto_cleanup_status,
+                                                true -> {
+                                                    let observations_status: u8 = decode_region_observations(reader, bytes);
+                                                    match observations_status == |codec|::CODEC_OK {
+                                                        false -> observations_status,
+                                                        true -> {
+                                                            let service_count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
+                                                            match service_count_result.status == |codec|::CODEC_OK {
+                                                                false -> service_count_result.status,
+                                                                true -> skip_nonzero_ids(reader, bytes, service_count_result.value)
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -757,6 +1008,70 @@ machine decode_access_policy(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine decode_consumer_caller_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralDomainRow
+) -> u8 {
+    let row_count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    match row_count_result.status == |codec|::CODEC_OK {
+        false -> row_count_result.status,
+        true -> {
+            let rows_status: u8 = decode_consumer_rows(reader, bytes, row_count_result.value);
+            match rows_status == |codec|::CODEC_OK {
+                false -> rows_status,
+                true -> {
+                    row.access_policy_consumer_row_count = row_count_result.value;
+                    |codec|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
+machine decode_consumer_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_rows: u64
+) -> u8
+    terminates by remaining_rows {
+    match remaining_rows == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let callers_status: u8 = decode_caller_list(reader, bytes);
+            match callers_status == |codec|::CODEC_OK {
+                false -> callers_status,
+                true -> decode_consumer_rows(reader, bytes, remaining_rows - 1u64)
+            }
+        }
+    }
+}
+
+machine decode_optional_domain_caller(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable StructuralDomainRow
+) -> u8 {
+    let present_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    transition {
+        present_result.status != |codec|::CODEC_OK -> present_result.status,
+        !present_result.value -> {
+            row.access_policy_has_auto_cleanup = false;
+            |codec|::CODEC_OK
+        },
+        _ -> {
+            let caller_status: u8 = decode_domain_caller(reader, bytes);
+            match caller_status == |codec|::CODEC_OK {
+                false -> caller_status,
+                true -> {
+                    row.access_policy_has_auto_cleanup = true;
+                    |codec|::CODEC_OK
                 }
             }
         }

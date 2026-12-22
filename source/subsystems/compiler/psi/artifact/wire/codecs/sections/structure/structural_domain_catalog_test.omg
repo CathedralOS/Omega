@@ -529,7 +529,7 @@ public machine test_domain_content_projections_and_establishment_routes()
 public machine test_domain_access_policy_and_observations()
     satisfies StructuralDomainCatalogTests::run
     crashes? Trap {
-    mutable buffer: [u8; 384];
+    mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
@@ -573,6 +573,32 @@ public machine test_domain_access_policy_and_observations()
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
     write_domain_caller(@mutable writer, @mutable buffer[..], true, "w", "", "", |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT, 6u32, 7u32);
 
+    // Marker 328 consumers: 2 rows ([2 callers], [1 caller])
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    let consumer_caller_req_offset: u64 = writer.offset;
+    write_domain_caller(@mutable writer, @mutable buffer[..], true, "c1", "", "", |domain_catalog|::ROUTE_EXACT_MACHINE, 8u32, 9u32);
+    write_domain_caller(@mutable writer, @mutable buffer[..], false, "", "c2", "", |domain_catalog|::ROUTE_CHECKED_REQUIREMENT, 10u32, 11u32);
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_domain_caller(@mutable writer, @mutable buffer[..], true, "", "", "c3", |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT, 12u32, 13u32);
+    let after_c3: u64 = writer.offset;
+    require_true(after_c3 >= 9u64);
+    let consumer_route_tag_offset: u64 = match after_c3 >= 9u64 {
+        true -> after_c3 - 9u64,
+        false -> 0u64
+    };
+
+    // Marker 328 auto_cleanup: Some(DomainCaller)
+    let auto_cleanup_flag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    write_domain_caller(@mutable writer, @mutable buffer[..], false, "drop", "", "", |domain_catalog|::ROUTE_EXACT_MACHINE, 14u32, 15u32);
+    let after_cleanup: u64 = writer.offset;
+    require_true(after_cleanup >= 9u64);
+    let auto_cleanup_route_tag_offset: u64 = match after_cleanup >= 9u64 {
+        true -> after_cleanup - 9u64,
+        false -> 0u64
+    };
+
     // observations: 5 entries covering None, Stable with and without swap, External, Atomic
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
     // Entry 0: None
@@ -606,8 +632,9 @@ public machine test_domain_access_policy_and_observations()
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 502u64));
 
     let total_length: u64 = writer.offset;
-    match total_length > 1u64 && total_length <= 384u64 && reader_path_second_seg_offset < 360u64 && stable_obs_offset < 360u64 && external_obs_offset < 360u64
-            && atomic_obs_offset < 360u64 && reach_first_service_offset < 380u64 {
+    match total_length > 1u64 && total_length <= 512u64 && reader_path_second_seg_offset < 500u64 && consumer_caller_req_offset < 500u64 && consumer_route_tag_offset < 500u64
+            && auto_cleanup_flag_offset < 500u64 && auto_cleanup_route_tag_offset < 500u64 && stable_obs_offset < 500u64 && external_obs_offset < 500u64
+            && atomic_obs_offset < 500u64 && reach_first_service_offset < 500u64 {
         true -> {
             mutable rows: [|domain_catalog|::StructuralDomainRow; 1];
             mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
@@ -619,6 +646,24 @@ public machine test_domain_access_policy_and_observations()
             );
             require_true(ok_result.status == |codec|::CODEC_OK && ok_result.domain_count == 1u64 && ok_result.next == total_length);
             require_true(rows[0u64].has_access_policy && rows[0u64].id == 7u64 && rows[0u64].carrier == 700u64);
+            require_true(rows[0u64].access_policy_consumer_row_count == 2u64 && rows[0u64].access_policy_has_auto_cleanup);
+
+            // Negative mutations on Marker 328 consumers and auto_cleanup fields.
+            buffer[consumer_caller_req_offset] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            buffer[consumer_caller_req_offset] = 1u8;
+
+            buffer[consumer_route_tag_offset] = 7u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[consumer_route_tag_offset] = |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT;
+
+            buffer[auto_cleanup_flag_offset] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            buffer[auto_cleanup_flag_offset] = 1u8;
+
+            buffer[auto_cleanup_route_tag_offset] = 3u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[auto_cleanup_route_tag_offset] = |domain_catalog|::ROUTE_EXACT_MACHINE;
 
             // Forbidden operand path segment (SEG_ALL_ELEMENTS = 10) inside DomainRegion path.
             buffer[reader_path_second_seg_offset] = |places|::SEG_ALL_ELEMENTS;
@@ -878,4 +923,140 @@ public machine test_encode_structural_domain_minimal_roundtrip_and_refusals()
         empty_routes
     );
     require_true(short_status == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
+}
+
+public machine test_domain_access_consumers_and_auto_cleanup_variants()
+    satisfies StructuralDomainCatalogTests::run
+    crashes? Trap {
+    let payload: @[u8] = "commitrollbackdrop";
+    let consumer_callers: [|domain_catalog|::DomainCallerWire; 2] = [
+        |domain_catalog|::DomainCallerWire {
+            required: true,
+            first_offset: 0u64,
+            first_length: 6u64,
+            second_offset: 0u64,
+            second_length: 0u64,
+            third_offset: 0u64,
+            third_length: 0u64,
+            route: |domain_catalog|::EstablishmentRouteWire {
+                tag: |domain_catalog|::ROUTE_EXACT_MACHINE,
+                declaration_identity: 1u32,
+                target_identity: 2u32
+            }
+        },
+        |domain_catalog|::DomainCallerWire {
+            required: false,
+            first_offset: 6u64,
+            first_length: 8u64,
+            second_offset: 0u64,
+            second_length: 0u64,
+            third_offset: 0u64,
+            third_length: 0u64,
+            route: |domain_catalog|::EstablishmentRouteWire {
+                tag: |domain_catalog|::ROUTE_CHECKED_REQUIREMENT,
+                declaration_identity: 3u32,
+                target_identity: 4u32
+            }
+        }
+    ];
+    let one_row_counts: [u64; 1] = [2u64];
+    let cleanup_route: |domain_catalog|::EstablishmentRouteWire = |domain_catalog|::EstablishmentRouteWire {
+        tag: |domain_catalog|::ROUTE_EXACT_MACHINE,
+        declaration_identity: 5u32,
+        target_identity: 6u32
+    };
+
+    // Variant A: non-empty consumers ([commit, rollback]) + auto_cleanup = None.
+    mutable buffer: [u8; 384];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+
+    // Domain 1: consumers = [[commit, rollback]], auto_cleanup = None.
+    write_domain_policy_prefix(@mutable writer, @mutable buffer[..], 1u64, 10u64, 100u64);
+    require_ok(|domain_catalog|::encode_consumer_caller_rows(@mutable writer, @mutable buffer[..], @one_row_counts[..], @consumer_callers[..], payload));
+    require_ok(|domain_catalog|::encode_optional_domain_caller(@mutable writer, @mutable buffer[..], false, false, "", "", "", cleanup_route));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // observations
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // reach
+
+    // Domain 2: consumers = [[commit, rollback]], auto_cleanup = Some(drop).
+    write_domain_policy_prefix(@mutable writer, @mutable buffer[..], 2u64, 20u64, 200u64);
+    require_ok(|domain_catalog|::encode_consumer_caller_rows(@mutable writer, @mutable buffer[..], @one_row_counts[..], @consumer_callers[..], payload));
+    require_ok(|domain_catalog|::encode_optional_domain_caller(@mutable writer, @mutable buffer[..], true, true, "drop", "", "", cleanup_route));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // observations
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // reach
+
+    let total_length: u64 = writer.offset;
+    match total_length <= 384u64 {
+        true -> {
+            mutable rows: [|domain_catalog|::StructuralDomainRow; 2];
+            mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
+            let decoded: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(decoded.status == |codec|::CODEC_OK && decoded.domain_count == 2u64 && decoded.next == total_length);
+            require_true(rows[0u64].has_access_policy && rows[0u64].access_policy_consumer_row_count == 1u64 && !rows[0u64].access_policy_has_auto_cleanup);
+            require_true(rows[1u64].has_access_policy && rows[1u64].access_policy_consumer_row_count == 1u64 && rows[1u64].access_policy_has_auto_cleanup);
+        },
+        false -> require_true(false)
+    };
+
+    // Negative encoder checks restore writer.offset on refusal.
+    let saved: u64 = writer.offset;
+    let bad_counts: [u64; 1] = [1u64];
+    let bad_count_status: u8 = |domain_catalog|::encode_consumer_caller_rows(
+        @mutable writer,
+        @mutable buffer[..],
+        @bad_counts[..],
+        @consumer_callers[..],
+        payload
+    );
+    require_true(bad_count_status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && writer.offset == saved);
+
+    let bad_route: |domain_catalog|::EstablishmentRouteWire = |domain_catalog|::EstablishmentRouteWire {
+        tag: 2u8,
+        declaration_identity: 1u32,
+        target_identity: 2u32
+    };
+    let bad_cleanup_status: u8 = |domain_catalog|::encode_optional_domain_caller(@mutable writer, @mutable buffer[..], true, false, "", "", "", bad_route);
+    require_true(bad_cleanup_status == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == saved);
+
+    mutable short_buf: [u8; 8];
+    mutable short_writer: |wire|::WireWriter = |wire|::writer_new();
+    let short_status: u8 = |domain_catalog|::encode_consumer_caller_rows(
+        @mutable short_writer,
+        @mutable short_buf[..],
+        @one_row_counts[..],
+        @consumer_callers[..],
+        payload
+    );
+    require_true(short_status == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
+
+    machine write_domain_policy_prefix(
+        w: @mutable |wire|::WireWriter,
+        buf: @mutable [u8],
+        domain_id: u64,
+        semantic_domain: u64,
+        carrier: u64
+    )
+        crashes? Trap {
+        require_ok(|wire|::write_id(w, buf, domain_id));
+        require_ok(|wire|::write_id(w, buf, semantic_domain));
+        require_ok(|wire|::write_bool(w, buf, false));
+        require_ok(|wire|::write_bool(w, buf, false));
+        require_ok(|wire|::write_u32(w, buf, 1u32));
+        require_ok(|wire|::write_id(w, buf, carrier));
+        require_ok(|wire|::write_u32(w, buf, 2u32));
+        require_ok(|wire|::write_bool(w, buf, false));
+        require_ok(|wire|::write_u8(w, buf, |domain_catalog|::BYTE_PREDICATE_NONE));
+        require_ok(|wire|::write_bool(w, buf, false));
+        require_ok(|wire|::write_bool(w, buf, false));
+        require_ok(|wire|::write_bool(w, buf, true)); // access_policy present
+        write_bytes_field(w, buf, "\x02\0\0\0\0\0\0\0"); // schema
+        require_ok(|wire|::write_bool(w, buf, false)); // issuance absent
+        require_ok(|wire|::write_u32(w, buf, 0u32)); // readers
+        require_ok(|wire|::write_u32(w, buf, 0u32)); // writers
+    }
 }

@@ -74,7 +74,8 @@ another.
 Each public domain and each alias or inherited constituent also records
 evaluated `AccessPolicy` rules: the policy implementation, whole-subject and
 field reader/writer caller rules (with static application identity when
-specialized), and per-field observation demands (`Inaccessible`, `Stable`,
+specialized), whole-subject consumer allowlists and optional `auto_cleanup`
+selection, and per-field observation demands (`Inaccessible`, `Stable`,
 `External`, or `Atomic` with `Exported`/`BindingPrivate` exposure).
 
 Domain establishment routes distinguish checked and boundary requirements from

@@ -849,7 +849,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                     return Ok(());
                 }
-                let target_expr = self.lower_expression(assignment.target)?;
+                let saved_access_mode = self.data_access_mode;
+                self.data_access_mode = super::super::access::DataAccessMode::WriteOnly;
+                let target_result = self.lower_expression(assignment.target);
+                self.data_access_mode = saved_access_mode;
+                let target_expr = target_result?;
+                if let Some(ValueType::Record(record_id, _, _)) = target_expr.result {
+                    let owner = self
+                        .context
+                        .record_metadata_for(record_id)
+                        .and_then(|meta| meta.owner);
+                    super::super::access::authorize_data_whole_access(
+                        self.context,
+                        self.machine_id,
+                        owner,
+                        false,
+                        true,
+                        self.origin_for_expression(assignment.target),
+                    )?;
+                }
                 let saved_allow_mutable_omission = self.allow_mutable_omission;
                 self.allow_mutable_omission = true;
                 let value_result = self.lower_expression(assignment.value);

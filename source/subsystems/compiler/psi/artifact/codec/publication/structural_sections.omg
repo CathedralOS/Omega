@@ -183,8 +183,11 @@ machine write_structural_types(
                 hdr.descriptor_cleanup = spec.descriptor_cleanup;
                 hdr.has_erased_lifetimes = spec.has_erased_lifetimes;
                 hdr.multiplicity = spec.multiplicity;
+                hdr.has_nominal_cleanup = false;
                 hdr.cleanup_declaration = 0u32;
                 hdr.cleanup_machine = 0u64;
+                hdr.authorized_consumers_offset = 0u64;
+                hdr.authorized_consumer_count = 0u64;
                 let s0: u8 = |stype|::encode_declaration_header(writer, @mutable scratch.semantic_bytes[..], @hdr);
                 // A record wraps the storage tag. A sum replaces its tag.
                 // Both carry the ordered list after the entire shape.

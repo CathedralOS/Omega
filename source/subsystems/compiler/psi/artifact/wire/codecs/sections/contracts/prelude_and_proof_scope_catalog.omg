@@ -1,6 +1,6 @@
 // Streaming 1:1 wire catalog decoder for the ten prelude and proof-scope
 // sections between `identities` and `structural_types` in `module_wire.rs`
-// (format marker 327):
+// (format marker 328):
 //   1. theorem_parameters
 //   2. theorem_applications
 //   3. theorem_citations
@@ -2092,9 +2092,17 @@ machine decode_domain_access_policy(
                 true -> read_region_caller_rules(reader, bytes, identity_count),
                 false -> readers_status
             };
-            let observations_status: u8 = match writers_status == |codec|::CODEC_OK {
-                true -> read_region_observations(reader, bytes, identity_count),
+            let consumers_status: u8 = match writers_status == |codec|::CODEC_OK {
+                true -> read_consumer_caller_rows(reader, bytes, identity_count),
                 false -> writers_status
+            };
+            let auto_cleanup_status: u8 = match consumers_status == |codec|::CODEC_OK {
+                true -> read_optional_caller(reader, bytes, identity_count),
+                false -> consumers_status
+            };
+            let observations_status: u8 = match auto_cleanup_status == |codec|::CODEC_OK {
+                true -> read_region_observations(reader, bytes, identity_count),
+                false -> auto_cleanup_status
             };
             match observations_status != |codec|::CODEC_OK {
                 true -> observations_status,
@@ -2148,6 +2156,43 @@ machine decode_domain_access_policy(
         }
     }
 
+    machine read_single_caller(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        identity_count: u64
+    ) -> u8 {
+        let required_flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+        let first_bytes: u8 = match required_flag.status == |codec|::CODEC_OK {
+            true -> |wire|::read_bytes_span(reader, bytes).status,
+            false -> required_flag.status
+        };
+        let second_bytes: u8 = match first_bytes == |codec|::CODEC_OK {
+            true -> |wire|::read_bytes_span(reader, bytes).status,
+            false -> first_bytes
+        };
+        let third_bytes: u8 = match second_bytes == |codec|::CODEC_OK {
+            true -> |wire|::read_bytes_span(reader, bytes).status,
+            false -> second_bytes
+        };
+        match third_bytes == |codec|::CODEC_OK {
+            true -> read_route(reader, bytes, identity_count),
+            false -> third_bytes
+        }
+    }
+
+    machine read_optional_caller(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        identity_count: u64
+    ) -> u8 {
+        let caller_present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+        transition {
+            caller_present.status != |codec|::CODEC_OK -> caller_present.status,
+            !caller_present.value -> |codec|::CODEC_OK,
+            _ -> read_single_caller(reader, bytes, identity_count)
+        }
+    }
+
     machine read_caller_list(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
@@ -2170,26 +2215,41 @@ machine decode_domain_access_policy(
         match remaining_callers == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let required_flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                let first_bytes: u8 = match required_flag.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_bytes_span(reader, bytes).status,
-                    false -> required_flag.status
-                };
-                let second_bytes: u8 = match first_bytes == |codec|::CODEC_OK {
-                    true -> |wire|::read_bytes_span(reader, bytes).status,
-                    false -> first_bytes
-                };
-                let third_bytes: u8 = match second_bytes == |codec|::CODEC_OK {
-                    true -> |wire|::read_bytes_span(reader, bytes).status,
-                    false -> second_bytes
-                };
-                let route_status: u8 = match third_bytes == |codec|::CODEC_OK {
-                    true -> read_route(reader, bytes, identity_count),
-                    false -> third_bytes
-                };
-                match route_status != |codec|::CODEC_OK {
-                    true -> route_status,
+                let caller_status: u8 = read_single_caller(reader, bytes, identity_count);
+                match caller_status != |codec|::CODEC_OK {
+                    true -> caller_status,
                     false -> read_callers(reader, bytes, identity_count, remaining_callers - 1u64)
+                }
+            }
+        }
+    }
+
+    machine read_consumer_caller_rows(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        identity_count: u64
+    ) -> u8 {
+        let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+        match count.status != |codec|::CODEC_OK {
+            true -> count.status,
+            false -> read_consumer_rows(reader, bytes, identity_count, count.value)
+        }
+    }
+
+    machine read_consumer_rows(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        identity_count: u64,
+        remaining_rows: u64
+    ) -> u8
+        terminates by remaining_rows {
+        match remaining_rows == 0u64 {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let row_status: u8 = read_caller_list(reader, bytes, identity_count);
+                match row_status != |codec|::CODEC_OK {
+                    true -> row_status,
+                    false -> read_consumer_rows(reader, bytes, identity_count, remaining_rows - 1u64)
                 }
             }
         }
@@ -2247,20 +2307,26 @@ machine decode_domain_access_policy(
         }
     }
 
-    machine read_atomic_flags(
+    machine read_flags_and_exposure(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        remaining_flags: u64,
-        any_set: bool8
-    ) -> |wire|::ReadBoolResult
+        remaining_flags: u64
+    ) -> u8
         terminates by remaining_flags {
         match remaining_flags == 0u64 {
-            true -> |wire|::ReadBoolResult { status: |codec|::CODEC_OK, value: any_set },
+            true -> {
+                let exposure_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                transition {
+                    exposure_tag.status != |codec|::CODEC_OK -> exposure_tag.status,
+                    exposure_tag.value <= 1u8 -> |codec|::CODEC_OK,
+                    _ -> |codec|::CODEC_ERR_INVALID_TAG
+                }
+            },
             false -> {
                 let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                 match flag.status != |codec|::CODEC_OK {
-                    true -> flag,
-                    false -> read_atomic_flags(reader, bytes, remaining_flags - 1u64, any_set || flag.value)
+                    true -> flag.status,
+                    false -> read_flags_and_exposure(reader, bytes, remaining_flags - 1u64)
                 }
             }
         }
@@ -2276,40 +2342,19 @@ machine decode_domain_access_policy(
             !present.value -> |codec|::CODEC_OK,
             _ -> {
                 let family_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                let perm_read: |wire|::ReadBoolResult = match family_tag.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_bool(reader, bytes),
-                    false -> |wire|::ReadBoolResult { status: family_tag.status, value: false }
-                };
-                let perm_take: |wire|::ReadBoolResult = match perm_read.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_bool(reader, bytes),
-                    false -> |wire|::ReadBoolResult { status: perm_read.status, value: false }
-                };
-                let perm_write: |wire|::ReadBoolResult = match perm_take.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_bool(reader, bytes),
-                    false -> |wire|::ReadBoolResult { status: perm_take.status, value: false }
-                };
-                let any_atomic: |wire|::ReadBoolResult = match perm_write.status == |codec|::CODEC_OK {
-                    true -> read_atomic_flags(reader, bytes, 12u64, false),
-                    false -> |wire|::ReadBoolResult { status: perm_write.status, value: false }
-                };
-                let demand_ok: bool8 = match {
-                    any_atomic.status != |codec|::CODEC_OK -> false,
-                    family_tag.value == 0u8 || family_tag.value == 3u8 -> !any_atomic.value,
-                    family_tag.value == 1u8 -> !any_atomic.value && !(perm_read.value && perm_take.value),
-                    family_tag.value == 2u8 -> !(perm_read.value || perm_take.value || perm_write.value),
-                    _ -> false
-                };
                 transition {
-                    any_atomic.status != |codec|::CODEC_OK -> any_atomic.status,
-                    !demand_ok -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                    _ -> {
-                        let exposure_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    family_tag.status != |codec|::CODEC_OK -> family_tag.status,
+                    family_tag.value == 0u8 -> read_flags_and_exposure(reader, bytes, 4u64),
+                    family_tag.value == 1u8 -> {
+                        let read_kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                         transition {
-                            exposure_tag.status != |codec|::CODEC_OK -> exposure_tag.status,
-                            exposure_tag.value <= 1u8 -> |codec|::CODEC_OK,
-                            _ -> |codec|::CODEC_ERR_INVALID_TAG
+                            read_kind.status != |codec|::CODEC_OK -> read_kind.status,
+                            read_kind.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                            _ -> read_flags_and_exposure(reader, bytes, 1u64)
                         }
-                    }
+                    },
+                    family_tag.value == 2u8 -> read_flags_and_exposure(reader, bytes, 12u64),
+                    _ -> |codec|::CODEC_ERR_INVALID_TAG
                 }
             }
         }

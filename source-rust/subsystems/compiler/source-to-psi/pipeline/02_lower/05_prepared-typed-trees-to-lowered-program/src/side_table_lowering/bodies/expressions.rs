@@ -414,6 +414,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     }
                 };
+                if let Some(ValueType::Record(record_id, _, _)) = effective_result {
+                    let owner = self
+                        .context
+                        .record_metadata_for(record_id)
+                        .and_then(|meta| meta.owner);
+                    super::super::access::authorize_data_construction(
+                        self.context,
+                        self.machine_id,
+                        owner,
+                        source,
+                    )?;
+                }
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Zero,
@@ -1325,7 +1337,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     BinaryOperator::Equal | BinaryOperator::NotEqual
                 ) {
                     for operand in [&left, &right] {
-                        if let Some(ValueType::Record(_, qualification, _)) = operand.result {
+                        if let Some(ValueType::Record(record_id, qualification, _)) = operand.result
+                        {
+                            let owner = self
+                                .context
+                                .record_metadata_for(record_id)
+                                .and_then(|meta| meta.owner);
+                            super::super::access::authorize_data_whole_access(
+                                self.context,
+                                self.machine_id,
+                                owner,
+                                true,
+                                false,
+                                source,
+                            )?;
                             for domain in qualification.domains.members() {
                                 if let Some(handle) = self
                                     .context
@@ -2522,6 +2547,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 )
                             })?
                     };
+                    let field_source = if matches!(source, SourceOrigin::Authored(_)) {
+                        source
+                    } else {
+                        SourceOrigin::of(member.member.source_span())
+                    };
+                    super::super::access::authorize_data_field_access(
+                        self.context,
+                        self.machine_id,
+                        metadata.owner,
+                        &member_name,
+                        self.data_access_mode,
+                        field_source,
+                    )?;
                     let effective_result = self
                         .context
                         .records
@@ -2610,6 +2648,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     SourceOrigin::of(member.member.source_span())
                 };
+                super::super::access::authorize_data_field_access(
+                    self.context,
+                    self.machine_id,
+                    metadata.owner,
+                    &member_name,
+                    self.data_access_mode,
+                    field_source,
+                )?;
                 let effective_result = self
                     .context
                     .records
@@ -2630,7 +2676,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Borrow(borrow) => {
-                let place = self.lower_expression(borrow.target)?;
+                let saved_access_mode = self.data_access_mode;
+                self.data_access_mode = match borrow.access {
+                    language_core::ReferenceAccess::Shared => {
+                        super::super::access::DataAccessMode::Read
+                    }
+                    language_core::ReferenceAccess::Mutable => {
+                        super::super::access::DataAccessMode::ReadWrite
+                    }
+                    language_core::ReferenceAccess::WriteOnly => {
+                        super::super::access::DataAccessMode::WriteOnly
+                    }
+                };
+                let place_result = self.lower_expression(borrow.target);
+                self.data_access_mode = saved_access_mode;
+                let place = place_result?;
                 self.borrow_selection(borrow.target, borrow.access, place, result_type, source)
             }
             ExpressionNode::Block(block) => {

@@ -721,11 +721,11 @@ impl Qualifications {
                 issuers.extend(bodies.iter().map(|&body| (body, ordinal)));
                 routes.push(route);
             }
-            let has_operation_rules = !domain.readers.is_empty()
+            let has_memory_rules = !domain.readers.is_empty()
                 || !domain.writers.is_empty()
-                || !domain.consumers.is_empty()
-                || domain.auto_cleanup.is_some()
                 || !domain.observations.is_empty();
+            let has_consumer_rules = !domain.consumers.is_empty() || domain.auto_cleanup.is_some();
+            let has_operation_rules = has_memory_rules || has_consumer_rules;
             let bind_callers = |identities: &mut TerminalIdentityTableBuilder,
                                 callers: &[Issuer]|
              -> Checked<
@@ -903,9 +903,117 @@ impl Qualifications {
             let proposition = domain.predicate.clone();
             match domain.carrier {
                 ValueType::Scalar(carrier, _) => {
-                    if has_operation_rules {
+                    if has_memory_rules {
                         return Err(unsupported());
                     }
+                    let access_policy = if has_consumer_rules {
+                        use application_identity::type_identity::{
+                            compiler_type_identity, compiler_type_name,
+                        };
+                        use schema_reflection::{
+                            BuiltinTypeAtom, DeclarationDescription, SchemaNode, SchemaNodeHandle,
+                            SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph,
+                        };
+                        use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerWidth};
+                        let atom = match carrier {
+                            semantic_vocabulary::ScalarType::BooleanBits(_) => {
+                                Some(BuiltinTypeAtom::Bool)
+                            }
+                            semantic_vocabulary::ScalarType::Integer(integer) => {
+                                if integer.is_address() {
+                                    (integer.sign() == IntegerSign::Unsigned)
+                                        .then_some(BuiltinTypeAtom::Address)
+                                } else {
+                                    match integer.width() {
+                                        Some(IntegerWidth::Bits(bits)) => {
+                                            let sign = match integer.sign() {
+                                                IntegerSign::Signed => {
+                                                    numerics::integer_carrier::IntegerSign::Signed
+                                                }
+                                                IntegerSign::Unsigned => {
+                                                    numerics::integer_carrier::IntegerSign::Unsigned
+                                                }
+                                            };
+                                            numerics::integer_carrier::FixedInteger::new(
+                                                sign,
+                                                bits.into(),
+                                            )
+                                            .map(BuiltinTypeAtom::Integer)
+                                        }
+                                        _ => None,
+                                    }
+                                }
+                            }
+                            semantic_vocabulary::ScalarType::IeeeFloat(
+                                IeeeFloatFormat::Binary32,
+                            ) => Some(BuiltinTypeAtom::F32),
+                            semantic_vocabulary::ScalarType::IeeeFloat(
+                                IeeeFloatFormat::Binary64,
+                            ) => Some(BuiltinTypeAtom::F64),
+                            semantic_vocabulary::ScalarType::Callable(_) => None,
+                        }
+                        .ok_or_else(unsupported)?;
+                        let type_identity = atom.identity();
+                        let declaration = DeclarationDescription {
+                            owner_identity: compiler_type_name(&type_identity),
+                            identity_is_hermetic: true,
+                            name: atom.symbol_name().into_owned(),
+                            shape: SchemaShape::Primitive(atom),
+                            supply: String::new(),
+                            multiplicity: "Copy".into(),
+                            type_parameters: Vec::new(),
+                            lifetime_parameters: Vec::new(),
+                            application_identity: Some(compiler_type_identity(&type_identity)),
+                            parameter_references: Vec::new(),
+                            members: Vec::new(),
+                            retired_identities: Vec::new(),
+                        };
+                        let schema = SemanticSchemaGraph::from_nodes(
+                            vec![SchemaNode::Invalid, SchemaNode::Declaration(declaration)],
+                            SchemaNodeHandle::from_index(1),
+                            SchemaQueryAuthority::ForeignScope {
+                                requester_identity: compiler_type_name(&type_identity),
+                            },
+                            Vec::new(),
+                        )
+                        .map_err(|_| unsupported())?;
+                        let mut consumers = Vec::with_capacity(domain.consumers.len());
+                        for row in &domain.consumers {
+                            consumers.push(bind_callers(&mut self.identities, row)?);
+                        }
+                        consumers.sort_unstable_by(|left, right| {
+                            left.iter()
+                                .map(|caller| &caller.0)
+                                .cmp(right.iter().map(|caller| &caller.0))
+                        });
+                        consumers.dedup_by(|left, right| {
+                            left.len() == right.len()
+                                && left.iter().zip(right.iter()).all(|(a, b)| a.0 == b.0)
+                        });
+                        let auto_cleanup = domain
+                            .auto_cleanup
+                            .as_ref()
+                            .map(|cleanup| {
+                                let mut bound = bind_callers(
+                                    &mut self.identities,
+                                    std::slice::from_ref(cleanup),
+                                )?;
+                                bound.pop().ok_or_else(unsupported)
+                            })
+                            .transpose()?;
+                        Some(terminal_psi::StructuralDomainAccessPlan {
+                            schema,
+                            issuance: None,
+                            readers: Vec::new(),
+                            writers: Vec::new(),
+                            consumers,
+                            auto_cleanup,
+                            observations: Vec::new(),
+                            reach: access_vocabulary::BoundaryReach::from_services([]),
+                        })
+                    } else {
+                        None
+                    };
                     let id = ScalarDomainId::new(self.catalog.domains.len() as u64 + 1)
                         .ok_or_else(|| foreign("scalar domain identity overflow"))?;
                     self.catalog.domains.push(ScalarDomainDeclaration {
@@ -918,7 +1026,7 @@ impl Qualifications {
                             proposition,
                         }),
                         required_memberships: Some(Vec::new()),
-                        access_policy: None,
+                        access_policy,
                         establishment_routes: domain.restricted.then_some(routes),
                     });
                     self.push_scalar_domain(domain.instance, id);
@@ -937,8 +1045,6 @@ impl Qualifications {
                     // issuance decision. Retain the evaluated empty list so
                     // consumers can distinguish it from a missing policy.
                     let sealed_without_routes = domain.restricted && domain.routes.is_empty();
-                    let has_consumer_rules =
-                        !domain.consumers.is_empty() || domain.auto_cleanup.is_some();
                     let access_policy = if has_operation_rules
                         || sealed_without_routes
                         || has_consumer_rules

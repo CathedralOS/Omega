@@ -368,13 +368,33 @@ fn domain_establishment_route(route: &PackageReviewDomainEstablishmentRoute) -> 
 
 fn domain_access_plan(plan: &PackageReviewDomainAccessPlan) -> Result {
     plan.policy.validate_resolved()?;
-    if plan.readers.is_empty() && plan.writers.is_empty() && plan.observations.is_empty() {
+    if plan.readers.is_empty()
+        && plan.writers.is_empty()
+        && plan.consumers.is_empty()
+        && plan.auto_cleanup.is_none()
+        && plan.observations.is_empty()
+    {
         return Err("reviewed domain access plan must retain at least one rule");
     }
     for rules in [&plan.readers, &plan.writers] {
         ordered(rules)?;
         for rule in rules {
             domain_access_caller_rule(rule)?;
+        }
+    }
+    ordered(&plan.consumers)?;
+    for row in &plan.consumers {
+        ordered(row)?;
+        for caller in row {
+            domain_access_caller(caller)?;
+        }
+    }
+    if let Some(cleanup) = &plan.auto_cleanup {
+        domain_access_caller(cleanup)?;
+        if plan.consumers.is_empty() || !plan.consumers.iter().all(|row| row.contains(cleanup)) {
+            return Err(
+                "reviewed domain auto_cleanup requires every consumer rule to authorize the cleanup caller",
+            );
         }
     }
     ordered(&plan.observations)?;
@@ -384,6 +404,14 @@ fn domain_access_plan(plan: &PackageReviewDomainAccessPlan) -> Result {
         {
             return Err("reviewed domain observation has an empty field or case name");
         }
+    }
+    Ok(())
+}
+
+fn domain_access_caller(caller: &crate::record::PackageReviewDomainAccessCaller) -> Result {
+    domain_establishment_route(&caller.route)?;
+    if caller.application.as_deref().is_some_and(str::is_empty) {
+        return Err("reviewed domain caller has an empty application identity");
     }
     Ok(())
 }
@@ -399,10 +427,7 @@ fn domain_access_caller_rule(rule: &PackageReviewDomainAccessCallerRule) -> Resu
     }
     ordered(&rule.callers)?;
     for caller in &rule.callers {
-        domain_establishment_route(&caller.route)?;
-        if caller.application.as_deref().is_some_and(str::is_empty) {
-            return Err("reviewed domain caller has an empty application identity");
-        }
+        domain_access_caller(caller)?;
     }
     Ok(())
 }

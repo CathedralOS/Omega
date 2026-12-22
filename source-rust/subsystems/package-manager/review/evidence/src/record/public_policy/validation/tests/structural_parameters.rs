@@ -853,6 +853,18 @@ fn a_saved_domain_retains_evaluated_access_plan_rules_and_rejects_invalid_shapes
                 application: Some("mutate<u8>".into()),
             }],
         }],
+        consumers: vec![vec![PackageReviewDomainAccessCaller {
+            route: PackageReviewDomainEstablishmentRoute::ExactMachine {
+                machine_identity: identity("retire"),
+            },
+            application: None,
+        }]],
+        auto_cleanup: Some(PackageReviewDomainAccessCaller {
+            route: PackageReviewDomainEstablishmentRoute::ExactMachine {
+                machine_identity: identity("retire"),
+            },
+            application: None,
+        }),
         observations: vec![
             PackageReviewDomainFieldObservation {
                 case_name: None,
@@ -903,15 +915,31 @@ fn a_saved_domain_retains_evaluated_access_plan_rules_and_rejects_invalid_shapes
     alias_baseline.public_api.domains[0].access_plan = Some(plan.clone());
     assert!(alias_baseline.validate_canonical_structure().is_err());
 
-    // An empty access plan (no readers, writers, or observations) is rejected.
+    // An empty access plan (no readers, writers, consumers, auto_cleanup, or observations) is rejected.
     let mut empty_plan = baseline.clone();
     empty_plan.public_api.domains[0].access_plan = Some(PackageReviewDomainAccessPlan {
         policy: identity("EmptyAccess"),
         readers: Vec::new(),
         writers: Vec::new(),
+        consumers: Vec::new(),
+        auto_cleanup: None,
         observations: Vec::new(),
     });
     assert!(empty_plan.validate_canonical_structure().is_err());
+
+    // An auto_cleanup caller not authorized by every consumer row is rejected.
+    let mut unauthorized_cleanup = baseline.clone();
+    unauthorized_cleanup.public_api.domains[0]
+        .access_plan
+        .as_mut()
+        .unwrap()
+        .auto_cleanup = Some(PackageReviewDomainAccessCaller {
+        route: PackageReviewDomainEstablishmentRoute::ExactMachine {
+            machine_identity: identity("other_cleanup"),
+        },
+        application: None,
+    });
+    assert!(unauthorized_cleanup.validate_canonical_structure().is_err());
 
     // Unsupported schema versions are rejected.
     let mut historical = baseline.clone();

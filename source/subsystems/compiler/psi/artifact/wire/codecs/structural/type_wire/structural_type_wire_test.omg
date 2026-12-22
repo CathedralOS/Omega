@@ -12,6 +12,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
+    ensures actual == expected
     crashes? Trap {
     match actual == expected {
         true -> {},
@@ -25,6 +26,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
+    ensures actual == expected
     crashes? Trap {
     match actual == expected {
         true -> {},
@@ -46,9 +48,10 @@ public machine test_structural_declaration_header()
     assert_eq_u32(header.identity, 65);
     assert_eq_u32(header.declaration_identity, 236);
     assert_eq_u64(header.cleanup_machine, 0);
+    assert_eq_u64(header.authorized_consumer_count, 0);
     assert_eq_u64(header.shape.offset, 26);
     match !header.owns_linear_claim && header.no_code_affine_cleanup && header.descriptor_cleanup && !header.has_erased_lifetimes && header.multiplicity == 1
-            && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
+            && !header.has_nominal_cleanup && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
         true -> {},
         false -> {
             crash Trap;
@@ -59,9 +62,10 @@ public machine test_structural_declaration_header()
 public machine test_structural_header_selections_and_refusals()
     satisfies StructuralTypeWireTests::run
     crashes? Trap {
-    // Both optional selections are present. A cleanup declaration at
-    // identity index zero is different from an absent cleanup machine.
-    mutable buf: [u8; 44] = [
+    // Both optional selections are present (Marker 328 NominalCleanup:
+    // declaration=0, cleanup_machine=Some(9), authorized_consumers=[9, 15]).
+    // A cleanup declaration at identity index zero is distinct from absence.
+    mutable buf: [u8; 65] = [
         1,
         42,
         0,
@@ -97,7 +101,28 @@ public machine test_structural_header_selections_and_refusals()
         0,
         0,
         0,
+        1,
         9,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        9,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        15,
         0,
         0,
         0,
@@ -115,20 +140,38 @@ public machine test_structural_header_selections_and_refusals()
     assert_eq_u32(header.declaration_identity, 0);
     assert_eq_u32(header.cleanup_declaration, 0);
     assert_eq_u64(header.cleanup_machine, 9);
-    assert_eq_u64(header.shape.offset, 44);
+    assert_eq_u64(header.authorized_consumers_offset, 48);
+    assert_eq_u64(header.authorized_consumer_count, 2);
+    assert_eq_u64(header.shape.offset, 65);
+    let consumer0: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buf[..], @header, 0u64);
+    let consumer1: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buf[..], @header, 1u64);
+    let consumer_oob: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buf[..], @header, 2u64);
+    assert_eq_u32(consumer0.code, |stw|::OK);
+    assert_eq_u64(consumer0.value, 9);
+    assert_eq_u32(consumer1.code, |stw|::OK);
+    assert_eq_u64(consumer1.value, 15);
+    assert_eq_u32(consumer_oob.code, |stw|::ERR_UNEXPECTED_END);
     match header.owns_linear_claim && !header.no_code_affine_cleanup && !header.descriptor_cleanup && header.has_erased_lifetimes && header.multiplicity == 3
-            && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_SUM_WITH_REQUIRES {
+            && header.has_nominal_cleanup && header.shape.declares_requires && header.shape.shape_tag == |stw|::TAG_SUM_WITH_REQUIRES {
         true -> {},
         false -> {
             crash Trap;
         }
     };
-    reject_prefixes(@buf[..], 44);
+    reject_prefixes(@buf[..], 65);
     assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 18446744073709551615u64, @mutable header), |stw|::ERR_UNEXPECTED_END);
-    buf[43] = 9;
+    buf[64] = 9;
     assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0, @mutable header), |stw|::ERR_INVALID_SHAPE_TAG);
-    buf[35] = 0;
+    buf[56] = 0;
     assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    buf[48] = 0;
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    buf[44] = 200;
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0, @mutable header), |stw|::ERR_UNEXPECTED_END);
+    buf[36] = 0;
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0, @mutable header), |stw|::ERR_ZERO_IDENTITY);
+    buf[35] = 2;
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0, @mutable header), |stw|::ERR_INVALID_BOOLEAN);
     buf[30] = 2;
     assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0, @mutable header), |stw|::ERR_INVALID_BOOLEAN);
     buf[29] = 4;
@@ -145,6 +188,7 @@ public machine test_structural_header_selections_and_refusals()
     // Failed reads preserve the last complete result.
     assert_eq_u64(header.quotient_carrier, 42);
     assert_eq_u64(header.cleanup_machine, 9);
+    assert_eq_u64(header.authorized_consumer_count, 2);
 
     machine reject_prefixes(
         bytes: @[u8],
@@ -368,4 +412,141 @@ public machine test_encode_declaration_header_and_shapes()
     hdr.owns_linear_claim = true;
     hdr.multiplicity = 1u8;
     assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buf[..], @hdr) as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+}
+
+public machine test_nominal_cleanup_round_trip_and_refusals()
+    satisfies StructuralTypeWireTests::run
+    crashes? Trap {
+    mutable buf: [u8; 128];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // Case 1: NominalCleanup with cleanup_machine = Some(3) + authorized_consumers = [3].
+    mutable hdr: |stw|::DeclarationHeader;
+    hdr.quotient_carrier = 0u64;
+    hdr.type_id = 10u64;
+    hdr.identity = 1u32;
+    hdr.declaration_identity = 2u32;
+    hdr.owns_linear_claim = false;
+    hdr.no_code_affine_cleanup = false;
+    hdr.descriptor_cleanup = false;
+    hdr.has_erased_lifetimes = false;
+    hdr.multiplicity = 2u8;
+    hdr.has_nominal_cleanup = true;
+    hdr.cleanup_declaration = 2u32;
+    hdr.cleanup_machine = 3u64;
+    let single_consumer: [u64; 1] = [3u64];
+
+    assert_eq_u32(
+        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buf[..], @hdr, @single_consumer[..]) as u32,
+        |codec|::CODEC_OK as u32
+    );
+    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buf[..], |stw|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
+    let len_some_one: u64 = writer.offset;
+    assert_eq_u64(len_some_one, 49u64);
+
+    mutable dec: |stw|::DeclarationHeader;
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[0u64..len_some_one], 0u64, @mutable dec), |stw|::OK);
+    assert_eq_u32(dec.cleanup_declaration, 2u32);
+    assert_eq_u64(dec.cleanup_machine, 3u64);
+    assert_eq_u64(dec.authorized_consumer_count, 1u64);
+    assert_eq_u64(dec.shape.offset, len_some_one);
+    let c0: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buf[0u64..len_some_one], @dec, 0u64);
+    assert_eq_u32(c0.code, |stw|::OK);
+    assert_eq_u64(c0.value, 3u64);
+    match dec.has_nominal_cleanup && dec.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Case 2: Consumer-only ConsumedByAny with cleanup_machine = None (0) + authorized_consumers = [5, 11].
+    writer.offset = 0u64;
+    hdr.cleanup_declaration = 4u32;
+    hdr.cleanup_machine = 0u64;
+    let two_consumers: [u64; 2] = [5u64, 11u64];
+    assert_eq_u32(|stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buf[..], @hdr, @two_consumers[..]) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buf[..], |stw|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
+    let len_none_two: u64 = writer.offset;
+    // 23-byte prefix + 4-byte decl + 1-byte None + 4-byte count + 16-byte IDs + 1-byte shape = 49 bytes.
+    assert_eq_u64(len_none_two, 49u64);
+
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[0u64..len_none_two], 0u64, @mutable dec), |stw|::OK);
+    assert_eq_u32(dec.cleanup_declaration, 4u32);
+    assert_eq_u64(dec.cleanup_machine, 0u64);
+    assert_eq_u64(dec.authorized_consumer_count, 2u64);
+    assert_eq_u64(dec.shape.offset, len_none_two);
+    let nc0: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buf[0u64..len_none_two], @dec, 0u64);
+    let nc1: |stw|::DecodeU64 = |stw|::read_authorized_consumer(@buf[0u64..len_none_two], @dec, 1u64);
+    assert_eq_u32(nc0.code, |stw|::OK);
+    assert_eq_u64(nc0.value, 5u64);
+    assert_eq_u32(nc1.code, |stw|::OK);
+    assert_eq_u64(nc1.value, 11u64);
+    match dec.has_nominal_cleanup && dec.shape.shape_tag == |stw|::TAG_RECORD_PACKED {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    // Truncated consumer-only header must fail closed.
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[0u64..len_none_two - 1u64], 0u64, @mutable dec), |stw|::ERR_UNEXPECTED_END);
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[0u64..32u64], 0u64, @mutable dec), |stw|::ERR_UNEXPECTED_END);
+
+    // Case 3: NominalCleanup with cleanup_machine = None and empty authorized_consumers = [].
+    writer.offset = 0u64;
+    hdr.cleanup_declaration = 6u32;
+    hdr.cleanup_machine = 0u64;
+    hdr.authorized_consumer_count = 0u64;
+    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buf[..], @hdr) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|wire|::write_u8(@mutable writer, @mutable buf[..], |stw|::TAG_RECORD_PACKED) as u32, |codec|::CODEC_OK as u32);
+    let len_none_empty: u64 = writer.offset;
+    assert_eq_u64(len_none_empty, 33u64);
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[0u64..len_none_empty], 0u64, @mutable dec), |stw|::OK);
+    assert_eq_u32(dec.cleanup_declaration, 6u32);
+    assert_eq_u64(dec.cleanup_machine, 0u64);
+    assert_eq_u64(dec.authorized_consumer_count, 0u64);
+    assert_eq_u32(|stw|::read_authorized_consumer(@buf[0u64..len_none_empty], @dec, 0u64).code, |stw|::ERR_UNEXPECTED_END);
+    match dec.has_nominal_cleanup {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Negative encode cases restore writer.offset on refusal.
+    writer.offset = 4u64;
+    let zero_consumer: [u64; 2] = [5u64, 0u64];
+    assert_eq_u32(
+        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buf[..], @hdr, @zero_consumer[..]) as u32,
+        |codec|::CODEC_ERR_ZERO_IDENTITY as u32
+    );
+    assert_eq_u64(writer.offset, 4u64);
+
+    hdr.has_nominal_cleanup = false;
+    hdr.cleanup_machine = 3u64;
+    assert_eq_u32(
+        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buf[..], @hdr, @single_consumer[..]) as u32,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32
+    );
+    assert_eq_u64(writer.offset, 4u64);
+
+    hdr.cleanup_machine = 0u64;
+    assert_eq_u32(
+        |stw|::encode_declaration_header_with_consumers(@mutable writer, @mutable buf[..], @hdr, @single_consumer[..]) as u32,
+        |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32
+    );
+    assert_eq_u64(writer.offset, 4u64);
+
+    hdr.has_nominal_cleanup = true;
+    hdr.authorized_consumer_count = 1u64;
+    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buf[..], @hdr) as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+    assert_eq_u64(writer.offset, 4u64);
+
+    mutable short_buf: [u8; 32];
+    mutable short_writer: |wire|::WireWriter = |wire|::writer_new();
+    assert_eq_u32(
+        |stw|::encode_declaration_header_with_consumers(@mutable short_writer, @mutable short_buf[..], @hdr, @two_consumers[..]) as u32,
+        |codec|::CODEC_ERR_UNEXPECTED_END as u32
+    );
+    assert_eq_u64(short_writer.offset, 0u64);
 }

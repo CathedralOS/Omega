@@ -370,6 +370,10 @@ pub struct PackageReviewDomainAccessPlan {
     pub readers: Vec<PackageReviewDomainAccessCallerRule>,
     /// Writer rules; rows intersect. An empty caller list denies the region.
     pub writers: Vec<PackageReviewDomainAccessCallerRule>,
+    /// Whole-subject consumer rules; rows intersect. An empty row denies all consumers.
+    pub consumers: Vec<Vec<PackageReviewDomainAccessCaller>>,
+    /// Optional automatic scope-exit cleanup machine authorized by every consumer row.
+    pub auto_cleanup: Option<PackageReviewDomainAccessCaller>,
     /// Per-field access requirements (`None` means `Inaccessible`).
     pub observations: Vec<PackageReviewDomainFieldObservation>,
 }

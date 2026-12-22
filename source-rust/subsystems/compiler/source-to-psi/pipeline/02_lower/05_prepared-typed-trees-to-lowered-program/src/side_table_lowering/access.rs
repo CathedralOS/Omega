@@ -876,6 +876,121 @@ pub(super) fn machine_matches_symbol(
         .is_some_and(|plan| sources.contains(&plan.source))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DataAccessMode {
+    Read,
+    WriteOnly,
+    ReadWrite,
+}
+
+fn data_access_plan(
+    context: &SideTableContext<'_>,
+    owner: Option<symbol_resolved_trees::SymbolId>,
+) -> Option<(u32, AccessPolicyPlan)> {
+    let owner = owner?;
+    let Item::Data(definition) = context
+        .item_for_symbol(owner.raw())
+        .map(|handle| context.syntax.items.item(handle))?
+    else {
+        return None;
+    };
+    let policy = definition.access_policy.as_deref()?;
+    let plan = policy_plan(context, policy)?;
+    Some((owner.raw(), plan))
+}
+
+fn caller_list_authorizes(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    callers: &[ExpressionHandle],
+) -> bool {
+    callers.iter().any(|&expr| {
+        callable_symbol(context, expr)
+            .is_some_and(|(sym, _)| machine_matches_symbol(context, machine_id, sym))
+    })
+}
+
+pub(super) fn authorize_data_field_access(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    owner: Option<symbol_resolved_trees::SymbolId>,
+    field_name: &str,
+    mode: DataAccessMode,
+    source: crate::SourceOrigin,
+) -> Checked<()> {
+    let Some((owner_raw, plan)) = data_access_plan(context, owner) else {
+        return Ok(());
+    };
+    let region_applies = |region: &PolicyRegion| match region {
+        PolicyRegion::Subject => true,
+        PolicyRegion::Field {
+            owner: rule_owner,
+            field,
+        } => *rule_owner == owner_raw && field == field_name,
+    };
+    let needs_read = matches!(mode, DataAccessMode::Read | DataAccessMode::ReadWrite);
+    let needs_write = matches!(mode, DataAccessMode::WriteOnly | DataAccessMode::ReadWrite);
+    if needs_read {
+        for (region, callers) in &plan.readers {
+            if region_applies(region) && !caller_list_authorizes(context, machine_id, callers) {
+                return Err(crate::reject(
+                    machine_id,
+                    source,
+                    "this machine is not authorized to read this field under the data declaration's access plan",
+                ));
+            }
+        }
+    }
+    if needs_write {
+        for (region, callers) in &plan.writers {
+            if region_applies(region) && !caller_list_authorizes(context, machine_id, callers) {
+                return Err(crate::reject(
+                    machine_id,
+                    source,
+                    "this machine is not authorized to write this field under the data declaration's access plan",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn authorize_data_whole_access(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    owner: Option<symbol_resolved_trees::SymbolId>,
+    read: bool,
+    write: bool,
+    source: crate::SourceOrigin,
+) -> Checked<()> {
+    let Some((_, plan)) = data_access_plan(context, owner) else {
+        return Ok(());
+    };
+    if read {
+        for (_, callers) in &plan.readers {
+            if !caller_list_authorizes(context, machine_id, callers) {
+                return Err(crate::reject(
+                    machine_id,
+                    source,
+                    "this machine is not authorized to read this value under the data declaration's access plan",
+                ));
+            }
+        }
+    }
+    if write {
+        for (_, callers) in &plan.writers {
+            if !caller_list_authorizes(context, machine_id, callers) {
+                return Err(crate::reject(
+                    machine_id,
+                    source,
+                    "this machine is not authorized to write this value under the data declaration's access plan",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn authorize_data_construction(
     context: &SideTableContext<'_>,
     machine_id: MachineId,

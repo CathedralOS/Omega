@@ -102,8 +102,12 @@ pub(in crate::side_table_lowering) fn issuer_plan(
     policy: &syntax_trees::expression::StaticMachineArgument,
 ) -> Option<super::super::access::Issuance> {
     let plan = policy_plan(context, policy)?;
-    (plan.readers.is_empty() && plan.writers.is_empty() && plan.observations.is_empty())
-        .then_some(plan.issuance)
+    (plan.readers.is_empty()
+        && plan.writers.is_empty()
+        && plan.consumers.is_empty()
+        && plan.auto_cleanup.is_none()
+        && plan.observations.is_empty())
+    .then_some(plan.issuance)
 }
 
 pub(in crate::side_table_lowering) fn policy_plan(

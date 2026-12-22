@@ -93,7 +93,29 @@ pub(super) fn issuance_and_access(
                     &policy.path,
                     LAYOUT_MODULE,
                     "ConsumedBy",
-                ) || library_member(
+                ) =>
+            {
+                let expr = argument_value(declarations, route).ok_or_else(domain_err)?;
+                let caller = PackageReviewDomainAccessCaller {
+                    route: resolve_callable_route(declarations, files, expr)?,
+                    application: None,
+                };
+                let policy_identity =
+                    resolve_core_layout_policy(declarations, files, "ConsumedBy")?;
+                return Ok((
+                    None,
+                    Some(PackageReviewDomainAccessPlan {
+                        policy: policy_identity,
+                        readers: Vec::new(),
+                        writers: Vec::new(),
+                        consumers: vec![vec![caller]],
+                        auto_cleanup: None,
+                        observations: Vec::new(),
+                    }),
+                ));
+            }
+            [route]
+                if library_member(
                     declarations,
                     files,
                     &policy.path,
@@ -102,8 +124,22 @@ pub(super) fn issuance_and_access(
                 ) =>
             {
                 let expr = argument_value(declarations, route).ok_or_else(domain_err)?;
-                let _ = resolve_callable_route(declarations, files, expr)?;
-                return Ok((None, None));
+                let caller = PackageReviewDomainAccessCaller {
+                    route: resolve_callable_route(declarations, files, expr)?,
+                    application: None,
+                };
+                let policy_identity = resolve_core_layout_policy(declarations, files, "DroppedBy")?;
+                return Ok((
+                    None,
+                    Some(PackageReviewDomainAccessPlan {
+                        policy: policy_identity,
+                        readers: Vec::new(),
+                        writers: Vec::new(),
+                        consumers: vec![vec![caller.clone()]],
+                        auto_cleanup: Some(caller),
+                        observations: Vec::new(),
+                    }),
+                ));
             }
             [count, list]
                 if library_member(
@@ -133,10 +169,28 @@ pub(super) fn issuance_and_access(
                 if expected != handles.len() as u64 {
                     return Err(domain_err());
                 }
+                let mut callers = Vec::with_capacity(handles.len());
                 for &handle in handles {
-                    let _ = resolve_callable_route(declarations, files, handle)?;
+                    callers.push(PackageReviewDomainAccessCaller {
+                        route: resolve_callable_route(declarations, files, handle)?,
+                        application: None,
+                    });
                 }
-                return Ok((None, None));
+                callers.sort();
+                callers.dedup();
+                let policy_identity =
+                    resolve_core_layout_policy(declarations, files, "ConsumedByAny")?;
+                return Ok((
+                    None,
+                    Some(PackageReviewDomainAccessPlan {
+                        policy: policy_identity,
+                        readers: Vec::new(),
+                        writers: Vec::new(),
+                        consumers: vec![callers],
+                        auto_cleanup: None,
+                        observations: Vec::new(),
+                    }),
+                ));
             }
             _ => return Err(domain_err()),
         };
@@ -385,6 +439,34 @@ pub(super) fn library_member(
                 .map(|part| part.as_str(ast))
                 .eq(expected.iter().copied())
         })
+}
+
+fn resolve_core_layout_policy(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    policy_name: &str,
+) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
+    let ast = &declarations.syntax.ast;
+    for &item_handle in ast.root_item_handles() {
+        let Item::Conformance(witness) = ast.root_item(item_handle) else {
+            continue;
+        };
+        let Some(alias) = witness.alias.as_ref() else {
+            continue;
+        };
+        if alias.as_str(ast) != policy_name {
+            continue;
+        }
+        let span = alias.source_span();
+        if files.file_at(span).is_some_and(|file| {
+            files.source_is_selected(file.source_id) && file.origin.is_toolchain()
+        }) {
+            return nominal_for_span(files, span, policy_name);
+        }
+    }
+    Err(unavailable(format!(
+        "the core access policy declaration {policy_name}"
+    )))
 }
 
 fn nominal_for_span(
@@ -640,6 +722,8 @@ fn review_named_access_policy(
 
     let mut readers: Vec<PackageReviewDomainAccessCallerRule> = Vec::new();
     let mut writers: Vec<PackageReviewDomainAccessCallerRule> = Vec::new();
+    let mut consumers: Vec<Vec<PackageReviewDomainAccessCaller>> = Vec::new();
+    let mut auto_cleanup: Option<PackageReviewDomainAccessCaller> = None;
     let mut observations: Vec<PackageReviewDomainFieldObservation> = Vec::new();
 
     let init_expr = match statements {
@@ -813,7 +897,8 @@ fn review_named_access_policy(
                     if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
                         return Err(domain_err());
                     }
-                    let _ = parse_callers(declarations, files, *callers_expr)?;
+                    let callers = parse_callers(declarations, files, *callers_expr)?;
+                    consumers.push(callers);
                 } else if let Some(args) = call_arguments(
                     declarations,
                     files,
@@ -827,7 +912,14 @@ fn review_named_access_policy(
                     if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
                         return Err(domain_err());
                     }
-                    let _ = resolve_callable_route(declarations, files, *cleanup_expr)?;
+                    if auto_cleanup.is_some() {
+                        return Err(domain_err());
+                    }
+                    let route = resolve_callable_route(declarations, files, *cleanup_expr)?;
+                    auto_cleanup = Some(PackageReviewDomainAccessCaller {
+                        route,
+                        application: None,
+                    });
                 } else {
                     return Err(domain_err());
                 }
@@ -856,16 +948,29 @@ fn review_named_access_policy(
     readers.dedup();
     writers.sort();
     writers.dedup();
+    consumers.sort();
+    consumers.dedup();
+    if let Some(cleanup) = &auto_cleanup
+        && (consumers.is_empty() || !consumers.iter().all(|row| row.contains(cleanup)))
+    {
+        return Err(domain_err());
+    }
     observations.sort();
     observations.dedup();
 
-    let access_plan = (!readers.is_empty() || !writers.is_empty() || !observations.is_empty())
-        .then_some(PackageReviewDomainAccessPlan {
-            policy: policy_identity,
-            readers,
-            writers,
-            observations,
-        });
+    let access_plan = (!readers.is_empty()
+        || !writers.is_empty()
+        || !consumers.is_empty()
+        || auto_cleanup.is_some()
+        || !observations.is_empty())
+    .then_some(PackageReviewDomainAccessPlan {
+        policy: policy_identity,
+        readers,
+        writers,
+        consumers,
+        auto_cleanup,
+        observations,
+    });
     Ok((issuance, access_plan))
 }
 
