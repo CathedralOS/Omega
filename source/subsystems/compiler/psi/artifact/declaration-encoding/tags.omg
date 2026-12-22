@@ -109,48 +109,6 @@ public machine decode_crash_cause_tag(
     }
 }
 
-// Mirrors `crash_routes_are_canonical` guard-list invariant: non-empty,
-// strictly ordered, and if `Truth` appears (necessarily first since tag 0 < 1)
-// it must be the sole alternative.
-public machine crash_route_guards_canonical(
-    guard_tags: @[u8],
-    predicate_keys: @[u64]
-) -> bool8
-    requires guard_tags.length == predicate_keys.length {
-    match guard_tags.length == 0u64 {
-        true -> false,
-        _ ->
-            match guard_tags[0u64] == CRASH_GUARD_TRUTH {
-                true -> {
-                    guard_tags.length == 1u64
-                },
-                _ -> check_predicates(guard_tags, predicate_keys, 0u64)
-            }
-    }
-
-    machine check_predicates(
-        guard_tags: @[u8],
-        predicate_keys: @[u64],
-        guard_index: u64
-    ) -> bool8
-        requires guard_tags.length == predicate_keys.length
-        requires guard_index <= guard_tags.length
-        terminates by guard_tags.length - guard_index {
-        transition guard_index < guard_tags.length {
-            true ->
-                match guard_tags[guard_index] != CRASH_GUARD_PREDICATE {
-                    true -> false,
-                    _ ->
-                        match guard_index > 0u64 && predicate_keys[guard_index - 1u64] >= predicate_keys[guard_index] {
-                            true -> false,
-                            _ -> check_predicates(guard_tags, predicate_keys, guard_index + 1u64)
-                        }
-                },
-            _ -> true
-        }
-    }
-}
-
 machine read_digest_bytes(
     r: @mutable |w|::WireReader,
     bytes: @[u8],

@@ -482,7 +482,6 @@
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/crash_routes.omg
 1 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/invocations.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
-1 source/subsystems/compiler/psi/artifact/declaration-encoding/tags.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
 3 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
 8 source/subsystems/compiler/psi/artifact/publication/published_entry.omg
