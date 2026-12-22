@@ -154,7 +154,11 @@ machine find_machine_index_slice(
     machine_id: u64
 ) -> u64
     ensures result <= machines.length {
-    scan_machine_records(machines, machine_id, 0u64)
+    transition {
+        machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id -> machine_id - 1u64,
+        machine_id < machines.length && machines[machine_id].machine_id == machine_id -> machine_id,
+        _ -> scan_machine_records(machines, machine_id, 0u64)
+    }
 
     machine scan_machine_records(
         machines: @[MachineRecord],
@@ -206,15 +210,17 @@ machine find_carrier_index_fast(
     type_identity: u64
 ) -> u64
     ensures result <= carriers.length {
-    match sorted {
-        true -> {
+    transition {
+        type_identity > 0u64 && type_identity <= carriers.length && carriers[type_identity - 1u64].type_identity == type_identity -> type_identity - 1u64,
+        type_identity < carriers.length && carriers[type_identity].type_identity == type_identity -> type_identity,
+        sorted -> {
             let found_pos: u64 = partition_carriers(carriers, 0u64, carriers.length, type_identity);
             match found_pos < carriers.length && carriers[found_pos].type_identity == type_identity {
                 true -> found_pos,
                 false -> carriers.length
             }
         },
-        false -> find_carrier_index_slice(carriers, type_identity)
+        _ -> find_carrier_index_slice(carriers, type_identity)
     }
 
     machine partition_carriers(
@@ -363,7 +369,23 @@ machine find_op_index(
         true -> MAX_OPERATIONS,
         _ -> record.op_count
     };
-    scan_machine_ops(record, op_count, op_id, 0u64)
+    transition op_count == 0u64 {
+        true -> MAX_OPERATIONS,
+        false -> {
+            let first_id: u64 = record.ops[0u64].op_id;
+            transition {
+                op_id > 0u64 && op_id <= op_count && record.ops[op_id - 1u64].op_id == op_id -> op_id - 1u64,
+                op_id >= first_id -> {
+                    let delta: u64 = op_id - first_id;
+                    transition delta < op_count && delta < MAX_OPERATIONS && record.ops[delta].op_id == op_id {
+                        true -> delta,
+                        false -> scan_machine_ops(record, op_count, op_id, 0u64)
+                    }
+                },
+                _ -> scan_machine_ops(record, op_count, op_id, 0u64)
+            }
+        }
+    }
 
     machine scan_machine_ops(
         record: @MachineRecord,
@@ -1720,7 +1742,11 @@ machine find_flat_machine_index(
     machine_id: u64
 ) -> u64
     ensures result <= machines.length {
-    scan_flat_machines(machines, machine_id, 0u64)
+    transition {
+        machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id -> machine_id - 1u64,
+        machine_id < machines.length && machines[machine_id].machine_id == machine_id -> machine_id,
+        _ -> scan_flat_machines(machines, machine_id, 0u64)
+    }
 
     machine scan_flat_machines(
         machines: @[FlatMachineHeader],
