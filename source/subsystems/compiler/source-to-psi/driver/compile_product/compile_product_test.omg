@@ -1,3 +1,4 @@
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
 use compile_product.omg as product_mod;
 use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
 use {compiler_driver_native_binding_declarations}/native_binding_declarations.omg as bind_decl;
@@ -300,15 +301,21 @@ public machine test_wired_compile_product_subpackages()
     statement.static_argument_count = 1;
     require_true(|auth_def|::admit_authored_default(statement, @candidate, @prior[..]) == |auth_def|::DEFAULT_WRONG_STATIC_ARITY);
 
-    let slot: |prov_ch|::SlotKey = |prov_ch|::SlotKey {
-        symbol: |prov_ch|::ChoiceSymbolKey { arena_index: 1, generation: 2 },
-        has_application: true,
-        application_id: 3
-    };
-    mutable different_slot: |prov_ch|::SlotKey = slot;
-    different_slot.application_id = 4;
-    require_true(|prov_ch|::slot_key_equals(slot, slot));
-    require_true(!|prov_ch|::slot_key_equals(slot, different_slot));
+    mutable selected: [|choices|::ProviderSelection; 1];
+    mutable roots: [|symbols|::SymbolHandle; 2];
+    mutable coordinates: [|choices|::ProviderOperatorFamilyCoordinate; 0];
+    let resolved_defaults: [|choices|::ProviderSelection; 1] = [candidate];
+    let result: |prov_ch|::Preparation = |prov_ch|::prepare(
+        @prior[..],
+        @resolved_defaults[..],
+        |prov_ch|::Target::All,
+        "",
+        @coordinates[..],
+        @mutable selected[..],
+        @mutable roots[..]
+    );
+    require_true(result in |prov_ch|::Preparation::Ready);
+    require_true(selected[0].provider_type.symbol.raw == 2 && roots[0].raw == 1 && roots[1].raw == 2);
 
     mutable event: |prov_decl|::ExecutedProviderRequestRecord = |prov_decl|::ExecutedProviderRequestRecord {
         operation: 0,
