@@ -955,3 +955,104 @@ public machine test_scalar_bit_operations_admit_unsigned_widths_and_reject_signe
     bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 }
+
+public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap {
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    // Function 0: contiguous 2-block function (block IDs 1, 2) with machine_id 20 (unsorted).
+    // Function 1: sparse 2-block function (block IDs 1025, 1) with machine_id 10.
+    // Function 2: sparse 2-block function (block IDs 1025, 2) with machine_id 30.
+    // Function 2 reuses the epoch-tagged trie and must not see Function 1's block ID 1.
+    bufs.input_program.entry_machine_id = 10u64;
+    bufs.input_program.function_count = 3u64;
+    bufs.input_program.block_count = 6u64;
+    bufs.input_program.operation_count = 2u64;
+
+    bufs.input_program.functions[0u64].machine_id = 20u64;
+    bufs.input_program.functions[0u64].entry_block_id = 1u64;
+    bufs.input_program.functions[0u64].blocks_start = 0u64;
+    bufs.input_program.functions[0u64].blocks_len = 2u64;
+
+    bufs.input_program.blocks[0u64].block_id = 1u64;
+    bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+    bufs.input_program.blocks[0u64].true_target_block = 2u64;
+    bufs.input_program.blocks[0u64].scalar_edges = |abstract_ir|::ScalarSuccessors { .. };
+    bufs.input_program.blocks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        scalar_param_count: 0u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        terminator_value_id: 2u64,
+        ..
+    };
+
+    bufs.input_program.functions[1u64] = bufs.input_program.functions[0u64];
+    bufs.input_program.functions[1u64].machine_id = 10u64;
+    bufs.input_program.functions[1u64].entry_block_id = 1025u64;
+    bufs.input_program.functions[1u64].blocks_start = 2u64;
+    bufs.input_program.functions[1u64].blocks_len = 2u64;
+
+    bufs.input_program.blocks[2u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1025u64,
+        scalar_param_count: 1u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+        true_target_block: 1u64,
+        ..
+    };
+    bufs.input_program.blocks[3u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 0u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        terminator_value_id: 0u64,
+        ..
+    };
+
+    bufs.input_program.functions[2u64] = bufs.input_program.functions[0u64];
+    bufs.input_program.functions[2u64].machine_id = 30u64;
+    bufs.input_program.functions[2u64].entry_block_id = 1025u64;
+    bufs.input_program.functions[2u64].blocks_start = 4u64;
+    bufs.input_program.functions[2u64].blocks_len = 2u64;
+
+    bufs.input_program.blocks[4u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1025u64,
+        scalar_param_count: 1u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+        true_target_block: 2u64,
+        ..
+    };
+    bufs.input_program.blocks[5u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        scalar_param_count: 0u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        terminator_value_id: 0u64,
+        ..
+    };
+
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.functions[0u64].row.entry_block_id == 1u64);
+    require_ok(bufs.abstract_program.terminators[0u64].true_target_block == 2u64);
+    require_ok(bufs.abstract_program.functions[1u64].row.entry_block_id == 3u64);
+    require_ok(bufs.abstract_program.terminators[2u64].true_target_block == 4u64);
+    require_ok(bufs.abstract_program.functions[2u64].row.entry_block_id == 5u64);
+    require_ok(bufs.abstract_program.terminators[4u64].true_target_block == 6u64);
+
+    // Negative twin 1: Function 2 targeting Function 1's stale block ID 1 must refuse.
+    bufs.input_program.blocks[4u64].true_target_block = 1u64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.input_program.blocks[4u64].true_target_block = 2u64;
+
+    // Negative twin 2: Duplicate block ID in the second sparse function must refuse.
+    bufs.input_program.blocks[5u64].block_id = 1025u64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    bufs.input_program.blocks[5u64].block_id = 2u64;
+
+    // Negative twin 3: Duplicate machine ID in unsorted function table must refuse.
+    bufs.input_program.functions[2u64].machine_id = 20u64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+}
