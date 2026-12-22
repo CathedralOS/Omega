@@ -583,6 +583,9 @@ machine finish_expression_type(
                                                     |calls|::check_call_arguments(
                                                         tables,
                                                         resolved,
+                                                        effective_callee_sym,
+                                                        value.machine_arguments.count == 0 || slot >= typed.call_targets.length
+                                                            || typed.call_targets[slot] != effective_callee_sym,
                                                         value.arguments,
                                                         parameter_start,
                                                         parameter_count,
@@ -612,7 +615,7 @@ machine finish_expression_type(
                                                 },
                                                 false -> {}
                                             };
-                                            |input_indices|::bind_result(@tables.expressions, resolved, value.arguments, return_type, typed)
+                                            |input_indices|::bind_result(@tables.expressions, resolved, effective_callee_sym, value.arguments, return_type, typed)
                                         }
                                     }
                                 }

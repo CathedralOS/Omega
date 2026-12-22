@@ -38,6 +38,7 @@ data ArgumentPair [copy] {
 // position cannot erase a concrete mismatch in another.
 machine compatible_application(
     pool: @|tside|::TypePool,
+    infer: bool8,
     expected: u32,
     actual: u32
 ) -> bool8 {
@@ -48,12 +49,13 @@ machine compatible_application(
         _ -> {
             mutable pending: [ArgumentPair; |tside|::MAX_TYPE_ARGS];
             pending[0] = ArgumentPair { left: expected, right: actual };
-            walk(pool, @mutable pending, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS)
+            walk(pool, infer, @mutable pending, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS)
         }
     }
 
     machine walk(
         pool: @|tside|::TypePool,
+        infer: bool8,
         pending: @mutable [ArgumentPair; |tside|::MAX_TYPE_ARGS],
         count: u64,
         fuel: u64
@@ -71,7 +73,8 @@ machine compatible_application(
                 let y: u32 = |tside|::type_data_a(pool, pair.right);
                 transition {
                     a == 0 || b == 0 -> false,
-                    pair.left == pair.right || a == |tside|::TY_KIND_GENERIC_PARAM || b == |tside|::TY_KIND_GENERIC_PARAM -> walk(pool, pending, top, fuel - 1),
+                    pair.left == pair.right || (infer && (a == |tside|::TY_KIND_GENERIC_PARAM || b == |tside|::TY_KIND_GENERIC_PARAM)) ->
+                        walk(pool, infer, pending, top, fuel - 1),
                     a != b -> false,
                     a == |tside|::TY_KIND_GENERIC_INSTANCE && x == y -> {
                         let n: u64 = |tside|::type_data_c(pool, pair.left) as u64;
@@ -83,14 +86,14 @@ machine compatible_application(
                                 0,
                                 n
                             ) {
-                            true -> walk(pool, pending, top + n, fuel - 1),
+                            true -> walk(pool, infer, pending, top + n, fuel - 1),
                             false -> false
                         }
                     },
                     // Access and fixed length are invariant inside an application.
                     (a == |tside|::TY_KIND_REFERENCE || a == |tside|::TY_KIND_ARRAY || a == |tside|::TY_KIND_SLICE) && |tside|::type_data_b(pool, pair.left) == |tside|::type_data_b(pool, pair.right) -> {
                         pending[top] = ArgumentPair { left: x, right: y };
-                        walk(pool, pending, count, fuel - 1)
+                        walk(pool, infer, pending, count, fuel - 1)
                     },
                     _ -> false
                 }
@@ -166,10 +169,10 @@ machine types_compatible_with_generic_core_at(
             let aek: u8 = |tside|::type_kind(pool, act_elem);
             |tside|::types_compatible(pool, exp_elem, act_elem) || eek == |tside|::TY_KIND_GENERIC_PARAM || aek == |tside|::TY_KIND_GENERIC_PARAM
                 || ((eek == |tside|::TY_KIND_GENERIC_INSTANCE || eek == |tside|::TY_KIND_DATA) && (aek == |tside|::TY_KIND_GENERIC_INSTANCE || aek == |tside|::TY_KIND_DATA)
-                && compatible_application(pool, exp_elem, act_elem))
+                && compatible_application(pool, true, exp_elem, act_elem))
         },
         (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
-            compatible_application(pool, expected, actual),
+            compatible_application(pool, true, expected, actual),
         _ -> false
     }
 }

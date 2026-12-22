@@ -35,10 +35,10 @@ public machine snapshot(
                 },
                 |exprs|::ExpressionNode::Name { .. } -> {
                     let binding: u64 = resolved.expr_syms[id - 1] as u64;
-                    match |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[id - 1]) == |symbols|::KIND_GENERIC_PARAM && |type_declarations|::get_sym_type(
-                            typed,
-                            resolved.expr_syms[id - 1]
-                        ) == |types|::TYPE_U64 {
+                    match |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[id - 1]) == |symbols|::KIND_GENERIC_PARAM && |types|::is_int_type(
+                            @typed.pool,
+                            |type_declarations|::get_sym_type(typed, resolved.expr_syms[id - 1])
+                        ) {
                         true -> |types|::IndexValue::Input { symbol: resolved.expr_syms[id - 1], position: 0 },
                         false -> binding_value(typed, binding)
                     }
@@ -89,7 +89,7 @@ machine capture_index(
 }
 
 data Source [copy] {
-    case Call(operands: |rel|::PageHandleSpan);
+    case Call(callee: u32, operands: |rel|::PageHandleSpan);
     case Payload(capture: u32);
     case Construction(base: u64, count: u64);
 }
@@ -123,12 +123,13 @@ public machine bind_fields(
 public machine bind_result(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    callee: u32,
     operands: |rel|::PageHandleSpan,
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
     let empty: [u32; 1] = [0];
-    bind_indices(expressions, resolved, Source::Call { operands: operands }, @empty[..0], declared, typed)
+    bind_indices(expressions, resolved, Source::Call { callee: callee, operands: operands }, @empty[..0], declared, typed)
 }
 
 machine bind_indices(
@@ -187,12 +188,19 @@ machine bind_indices(
                 let original: u32 = typed.pool.args[first];
                 let position: u32 = |types|::type_data_b(@typed.pool, original);
                 let symbol: u32 = |types|::type_data_a(@typed.pool, original);
-                let bound: u32 = match |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
+                // Written arguments already carry the caller's indices. Only
+                // the callee's own parameters refer to operand positions.
+                let bind: bool8 = match source {
+                    Source::Call { callee,.. } -> symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length
+                        && resolved.symbol_parent[(symbol - 1) as u64] == callee,
+                    _ -> true
+                };
+                let bound: u32 = match bind && |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
                     false -> original,
                     true -> {
                         let field: bool8 = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
                         let captured: |types|::IndexValue = match source {
-                            Source::Call { operands } -> {
+                            Source::Call { operands,.. } -> {
                                 let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
                                 match !field && operands.start.arena_index > 0 && position < operands.count {
                                     true -> capture_operand(expressions, resolved, handle, typed),
