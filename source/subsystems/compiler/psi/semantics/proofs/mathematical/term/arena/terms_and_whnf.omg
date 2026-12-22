@@ -50,6 +50,7 @@ public const KERNEL_ERR_STACK_OVERFLOW: u8 = 3u8;
 public const KERNEL_ERR_STEP_CEILING: u8 = 4u8;
 public const KERNEL_ERR_UNKNOWN_DECL: u8 = 5u8;
 public const KERNEL_ERR_OVERFLOW: u8 = 6u8;
+public const KERNEL_ERR_UNBOUND_REFERENCE: u8 = 7u8;
 public const ASSUMPTION_CLOSURE_ERR: u64 = 18446744073709551615u64;
 
 public data TermNode [copy] {
