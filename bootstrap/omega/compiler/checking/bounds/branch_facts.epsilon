@@ -520,9 +520,61 @@ machine OmegaScalarCompiler::statement_preserves_place(
             OmegaStatementKind::ArmResult -> call_ok()
             OmegaStatementKind::JoinedResult -> call_ok()
             OmegaStatementKind::MatchTest -> call_ok()
+            OmegaStatementKind::MatchEnd -> match_span(row.item_index)
+            OmegaStatementKind::ArmJoin -> match_span(row.item_index)
             OmegaStatementKind::Assignment -> disjoint(self.parser.assignment_statements[row.item_index].target)
             OmegaStatementKind::Assembly -> disjoint(self.parser.expressions[row.item_index].payload2)
             _ -> self.preserve_entry_place(state, before, root, offset)
+        }
+    }
+    // Check only the closed match span [test_offset .. before) so mutations or
+    // calls that occurred BEFORE an enclosing guard do not expire facts
+    // established after them. Conservatively inspect all arms of the match.
+    machine match_span(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        let test_offset: i32 = test - body.first_statement;
+        transition (test >= body.first_statement) && (test_offset >= 0) && (test_offset < before) &&
+            (extent > 0) && (offset >= 0) && (offset <= 2147483647 - extent) {
+            true -> match_calls(body.first_statement, test_offset)
+            _ -> 0
+        }
+    }
+    machine match_calls(base: i32, test_offset: i32) {
+        transition self.call_effects.preserves_range_since(state, test_offset, before, root, offset, extent) {
+            1 -> match_walk(base, test_offset, before - 2)
+            _ -> 0
+        }
+    }
+    machine match_walk(base: i32, test_offset: i32, cursor: i32) {
+        transition cursor >= test_offset {
+            true -> match_stmt(base, test_offset, cursor, self.parser.statements[base + cursor])
+            _ -> 1
+        }
+    }
+    machine match_stmt(base: i32, test_offset: i32, cursor: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::MatchTest -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::MatchOtherwise -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::MatchEnd -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::ArmJoin -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::ArmResult -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::JoinedResult -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::LocalData -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::Call -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::UnitExpression -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::Discard -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::CrashTrap -> match_walk(base, test_offset, cursor - 1)
+            OmegaStatementKind::Assignment -> match_disjoint(base, test_offset, cursor, self.parser.assignment_statements[row.item_index].target)
+            OmegaStatementKind::Assembly -> match_disjoint(base, test_offset, cursor, self.parser.expressions[row.item_index].payload2)
+            _ -> 0
+        }
+    }
+    machine match_disjoint(base: i32, test_offset: i32, cursor: i32, target: i32) {
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= offset) ||
+            (offset + extent <= self.place_offsets[target]) {
+            true -> match_walk(base, test_offset, cursor - 1)
+            _ -> 0
         }
     }
     machine call_ok() {
