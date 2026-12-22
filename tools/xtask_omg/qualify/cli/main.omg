@@ -1,0 +1,87 @@
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_qualify}/qualify.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let args_outcome: |host_io|::ArgListOutcome = |host_io|::collect_all_arguments();
+    let code: i32 = match args_outcome {
+        |host_io|::ArgListOutcome::OpenFailed -> 2i32,
+        |host_io|::ArgListOutcome::Failed { list as kept } -> {
+            |page_arena|::text_list_close(move kept);
+            2i32
+        },
+        |host_io|::ArgListOutcome::Ready { list as program_args } -> {
+            let tail_args_outcome: |page_arena|::TextListOpenOutcome = drop_program_name(@program_args);
+            |page_arena|::text_list_close(move program_args);
+            match tail_args_outcome {
+                |page_arena|::TextListOpenOutcome::Failed -> 2i32,
+                |page_arena|::TextListOpenOutcome::Ready { list as command_arguments } -> {
+                    let result_code: i32 = blocks? |qualify|::run_qualify_cli(@command_arguments);
+                    |page_arena|::text_list_close(move command_arguments);
+                    result_code
+                }
+            }
+        }
+    };
+    |process_exit|::ProcessExit::exit_process(code);
+
+    machine drop_program_name(
+        source_args: @|page_arena|::TextList
+    ) -> |page_arena|::TextListOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = |page_arena|::text_list_count(source_args);
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match total <= 1u64 {
+                    true -> |page_arena|::TextListOpenOutcome::Ready { list: move list },
+                    false -> copy_from_second(source_args, 1u64, total, move list)
+                }
+        }
+
+        machine copy_from_second(
+            source_list: @|page_arena|::TextList,
+            position: u64,
+            total: u64,
+            destination_list: |page_arena|::TextList
+        ) -> |page_arena|::TextListOpenOutcome
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> |page_arena|::TextListOpenOutcome::Ready { list: move destination_list },
+                false -> {
+                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source_list.payload.run);
+                    let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source_list, position, backing.length);
+                    let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                    let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+                    match |page_arena|::text_list_push(move destination_list, @backing[item_start..item_end]) {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            |page_arena|::TextListOpenOutcome::Failed
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as next_destination } ->
+                            copy_from_second(source_list, position + 1u64, total, move next_destination)
+                    }
+                }
+            }
+        }
+    }
+}

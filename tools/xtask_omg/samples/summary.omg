@@ -1,0 +1,875 @@
+use foundation/byte_text.omg;
+use foundation/host_io.omg;
+use foundation/json_codec.omg;
+use foundation/page_arena.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Failure diagnostic normalization (`<name>` backtick anonymization while
+// preserving numeric literals/exit codes) and `--summarize` failure grouping.
+
+data ErrorLineMatch [copy] {
+    matched: bool8;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public machine push_normalized_diagnostic(
+    target_arena: |page_arena|::PageArena,
+    detail: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let selected_line: @[u8] = select_primary_line(detail);
+    normalize_backticks(move target_arena, selected_line, 0u64, false)
+
+    machine select_primary_line(
+        text: @[u8]
+    ) -> @[u8]
+        reaches none {
+        let error_match: ErrorLineMatch = scan_error_line(text, 0u64);
+        let safe_end: u64 = |page_arena|::minimum_u64(error_match.end_offset, text.length);
+        let safe_start: u64 = |page_arena|::minimum_u64(error_match.start_offset, safe_end);
+        let first_line_end: u64 = |byte_text|::find_byte(text, 10u8, 0u64);
+        let first_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(@text[0..first_line_end]);
+        let first_end: u64 = |page_arena|::minimum_u64(first_span.end, text.length);
+        let first_start: u64 = |page_arena|::minimum_u64(first_span.start, first_end);
+        transition error_match.matched {
+            true -> @text[safe_start..safe_end],
+            false -> @text[first_start..first_end]
+        }
+    }
+
+    machine strip_prefix_within(
+        bytes: @[u8],
+        start_offset: u64,
+        end_offset: u64,
+        prefix: @[u8]
+    ) -> u64
+        requires start_offset <= end_offset, end_offset <= bytes.length
+        ensures start_offset <= result, result <= end_offset
+        reaches none {
+        transition end_offset >= prefix.length {
+            false -> start_offset,
+            true ->
+                match start_offset <= end_offset - prefix.length {
+                    false -> start_offset,
+                    true ->
+                        match |byte_text|::starts_with(@bytes[start_offset..end_offset], prefix) {
+                            true -> start_offset + prefix.length,
+                            false -> start_offset
+                        }
+                }
+        }
+    }
+
+    machine scan_error_line(
+        text: @[u8],
+        offset: u64
+    ) -> ErrorLineMatch
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none {
+        transition offset >= text.length {
+            true -> ErrorLineMatch { matched: false, start_offset: 0u64, end_offset: 0u64 },
+            false -> {
+                let line_end: u64 = |byte_text|::find_byte(text, 10u8, offset);
+                let trimmed_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(@text[offset..line_end]);
+                let trim_end: u64 = |page_arena|::minimum_u64(trimmed_span.end, line_end - offset);
+                let trim_start: u64 = |page_arena|::minimum_u64(trimmed_span.start, trim_end);
+                let abs_start: u64 = offset + trim_start;
+                let abs_end: u64 = offset + trim_end;
+                let body_start: u64 = strip_prefix_within(text, abs_start, abs_end, "refused without a verdict: ");
+                let error_prefix: @[u8] = "error:";
+                let after_error_prefix: u64 = strip_prefix_within(text, body_start, abs_end, error_prefix);
+                match after_error_prefix > body_start {
+                    true -> {
+                        let message_slice: @[u8] = @text[after_error_prefix..abs_end];
+                        let message_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(message_slice);
+                        let message_end: u64 = |page_arena|::minimum_u64(message_span.end, message_slice.length);
+                        let message_start: u64 = |page_arena|::minimum_u64(message_span.start, message_end);
+                        ErrorLineMatch {
+                            matched: true,
+                            start_offset: after_error_prefix + message_start,
+                            end_offset: after_error_prefix + message_end
+                        }
+                    },
+                    false ->
+                        match line_end < text.length {
+                            true -> scan_error_line(text, line_end + 1u64),
+                            false -> ErrorLineMatch { matched: false, start_offset: 0u64, end_offset: 0u64 }
+                        }
+                }
+            }
+        }
+    }
+
+    machine normalize_backticks(
+        arena: |page_arena|::PageArena,
+        line_bytes: @[u8],
+        position: u64,
+        inside_ticks: bool8
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= line_bytes.length
+        terminates by line_bytes.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= line_bytes.length {
+            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+            false -> {
+                let tick_pos: u64 = |byte_text|::find_byte(line_bytes, 96u8, position);
+                match inside_ticks {
+                    true ->
+                        match tick_pos >= line_bytes.length {
+                            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+                            false -> normalize_backticks(move arena, line_bytes, tick_pos + 1u64, false)
+                        },
+                    false ->
+                        match |page_arena|::arena_push_slice(move arena, @line_bytes[position..tick_pos]) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } ->
+                                match tick_pos >= line_bytes.length {
+                                    true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move pushed },
+                                    false ->
+                                        match |page_arena|::arena_push_slice(move pushed, "<name>") {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_tag } ->
+                                                normalize_backticks(move with_tag, line_bytes, tick_pos + 1u64, true)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine is_valid_report_json(
+    report_bytes: @[u8]
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |json_codec|::json_parse(report_bytes) {
+        |json_codec|::JsonParseOutcome::Error { offset as parse_error_offset } -> {
+            let _unused_offset: u64 = parse_error_offset;
+            false
+        },
+        |json_codec|::JsonParseOutcome::Ok { document } -> {
+            let valid: bool8 = validate_report_schema(@document);
+            |json_codec|::json_document_close(move document);
+            valid
+        }
+    }
+}
+
+machine validate_report_schema(
+    document: @|json_codec|::JsonDocument
+) -> bool8
+    reaches none {
+    let root: u64 = document.root_node;
+    let commit_node: u64 = |json_codec|::json_object_get(document, root, "commit");
+    let target_node: u64 = |json_codec|::json_object_get(document, root, "target");
+    let mode_node: u64 = |json_codec|::json_object_get(document, root, "mode");
+    let samples_node: u64 = |json_codec|::json_object_get(document, root, "samples");
+    |json_codec|::json_node_kind(document, root) == |json_codec|::JSON_OBJECT && !|json_codec|::json_object_has_duplicate_keys(document, root)
+        && |json_codec|::json_node_kind(document, commit_node) == |json_codec|::JSON_STRING && |json_codec|::json_node_kind(document, target_node) == |json_codec|::JSON_STRING
+        && |json_codec|::json_node_kind(document, mode_node) == |json_codec|::JSON_STRING && |json_codec|::json_node_kind(document, samples_node) == |json_codec|::JSON_ARRAY
+        && validate_sample_rows(document, samples_node, 0u64, |json_codec|::json_container_length(document, samples_node))
+
+    machine validate_sample_rows(
+        document: @|json_codec|::JsonDocument,
+        samples_node: u64,
+        position: u64,
+        total: u64
+    ) -> bool8
+        requires position <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> true,
+            false -> {
+                let row: u64 = |json_codec|::json_array_get(document, samples_node, position);
+                let row_valid: bool8 = |json_codec|::json_node_kind(document, row) == |json_codec|::JSON_OBJECT && !|json_codec|::json_object_has_duplicate_keys(
+                    document,
+                    row
+                ) && |json_codec|::json_node_kind(document, |json_codec|::json_object_get(document, row, "sample")) == |json_codec|::JSON_STRING
+                    && |json_codec|::json_node_kind(document, |json_codec|::json_object_get(document, row, "result")) == |json_codec|::JSON_STRING
+                    && |json_codec|::json_node_kind(document, |json_codec|::json_object_get(document, row, "detail")) == |json_codec|::JSON_STRING;
+                match row_valid {
+                    false -> false,
+                    true -> validate_sample_rows(document, samples_node, position + 1u64, total)
+                }
+            }
+        }
+    }
+}
+
+public machine summarize_report_file(
+    report_path: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |host_io|::read_file_exact(report_path) {
+        |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
+            let _unused_read_error: |filesystem|::ErrorKind = read_error;
+            write_summary_error(report_path, "failed reading report");
+            false
+        },
+        |host_io|::FileReadOutcome::Ready { arena as json_arena } -> {
+            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_arena.run);
+            let used: u64 = |page_arena|::minimum_u64(json_arena.used_bytes, full.length);
+            let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@full[0..used]);
+            |page_arena|::arena_close(move json_arena);
+            match parsed {
+                |json_codec|::JsonParseOutcome::Error { offset as parse_error_offset } -> {
+                    let _unused_offset: u64 = parse_error_offset;
+                    write_summary_error(report_path, "invalid JSON");
+                    false
+                },
+                |json_codec|::JsonParseOutcome::Ok { document } -> {
+                    let summarized: bool8 = summarize_document(report_path, @document);
+                    |json_codec|::json_document_close(move document);
+                    summarized
+                }
+            }
+        }
+    }
+
+    machine write_summary_error(
+        report_path: @[u8],
+        detail_message: @[u8]
+    )
+        reaches |process_authority|::StandardError {
+        |stderr|::ErrorConsole::write("sample-gate: ");
+        |stderr|::ErrorConsole::write(report_path);
+        |stderr|::ErrorConsole::write(": ");
+        |stderr|::ErrorConsole::write_line(detail_message);
+    }
+
+    machine summarize_document(
+        report_path: @[u8],
+        document: @|json_codec|::JsonDocument
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        transition validate_report_schema(document) {
+            false -> {
+                write_summary_error(report_path, "invalid sample gate report schema");
+                false
+            },
+            true -> {
+                let root: u64 = document.root_node;
+                let commit_node: u64 = |json_codec|::json_object_get(document, root, "commit");
+                let target_node: u64 = |json_codec|::json_object_get(document, root, "target");
+                let mode_node: u64 = |json_codec|::json_object_get(document, root, "mode");
+                let samples_node: u64 = |json_codec|::json_object_get(document, root, "samples");
+                match print_summary(document, commit_node, target_node, mode_node, samples_node) {
+                    true -> true,
+                    false -> {
+                        write_summary_error(report_path, "failed formatting summary");
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    machine print_summary(
+        document: @|json_codec|::JsonDocument,
+        commit_node: u64,
+        target_node: u64,
+        mode_node: u64,
+        samples_node: u64
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let total_samples: u64 = |json_codec|::json_container_length(document, samples_node);
+        let failure_count: u64 = count_failures(document, samples_node, 0u64, total_samples, 0u64);
+        match |page_arena|::open_arena(4096u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as header_arena } -> {
+                let with_commit: |page_arena|::ArenaGrowOutcome = |json_codec|::json_node_push_text(document, commit_node, move header_arena);
+                let header_line: |page_arena|::ArenaGrowOutcome = append_header_tail(
+                    document,
+                    with_commit,
+                    target_node,
+                    mode_node,
+                    failure_count,
+                    total_samples
+                );
+                match header_line {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_header } -> {
+                        |host_io|::write_arena_stdout(@ready_header);
+                        |page_arena|::arena_close(move ready_header);
+                        |console|::Console::write_line("");
+                        |console|::Console::write_line("count\tfirst diagnostic or gate failure\texample");
+                        print_failure_clusters(document, samples_node, total_samples)
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_header_tail(
+        document: @|json_codec|::JsonDocument,
+        state: |page_arena|::ArenaGrowOutcome,
+        target_node: u64,
+        mode_node: u64,
+        failure_count: u64,
+        total_samples: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } ->
+                match |page_arena|::arena_push_slice(move target_arena, " ") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_space_after_commit } ->
+                        match |json_codec|::json_node_push_text(document, target_node, move with_space_after_commit) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_target } ->
+                                match |page_arena|::arena_push_slice(move with_target, " ") {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_space_after_target } ->
+                                        match |json_codec|::json_node_push_text(document, mode_node, move with_space_after_target) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_mode } ->
+                                                match |page_arena|::arena_push_slice(move with_mode, ": ") {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_colon } ->
+                                                        match |page_arena|::arena_push_u64_decimal(move with_colon, failure_count) {
+                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_failures } ->
+                                                                match |page_arena|::arena_push_slice(move with_failures, " failed of ") {
+                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_failed_of } ->
+                                                                        match |page_arena|::arena_push_u64_decimal(move with_failed_of, total_samples) {
+                                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_total } ->
+                                                                                |page_arena|::arena_push_slice(move with_total, " samples")
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine count_failures(
+        document: @|json_codec|::JsonDocument,
+        samples_node: u64,
+        position: u64,
+        total: u64,
+        accumulated: u64
+    ) -> u64
+        requires position <= total, accumulated <= position
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> accumulated,
+            false -> {
+                let row: u64 = |json_codec|::json_array_get(document, samples_node, position);
+                let result_node: u64 = |json_codec|::json_object_get(document, row, "result");
+                let next_accumulated: u64 = match |json_codec|::json_node_equals(document, result_node, "fail") {
+                    true -> accumulated + 1u64,
+                    false -> accumulated
+                };
+                count_failures(document, samples_node, position + 1u64, total, next_accumulated)
+            }
+        }
+    }
+
+    machine print_failure_clusters(
+        document: @|json_codec|::JsonDocument,
+        samples_node: u64,
+        total_samples: u64
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        match |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list as init_keys } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move init_keys);
+                        false
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as init_examples } ->
+                        match |page_arena|::open_arena(4096u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::text_list_close(move init_keys);
+                                |page_arena|::text_list_close(move init_examples);
+                                false
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as init_counts } ->
+                                collect_and_emit(document, samples_node, 0u64, total_samples, move init_keys, move init_examples, move init_counts)
+                        }
+                }
+        }
+    }
+
+    machine collect_and_emit(
+        document: @|json_codec|::JsonDocument,
+        samples_node: u64,
+        position: u64,
+        total: u64,
+        keys: |page_arena|::TextList,
+        examples: |page_arena|::TextList,
+        counts: |page_arena|::PageArena
+    ) -> bool8
+        requires position <= total
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        transition position >= total {
+            true -> {
+                let emitted: bool8 = emit_sorted_clusters(@keys, @examples, @counts);
+                |page_arena|::text_list_close(move keys);
+                |page_arena|::text_list_close(move examples);
+                |page_arena|::arena_close(move counts);
+                emitted
+            },
+            false -> {
+                let row: u64 = |json_codec|::json_array_get(document, samples_node, position);
+                let result_node: u64 = |json_codec|::json_object_get(document, row, "result");
+                match |json_codec|::json_node_equals(document, result_node, "fail") {
+                    false -> collect_and_emit(document, samples_node, position + 1u64, total, move keys, move examples, move counts),
+                    true -> record_failure(document, samples_node, position, total, row, move keys, move examples, move counts)
+                }
+            }
+        }
+    }
+
+    machine record_failure(
+        document: @|json_codec|::JsonDocument,
+        samples_node: u64,
+        position: u64,
+        total: u64,
+        row: u64,
+        keys: |page_arena|::TextList,
+        examples: |page_arena|::TextList,
+        counts: |page_arena|::PageArena
+    ) -> bool8
+        requires position < total
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let sample_node: u64 = |json_codec|::json_object_get(document, row, "sample");
+        let detail_node: u64 = |json_codec|::json_object_get(document, row, "detail");
+        let detail_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, detail_node);
+        let bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+        let detail_end: u64 = |page_arena|::minimum_u64(detail_span.end, bytes_full.length);
+        let detail_start: u64 = |page_arena|::minimum_u64(detail_span.start, detail_end);
+        let detail_slice: @[u8] = @bytes_full[detail_start..detail_end];
+        let reserve_bytes: u64 = match detail_slice.length < 4096u64 {
+            true -> 4096u64,
+            false -> detail_slice.length
+        };
+        transition |page_arena|::open_arena(reserve_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> {
+                |page_arena|::text_list_close(move keys);
+                |page_arena|::text_list_close(move examples);
+                |page_arena|::arena_close(move counts);
+                false
+            },
+            |page_arena|::ArenaOpenOutcome::Ready { arena as scratch } ->
+                match push_normalized_diagnostic(move scratch, detail_slice) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::text_list_close(move keys);
+                        |page_arena|::text_list_close(move examples);
+                        |page_arena|::arena_close(move counts);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as norm_arena } -> {
+                        let norm_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@norm_arena.run);
+                        let norm_used: u64 = |page_arena|::minimum_u64(norm_arena.used_bytes, norm_full.length);
+                        let norm_slice: @[u8] = @norm_full[0..norm_used];
+                        let total_clusters: u64 = |page_arena|::text_list_count(@keys);
+                        let found_slot: u64 = find_cluster_index(@keys, norm_slice, 0u64, total_clusters);
+                        match found_slot < total_clusters {
+                            true -> {
+                                |page_arena|::arena_close(move norm_arena);
+                                mutable mut_counts: |page_arena|::PageArena = move counts;
+                                increment_count_slot(@mutable mut_counts, found_slot);
+                                collect_and_emit(document, samples_node, position + 1u64, total, move keys, move examples, move mut_counts)
+                            },
+                            false -> {
+                                let pushed_key: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move keys, norm_slice);
+                                |page_arena|::arena_close(move norm_arena);
+                                match pushed_key {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_keys } -> {
+                                        |page_arena|::text_list_close(move kept_keys);
+                                        |page_arena|::text_list_close(move examples);
+                                        |page_arena|::arena_close(move counts);
+                                        false
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as next_keys } -> {
+                                        let sample_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, sample_node);
+                                        let sample_end: u64 = |page_arena|::minimum_u64(sample_span.end, bytes_full.length);
+                                        let sample_start: u64 = |page_arena|::minimum_u64(sample_span.start, sample_end);
+                                        let pushed_ex: |page_arena|::TextListOutcome = |page_arena|::text_list_push(
+                                            move examples,
+                                            @bytes_full[sample_start..sample_end]
+                                        );
+                                        match pushed_ex {
+                                            |page_arena|::TextListOutcome::Failed { list as kept_ex } -> {
+                                                |page_arena|::text_list_close(move next_keys);
+                                                |page_arena|::text_list_close(move kept_ex);
+                                                |page_arena|::arena_close(move counts);
+                                                false
+                                            },
+                                            |page_arena|::TextListOutcome::Ready { list as next_ex } ->
+                                                match |page_arena|::arena_push_u64_le(move counts, 1u64) {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_counts } -> {
+                                                        |page_arena|::text_list_close(move next_keys);
+                                                        |page_arena|::text_list_close(move next_ex);
+                                                        |page_arena|::arena_close(move kept_counts);
+                                                        false
+                                                    },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_counts } ->
+                                                        collect_and_emit(
+                                                            document,
+                                                            samples_node,
+                                                            position + 1u64,
+                                                            total,
+                                                            move next_keys,
+                                                            move next_ex,
+                                                            move next_counts
+                                                        )
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine find_cluster_index(
+        keys: @|page_arena|::TextList,
+        needle: @[u8],
+        position: u64,
+        total: u64
+    ) -> u64
+        requires position <= total
+        ensures result <= total
+        terminates by total - position
+        reaches none {
+        transition position >= total {
+            true -> total,
+            false ->
+                match |page_arena|::text_list_item_equals(keys, position, needle) {
+                    true -> position,
+                    false -> find_cluster_index(keys, needle, position + 1u64, total)
+                }
+        }
+    }
+
+    machine increment_count_slot(
+        counts: @mutable |page_arena|::PageArena,
+        slot: u64
+    )
+        reaches none {
+        let clamped: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
+        let byte_offset: u64 = clamped * 8u64;
+        let view_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable counts.run);
+        transition slot <= 1152921504606846975u64 && view_mut.length >= 8u64 && byte_offset <= view_mut.length - 8u64 {
+            false -> {},
+            true -> {
+                let current_count: u64 = |page_arena|::read_u64_le_at(@view_mut[..], byte_offset);
+                let next_count: u64 = match current_count < 18446744073709551615u64 {
+                    true -> current_count + 1u64,
+                    false -> current_count
+                };
+                write_u64_le(view_mut, byte_offset, next_count);
+            }
+        }
+    }
+
+    machine write_u64_le(
+        target: @mutable [u8],
+        offset: u64,
+        value: u64
+    )
+        requires target.length >= 8u64, offset <= target.length - 8u64
+        reaches none {
+        target [offset] = (value & 255u64) as u8;
+        target [offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+        target [offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+        target [offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+        target [offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+        target [offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+        target [offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+        target [offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
+    }
+
+    machine emit_sorted_clusters(
+        keys: @|page_arena|::TextList,
+        examples: @|page_arena|::TextList,
+        counts: @|page_arena|::PageArena
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = |page_arena|::text_list_count(keys);
+        transition total == 0u64 {
+            true -> true,
+            false ->
+                match |page_arena|::open_arena(total) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> false,
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as cluster_flags_arena } ->
+                        match zero_cluster_flags(move cluster_flags_arena, 0u64, total) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                false
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as emitted_flags } -> {
+                                let emitted_ok: bool8 = emit_next_cluster(keys, examples, counts, total, 0u64, move emitted_flags);
+                                emitted_ok
+                            }
+                        }
+                }
+        }
+
+        machine zero_cluster_flags(
+            flags: |page_arena|::PageArena,
+            position: u64,
+            total: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move flags },
+                false ->
+                    match |page_arena|::arena_push_byte(move flags, 0u8) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_flags } -> zero_cluster_flags(move next_flags, position + 1u64, total)
+                    }
+            }
+        }
+
+        machine emit_next_cluster(
+            keys: @|page_arena|::TextList,
+            examples: @|page_arena|::TextList,
+            counts: @|page_arena|::PageArena,
+            total: u64,
+            emitted_so_far: u64,
+            emitted_flags: |page_arena|::PageArena
+        ) -> bool8
+            requires emitted_so_far <= total
+            terminates by total - emitted_so_far
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+            crashes? Trap
+            crashes? Abort {
+            transition emitted_so_far >= total {
+                true -> {
+                    |page_arena|::arena_close(move emitted_flags);
+                    true
+                },
+                false -> {
+                    let count_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@counts.run);
+                    let best_slot: u64 = find_best_unemitted_slot(keys, count_view, @emitted_flags, 0u64, total, total);
+                    match best_slot >= total {
+                        true -> {
+                            |page_arena|::arena_close(move emitted_flags);
+                            false
+                        },
+                        false -> {
+                            mutable next_flags: |page_arena|::PageArena = move emitted_flags;
+                            mark_emitted_flag(@mutable next_flags, best_slot);
+                            let best_count: u64 = read_count_at(count_view, best_slot);
+                            match emit_single_cluster(keys, examples, best_slot, best_count) {
+                                false -> {
+                                    |page_arena|::arena_close(move next_flags);
+                                    false
+                                },
+                                true -> emit_next_cluster(keys, examples, counts, total, emitted_so_far + 1u64, move next_flags)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine mark_emitted_flag(
+            flags: @mutable |page_arena|::PageArena,
+            slot: u64
+        )
+            reaches none {
+            let mut_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+            transition slot < mut_slice.length {
+                true -> {
+                    mut_slice[slot] = 1u8;
+                },
+                false -> {}
+            }
+        }
+
+        machine find_best_unemitted_slot(
+            keys: @|page_arena|::TextList,
+            count_view: @[u8],
+            emitted_flags: @|page_arena|::PageArena,
+            position: u64,
+            total: u64,
+            best_slot: u64
+        ) -> u64
+            requires position <= total, best_slot <= total
+            terminates by total - position
+            reaches none {
+            transition position >= total {
+                true -> best_slot,
+                false -> {
+                    let flag_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@emitted_flags.run);
+                    let already_emitted: bool8 = position < flag_view.length && flag_view[position] != 0u8;
+                    let next_best: u64 = match already_emitted {
+                        true -> best_slot,
+                        false ->
+                            match best_slot >= total {
+                                true -> position,
+                                false ->
+                                    match cluster_ranks_higher(keys, count_view, position, best_slot) {
+                                        true -> position,
+                                        false -> best_slot
+                                    }
+                            }
+                    };
+                    find_best_unemitted_slot(keys, count_view, emitted_flags, position + 1u64, total, next_best)
+                }
+            }
+        }
+
+        machine cluster_ranks_higher(
+            keys: @|page_arena|::TextList,
+            count_view: @[u8],
+            candidate_slot: u64,
+            best_slot: u64
+        ) -> bool8
+            reaches none {
+            let candidate_count: u64 = read_count_at(count_view, candidate_slot);
+            let best_count: u64 = read_count_at(count_view, best_slot);
+            transition candidate_count != best_count {
+                true -> candidate_count > best_count,
+                false -> {
+                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@keys.payload.run);
+                    let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(keys, candidate_slot, backing.length);
+                    let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(keys, best_slot, backing.length);
+                    let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
+                    let candidate_start: u64 = |page_arena|::minimum_u64(candidate_span.start, candidate_end);
+                    let best_end: u64 = |page_arena|::minimum_u64(best_span.end, backing.length);
+                    let best_start: u64 = |page_arena|::minimum_u64(best_span.start, best_end);
+                    |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]) < 0i8
+                }
+            }
+        }
+
+        machine emit_single_cluster(
+            keys: @|page_arena|::TextList,
+            examples: @|page_arena|::TextList,
+            slot: u64,
+            cluster_count: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+            crashes? Trap
+            crashes? Abort {
+            let key_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@keys.payload.run);
+            let key_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(keys, slot, key_full.length);
+            let key_end: u64 = |page_arena|::minimum_u64(key_span.end, key_full.length);
+            let key_start: u64 = |page_arena|::minimum_u64(key_span.start, key_end);
+            let example_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@examples.payload.run);
+            let example_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(examples, slot, example_full.length);
+            let example_end: u64 = |page_arena|::minimum_u64(example_span.end, example_full.length);
+            let example_start: u64 = |page_arena|::minimum_u64(example_span.start, example_end);
+            let needed_bytes: u64 = |page_arena|::checked_add_u64(key_end - key_start, |page_arena|::checked_add_u64(example_end - example_start, 32u64));
+            match |page_arena|::open_arena(needed_bytes) {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as line_arena } -> {
+                    let with_count: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_u64_decimal(move line_arena, cluster_count);
+                    let with_first_tab: |page_arena|::ArenaGrowOutcome = append_slice_step(move with_count, "\t");
+                    let with_key: |page_arena|::ArenaGrowOutcome = append_slice_step(move with_first_tab, @key_full[key_start..key_end]);
+                    let with_second_tab: |page_arena|::ArenaGrowOutcome = append_slice_step(move with_key, "\t");
+                    let with_example: |page_arena|::ArenaGrowOutcome = append_slice_step(move with_second_tab, @example_full[example_start..example_end]);
+                    match with_example {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            false
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready_line } -> {
+                            |host_io|::write_arena_stdout(@ready_line);
+                            |page_arena|::arena_close(move ready_line);
+                            |console|::Console::write_line("");
+                            true
+                        }
+                    }
+                }
+            }
+        }
+
+        machine append_slice_step(
+            state: |page_arena|::ArenaGrowOutcome,
+            slice: @[u8]
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition state {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_slice(move target_arena, slice)
+            }
+        }
+
+        machine read_count_at(
+            count_view: @[u8],
+            slot: u64
+        ) -> u64
+            reaches none {
+            let clamped: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
+            let byte_offset: u64 = clamped * 8u64;
+            transition slot <= 1152921504606846975u64 && count_view.length >= 8u64 && byte_offset <= count_view.length - 8u64 {
+                true -> |page_arena|::read_u64_le_at(count_view, byte_offset),
+                false -> 0u64
+            }
+        }
+    }
+}

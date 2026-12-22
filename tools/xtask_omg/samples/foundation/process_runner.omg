@@ -1,0 +1,1243 @@
+use foundation/byte_text.omg;
+use foundation/page_arena.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console_process/console_process.omg;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// PerfAware native child-process runner over `ConsoleProcessService` + `PipeProbe`.
+//
+// Scratch pipe buffers (`[u8; 4096]`) are hoisted outside recursive drain loops,
+// pipes are drained until EOF after process exit with zero arbitrary byte or read-count
+// limits, and the OS spawn argument/byte ceiling (<=127 args, <24000 bytes) is
+// checked strictly at `ConsoleProcessService::spawn` boundaries.
+
+public const SPAWN_MAX_ARG_COUNT: u64 = 127u64;
+public const SPAWN_MAX_ENV_COUNT: u64 = 64u64;
+public const SPAWN_MAX_ARG_BYTES: u64 = 24000u64;
+
+public data CompletedCapture {
+    timed_out: bool8;
+    exited: bool8;
+    signaled: bool8;
+    exit_code: u32;
+    signal_number: u32;
+    error_kind: |console_process|::ProcessErrorKind;
+    stdout_arena: |page_arena|::PageArena;
+    stderr_arena: |page_arena|::PageArena;
+}
+
+public data CommandCapture {
+    case Failed(kind: |console_process|::ProcessErrorKind);
+    case Completed(result: CompletedCapture);
+}
+
+public data InheritRunOutcome [copy] {
+    case SpawnFailed(kind: |console_process|::ProcessErrorKind);
+    case Exited(code: u32);
+    case Signaled(signal: u32);
+    case WaitFailed(kind: |console_process|::ProcessErrorKind);
+}
+
+public machine command_capture_close(
+    capture: CommandCapture
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition capture {
+        CommandCapture::Failed { kind as _kind } -> noop(),
+        CommandCapture::Completed { result } -> {
+            |page_arena|::arena_close(move result.stdout_arena);
+            |page_arena|::arena_close(move result.stderr_arena);
+        }
+    }
+
+    machine noop()
+        reaches none {
+    }
+}
+
+public machine command_capture_succeeded(
+    capture: @CommandCapture
+) -> bool8
+    reaches none {
+    transition capture {
+        CommandCapture::Failed { kind as _kind } -> false,
+        CommandCapture::Completed { result } -> !result.timed_out && result.exited && result.exit_code == 0u32
+    }
+}
+
+public machine command_capture_exited(
+    capture: @CommandCapture
+) -> bool8
+    reaches none {
+    transition capture {
+        CommandCapture::Failed { kind as _kind } -> false,
+        CommandCapture::Completed { result } -> result.exited
+    }
+}
+
+public machine command_capture_exit_code(
+    capture: @CommandCapture
+) -> u32
+    reaches none {
+    transition capture {
+        CommandCapture::Failed { kind as _kind } -> 1u32,
+        CommandCapture::Completed { result } -> result.exit_code
+    }
+}
+
+public machine completed_capture_close(
+    completed: CompletedCapture
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::arena_close(move completed.stdout_arena);
+    |page_arena|::arena_close(move completed.stderr_arena);
+}
+
+public machine completed_capture_stdout_slice<'cap>(
+    completed: @'cap CompletedCapture
+) -> @'cap [u8]
+    reaches none {
+    let full: @'cap [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@completed.stdout_arena.run);
+    let used: u64 = |page_arena|::minimum_u64(completed.stdout_arena.used_bytes, full.length);
+    @full[0..used]
+}
+
+public machine completed_capture_stderr_slice<'cap>(
+    completed: @'cap CompletedCapture
+) -> @'cap [u8]
+    reaches none {
+    let full: @'cap [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@completed.stderr_arena.run);
+    let used: u64 = |page_arena|::minimum_u64(completed.stderr_arena.used_bytes, full.length);
+    @full[0..used]
+}
+
+machine failed_capture(
+    kind: |console_process|::ProcessErrorKind
+) -> CommandCapture
+    reaches none {
+    CommandCapture::Failed { kind: kind }
+}
+
+public machine compute_capture_exited(
+    signaled: bool8,
+    timed_out: bool8,
+    pipe_alloc_failed: bool8,
+    wait_failed: bool8
+) -> bool8
+    reaches none {
+    !signaled && !timed_out && !pipe_alloc_failed && !wait_failed
+}
+
+public machine classify_completed_capture(
+    completed: CompletedCapture
+) -> CommandCapture
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition !completed.exited && !completed.timed_out && !completed.signaled {
+        true ->
+            match completed.error_kind {
+                |console_process|::ProcessErrorKind::ResourceExhausted -> {
+                    completed_capture_close(move completed);
+                    failed_capture(|console_process|::ProcessErrorKind::ResourceExhausted)
+                },
+                |console_process|::ProcessErrorKind::Other -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::NotFound -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::PermissionDenied -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::InvalidInput -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::StartFailed -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::Interrupted -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::BrokenPipe -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::Closed -> CommandCapture::Completed { result: move completed },
+                |console_process|::ProcessErrorKind::Unsupported -> CommandCapture::Completed { result: move completed }
+            },
+        false -> CommandCapture::Completed { result: move completed }
+    }
+}
+
+public machine run_command_captured(
+    executable: @[u8],
+    arguments: @|page_arena|::TextList,
+    working_directory: @[u8],
+    environment: @|page_arena|::TextList,
+    stdin_bytes: @[u8],
+    wall_timeout_ms: u64,
+    cpu_seconds: u32
+) -> CommandCapture
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let arg_count: u64 = |page_arena|::text_list_count(arguments);
+    let env_count: u64 = |page_arena|::text_list_count(environment);
+    let total_arg_bytes: u64 = |page_arena|::text_list_item_bytes_total(arguments, SPAWN_MAX_ARG_BYTES);
+    transition arg_count > SPAWN_MAX_ARG_COUNT || env_count > SPAWN_MAX_ENV_COUNT || total_arg_bytes > SPAWN_MAX_ARG_BYTES {
+        true -> failed_capture(|console_process|::ProcessErrorKind::InvalidInput),
+        false ->
+            blocks? launch_valid_spawn(executable, arguments, arg_count, working_directory, environment, env_count, stdin_bytes, wall_timeout_ms, cpu_seconds)
+    }
+
+    machine launch_valid_spawn(
+        executable: @[u8],
+        arguments: @|page_arena|::TextList,
+        arg_count: u64,
+        working_directory: @[u8],
+        environment: @|page_arena|::TextList,
+        env_count: u64,
+        stdin_bytes: @[u8],
+        wall_timeout_ms: u64,
+        cpu_seconds: u32
+    ) -> CommandCapture
+        requires arg_count <= 127u64, env_count <= 64u64
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let stdio: |console_process|::StdioConfig = |console_process|::stdio_piped();
+        let spawn_outcome: |console_process|::SpawnOutcome = blocks? spawn_from_text_lists(
+            executable,
+            arguments,
+            arg_count,
+            working_directory,
+            environment,
+            env_count,
+            stdio,
+            cpu_seconds
+        );
+        transition spawn_outcome {
+            |console_process|::SpawnOutcome::Error { kind } -> failed_capture(kind),
+            |console_process|::SpawnOutcome::Ok { child } -> blocks? drive_child(move child, stdin_bytes, wall_timeout_ms)
+        }
+    }
+
+    machine drive_child(
+        spawned: |console_process|::SpawnedChild,
+        stdin_bytes: @[u8],
+        wall_timeout_ms: u64
+    ) -> CommandCapture
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let start_instant: |time|::Instant = |time|::instant_now();
+        let _nonblock: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::set_writer_nonblocking(@spawned.stdin);
+        mutable stdout_scratch: [u8; 4096];
+        mutable stderr_scratch: [u8; 4096];
+        let stdin_written: u64 = 0u64;
+        let stdout_open: bool8 = match |console_process|::pipe_reader_is_open(@spawned.stdout) {
+            true -> true,
+            false -> false
+        };
+        let stderr_open: bool8 = match |console_process|::pipe_reader_is_open(@spawned.stderr) {
+            true -> true,
+            false -> false
+        };
+        transition |page_arena|::open_arena(4096u64) {
+            |page_arena|::ArenaOpenOutcome::Failed ->
+                blocks? abort_unallocated(move spawned.process, move spawned.stdin, move spawned.stdout, move spawned.stderr),
+            |page_arena|::ArenaOpenOutcome::Ready { arena as init_stdout } ->
+                match |page_arena|::open_arena(4096u64) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move init_stdout);
+                        blocks? abort_unallocated(move spawned.process, move spawned.stdin, move spawned.stdout, move spawned.stderr)
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as init_stderr } -> {
+                        let pumped: CompletedCapture = blocks? pump_child(
+                            move spawned.process,
+                            move spawned.stdin,
+                            move spawned.stdout,
+                            move spawned.stderr,
+                            stdin_bytes,
+                            stdin_written,
+                            stdout_open,
+                            stderr_open,
+                            move init_stdout,
+                            move init_stderr,
+                            @mutable stdout_scratch,
+                            @mutable stderr_scratch,
+                            start_instant,
+                            wall_timeout_ms,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            0u32,
+                            0u32,
+                            |console_process|::ProcessErrorKind::Other
+                        );
+                        classify_completed_capture(move pumped)
+                    }
+                }
+        }
+
+        machine abort_unallocated(
+            child: |console_process|::ChildProcess,
+            stdin_writer: |console_process|::PipeWriter,
+            stdout_reader: |console_process|::PipeReader,
+            stderr_reader: |console_process|::PipeReader
+        ) -> CommandCapture
+            blocks?
+            reaches none {
+            let _unused_close_writer: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move stdin_writer);
+            let _unused_close_stdout: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move stdout_reader);
+            let _unused_close_stderr: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move stderr_reader);
+            let _unused_terminate: |console_process|::WaitOutcome = blocks? |console_process|::ConsoleProcessService::terminate(move child);
+            failed_capture(|console_process|::ProcessErrorKind::ResourceExhausted)
+        }
+    }
+
+    machine pump_child(
+        child: |console_process|::ChildProcess,
+        stdin_writer: |console_process|::PipeWriter,
+        stdout_reader: |console_process|::PipeReader,
+        stderr_reader: |console_process|::PipeReader,
+        stdin_bytes: @[u8],
+        stdin_offset: u64,
+        stdout_open: bool8,
+        stderr_open: bool8,
+        stdout_arena: |page_arena|::PageArena,
+        stderr_arena: |page_arena|::PageArena,
+        stdout_scratch: @mutable [u8; 4096],
+        stderr_scratch: @mutable [u8; 4096],
+        start_instant: |time|::Instant,
+        wall_timeout_ms: u64,
+        process_exited: bool8,
+        timed_out: bool8,
+        signaled: bool8,
+        wait_failed: bool8,
+        capture_overflowed: bool8,
+        exit_code: u32,
+        signal_number: u32,
+        wait_error: |console_process|::ProcessErrorKind
+    ) -> CompletedCapture
+        requires stdin_offset <= stdin_bytes.length
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        // 1. Feed stdin nonblockingly while data remains, then close stdin.
+        mutable stdin_state: [u64; 1] = [stdin_offset];
+        let active_writer: |console_process|::PipeWriter = blocks? step_pump_stdin(move stdin_writer, stdin_bytes, @mutable stdin_state, process_exited);
+        let next_stdin_offset: u64 = stdin_state[0];
+        let safe_stdin_offset: u64 = |page_arena|::minimum_u64(next_stdin_offset, stdin_bytes.length);
+
+        // 2. Drain any ready bytes from stdout and stderr.
+        mutable out_flags: [bool8; 3] = [false, false, false];
+        let next_out_arena: |page_arena|::PageArena = blocks? drain_available_pipe(
+            @stdout_reader,
+            stdout_open,
+            move stdout_arena,
+            stdout_scratch,
+            process_exited,
+            @mutable out_flags
+        );
+        let next_out_open: bool8 = out_flags[0];
+        let out_made_progress: bool8 = out_flags[1];
+        let out_alloc_failed: bool8 = out_flags[2];
+        mutable err_flags: [bool8; 3] = [false, false, false];
+        let next_err_arena: |page_arena|::PageArena = blocks? drain_available_pipe(
+            @stderr_reader,
+            stderr_open,
+            move stderr_arena,
+            stderr_scratch,
+            process_exited,
+            @mutable err_flags
+        );
+        let next_err_open: bool8 = err_flags[0];
+        let err_made_progress: bool8 = err_flags[1];
+        let err_alloc_failed: bool8 = err_flags[2];
+        let pipe_alloc_failed: bool8 = capture_overflowed || out_alloc_failed || err_alloc_failed;
+
+        // 3. Poll child status or enforce wall timeout.
+        mutable status_bools: [bool8; 4] = [process_exited, timed_out, signaled, wait_failed];
+        mutable status_codes: [u32; 2] = [exit_code, signal_number];
+        mutable status_errors: [|console_process|::ProcessErrorKind; 1] = [wait_error];
+        let next_child: |console_process|::ChildProcess = match pipe_alloc_failed && !process_exited {
+            true -> {
+                let _term_alloc: |console_process|::WaitOutcome = blocks? |console_process|::ConsoleProcessService::terminate(move child);
+                status_bools[0] = true;
+                status_bools[1] = false;
+                status_bools[2] = false;
+                status_bools[3] = false;
+                status_codes[0] = 1u32;
+                status_codes[1] = 0u32;
+                status_errors[0] = |console_process|::ProcessErrorKind::ResourceExhausted;
+                |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
+            },
+            false ->
+                blocks? poll_child_step(
+                    move child,
+                    @stdout_reader,
+                    @stderr_reader,
+                    start_instant,
+                    wall_timeout_ms,
+                    out_made_progress,
+                    err_made_progress,
+                    @mutable status_bools,
+                    @mutable status_codes,
+                    @mutable status_errors
+                )
+        };
+        let next_process_exited: bool8 = status_bools[0];
+        let next_timed_out: bool8 = status_bools[1];
+        let next_signaled: bool8 = status_bools[2];
+        let next_wait_failed: bool8 = status_bools[3];
+        let next_exit_code: u32 = status_codes[0];
+        let next_signal_number: u32 = status_codes[1];
+        let next_wait_error: |console_process|::ProcessErrorKind = match pipe_alloc_failed {
+            true -> |console_process|::ProcessErrorKind::ResourceExhausted,
+            false -> status_errors[0]
+        };
+        let done: bool8 = pipe_alloc_failed || (process_exited && !next_out_open && !next_err_open);
+        transition done {
+            true -> {
+                close_capture_handles(move next_child, move active_writer, move stdout_reader, move stderr_reader);
+                CompletedCapture {
+                    timed_out: next_timed_out,
+                    exited: compute_capture_exited(next_signaled, next_timed_out, pipe_alloc_failed, next_wait_failed),
+                    signaled: next_signaled,
+                    exit_code: next_exit_code,
+                    signal_number: next_signal_number,
+                    error_kind: next_wait_error,
+                    stdout_arena: move next_out_arena,
+                    stderr_arena: move next_err_arena
+                }
+            },
+            false ->
+                blocks? pump_child(
+                    move next_child,
+                    move active_writer,
+                    move stdout_reader,
+                    move stderr_reader,
+                    stdin_bytes,
+                    safe_stdin_offset,
+                    next_out_open,
+                    next_err_open,
+                    move next_out_arena,
+                    move next_err_arena,
+                    stdout_scratch,
+                    stderr_scratch,
+                    start_instant,
+                    wall_timeout_ms,
+                    next_process_exited,
+                    next_timed_out,
+                    next_signaled,
+                    next_wait_failed,
+                    pipe_alloc_failed,
+                    next_exit_code,
+                    next_signal_number,
+                    next_wait_error
+                )
+        }
+
+        machine step_pump_stdin(
+            writer: |console_process|::PipeWriter,
+            stdin_bytes: @[u8],
+            stdin_state: @mutable [u64; 1],
+            process_exited: bool8
+        ) -> |console_process|::PipeWriter
+            blocks?
+            reaches |program_launch|::ProgramLaunch
+            crashes? Trap {
+            let stdin_position: u64 = |page_arena|::minimum_u64(stdin_state[0], stdin_bytes.length);
+            transition |console_process|::pipe_writer_is_open(@writer) {
+                false -> move writer,
+                true ->
+                    match stdin_position < stdin_bytes.length && !process_exited {
+                        true -> {
+                            let remaining: @[u8] = @stdin_bytes[stdin_position..stdin_bytes.length];
+                            match blocks? |console_process|::ConsoleProcessService::write_pipe_nonblocking(@writer, remaining) {
+                                |console_process|::PipeTransferOutcome::Ok { count } -> {
+                                    let updated: u64 = stdin_position + |page_arena|::minimum_u64(count, remaining.length);
+                                    stdin_state[0] = updated;
+                                    match updated >= stdin_bytes.length {
+                                        true -> {
+                                            let _close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        false -> move writer
+                                    }
+                                },
+                                |console_process|::PipeTransferOutcome::Error { kind } ->
+                                    match kind {
+                                        |console_process|::ProcessErrorKind::ResourceExhausted -> move writer,
+                                        |console_process|::ProcessErrorKind::Interrupted -> move writer,
+                                        |console_process|::ProcessErrorKind::Other -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        |console_process|::ProcessErrorKind::NotFound -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        |console_process|::ProcessErrorKind::PermissionDenied -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        |console_process|::ProcessErrorKind::InvalidInput -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        |console_process|::ProcessErrorKind::StartFailed -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        |console_process|::ProcessErrorKind::BrokenPipe -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        |console_process|::ProcessErrorKind::Closed -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        },
+                                        |console_process|::ProcessErrorKind::Unsupported -> {
+                                            let _unused_close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                            |console_process|::PipeWriter { handle: 0u64 }
+                                        }
+                                    }
+                            }
+                        },
+                        false -> {
+                            let _close_outcome: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                            |console_process|::PipeWriter { handle: 0u64 }
+                        }
+                    }
+            }
+        }
+
+        machine poll_child_step(
+            child: |console_process|::ChildProcess,
+            stdout_reader: @|console_process|::PipeReader,
+            stderr_reader: @|console_process|::PipeReader,
+            start_instant: |time|::Instant,
+            wall_timeout_ms: u64,
+            out_made_progress: bool8,
+            err_made_progress: bool8,
+            status_bools: @mutable [bool8; 4],
+            status_codes: @mutable [u32; 2],
+            status_errors: @mutable [|console_process|::ProcessErrorKind; 1]
+        ) -> |console_process|::ChildProcess
+            blocks?
+            reaches |time_host|::TimeHost
+            crashes? Trap {
+            transition status_bools[0] {
+                true -> move child,
+                false -> {
+                    let elapsed_dur: |time|::Duration = |time|::elapsed_since(start_instant);
+                    let elapsed_ms: u64 = (elapsed_dur.seconds *! 1000u64) +! ((elapsed_dur.subsecond_nanoseconds / 1000000u32) as u64);
+                    let hit_timeout: bool8 = wall_timeout_ms > 0u64 && elapsed_ms >= wall_timeout_ms;
+                    match hit_timeout {
+                        true -> {
+                            let _terminate_outcome: |console_process|::WaitOutcome = blocks? |console_process|::ConsoleProcessService::terminate(move child);
+                            status_bools[0] = true;
+                            status_bools[1] = true;
+                            status_bools[2] = false;
+                            status_bools[3] = false;
+                            status_codes[0] = 124u32;
+                            status_codes[1] = 0u32;
+                            |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
+                        },
+                        false ->
+                            match |console_process|::ConsoleProcessService::try_wait(move child) {
+                                |console_process|::WaitPollOutcome::Running { child as live_child } -> {
+                                    match !out_made_progress && !err_made_progress {
+                                        true -> blocks? |console_process|::PipeProbe::wait_activity(@live_child, stdout_reader, stderr_reader, 25u32),
+                                        false -> noop()
+                                    };
+                                    move live_child
+                                },
+                                |console_process|::WaitPollOutcome::Exited { status } -> {
+                                    status_bools[0] = true;
+                                    status_bools[1] = false;
+                                    match status {
+                                        |console_process|::ExitStatus::Exited { code } -> {
+                                            status_bools[2] = false;
+                                            status_bools[3] = false;
+                                            status_codes[0] = code;
+                                            status_codes[1] = 0u32;
+                                        },
+                                        |console_process|::ExitStatus::Signaled { signal } -> {
+                                            status_bools[2] = true;
+                                            status_bools[3] = false;
+                                            status_codes[0] = 128u32 +! signal;
+                                            status_codes[1] = signal;
+                                        },
+                                        |console_process|::ExitStatus::Unknown -> {
+                                            status_bools[2] = false;
+                                            status_bools[3] = true;
+                                            status_codes[0] = 1u32;
+                                            status_codes[1] = 0u32;
+                                        }
+                                    };
+                                    |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
+                                },
+                                |console_process|::WaitPollOutcome::Error { kind } -> {
+                                    status_bools[0] = true;
+                                    status_bools[1] = false;
+                                    status_bools[2] = false;
+                                    status_bools[3] = true;
+                                    status_codes[0] = 1u32;
+                                    status_codes[1] = 0u32;
+                                    status_errors[0] = kind;
+                                    |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+
+    machine drain_available_pipe(
+        pipe: @|console_process|::PipeReader,
+        is_open: bool8,
+        arena: |page_arena|::PageArena,
+        scratch: @mutable [u8; 4096],
+        child_exited: bool8,
+        drain_flags: @mutable [bool8; 3]
+    ) -> |page_arena|::PageArena
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition !is_open || !|console_process|::pipe_reader_is_open(pipe) {
+            true -> {
+                drain_flags[0] = false;
+                drain_flags[1] = false;
+                drain_flags[2] = false;
+                move arena
+            },
+            false -> blocks? drain_loop(pipe, move arena, scratch, child_exited, false, drain_flags)
+        }
+
+        machine drain_loop(
+            pipe: @|console_process|::PipeReader,
+            arena: |page_arena|::PageArena,
+            scratch: @mutable [u8; 4096],
+            child_exited: bool8,
+            progressed: bool8,
+            drain_flags: @mutable [bool8; 3]
+        ) -> |page_arena|::PageArena
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let avail_outcome: |console_process|::PipeTransferOutcome = blocks? |console_process|::PipeProbe::available(pipe);
+            let should_read: bool8 = match avail_outcome {
+                |console_process|::PipeTransferOutcome::Ok { count } -> count > 0u64 || child_exited,
+                |console_process|::PipeTransferOutcome::Error { kind } ->
+                    match kind {
+                        |console_process|::ProcessErrorKind::Unsupported -> true,
+                        |console_process|::ProcessErrorKind::BrokenPipe -> false,
+                        |console_process|::ProcessErrorKind::Closed -> false,
+                        |console_process|::ProcessErrorKind::Other -> child_exited,
+                        |console_process|::ProcessErrorKind::NotFound -> child_exited,
+                        |console_process|::ProcessErrorKind::PermissionDenied -> child_exited,
+                        |console_process|::ProcessErrorKind::InvalidInput -> child_exited,
+                        |console_process|::ProcessErrorKind::StartFailed -> child_exited,
+                        |console_process|::ProcessErrorKind::ResourceExhausted -> child_exited,
+                        |console_process|::ProcessErrorKind::Interrupted -> child_exited
+                    }
+            };
+            let terminal_probe: bool8 = match avail_outcome {
+                |console_process|::PipeTransferOutcome::Error { kind } ->
+                    match kind {
+                        |console_process|::ProcessErrorKind::BrokenPipe -> true,
+                        |console_process|::ProcessErrorKind::Closed -> true,
+                        |console_process|::ProcessErrorKind::Other -> false,
+                        |console_process|::ProcessErrorKind::NotFound -> false,
+                        |console_process|::ProcessErrorKind::PermissionDenied -> false,
+                        |console_process|::ProcessErrorKind::InvalidInput -> false,
+                        |console_process|::ProcessErrorKind::StartFailed -> false,
+                        |console_process|::ProcessErrorKind::ResourceExhausted -> false,
+                        |console_process|::ProcessErrorKind::Interrupted -> false,
+                        |console_process|::ProcessErrorKind::Unsupported -> false
+                    },
+                |console_process|::PipeTransferOutcome::Ok { count as discarded_count } -> {
+                    let _unused_discarded_count: u64 = discarded_count;
+                    false
+                }
+            };
+            match terminal_probe {
+                true -> {
+                    drain_flags[0] = false;
+                    drain_flags[1] = progressed;
+                    drain_flags[2] = false;
+                    move arena
+                },
+                false ->
+                    match should_read {
+                        false -> {
+                            drain_flags[0] = true;
+                            drain_flags[1] = progressed;
+                            drain_flags[2] = false;
+                            move arena
+                        },
+                        true ->
+                            match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, @mutable scratch[..], 4096u64) {
+                                |console_process|::PipeTransferOutcome::Ok { count } ->
+                                    match count == 0u64 {
+                                        true -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        false -> {
+                                            let valid_count: u64 = |page_arena|::minimum_u64(count, 4096u64);
+                                            match |page_arena|::arena_push_slice(move arena, @scratch[0..valid_count]) {
+                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                    drain_flags[0] = false;
+                                                    drain_flags[1] = true;
+                                                    drain_flags[2] = true;
+                                                    move kept
+                                                },
+                                                |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } ->
+                                                    blocks? drain_loop(pipe, move next_arena, scratch, child_exited, true, drain_flags)
+                                            }
+                                        }
+                                    },
+                                |console_process|::PipeTransferOutcome::Error { kind } ->
+                                    match kind {
+                                        |console_process|::ProcessErrorKind::Interrupted ->
+                                            blocks? drain_loop(pipe, move arena, scratch, child_exited, progressed, drain_flags),
+                                        |console_process|::ProcessErrorKind::ResourceExhausted -> {
+                                            drain_flags[0] = true;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::Other -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::NotFound -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::PermissionDenied -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::InvalidInput -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::StartFailed -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::BrokenPipe -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::Closed -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        },
+                                        |console_process|::ProcessErrorKind::Unsupported -> {
+                                            drain_flags[0] = false;
+                                            drain_flags[1] = progressed;
+                                            drain_flags[2] = false;
+                                            move arena
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine close_capture_handles(
+        child: |console_process|::ChildProcess,
+        stdin_writer: |console_process|::PipeWriter,
+        stdout_reader: |console_process|::PipeReader,
+        stderr_reader: |console_process|::PipeReader
+    )
+        reaches none {
+        match |console_process|::pipe_writer_is_open(@stdin_writer) {
+            true -> {
+                let _unused_close_writer: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move stdin_writer);
+            },
+            false -> discard_writer(move stdin_writer)
+        };
+        match |console_process|::pipe_reader_is_open(@stdout_reader) {
+            true -> {
+                let _unused_close_stdout: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move stdout_reader);
+            },
+            false -> discard_reader(move stdout_reader)
+        };
+        match |console_process|::pipe_reader_is_open(@stderr_reader) {
+            true -> {
+                let _unused_close_stderr: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move stderr_reader);
+            },
+            false -> discard_reader(move stderr_reader)
+        };
+        discard_child(move child);
+    }
+
+    machine discard_writer(
+        writer: |console_process|::PipeWriter
+    )
+        reaches none {
+        let _unused_writer_handle: u64 = writer.handle;
+    }
+
+    machine discard_reader(
+        reader: |console_process|::PipeReader
+    )
+        reaches none {
+        let _unused_reader_handle: u64 = reader.handle;
+    }
+
+    machine discard_child(
+        child: |console_process|::ChildProcess
+    )
+        reaches none {
+        let _unused_process_handle: u64 = child.handle;
+        let _unused_job_handle: u64 = child.job_handle;
+    }
+}
+
+public machine run_command_inherited(
+    executable: @[u8],
+    arguments: @|page_arena|::TextList,
+    working_directory: @[u8],
+    environment: @|page_arena|::TextList
+) -> InheritRunOutcome
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch {
+    let arg_count: u64 = |page_arena|::text_list_count(arguments);
+    let env_count: u64 = |page_arena|::text_list_count(environment);
+    let total_arg_bytes: u64 = |page_arena|::text_list_item_bytes_total(arguments, SPAWN_MAX_ARG_BYTES);
+    transition arg_count > SPAWN_MAX_ARG_COUNT || env_count > SPAWN_MAX_ENV_COUNT || total_arg_bytes > SPAWN_MAX_ARG_BYTES {
+        true -> InheritRunOutcome::SpawnFailed { kind: |console_process|::ProcessErrorKind::InvalidInput },
+        false -> blocks? spawn_and_wait(executable, arguments, arg_count, working_directory, environment, env_count)
+    }
+
+    machine spawn_and_wait(
+        executable: @[u8],
+        arguments: @|page_arena|::TextList,
+        arg_count: u64,
+        working_directory: @[u8],
+        environment: @|page_arena|::TextList,
+        env_count: u64
+    ) -> InheritRunOutcome
+        requires arg_count <= 127u64, env_count <= 64u64
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch {
+        let stdio: |console_process|::StdioConfig = |console_process|::stdio_inherit();
+        transition blocks? spawn_from_text_lists(executable, arguments, arg_count, working_directory, environment, env_count, stdio, 0u32) {
+            |console_process|::SpawnOutcome::Error { kind } -> InheritRunOutcome::SpawnFailed { kind: kind },
+            |console_process|::SpawnOutcome::Ok { child } -> {
+                let _unused_close_writer: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move child.stdin);
+                let _unused_close_stdout: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move child.stdout);
+                let _unused_close_stderr: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move child.stderr);
+                match blocks? |console_process|::ConsoleProcessService::wait(move child.process) {
+                    |console_process|::WaitOutcome::Error { kind } -> InheritRunOutcome::WaitFailed { kind: kind },
+                    |console_process|::WaitOutcome::Ok { status } ->
+                        match status {
+                            |console_process|::ExitStatus::Exited { code } -> InheritRunOutcome::Exited { code: code },
+                            |console_process|::ExitStatus::Signaled { signal } -> InheritRunOutcome::Signaled { signal: signal },
+                            |console_process|::ExitStatus::Unknown -> InheritRunOutcome::WaitFailed { kind: |console_process|::ProcessErrorKind::Other }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine spawn_from_text_lists(
+    executable: @[u8],
+    arguments: @|page_arena|::TextList,
+    arg_count: u64,
+    working_directory: @[u8],
+    environment: @|page_arena|::TextList,
+    env_count: u64,
+    stdio: |console_process|::StdioConfig,
+    cpu_seconds: u32
+) -> |console_process|::SpawnOutcome
+    requires arg_count <= 127u64, env_count <= 64u64
+    blocks?
+    reaches |program_launch|::ProgramLaunch {
+    let arg_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arguments.payload.run);
+    let env_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@environment.payload.run);
+    transition arg_count <= 16u64 && env_count <= 16u64 {
+        true ->
+            blocks? spawn_small_16(executable, arguments, arg_backing, arg_count, working_directory, environment, env_backing, env_count, stdio, cpu_seconds),
+        false -> blocks? spawn_wide(executable, arguments, arg_backing, arg_count, working_directory, environment, env_backing, env_count, stdio, cpu_seconds)
+    }
+}
+
+machine extract_16_views<'backing>(
+    list: @|page_arena|::TextList,
+    backing: @'backing [u8],
+    base_index: u64
+) -> [@'backing [u8]; 16]
+    reaches none {
+    let view0: @'backing [u8] = item_view(list, backing, base_index);
+    let view1: @'backing [u8] = item_view(list, backing, base_index +| 1u64);
+    let view2: @'backing [u8] = item_view(list, backing, base_index +| 2u64);
+    let view3: @'backing [u8] = item_view(list, backing, base_index +| 3u64);
+    let view4: @'backing [u8] = item_view(list, backing, base_index +| 4u64);
+    let view5: @'backing [u8] = item_view(list, backing, base_index +| 5u64);
+    let view6: @'backing [u8] = item_view(list, backing, base_index +| 6u64);
+    let view7: @'backing [u8] = item_view(list, backing, base_index +| 7u64);
+    let view8: @'backing [u8] = item_view(list, backing, base_index +| 8u64);
+    let view9: @'backing [u8] = item_view(list, backing, base_index +| 9u64);
+    let view10: @'backing [u8] = item_view(list, backing, base_index +| 10u64);
+    let view11: @'backing [u8] = item_view(list, backing, base_index +| 11u64);
+    let view12: @'backing [u8] = item_view(list, backing, base_index +| 12u64);
+    let view13: @'backing [u8] = item_view(list, backing, base_index +| 13u64);
+    let view14: @'backing [u8] = item_view(list, backing, base_index +| 14u64);
+    let view15: @'backing [u8] = item_view(list, backing, base_index +| 15u64);
+    [
+        view0,
+        view1,
+        view2,
+        view3,
+        view4,
+        view5,
+        view6,
+        view7,
+        view8,
+        view9,
+        view10,
+        view11,
+        view12,
+        view13,
+        view14,
+        view15
+    ]
+
+    machine item_view(
+        list: @|page_arena|::TextList,
+        backing: @'backing [u8],
+        index: u64
+    ) -> @'backing [u8]
+        reaches none {
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, index, backing.length);
+        let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
+        @backing[start_offset..end_offset]
+    }
+}
+
+machine build_wide_arg_views<'backing>(
+    arguments: @|page_arena|::TextList,
+    arg_backing: @'backing [u8]
+) -> [@'backing [u8]; 127]
+    reaches none {
+    let block0: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 0u64);
+    let block1: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 16u64);
+    let block2: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 32u64);
+    let block3: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 48u64);
+    let block4: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 64u64);
+    let block5: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 80u64);
+    let block6: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 96u64);
+    let block7: [@'backing [u8]; 16] = extract_16_views(arguments, arg_backing, 112u64);
+    [
+        block0[0],
+        block0[1],
+        block0[2],
+        block0[3],
+        block0[4],
+        block0[5],
+        block0[6],
+        block0[7],
+        block0[8],
+        block0[9],
+        block0[10],
+        block0[11],
+        block0[12],
+        block0[13],
+        block0[14],
+        block0[15],
+        block1[0],
+        block1[1],
+        block1[2],
+        block1[3],
+        block1[4],
+        block1[5],
+        block1[6],
+        block1[7],
+        block1[8],
+        block1[9],
+        block1[10],
+        block1[11],
+        block1[12],
+        block1[13],
+        block1[14],
+        block1[15],
+        block2[0],
+        block2[1],
+        block2[2],
+        block2[3],
+        block2[4],
+        block2[5],
+        block2[6],
+        block2[7],
+        block2[8],
+        block2[9],
+        block2[10],
+        block2[11],
+        block2[12],
+        block2[13],
+        block2[14],
+        block2[15],
+        block3[0],
+        block3[1],
+        block3[2],
+        block3[3],
+        block3[4],
+        block3[5],
+        block3[6],
+        block3[7],
+        block3[8],
+        block3[9],
+        block3[10],
+        block3[11],
+        block3[12],
+        block3[13],
+        block3[14],
+        block3[15],
+        block4[0],
+        block4[1],
+        block4[2],
+        block4[3],
+        block4[4],
+        block4[5],
+        block4[6],
+        block4[7],
+        block4[8],
+        block4[9],
+        block4[10],
+        block4[11],
+        block4[12],
+        block4[13],
+        block4[14],
+        block4[15],
+        block5[0],
+        block5[1],
+        block5[2],
+        block5[3],
+        block5[4],
+        block5[5],
+        block5[6],
+        block5[7],
+        block5[8],
+        block5[9],
+        block5[10],
+        block5[11],
+        block5[12],
+        block5[13],
+        block5[14],
+        block5[15],
+        block6[0],
+        block6[1],
+        block6[2],
+        block6[3],
+        block6[4],
+        block6[5],
+        block6[6],
+        block6[7],
+        block6[8],
+        block6[9],
+        block6[10],
+        block6[11],
+        block6[12],
+        block6[13],
+        block6[14],
+        block6[15],
+        block7[0],
+        block7[1],
+        block7[2],
+        block7[3],
+        block7[4],
+        block7[5],
+        block7[6],
+        block7[7],
+        block7[8],
+        block7[9],
+        block7[10],
+        block7[11],
+        block7[12],
+        block7[13],
+        block7[14]
+    ]
+}
+
+machine build_wide_env_views<'backing>(
+    environment: @|page_arena|::TextList,
+    env_backing: @'backing [u8]
+) -> [@'backing [u8]; 64]
+    reaches none {
+    let block0: [@'backing [u8]; 16] = extract_16_views(environment, env_backing, 0u64);
+    let block1: [@'backing [u8]; 16] = extract_16_views(environment, env_backing, 16u64);
+    let block2: [@'backing [u8]; 16] = extract_16_views(environment, env_backing, 32u64);
+    let block3: [@'backing [u8]; 16] = extract_16_views(environment, env_backing, 48u64);
+    [
+        block0[0],
+        block0[1],
+        block0[2],
+        block0[3],
+        block0[4],
+        block0[5],
+        block0[6],
+        block0[7],
+        block0[8],
+        block0[9],
+        block0[10],
+        block0[11],
+        block0[12],
+        block0[13],
+        block0[14],
+        block0[15],
+        block1[0],
+        block1[1],
+        block1[2],
+        block1[3],
+        block1[4],
+        block1[5],
+        block1[6],
+        block1[7],
+        block1[8],
+        block1[9],
+        block1[10],
+        block1[11],
+        block1[12],
+        block1[13],
+        block1[14],
+        block1[15],
+        block2[0],
+        block2[1],
+        block2[2],
+        block2[3],
+        block2[4],
+        block2[5],
+        block2[6],
+        block2[7],
+        block2[8],
+        block2[9],
+        block2[10],
+        block2[11],
+        block2[12],
+        block2[13],
+        block2[14],
+        block2[15],
+        block3[0],
+        block3[1],
+        block3[2],
+        block3[3],
+        block3[4],
+        block3[5],
+        block3[6],
+        block3[7],
+        block3[8],
+        block3[9],
+        block3[10],
+        block3[11],
+        block3[12],
+        block3[13],
+        block3[14],
+        block3[15]
+    ]
+}
+
+machine spawn_small_16<'arg_backing, 'env_backing>(
+    executable: @[u8],
+    arguments: @|page_arena|::TextList,
+    arg_backing: @'arg_backing [u8],
+    arg_count: u64,
+    working_directory: @[u8],
+    environment: @|page_arena|::TextList,
+    env_backing: @'env_backing [u8],
+    env_count: u64,
+    stdio: |console_process|::StdioConfig,
+    cpu_seconds: u32
+) -> |console_process|::SpawnOutcome
+    requires arg_count <= 16u64, env_count <= 16u64
+    blocks?
+    reaches |program_launch|::ProgramLaunch {
+    let arg_views: [@'arg_backing [u8]; 16] = extract_16_views(arguments, arg_backing, 0u64);
+    let env_views: [@'env_backing [u8]; 16] = extract_16_views(environment, env_backing, 0u64);
+    transition cpu_seconds > 0u32 {
+        true ->
+            blocks? |console_process|::ConsoleProcessService::spawn_limited(
+                executable,
+                @arg_views[0..arg_count],
+                working_directory,
+                @env_views[0..env_count],
+                stdio,
+                cpu_seconds
+            ),
+        false ->
+            blocks? |console_process|::ConsoleProcessService::spawn(executable, @arg_views[0..arg_count], working_directory, @env_views[0..env_count], stdio)
+    }
+}
+
+machine spawn_wide<'arg_backing, 'env_backing>(
+    executable: @[u8],
+    arguments: @|page_arena|::TextList,
+    arg_backing: @'arg_backing [u8],
+    arg_count: u64,
+    working_directory: @[u8],
+    environment: @|page_arena|::TextList,
+    env_backing: @'env_backing [u8],
+    env_count: u64,
+    stdio: |console_process|::StdioConfig,
+    cpu_seconds: u32
+) -> |console_process|::SpawnOutcome
+    requires arg_count <= 127u64, env_count <= 64u64
+    blocks?
+    reaches |program_launch|::ProgramLaunch {
+    let arg_views: [@'arg_backing [u8]; 127] = build_wide_arg_views(arguments, arg_backing);
+    let env_views: [@'env_backing [u8]; 64] = build_wide_env_views(environment, env_backing);
+    transition cpu_seconds > 0u32 {
+        true ->
+            blocks? |console_process|::ConsoleProcessService::spawn_limited(
+                executable,
+                @arg_views[0..arg_count],
+                working_directory,
+                @env_views[0..env_count],
+                stdio,
+                cpu_seconds
+            ),
+        false ->
+            blocks? |console_process|::ConsoleProcessService::spawn(executable, @arg_views[0..arg_count], working_directory, @env_views[0..env_count], stdio)
+    }
+}

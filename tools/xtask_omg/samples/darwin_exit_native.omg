@@ -1,0 +1,679 @@
+use darwin_exit.omg;
+use foundation/host_io.omg;
+use foundation/page_arena.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/calling/calling.omg;
+use {system}/calling/platforms/posix/byte_view_calling.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Darwin-native `SIGCHLD` + `SA_SIGINFO` child exit observer over
+// `/usr/lib/libSystem.B.dylib`.
+//
+// Preserves full signed 32-bit `si_status` without global mutable statics:
+// we reserve a valid `sigaltstack` (`SIGSTKSZ + write_fd`), mark `sigaction`
+// with `SA_SIGINFO | SA_NOCLDSTOP | SA_ONSTACK`, and inside `on_sigchld` query
+// `_sigaltstack(NULL, &cur)` to recover `write_fd = cur.ss_size - SIGSTKSZ`
+// and write the 12-byte `[si_pid, si_code, si_status]` packet to the pipe.
+
+const DARWIN_SIGCHLD: i32 = 20i32;
+const DARWIN_SIG_BLOCK: i32 = 1i32;
+const DARWIN_SIG_SETMASK: i32 = 3i32;
+const DARWIN_SA_ONSTACK: i32 = 1i32;
+const DARWIN_SA_NOCLDSTOP: i32 = 8i32;
+const DARWIN_SA_SIGINFO: i32 = 64i32;
+const DARWIN_SIGSTKSZ: u64 = 131072u64;
+const DARWIN_CLD_EXITED: i32 = 1i32;
+const DARWIN_CLD_KILLED: i32 = 2i32;
+const DARWIN_CLD_DUMPED: i32 = 3i32;
+const DARWIN_EINTR: i32 = 4i32;
+const DARWIN_EAGAIN: i32 = 35i32;
+const DARWIN_F_SETFD: i32 = 2i32;
+const DARWIN_F_GETFL: i32 = 3i32;
+const DARWIN_F_SETFL: i32 = 4i32;
+const DARWIN_FD_CLOEXEC: i64 = 1i64;
+const DARWIN_O_NONBLOCK: i64 = 4i64;
+
+public boundary trait DarwinSigchldCallback {
+    machine on_sigchld(
+        signal_number: i32,
+        siginfo_address: u64,
+        context_address: u64
+    )
+        reaches none;
+}
+
+public boundary trait DarwinSignalLibc {
+    machine callback_address<const Entry: DarwinSigchldCallback::on_sigchld>(
+        native callback handler from Entry,
+        empty_source: @[u8; 1],
+        zero_bytes: u64
+    ) -> u64
+        requires zero_bytes == 0u64
+        reaches none;
+
+    machine install_sigaction(
+        signum: i32,
+        action: @[u8; 16],
+        previous_action: @mutable [u8; 16]
+    ) -> i32
+        reaches none;
+
+    machine restore_sigaction(
+        signum: i32,
+        action: @[u8; 16],
+        previous_null: u64
+    ) -> i32
+        reaches none;
+
+    machine sigemptyset(
+        set_ptr: @mutable u32
+    ) -> i32
+        reaches none;
+
+    machine sigaddset(
+        set_ptr: @mutable u32,
+        signum: i32
+    ) -> i32
+        reaches none;
+
+    machine sigdelset(
+        set_ptr: @mutable u32,
+        signum: i32
+    ) -> i32
+        reaches none;
+
+    machine sigprocmask(
+        how: i32,
+        next_set: @u32,
+        old_set: @mutable u32
+    ) -> i32
+        reaches none;
+
+    machine sigprocmask_restore(
+        how: i32,
+        next_set: @u32,
+        old_null: u64
+    ) -> i32
+        reaches none;
+
+    machine sigsuspend(
+        mask_set: @u32
+    ) -> i32
+        reaches none;
+
+    machine sigaltstack_set(
+        next_stack: @[u8; 24],
+        prev_stack: @mutable [u8; 24]
+    ) -> i32
+        reaches none;
+
+    machine sigaltstack_restore(
+        next_stack: @[u8; 24],
+        prev_null: u64
+    ) -> i32
+        reaches none;
+
+    machine sigaltstack_query(
+        null_next: u64,
+        current_stack: @mutable [u8; 24]
+    ) -> i32
+        reaches none;
+
+    machine pipe_create(
+        descriptors: @mutable [i32; 2]
+    ) -> i32
+        reaches none;
+
+    machine fork_child(
+    ) -> i32
+        reaches |program_launch|::ProgramLaunch;
+
+    machine setpgid(
+        process_id: i32,
+        process_group_id: i32
+    ) -> i32
+        reaches none;
+
+    machine execv_addr(
+        path_address: u64,
+        argv_ptrs: @[u64; 2]
+    ) -> i32
+        reaches |program_launch|::ProgramLaunch;
+
+    machine waitpid(
+        process_id: i32,
+        wait_status: @mutable i32,
+        options: i32
+    ) -> i32
+        reaches none;
+
+    machine read_packet12(
+        file_descriptor: i32,
+        destination: @mutable [u8; 12],
+        byte_count: u64
+    ) -> i64
+        requires byte_count == 12u64
+        reaches none;
+
+    machine write_packet12(
+        file_descriptor: i32,
+        source: @[u8; 12],
+        byte_count: u64
+    ) -> i64
+        requires byte_count == 12u64
+        reaches none;
+
+    machine close_fd(
+        file_descriptor: i32
+    ) -> i32
+        reaches none;
+
+    machine exit_immediately(
+        code: i32
+    )
+        reaches none;
+
+    machine copy_errno(
+        destination: @mutable [u8; 4],
+        source_address: u64,
+        byte_count: u64
+    ) -> u64
+        requires byte_count == 4u64
+        reaches none;
+
+    machine copy_siginfo(
+        destination: @mutable [u8; 24],
+        source_address: u64,
+        byte_count: u64
+    ) -> u64
+        requires byte_count == 24u64
+        reaches none;
+
+    machine errno_ptr(
+    ) -> u64
+        reaches none;
+
+    machine fcntl_cmd(
+        descriptor: i32,
+        command: i32,
+        argument: i64
+    ) -> i32
+        reaches none;
+}
+
+public boundary trait DarwinArm64SliceAddress: |calling|::Calling<|byte_view_calling|::DarwinArm64ByteViewCalling> {
+    machine address_of(
+        target: @mutable [u8],
+        zero_bytes: u64
+    ) -> u64
+        requires zero_bytes == 0u64
+        reaches none;
+}
+
+public boundary trait DarwinX86SliceAddress: |calling|::Calling<|byte_view_calling|::SystemVByteViewCalling> {
+    machine address_of(
+        target: @mutable [u8],
+        zero_bytes: u64
+    ) -> u64
+        requires zero_bytes == 0u64
+        reaches none;
+}
+
+public boundary trait DarwinSliceAddressHost {
+    machine address_of(
+        target: @mutable [u8]
+    ) -> u64
+        reaches none;
+}
+
+public DarwinArm64SliceHost satisfies DarwinSliceAddressHost {
+    machine address_of(
+        target: @mutable [u8]
+    ) -> u64
+        reaches none {
+        DarwinArm64SliceAddress::address_of(target, 0u64)
+    }
+}
+
+public DarwinX86SliceHost satisfies DarwinSliceAddressHost {
+    machine address_of(
+        target: @mutable [u8]
+    ) -> u64
+        reaches none {
+        DarwinX86SliceAddress::address_of(target, 0u64)
+    }
+}
+
+public DarwinStubSliceHost satisfies DarwinSliceAddressHost {
+    machine address_of(
+        target: @mutable [u8]
+    ) -> u64
+        reaches none {
+        let _ignored_target: @mutable [u8] = target;
+        0u64
+    }
+}
+
+machine read_darwin_errno(
+) -> i32
+    reaches none {
+    let ptr_addr: u64 = DarwinSignalLibc::errno_ptr();
+    transition ptr_addr == 0u64 {
+        true -> 0i32,
+        false -> {
+            mutable errno_bytes: [u8; 4];
+            _ = DarwinSignalLibc::copy_errno(@mutable errno_bytes, ptr_addr, 4u64);
+            read_i32_le(@errno_bytes[..], 0u64)
+        }
+    }
+}
+
+machine read_i32_le(
+    bytes: @[u8],
+    offset: u64
+) -> i32
+    requires bytes.length >= 4u64, offset <= bytes.length - 4u64
+    reaches none {
+    let byte_0: u64 = bytes[offset] as u64;
+    let byte_1: u64 = (bytes[offset + 1u64] as u64) << 8u64;
+    let byte_2: u64 = (bytes[offset + 2u64] as u64) << 16u64;
+    let byte_3: u64 = (bytes[offset + 3u64] as u64) << 24u64;
+    let combined: u32 = |numeric_conversion|::narrow_u64_to_u32_wrapping(byte_0 | byte_1 | byte_2 | byte_3);
+    let signed_view: @i32 = @combined as @i32;
+    $signed_view
+}
+
+machine read_u64_le_slice(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64, offset <= bytes.length - 8u64
+    reaches none {
+    |page_arena|::read_u64_le_at(bytes, offset)
+}
+
+machine write_i32_le(
+    target: @mutable [u8],
+    offset: u64,
+    value: i32
+)
+    requires target.length >= 4u64, offset <= target.length - 4u64
+    reaches none {
+    let unsigned_view: @u32 = @value as @u32;
+    let unsigned_value: u32 = $unsigned_view;
+    target [offset] = |numeric_conversion|::narrow_u32_to_u8_wrapping(unsigned_value);
+    target [offset + 1u64] = |numeric_conversion|::narrow_u32_to_u8_wrapping(unsigned_value >> 8u32);
+    target [offset + 2u64] = |numeric_conversion|::narrow_u32_to_u8_wrapping(unsigned_value >> 16u32);
+    target [offset + 3u64] = |numeric_conversion|::narrow_u32_to_u8_wrapping(unsigned_value >> 24u32);
+}
+
+machine write_u64_le_slice(
+    target: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires target.length >= 8u64, offset <= target.length - 8u64
+    reaches none {
+    target [offset] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value);
+    target [offset + 1u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 8u64);
+    target [offset + 2u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 16u64);
+    target [offset + 3u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 24u64);
+    target [offset + 4u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 32u64);
+    target [offset + 5u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 40u64);
+    target [offset + 6u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 48u64);
+    target [offset + 7u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 56u64);
+}
+
+public DarwinSigchldHandler satisfies DarwinSigchldCallback {
+    machine on_sigchld(
+        signal_number: i32,
+        siginfo_address: u64,
+        context_address: u64
+    )
+        reaches none {
+        let _ignored_signal_number: i32 = signal_number;
+        let _ignored_context: u64 = context_address;
+        transition siginfo_address == 0u64 {
+            true -> {},
+            false -> {
+                mutable current_stack: [u8; 24];
+                let alt_status: i32 = DarwinSignalLibc::sigaltstack_query(0u64, @mutable current_stack);
+                match alt_status == 0i32 {
+                    false -> {},
+                    true -> {
+                        let encoded_size: u64 = read_u64_le_slice(@current_stack[..], 8u64);
+                        match encoded_size >= DARWIN_SIGSTKSZ && (encoded_size - DARWIN_SIGSTKSZ) <= 2147483647u64 {
+                            false -> {},
+                            true -> handle_siginfo(siginfo_address, (encoded_size - DARWIN_SIGSTKSZ) as i32)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine handle_siginfo(
+    siginfo_address: u64,
+    write_fd: i32
+)
+    reaches none {
+    mutable info_bytes: [u8; 24];
+    _ = DarwinSignalLibc::copy_siginfo(@mutable info_bytes, siginfo_address, 24u64);
+    let si_code: i32 = read_i32_le(@info_bytes[..], 8u64);
+    let si_pid: i32 = read_i32_le(@info_bytes[..], 12u64);
+    let si_status: i32 = read_i32_le(@info_bytes[..], 20u64);
+    mutable packet: [u8; 12];
+    write_i32_le(@mutable packet[..], 0u64, si_pid);
+    write_i32_le(@mutable packet[..], 4u64, si_code);
+    write_i32_le(@mutable packet[..], 8u64, si_status);
+    _ = DarwinSignalLibc::write_packet12(write_fd, @packet, 12u64);
+}
+
+public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
+    machine observe_to_file(
+        executable_path: @[u8],
+        record_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |host_io|::create_new_file_exact(record_path, "") {
+            false -> false,
+            true -> blocks? run_observed_child(executable_path, record_path)
+        }
+    }
+
+    machine run_observed_child(
+        executable_path: @[u8],
+        record_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let initial_bytes: u64 = match executable_path.length < 18446744073709551615u64 {
+            true -> executable_path.length + 1u64,
+            false -> executable_path.length
+        };
+        transition |page_arena|::open_arena(initial_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as exe_arena } ->
+                match |page_arena|::arena_push_slice(move exe_arena, executable_path) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_path } ->
+                        match |page_arena|::arena_push_byte(move with_path, 0u8) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                false
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as cstr_arena } -> {
+                                mutable mut_cstr_arena: |page_arena|::PageArena = move cstr_arena;
+                                let outcome: |darwin_exit|::DarwinObserveOutcome = execute_with_altstack(@mutable mut_cstr_arena);
+                                |page_arena|::arena_close(move mut_cstr_arena);
+                                match |page_arena|::open_arena(128u64) {
+                                    |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                    |page_arena|::ArenaOpenOutcome::Ready { arena as json_arena } ->
+                                        match |darwin_exit|::format_darwin_record(move json_arena, outcome) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                |page_arena|::arena_close(move kept);
+                                                false
+                                            },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_json } -> {
+                                                let json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_json.run);
+                                                let json_used: u64 = |page_arena|::minimum_u64(ready_json.used_bytes, json_full.length);
+                                                let wrote: bool8 = blocks? |host_io|::write_file_exact(record_path, @json_full[0..json_used]);
+                                                |page_arena|::arena_close(move ready_json);
+                                                wrote
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine execute_with_altstack(
+        cstr_arena: @mutable |page_arena|::PageArena
+    ) -> |darwin_exit|::DarwinObserveOutcome
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable pipe_fds: [i32; 2];
+        transition DarwinSignalLibc::pipe_create(@mutable pipe_fds) != 0i32 {
+            true -> |darwin_exit|::DarwinObserveOutcome::Failed,
+            false -> {
+                let read_fd: i32 = pipe_fds[0];
+                let write_fd: i32 = pipe_fds[1];
+                match write_fd < 0i32 {
+                    true -> {
+                        _ = DarwinSignalLibc::close_fd(read_fd);
+                        _ = DarwinSignalLibc::close_fd(write_fd);
+                        |darwin_exit|::DarwinObserveOutcome::Failed
+                    },
+                    false -> {
+                        let stack_bytes: u64 = DARWIN_SIGSTKSZ + (write_fd as u64) + 4096u64;
+                        match |virtual_memory|::VirtualMemoryHost::try_allocate(stack_bytes) {
+                            |virtual_memory|::VirtualMemoryResult::Failed { code as _allocation_error } -> {
+                                _ = DarwinSignalLibc::close_fd(read_fd);
+                                _ = DarwinSignalLibc::close_fd(write_fd);
+                                |darwin_exit|::DarwinObserveOutcome::Failed
+                            },
+                            |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
+                                mutable signal_stack_run: |run|::Run<u8 in |page_arena|::ArenaBacking, u8> in |run|::Run::Live<u8 in |page_arena|::ArenaBacking, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in |page_arena|::ArenaBacking>(move extent);
+                                let outcome: |darwin_exit|::DarwinObserveOutcome = setup_and_wait(cstr_arena, read_fd, write_fd, @mutable signal_stack_run);
+                                let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in |page_arena|::ArenaBacking>(move signal_stack_run);
+                                |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+                                _ = DarwinSignalLibc::close_fd(read_fd);
+                                _ = DarwinSignalLibc::close_fd(write_fd);
+                                outcome
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine setup_and_wait(
+        cstr_arena: @mutable |page_arena|::PageArena,
+        read_fd: i32,
+        write_fd: i32,
+        signal_stack_run: @mutable |run|::Run<u8 in |page_arena|::ArenaBacking, u8> in |run|::Run::Live<u8 in |page_arena|::ArenaBacking, u8>
+    ) -> |darwin_exit|::DarwinObserveOutcome
+        requires write_fd >= 0i32
+        terminates?
+        reaches |program_launch|::ProgramLaunch {
+        let cloexec_read_status: i32 = DarwinSignalLibc::fcntl_cmd(read_fd, DARWIN_F_SETFD, DARWIN_FD_CLOEXEC);
+        let cloexec_write_status: i32 = DarwinSignalLibc::fcntl_cmd(write_fd, DARWIN_F_SETFD, DARWIN_FD_CLOEXEC);
+        let read_flags: i32 = DarwinSignalLibc::fcntl_cmd(read_fd, DARWIN_F_GETFL, 0i64);
+        let nonblock_status: i32 = match read_flags < 0i32 {
+            true -> -1i32,
+            false -> DarwinSignalLibc::fcntl_cmd(read_fd, DARWIN_F_SETFL, (read_flags as i64) | DARWIN_O_NONBLOCK)
+        };
+        transition cloexec_read_status != 0i32 || cloexec_write_status != 0i32 || nonblock_status != 0i32 {
+            true -> |darwin_exit|::DarwinObserveOutcome::Failed,
+            false -> {
+                let signal_stack_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(signal_stack_run);
+                let signal_stack_addr: u64 = DarwinSliceAddressHost::address_of(signal_stack_slice);
+                mutable next_altstack: [u8; 24];
+                mutable previous_altstack: [u8; 24];
+                write_u64_le_slice(@mutable next_altstack[..], 0u64, signal_stack_addr);
+                write_u64_le_slice(@mutable next_altstack[..], 8u64, DARWIN_SIGSTKSZ + (write_fd as u64));
+                write_i32_le(@mutable next_altstack[..], 16u64, 0i32);
+                match DarwinSignalLibc::sigaltstack_set(@next_altstack, @mutable previous_altstack) != 0i32 {
+                    true -> |darwin_exit|::DarwinObserveOutcome::Failed,
+                    false -> {
+                        let empty_callback_source: [u8; 1] = [0u8];
+                        let handler_addr: u64 = DarwinSignalLibc::callback_address::<DarwinSigchldHandler::on_sigchld>(@empty_callback_source, 0u64);
+                        mutable next_sigaction: [u8; 16];
+                        write_u64_le_slice(@mutable next_sigaction[..], 0u64, handler_addr);
+                        write_i32_le(@mutable next_sigaction[..], 8u64, 0i32);
+                        write_i32_le(@mutable next_sigaction[..], 12u64, DARWIN_SA_SIGINFO | DARWIN_SA_NOCLDSTOP | DARWIN_SA_ONSTACK);
+                        mutable previous_sigaction: [u8; 16];
+                        let installed: i32 = DarwinSignalLibc::install_sigaction(DARWIN_SIGCHLD, @next_sigaction, @mutable previous_sigaction);
+                        let result: |darwin_exit|::DarwinObserveOutcome = match installed != 0i32 {
+                            true -> |darwin_exit|::DarwinObserveOutcome::Failed,
+                            false -> {
+                                let inner: |darwin_exit|::DarwinObserveOutcome = block_fork_and_collect(cstr_arena, read_fd);
+                                _ = DarwinSignalLibc::restore_sigaction(DARWIN_SIGCHLD, @previous_sigaction, 0u64);
+                                inner
+                            }
+                        };
+                        _ = DarwinSignalLibc::sigaltstack_restore(@previous_altstack, 0u64);
+                        result
+                    }
+                }
+            }
+        }
+    }
+
+    machine block_fork_and_collect(
+        cstr_arena: @mutable |page_arena|::PageArena,
+        read_fd: i32
+    ) -> |darwin_exit|::DarwinObserveOutcome
+        terminates?
+        reaches |program_launch|::ProgramLaunch {
+        mutable blocked_mask: u32 = 0u32;
+        mutable original_mask: u32 = 0u32;
+        let signal_mask_installed: bool8 = DarwinSignalLibc::sigemptyset(@mutable blocked_mask) == 0i32 && DarwinSignalLibc::sigaddset(
+            @mutable blocked_mask,
+            DARWIN_SIGCHLD
+        ) == 0i32 && DarwinSignalLibc::sigprocmask(DARWIN_SIG_BLOCK, @blocked_mask, @mutable original_mask) == 0i32;
+        transition signal_mask_installed {
+            false -> |darwin_exit|::DarwinObserveOutcome::Failed,
+            true -> {
+                mutable waiting_mask: u32 = original_mask;
+                let signal_removed: bool8 = DarwinSignalLibc::sigdelset(@mutable waiting_mask, DARWIN_SIGCHLD) == 0i32;
+                let outcome: |darwin_exit|::DarwinObserveOutcome = match signal_removed {
+                    false -> |darwin_exit|::DarwinObserveOutcome::Failed,
+                    true -> spawn_and_reap(cstr_arena, read_fd, original_mask, waiting_mask)
+                };
+                _ = DarwinSignalLibc::sigprocmask_restore(DARWIN_SIG_SETMASK, @original_mask, 0u64);
+                outcome
+            }
+        }
+    }
+
+    machine spawn_and_reap(
+        cstr_arena: @mutable |page_arena|::PageArena,
+        read_fd: i32,
+        original_mask: u32,
+        waiting_mask: u32
+    ) -> |darwin_exit|::DarwinObserveOutcome
+        terminates?
+        reaches |program_launch|::ProgramLaunch {
+        let path_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable cstr_arena.run);
+        let path_addr: u64 = DarwinSliceAddressHost::address_of(path_mut);
+        let child_pid: i32 = DarwinSignalLibc::fork_child();
+        transition child_pid < 0i32 {
+            true -> |darwin_exit|::DarwinObserveOutcome::Failed,
+            false ->
+                match child_pid == 0i32 {
+                    true -> {
+                        let restored_mask: u32 = original_mask;
+                        match DarwinSignalLibc::sigprocmask_restore(DARWIN_SIG_SETMASK, @restored_mask, 0u64) != 0i32 {
+                            true -> DarwinSignalLibc::exit_immediately(127i32),
+                            false -> {
+                                let argv_ptrs: [u64; 2] = [path_addr, 0u64];
+                                _ = DarwinSignalLibc::execv_addr(path_addr, @argv_ptrs);
+                                DarwinSignalLibc::exit_immediately(127i32);
+                            }
+                        };
+                        |darwin_exit|::DarwinObserveOutcome::Failed
+                    },
+                    false -> wait_signal_packet_and_reap(read_fd, child_pid, waiting_mask)
+                }
+        }
+    }
+
+    machine wait_signal_packet_and_reap(
+        read_fd: i32,
+        child_pid: i32,
+        waiting_mask: u32
+    ) -> |darwin_exit|::DarwinObserveOutcome
+        terminates?
+        reaches none {
+        mutable packet: [u8; 12];
+        let read_bytes: i64 = DarwinSignalLibc::read_packet12(read_fd, @mutable packet, 12u64);
+        transition read_bytes < 0i64 {
+            true -> {
+                let read_errno: i32 = read_darwin_errno();
+                match read_errno == DARWIN_EAGAIN || read_errno == DARWIN_EINTR {
+                    true -> {
+                        _ = DarwinSignalLibc::sigsuspend(@waiting_mask);
+                        wait_signal_packet_and_reap(read_fd, child_pid, waiting_mask)
+                    },
+                    false -> |darwin_exit|::DarwinObserveOutcome::Failed
+                }
+            },
+            false ->
+                match read_bytes != 12i64 {
+                    true -> |darwin_exit|::DarwinObserveOutcome::Failed,
+                    false -> {
+                        let packet_pid: i32 = read_i32_le(@packet[..], 0u64);
+                        let packet_code: i32 = read_i32_le(@packet[..], 4u64);
+                        let packet_status: i32 = read_i32_le(@packet[..], 8u64);
+                        match packet_pid == child_pid {
+                            false -> wait_signal_packet_and_reap(read_fd, child_pid, waiting_mask),
+                            true -> finish_waitpid(child_pid, packet_code, packet_status)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine finish_waitpid(
+        child_pid: i32,
+        si_code: i32,
+        si_status: i32
+    ) -> |darwin_exit|::DarwinObserveOutcome
+        terminates?
+        reaches none {
+        mutable wait_status_word: i32 = 0i32;
+        let waited: i32 = DarwinSignalLibc::waitpid(child_pid, @mutable wait_status_word, 0i32);
+        transition waited < 0i32 {
+            true ->
+                match read_darwin_errno() == DARWIN_EINTR {
+                    true -> finish_waitpid(child_pid, si_code, si_status),
+                    false -> |darwin_exit|::DarwinObserveOutcome::Failed
+                },
+            false -> reconcile_status(wait_status_word, si_code, si_status)
+        }
+    }
+
+    machine reconcile_status(
+        wait_status: i32,
+        si_code: i32,
+        si_status: i32
+    ) -> |darwin_exit|::DarwinObserveOutcome
+        reaches none {
+        let term_signal: i32 = wait_status & 127i32;
+        transition term_signal == 0i32 {
+            true -> {
+                let low_byte: i32 = (wait_status >> 8i32) & 255i32;
+                match si_code == DARWIN_CLD_EXITED && low_byte == (si_status & 255i32) {
+                    true -> |darwin_exit|::DarwinObserveOutcome::Exited { wait_status: wait_status, signed_code: si_status },
+                    false -> |darwin_exit|::DarwinObserveOutcome::Failed
+                }
+            },
+            false ->
+                match term_signal != 127i32 && (si_code == DARWIN_CLD_KILLED || si_code == DARWIN_CLD_DUMPED) && term_signal == si_status {
+                    true -> |darwin_exit|::DarwinObserveOutcome::Signaled { wait_status: wait_status, signal_number: term_signal },
+                    false -> |darwin_exit|::DarwinObserveOutcome::Failed
+                }
+        }
+    }
+}

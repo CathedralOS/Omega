@@ -1,0 +1,515 @@
+use darwin_exit.omg;
+use darwin_exit_native.omg;
+use {omega}/language/core/process/external_binding.omg;
+
+// Native Darwin Mach-O `/usr/lib/libSystem.B.dylib` FFI bindings and provider selections
+// for `DarwinExitHost` across hosted targets.
+
+public machine configure_darwin_exit(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|darwin_exit|::DarwinExitHost, |darwin_exit_native|::DarwinExitDarwin>(builder, macos_arm64);
+    Build::select_provider::<|darwin_exit|::DarwinExitHost, |darwin_exit_native|::DarwinExitDarwin>(builder, macos_x86_64);
+    Build::select_provider::<|darwin_exit|::DarwinExitHost, |darwin_exit|::DarwinExitStub>(builder, windows_x86_64);
+    Build::select_provider::<|darwin_exit|::DarwinExitHost, |darwin_exit|::DarwinExitStub>(builder, windows_arm64);
+    Build::select_provider::<|darwin_exit|::DarwinExitHost, |darwin_exit|::DarwinExitStub>(builder, linux_x86_64);
+    Build::select_provider::<|darwin_exit|::DarwinExitHost, |darwin_exit|::DarwinExitStub>(builder, linux_arm64);
+
+    Build::select_provider::<|darwin_exit_native|::DarwinSliceAddressHost, |darwin_exit_native|::DarwinArm64SliceHost>(builder, macos_arm64);
+    Build::select_provider::<|darwin_exit_native|::DarwinSliceAddressHost, |darwin_exit_native|::DarwinX86SliceHost>(builder, macos_x86_64);
+    Build::select_provider::<|darwin_exit_native|::DarwinSliceAddressHost, |darwin_exit_native|::DarwinStubSliceHost>(builder, windows_x86_64);
+    Build::select_provider::<|darwin_exit_native|::DarwinSliceAddressHost, |darwin_exit_native|::DarwinStubSliceHost>(builder, windows_arm64);
+    Build::select_provider::<|darwin_exit_native|::DarwinSliceAddressHost, |darwin_exit_native|::DarwinStubSliceHost>(builder, linux_x86_64);
+    Build::select_provider::<|darwin_exit_native|::DarwinSliceAddressHost, |darwin_exit_native|::DarwinStubSliceHost>(builder, linux_arm64);
+
+    bind_darwin_arm64(builder);
+    bind_darwin_x86_64(builder);
+
+    machine bind_darwin_arm64(
+        plan: @mutable BuildPlan
+    ) {
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::callback_address < |darwin_exit_native|::DarwinSigchldHandler::on_sigchld >>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_strncpy"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::install_sigaction>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaction"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::restore_sigaction>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaction"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigemptyset>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigemptyset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaddset>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaddset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigdelset>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigdelset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigprocmask>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigprocmask"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigprocmask_restore>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigprocmask"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigsuspend>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigsuspend"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaltstack_set>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaltstack"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaltstack_restore>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaltstack"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaltstack_query>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaltstack"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::pipe_create>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pipe" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::fork_child>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fork" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::setpgid>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_setpgid"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::execv_addr>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_execv" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::waitpid>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_waitpid"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::read_packet12>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::write_packet12>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::close_fd>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::exit_immediately>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "__exit" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::copy_errno>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_memcpy"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::copy_siginfo>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_memcpy"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinArm64SliceAddress::address_of>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_memset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::errno_ptr>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "___error"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::fcntl_cmd>(
+            plan,
+            macos_arm64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "___fcntl"
+                }
+            }
+        );
+    }
+
+    machine bind_darwin_x86_64(
+        plan: @mutable BuildPlan
+    ) {
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::callback_address < |darwin_exit_native|::DarwinSigchldHandler::on_sigchld >>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_strncpy"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::install_sigaction>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaction"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::restore_sigaction>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaction"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigemptyset>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigemptyset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaddset>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaddset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigdelset>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigdelset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigprocmask>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigprocmask"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigprocmask_restore>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigprocmask"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigsuspend>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigsuspend"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaltstack_set>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaltstack"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaltstack_restore>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaltstack"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::sigaltstack_query>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_sigaltstack"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::pipe_create>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pipe" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::fork_child>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fork" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::setpgid>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_setpgid"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::execv_addr>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_execv" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::waitpid>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_waitpid"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::read_packet12>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::write_packet12>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::close_fd>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::exit_immediately>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "__exit" }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::copy_errno>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_memcpy"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::copy_siginfo>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_memcpy"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinX86SliceAddress::address_of>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "_memset"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::errno_ptr>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "___error"
+                }
+            }
+        );
+        Build::bind_native::<|darwin_exit_native|::DarwinSignalLibc::fcntl_cmd>(
+            plan,
+            macos_x86_64,
+            |external_binding|::ForeignBinding::DllImport {
+                import: |external_binding|::DllImport::MachODylibSymbol {
+                    install_name: "/usr/lib/libSystem.B.dylib",
+                    symbol: "___fcntl"
+                }
+            }
+        );
+    }
+}

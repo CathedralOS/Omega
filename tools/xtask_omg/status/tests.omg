@@ -1,0 +1,914 @@
+use inventory_check.omg;
+use report_pack.omg;
+use status.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/discovery.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+
+machine arena_view<'arena>(
+    arena: @'arena |page_arena|::PageArena
+) -> @'arena [u8]
+    reaches none {
+    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let clamped: u64 = |page_arena|::minimum_u64(arena.used_bytes, backing.length);
+    @backing[0..clamped]
+}
+
+public trait StatusPackTests {
+    machine run()
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    transition condition {
+        true -> noop(),
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine noop()
+        reaches none {
+    }
+}
+
+machine push_string(
+    list: |page_arena|::TextList,
+    text: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_push(move list, text) {
+        |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+        |page_arena|::TextListOutcome::Ready { list as ready } -> |page_arena|::TextListOutcome::Ready { list: move ready }
+    }
+}
+
+machine build_single_sample_inventory(
+    sample_path: @[u8]
+) -> InventoryBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> InventoryBuildOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
+            match |page_arena|::text_list_push(move initial_paths, sample_path) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    InventoryBuildOutcome::Failed
+                },
+                |page_arena|::TextListOutcome::Ready { list as relative_paths } -> finish_inventory(move relative_paths, 1u64)
+            }
+    }
+}
+
+machine build_five_sample_inventory(
+) -> InventoryBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> InventoryBuildOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
+            match push_string(move initial_paths, "samples/programs/arithmetic/wrapping_square_sum") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    InventoryBuildOutcome::Failed
+                },
+                |page_arena|::TextListOutcome::Ready { list as paths_one } ->
+                    match push_string(move paths_one, "samples/spec/language/length/invalid_local") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            InventoryBuildOutcome::Failed
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as paths_two } ->
+                            match push_string(move paths_two, "samples/spec/language/length/local") {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    InventoryBuildOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as paths_three } ->
+                                    match push_string(move paths_three, "samples/spec/verification/proof_goal_form/incomplete") {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            InventoryBuildOutcome::Failed
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as paths_four } ->
+                                            match push_string(move paths_four, "samples/programs/gui/window_demo") {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    InventoryBuildOutcome::Failed
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as relative_paths } -> finish_inventory(move relative_paths, 5u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+data InventoryBuildOutcome {
+    case Failed;
+    case Ready(inventory: |discovery|::SampleInventory);
+}
+
+machine finish_inventory(
+    relative_paths: |page_arena|::TextList,
+    total_samples: u64
+) -> InventoryBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> {
+            |page_arena|::text_list_close(move relative_paths);
+            InventoryBuildOutcome::Failed
+        },
+        |page_arena|::TextListOpenOutcome::Ready { list as directories } ->
+            match |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move relative_paths);
+                    |page_arena|::text_list_close(move directories);
+                    InventoryBuildOutcome::Failed
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as roles } ->
+                    match |page_arena|::text_list_open() {
+                        |page_arena|::TextListOpenOutcome::Failed -> {
+                            |page_arena|::text_list_close(move relative_paths);
+                            |page_arena|::text_list_close(move directories);
+                            |page_arena|::text_list_close(move roles);
+                            InventoryBuildOutcome::Failed
+                        },
+                        |page_arena|::TextListOpenOutcome::Ready { list as entries } ->
+                            InventoryBuildOutcome::Ready {
+                                inventory: |discovery|::SampleInventory {
+                                    directories: move directories,
+                                    rel_paths: move relative_paths,
+                                    roles: move roles,
+                                    entries: move entries,
+                                    sample_count: total_samples
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine pack_one_report_for_test(
+    report_payload: @[u8],
+    explicit_commit: @[u8],
+    clean_revision: @[u8],
+    allow_dirty: bool8,
+    repository_checks_passed: bool8,
+    canonical: @|discovery|::SampleInventory
+) -> |status|::SnapshotPackOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> |status|::SnapshotPackOutcome::OutOfMemory,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_reports } ->
+            match |page_arena|::text_list_push(move initial_reports, report_payload) {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    |status|::SnapshotPackOutcome::OutOfMemory
+                },
+                |page_arena|::TextListOutcome::Ready { list as reports } -> {
+                    let outcome: |status|::SnapshotPackOutcome = |status|::pack_in_memory_reports_to_json(
+                        @reports,
+                        "release",
+                        explicit_commit,
+                        "https://example.com/release",
+                        clean_revision,
+                        allow_dirty,
+                        repository_checks_passed,
+                        "[]",
+                        canonical
+                    );
+                    |page_arena|::text_list_close(move reports);
+                    outcome
+                }
+            }
+    }
+}
+
+machine gate_target_matches(
+    snapshot_json: @[u8],
+    gate_id: @[u8],
+    target_name: @[u8],
+    expected_status: @[u8]
+) -> bool8
+    terminates?
+    reaches none {
+    let gate_prefix: @[u8] = match |byte_text|::bytes_equal(gate_id, "RC-NATIVE-MATRIX") {
+        true -> "{\"id\":\"RC-NATIVE-MATRIX\",",
+        false ->
+            match |byte_text|::bytes_equal(gate_id, "RC-REPRESENTATIVE-PROGRAMS") {
+                true -> "{\"id\":\"RC-REPRESENTATIVE-PROGRAMS\",",
+                false -> "{\"id\":\"RC-DIAGNOSTICS\","
+            }
+    };
+    let start_index: u64 = |byte_text|::find_subslice(snapshot_json, gate_prefix, 0u64);
+    transition start_index < snapshot_json.length {
+        false -> false,
+        true -> {
+            let next_row: u64 = |byte_text|::find_subslice(snapshot_json, "{\"id\":\"RC-", start_index + 1u64);
+            let row_slice: @[u8] = @snapshot_json[start_index..next_row];
+            let target_field: @[u8] = match |byte_text|::bytes_equal(target_name, "linux_x86_64") {
+                true ->
+                    match |byte_text|::bytes_equal(expected_status, "pass") {
+                        true -> "\"linux_x86_64\":\"pass\"",
+                        false -> "\"linux_x86_64\":\"open\""
+                    },
+                false -> ""
+            };
+            target_field.length > 0u64 && |byte_text|::contains_bytes(row_slice, target_field)
+        }
+    }
+}
+
+public machine test_outcome_classification_mapping()
+    satisfies StatusPackTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable counts: |inventory_check|::OutcomeCounts = |inventory_check|::empty_counts();
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("pass"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("rejected"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("native-rejected"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("incomplete"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("checked"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("reviewed"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("no-oracle"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("not-host-runnable"));
+    counts = |inventory_check|::increment_outcome_counts(counts, |inventory_check|::classify_outcome_kind("unexpected-status"));
+    assert_true(counts.total_count == 9u64);
+    assert_true(counts.pass_count == 1u64);
+    assert_true(counts.rejected_count == 2u64);
+    assert_true(counts.incomplete_count == 1u64);
+    assert_true(counts.checked_count == 2u64);
+    assert_true(counts.no_oracle_count == 1u64);
+    assert_true(counts.not_host_runnable_count == 1u64);
+    assert_true(counts.fail_count == 1u64);
+}
+
+public machine test_cluster_sorting_top_20()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let cluster_test_passed: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_keys } ->
+            match |page_arena|::text_list_push(move initial_keys, "error: minor") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as keys_one } ->
+                    match |page_arena|::text_list_push(move keys_one, "error: major") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as ready_keys } ->
+                            match |page_arena|::text_list_open() {
+                                |page_arena|::TextListOpenOutcome::Failed -> {
+                                    |page_arena|::text_list_close(move ready_keys);
+                                    false
+                                },
+                                |page_arena|::TextListOpenOutcome::Ready { list as initial_examples } ->
+                                    match |page_arena|::text_list_push(move initial_examples, "samples/a") {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            |page_arena|::text_list_close(move ready_keys);
+                                            false
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as examples_one } ->
+                                            match |page_arena|::text_list_push(move examples_one, "samples/b") {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    |page_arena|::text_list_close(move ready_keys);
+                                                    false
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as ready_examples } ->
+                                                    match make_two_counts(2u64, 9u64) {
+                                                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                            |page_arena|::text_list_close(move ready_keys);
+                                                            |page_arena|::text_list_close(move ready_examples);
+                                                            false
+                                                        },
+                                                        |page_arena|::ArenaOpenOutcome::Ready { arena as counts_arena } -> {
+                                                            let check_ok: bool8 = match |report_pack|::build_clusters_for_host_json(
+                                                                    "windows_x86_64",
+                                                                    @ready_keys,
+                                                                    @ready_examples,
+                                                                    @counts_arena
+                                                                ) {
+                                                                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                                                                |page_arena|::ArenaOpenOutcome::Ready { arena as clustered } -> {
+                                                                    let matched: bool8 = |page_arena|::arena_contains_bytes(
+                                                                        @clustered,
+                                                                        "[{\"target\":\"windows_x86_64\",\"count\":9,\"diagnostic\":\"error: major\",\"example\":\"samples/b\"}"
+                                                                    );
+                                                                    |page_arena|::arena_close(move clustered);
+                                                                    matched
+                                                                }
+                                                            };
+                                                            |page_arena|::text_list_close(move ready_keys);
+                                                            |page_arena|::text_list_close(move ready_examples);
+                                                            |page_arena|::arena_close(move counts_arena);
+                                                            check_ok
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(cluster_test_passed);
+
+    machine make_two_counts(
+        first_count: u64,
+        second_count: u64
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable bytes: [u8; 16] = [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ];
+        |page_arena|::write_u64_le_at(@mutable bytes[..], 0u64, first_count);
+        |page_arena|::write_u64_le_at(@mutable bytes[..], 8u64, second_count);
+        transition |page_arena|::open_arena(16u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, @bytes[..]) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+}
+
+public machine test_tasks_md_task_id_matching()
+    satisfies StatusPackTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let sample_tasks: @[u8] = "- **R-42.** Implement XYZ\n- **G-1.** Another\n";
+    assert_true(|inventory_check|::tasks_md_contains_task_id(sample_tasks, "R-42"));
+    assert_true(!|inventory_check|::tasks_md_contains_task_id(sample_tasks, "R-4"));
+    assert_true(!|inventory_check|::tasks_md_contains_task_id(sample_tasks, "MISSING"));
+}
+
+public machine test_status_options_parser()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let valid_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_args } ->
+            match |page_arena|::text_list_push(move initial_args, "--out") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as argument_output_flag } ->
+                    match |page_arena|::text_list_push(move argument_output_flag, "wiki/status/status.json") {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as argument_output_value } ->
+                            match |page_arena|::text_list_push(move argument_output_value, "--profile") {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    false
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as profile_argument_flag } ->
+                                    match |page_arena|::text_list_push(move profile_argument_flag, "release") {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            false
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as profile_argument_value } ->
+                                            match |page_arena|::text_list_push(move profile_argument_value, "--allow-dirty") {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    false
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as arguments } -> {
+                                                    let parsed: |status|::StatusParseOutcome = |status|::parse_status_pack_options(@arguments);
+                                                    |page_arena|::text_list_close(move arguments);
+                                                    match move parsed {
+                                                        |status|::StatusParseOutcome::Ready { options } -> {
+                                                            let profile_ok: bool8 = |page_arena|::arena_bytes_equal(@options.profile_name, "release");
+                                                            let output_ok: bool8 = |page_arena|::arena_bytes_equal(
+                                                                @options.output_path,
+                                                                "wiki/status/status.json"
+                                                            );
+                                                            let dirty_ok: bool8 = options.allow_dirty;
+                                                            |status|::status_pack_options_close(move options);
+                                                            profile_ok && output_ok && dirty_ok
+                                                        },
+                                                        |status|::StatusParseOutcome::Error { message } -> {
+                                                            |page_arena|::arena_close(move message);
+                                                            false
+                                                        },
+                                                        |status|::StatusParseOutcome::Help -> false,
+                                                        |status|::StatusParseOutcome::OutOfMemory -> false
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+
+    let help_ok: bool8 = match |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> false,
+        |page_arena|::TextListOpenOutcome::Ready { list as initial_args } ->
+            match |page_arena|::text_list_push(move initial_args, "--help") {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    false
+                },
+                |page_arena|::TextListOutcome::Ready { list as arguments } -> {
+                    let parsed: |status|::StatusParseOutcome = |status|::parse_status_pack_options(@arguments);
+                    |page_arena|::text_list_close(move arguments);
+                    match move parsed {
+                        |status|::StatusParseOutcome::Help -> true,
+                        |status|::StatusParseOutcome::OutOfMemory -> false,
+                        |status|::StatusParseOutcome::Error { message } -> {
+                            |page_arena|::arena_close(move message);
+                            false
+                        },
+                        |status|::StatusParseOutcome::Ready { options } -> {
+                            |status|::status_pack_options_close(move options);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+
+    assert_true(valid_ok && help_ok);
+}
+
+machine expect_report_failure(
+    report_json: @[u8],
+    expected_commit: @[u8],
+    clean_revision: @[u8],
+    allow_dirty: bool8,
+    canonical: @|discovery|::SampleInventory
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, allow_dirty, canonical) {
+        |report_pack|::ReportLoadOutcome::Failed { message } -> {
+            |page_arena|::arena_close(move message);
+            true
+        },
+        |report_pack|::ReportLoadOutcome::OutOfMemory -> false,
+        |report_pack|::ReportLoadOutcome::Ready { summary } -> {
+            |report_pack|::host_summary_close(move summary);
+            false
+        }
+    }
+}
+
+machine expect_valid_flagship_report(
+    report_json: @[u8],
+    expected_commit: @[u8],
+    clean_revision: @[u8],
+    canonical: @|discovery|::SampleInventory
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, false, canonical) {
+        |report_pack|::ReportLoadOutcome::Failed { message } -> {
+            |page_arena|::arena_close(move message);
+            false
+        },
+        |report_pack|::ReportLoadOutcome::OutOfMemory -> false,
+        |report_pack|::ReportLoadOutcome::Ready { summary } -> {
+            let is_valid: bool8 = summary.present && summary.covers_canonical && !summary.dirty && summary.total_count == 1u64 && summary.pass_count == 1u64
+                && summary.report_sha256.used_bytes == 64u64 && |byte_text|::bytes_equal(|report_pack|::list_item_view(@summary.flagship_results, 0u64), "pass")
+                && |byte_text|::bytes_equal(|report_pack|::list_item_view(@summary.flagship_results, 1u64), "not_run");
+            |report_pack|::host_summary_close(move summary);
+            is_valid
+        }
+    }
+}
+
+public machine test_report_validation_fail_closed()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let validation_passed: bool8 = match build_single_sample_inventory("samples/programs/gui/window_demo") {
+        InventoryBuildOutcome::Failed -> false,
+        InventoryBuildOutcome::Ready { inventory as canonical } -> {
+            let missing_mode_fails: bool8 = expect_report_failure(
+                "{\"target\":\"windows_x86_64\",\"commit\":\"abc123\",\"filtered\":false,\"samples\":[]}",
+                "abc123",
+                "abc123",
+                true,
+                @canonical
+            );
+            let dirty_without_allow_fails: bool8 = expect_report_failure(
+                "{\"target\":\"windows_x86_64\",\"commit\":\"abc123\",\"mode\":\"full gate\",\"dirty_inputs_sha256\":\"deadbeef\",\"filtered\":false,\"samples\":[]}",
+                "abc123",
+                "abc123",
+                false,
+                @canonical
+            );
+            let commit_mismatch_fails: bool8 = expect_report_failure(
+                "{\"target\":\"windows_x86_64\",\"commit\":\"wrong\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[]}",
+                "abc123",
+                "abc123",
+                true,
+                @canonical
+            );
+            let unknown_target_fails: bool8 = expect_report_failure(
+                "{\"target\":\"plan9_mips\",\"commit\":\"abc123\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[]}",
+                "abc123",
+                "abc123",
+                true,
+                @canonical
+            );
+            let non_string_detail_fails: bool8 = expect_report_failure(
+                "{\"target\":\"windows_x86_64\",\"commit\":\"abc123\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/gui/window_demo/main.omg\",\"result\":\"fail\",\"detail\":123}]}",
+                "abc123",
+                "abc123",
+                true,
+                @canonical
+            );
+            |discovery|::sample_inventory_close(move canonical);
+            missing_mode_fails && dirty_without_allow_fails && commit_mismatch_fails && unknown_target_fails && non_string_detail_fails
+        }
+    };
+    assert_true(validation_passed);
+}
+
+public machine test_valid_flagship_report_summary()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let flagship_passed: bool8 = match build_single_sample_inventory("samples/programs/gui/window_demo") {
+        InventoryBuildOutcome::Failed -> false,
+        InventoryBuildOutcome::Ready { inventory as canonical } -> {
+            let empty_ok: bool8 = expect_summary_ready(
+                "{\"target\":\"windows_x86_64\",\"commit\":\"abc123\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[]}",
+                "abc123",
+                "abc123",
+                @canonical
+            );
+            let non_flagship_ok: bool8 = expect_summary_ready(
+                "{\"target\":\"windows_x86_64\",\"commit\":\"abc123\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/spec/ownership/bad_drop\",\"result\":\"pass\",\"detail\":\"\"}]}",
+                "abc123",
+                "abc123",
+                @canonical
+            );
+            let valid_report_passes: bool8 = expect_valid_flagship_report(
+                "{\"target\":\"windows_x86_64\",\"commit\":\"abc123\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"pass\",\"detail\":\"\"}]}",
+                "abc123",
+                "abc123",
+                @canonical
+            );
+            |discovery|::sample_inventory_close(move canonical);
+            empty_ok && non_flagship_ok && valid_report_passes
+        }
+    };
+    assert_true(flagship_passed);
+
+    machine expect_summary_ready(
+        report_json: @[u8],
+        expected_commit: @[u8],
+        clean_revision: @[u8],
+        canonical: @|discovery|::SampleInventory
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, false, canonical) {
+            |report_pack|::ReportLoadOutcome::Failed { message } -> {
+                |page_arena|::arena_close(move message);
+                false
+            },
+            |report_pack|::ReportLoadOutcome::OutOfMemory -> false,
+            |report_pack|::ReportLoadOutcome::Ready { summary } -> {
+                |report_pack|::host_summary_close(move summary);
+                true
+            }
+        }
+    }
+}
+
+public machine test_only_complete_full_runs_can_close_sample_gates()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let gate_rules_passed: bool8 = match build_five_sample_inventory() {
+        InventoryBuildOutcome::Failed -> false,
+        InventoryBuildOutcome::Ready { inventory as canonical } -> {
+            let reversed_passes: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "pass"
+            );
+            let truncated_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let empty_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let duplicate_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let unrelated_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"unrelated\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let filtered_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"filtered\":true,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let wrong_mode_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let check_only_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"check-only\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let source_only_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"source-only\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let dirty_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"dirty_inputs_sha256\":\"dirty\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            let wrong_commit_open: bool8 = check_gates_for_report(
+                "{\"target\":\"linux_x86_64\",\"commit\":\"other\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"\"}]}",
+                "aaa",
+                @canonical,
+                "open"
+            );
+            |discovery|::sample_inventory_close(move canonical);
+            reversed_passes && truncated_open && empty_open && duplicate_open && unrelated_open && filtered_open && wrong_mode_open && check_only_open
+                && source_only_open && dirty_open && wrong_commit_open
+        }
+    };
+    assert_true(gate_rules_passed);
+
+    machine check_gates_for_report(
+        report_json: @[u8],
+        clean_revision: @[u8],
+        canonical: @|discovery|::SampleInventory,
+        expected_status: @[u8]
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition pack_one_report_for_test(report_json, "", clean_revision, true, false, canonical) {
+            |status|::SnapshotPackOutcome::OutOfMemory -> false,
+            |status|::SnapshotPackOutcome::Failed { message } -> {
+                |page_arena|::arena_close(move message);
+                false
+            },
+            |status|::SnapshotPackOutcome::Ready { json_arena } -> {
+                let slice: @[u8] = arena_view(@json_arena);
+                let native_ok: bool8 = gate_target_matches(slice, "RC-NATIVE-MATRIX", "linux_x86_64", expected_status);
+                let programs_ok: bool8 = gate_target_matches(slice, "RC-REPRESENTATIVE-PROGRAMS", "linux_x86_64", expected_status);
+                let diagnostics_ok: bool8 = gate_target_matches(slice, "RC-DIAGNOSTICS", "linux_x86_64", expected_status);
+                |page_arena|::arena_close(move json_arena);
+                native_ok && programs_ok && diagnostics_ok
+            }
+        }
+    }
+}
+
+public machine test_refuses_mismatched_commits_across_reports()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let mismatch_passed: bool8 = match build_five_sample_inventory() {
+        InventoryBuildOutcome::Failed -> false,
+        InventoryBuildOutcome::Ready { inventory as canonical } -> {
+            let result: bool8 = match |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> false,
+                |page_arena|::TextListOpenOutcome::Ready { list as initial_reports } ->
+                    match push_string(
+                            move initial_reports,
+                            "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[]}"
+                        ) {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            false
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as one_report } ->
+                            match push_string(
+                                    move one_report,
+                                    "{\"target\":\"windows_x86_64\",\"commit\":\"bbb\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[]}"
+                                ) {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    false
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as reports } -> {
+                                    let packed: |status|::SnapshotPackOutcome = |status|::pack_in_memory_reports_to_json(
+                                        @reports,
+                                        "release",
+                                        "",
+                                        "",
+                                        "aaa",
+                                        false,
+                                        false,
+                                        "[]",
+                                        @canonical
+                                    );
+                                    |page_arena|::text_list_close(move reports);
+                                    match move packed {
+                                        |status|::SnapshotPackOutcome::Failed { message } -> {
+                                            let matched: bool8 = |page_arena|::arena_contains_bytes(@message, "mismatched commits");
+                                            |page_arena|::arena_close(move message);
+                                            matched
+                                        },
+                                        |status|::SnapshotPackOutcome::OutOfMemory -> false,
+                                        |status|::SnapshotPackOutcome::Ready { json_arena } -> {
+                                            |page_arena|::arena_close(move json_arena);
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            };
+            |discovery|::sample_inventory_close(move canonical);
+            result
+        }
+    };
+    assert_true(mismatch_passed);
+}
+
+public machine test_refuses_dirty_report_without_flag_and_marks_dirty_with_flag()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let dirty_report: @[u8] = "{\"target\":\"linux_x86_64\",\"commit\":\"aaa\",\"mode\":\"full gate\",\"dirty_inputs_sha256\":\"deadbeef\",\"filtered\":false,\"samples\":[]}";
+    let dirty_rules_passed: bool8 = match build_five_sample_inventory() {
+        InventoryBuildOutcome::Failed -> false,
+        InventoryBuildOutcome::Ready { inventory as canonical } -> {
+            let refused_ok: bool8 = match pack_one_report_for_test(dirty_report, "", "aaa", false, false, @canonical) {
+                |status|::SnapshotPackOutcome::Failed { message } -> {
+                    let matched: bool8 = |page_arena|::arena_contains_bytes(@message, "dirty worktree");
+                    |page_arena|::arena_close(move message);
+                    matched
+                },
+                |status|::SnapshotPackOutcome::OutOfMemory -> false,
+                |status|::SnapshotPackOutcome::Ready { json_arena } -> {
+                    |page_arena|::arena_close(move json_arena);
+                    false
+                }
+            };
+            let allowed_ok: bool8 = match pack_one_report_for_test(dirty_report, "", "aaa", true, false, @canonical) {
+                |status|::SnapshotPackOutcome::OutOfMemory -> false,
+                |status|::SnapshotPackOutcome::Failed { message } -> {
+                    |page_arena|::arena_close(move message);
+                    false
+                },
+                |status|::SnapshotPackOutcome::Ready { json_arena } -> {
+                    let matched: bool8 = |page_arena|::arena_contains_bytes(
+                        @json_arena,
+                        "{\"target\":\"linux_x86_64\",\"status\":\"partial\",\"mode\":\"full gate\",\"dirty\":true,"
+                    );
+                    |page_arena|::arena_close(move json_arena);
+                    matched
+                }
+            };
+            |discovery|::sample_inventory_close(move canonical);
+            refused_ok && allowed_ok
+        }
+    };
+    assert_true(dirty_rules_passed);
+}
+
+public machine test_separates_outcomes_clusters_failures_and_marks_unrun_targets()
+    satisfies StatusPackTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let report_payload: @[u8] = "{\"target\":\"windows_x86_64\",\"commit\":\"abc123\",\"mode\":\"full gate\",\"filtered\":false,\"samples\":[{\"sample\":\"samples/programs/arithmetic/wrapping_square_sum\",\"result\":\"pass\",\"detail\":\"(exit 0)\"},{\"sample\":\"samples/spec/language/length/invalid_local\",\"result\":\"fail\",\"detail\":\"error: cannot prove operation safety for `window`\"},{\"sample\":\"samples/spec/language/length/local\",\"result\":\"rejected\",\"detail\":\"\"},{\"sample\":\"samples/spec/verification/proof_goal_form/incomplete\",\"result\":\"incomplete\",\"detail\":\"\"},{\"sample\":\"samples/programs/gui/window_demo\",\"result\":\"not-host-runnable\",\"detail\":\"requires desktop display\"}]}";
+    let matrix_passed: bool8 = match build_five_sample_inventory() {
+        InventoryBuildOutcome::Failed -> false,
+        InventoryBuildOutcome::Ready { inventory as canonical } -> {
+            let checked: bool8 = match pack_one_report_for_test(report_payload, "", "abc123", false, true, @canonical) {
+                |status|::SnapshotPackOutcome::OutOfMemory -> false,
+                |status|::SnapshotPackOutcome::Failed { message } -> {
+                    |page_arena|::arena_close(move message);
+                    false
+                },
+                |status|::SnapshotPackOutcome::Ready { json_arena } -> {
+                    let slice: @[u8] = arena_view(@json_arena);
+                    let has_mac_unrun: bool8 = |byte_text|::contains_bytes(slice, "\"target\":\"macos_x86_64\",\"status\":\"not_run\"");
+                    let has_arm_unrun: bool8 = |byte_text|::contains_bytes(slice, "\"target\":\"windows_arm64\",\"status\":\"not_run\"");
+                    let has_windows_host: bool8 = |byte_text|::contains_bytes(
+                        slice,
+                        "\"target\":\"windows_x86_64\",\"status\":\"partial\",\"mode\":\"full gate\",\"dirty\":false,"
+                    );
+                    let has_windows_counts: bool8 = |byte_text|::contains_bytes(
+                        slice,
+                        "\"counts\":{\"total\":5,\"pass\":1,\"rejected\":1,\"incomplete\":1,\"checked\":0,\"no_oracle\":0,\"not_host_runnable\":1,\"fail\":1}"
+                    );
+                    let has_cluster: bool8 = |byte_text|::contains_bytes(slice, "cannot prove operation safety for <name>");
+                    let has_flagship: bool8 = |byte_text|::contains_bytes(slice, "\"name\":\"window_demo\"") && |byte_text|::contains_bytes(
+                        slice,
+                        "\"windows_x86_64\":\"not-host-runnable\""
+                    ) && |byte_text|::contains_bytes(slice, "\"linux_x86_64\":\"not_run\"");
+                    |page_arena|::arena_close(move json_arena);
+                    has_mac_unrun && has_arm_unrun && has_windows_host && has_windows_counts && has_cluster && has_flagship
+                }
+            };
+            |discovery|::sample_inventory_close(move canonical);
+            checked
+        }
+    };
+    assert_true(matrix_passed);
+}

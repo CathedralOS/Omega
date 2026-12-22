@@ -1,0 +1,2599 @@
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/application.omg;
+use {xtask_samples}/discovery.omg;
+use {xtask_samples}/foreign_fixture.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/host_io.omg;
+use {xtask_samples}/foundation/json_codec.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_samples}/foundation/process_runner.omg;
+use {xtask_samples}/foundation/repository.omg;
+use arithmetic.omg;
+use dag_reports.omg;
+use producer_pin.omg;
+
+// Optimizer qualification runner (`tools/xtask/src/qualification/optimizer.rs`)
+// and sample execution loop over `{xtask_samples}/application.omg`.
+
+const SUITE_PSI: u64 = 0u64;
+const SUITE_OPTIMIZER: u64 = 5u64;
+const SUITE_MINIMA: u64 = 6u64;
+const RUST_SUITE_COUNT: u64 = 7u64;
+
+public data SampleBatchOutcome {
+    case Passed;
+    case FailedStatic(message: @[u8]);
+    case FailedArena(error_message: |page_arena|::PageArena);
+}
+
+data QualifyFixtureOutcome {
+    case Failed;
+    case Ready(fixture: |foreign_fixture|::PreparedFixture);
+}
+
+public machine is_supported_fixture_target(
+    requested_target: @[u8],
+    host_target: @[u8]
+) -> bool8
+    reaches none {
+    let is_native_host: bool8 = |byte_text|::bytes_equal(requested_target, "windows_x86_64") || |byte_text|::bytes_equal(requested_target, "windows_arm64")
+        || |byte_text|::bytes_equal(requested_target, "linux_x86_64") || |byte_text|::bytes_equal(requested_target, "linux_arm64") || |byte_text|::bytes_equal(
+        requested_target,
+        "macos_arm64"
+    ) || |byte_text|::bytes_equal(requested_target, "macos_x86_64");
+    is_native_host && |byte_text|::bytes_equal(requested_target, host_target)
+}
+
+public machine sample_batch_outcome_close(
+    outcome: SampleBatchOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        SampleBatchOutcome::Passed -> {},
+        SampleBatchOutcome::FailedStatic { message as _unused_message } -> {},
+        SampleBatchOutcome::FailedArena { error_message } -> |page_arena|::arena_close(move error_message)
+    }
+}
+
+public machine run_rust_optimizer_suites(
+    repo_root: @[u8],
+    output_directory: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    blocks? run_all_rust_suites(repo_root, output_directory)
+
+    machine run_all_rust_suites(
+        repo_root: @[u8],
+        output_directory: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let psi_roster_out: |dag_reports|::RosterOutcome = blocks? load_sorted_roster(repo_root, "tools/xtask/src/qualification/psi-tests.txt");
+        let selector_roster_out: |dag_reports|::RosterOutcome = blocks? load_sorted_roster(repo_root, "tools/xtask/src/qualification/selector-tests.txt");
+        let optimizer_roster_out: |dag_reports|::RosterOutcome = blocks? load_sorted_roster(repo_root, "tools/xtask/src/qualification/optimizer-tests.txt");
+        transition move psi_roster_out {
+            |dag_reports|::RosterOutcome::Failed -> {
+                close_roster_outcome(move selector_roster_out);
+                close_roster_outcome(move optimizer_roster_out);
+                |stderr|::ErrorConsole::write_line("qualify: invalid psi-tests.txt roster");
+                false
+            },
+            |dag_reports|::RosterOutcome::Ready { list as psi_roster } ->
+                match move selector_roster_out {
+                    |dag_reports|::RosterOutcome::Failed -> {
+                        |page_arena|::text_list_close(move psi_roster);
+                        close_roster_outcome(move optimizer_roster_out);
+                        |stderr|::ErrorConsole::write_line("qualify: invalid selector-tests.txt roster");
+                        false
+                    },
+                    |dag_reports|::RosterOutcome::Ready { list as selector_roster } ->
+                        match move optimizer_roster_out {
+                            |dag_reports|::RosterOutcome::Failed -> {
+                                |page_arena|::text_list_close(move psi_roster);
+                                |page_arena|::text_list_close(move selector_roster);
+                                |stderr|::ErrorConsole::write_line("qualify: invalid optimizer-tests.txt roster");
+                                false
+                            },
+                            |dag_reports|::RosterOutcome::Ready { list as optimizer_roster } -> {
+                                let opt_consistency_ok: bool8 = validate_optimizer_roster_rules(@optimizer_roster);
+                                let suite_passed: bool8 = match opt_consistency_ok {
+                                    false -> {
+                                        |stderr|::ErrorConsole::write_line("qualify: optimizer-tests.txt violates timing/positive roster rules");
+                                        false
+                                    },
+                                    true -> blocks? execute_suite_loop(repo_root, output_directory, @psi_roster, @selector_roster, @optimizer_roster, 0u64)
+                                };
+                                |page_arena|::text_list_close(move psi_roster);
+                                |page_arena|::text_list_close(move selector_roster);
+                                |page_arena|::text_list_close(move optimizer_roster);
+                                suite_passed
+                            }
+                        }
+                }
+        }
+
+        machine load_sorted_roster(
+            repo_root: @[u8],
+            relative_path: @[u8]
+        ) -> |dag_reports|::RosterOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition blocks? read_repo_relative_file(repo_root, relative_path) {
+                |page_arena|::ArenaOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                    let parsed: |dag_reports|::RosterOutcome = |dag_reports|::build_roster_from_lines(arena_slice(@arena));
+                    |page_arena|::arena_close(move arena);
+                    parsed
+                }
+            }
+        }
+
+        machine validate_optimizer_roster_rules(
+            optimizer_roster: @|page_arena|::TextList
+        ) -> bool8
+            reaches none {
+            let positive_present: bool8 = |dag_reports|::text_list_contains(optimizer_roster, |dag_reports|::positive_test_at(0u64)) && |dag_reports|::text_list_contains(
+                optimizer_roster,
+                |dag_reports|::positive_test_at(1u64)
+            );
+            let no_timing: bool8 = !|dag_reports|::text_list_contains(optimizer_roster, |dag_reports|::timing_test_at(0u64)) && !|dag_reports|::text_list_contains(
+                optimizer_roster,
+                |dag_reports|::timing_test_at(1u64)
+            ) && !|dag_reports|::text_list_contains(optimizer_roster, |dag_reports|::timing_test_at(2u64));
+            positive_present && no_timing
+        }
+
+        machine execute_suite_loop(
+            repo_root: @[u8],
+            output_directory: @[u8],
+            psi_roster: @|page_arena|::TextList,
+            selector_roster: @|page_arena|::TextList,
+            optimizer_roster: @|page_arena|::TextList,
+            suite_index: u64
+        ) -> bool8
+            requires suite_index <= RUST_SUITE_COUNT
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            transition suite_index >= RUST_SUITE_COUNT {
+                true -> true,
+                false -> {
+                    let step_ok: bool8 = blocks? run_single_rust_suite(repo_root, output_directory, psi_roster, selector_roster, optimizer_roster, suite_index);
+                    match step_ok {
+                        false -> false,
+                        true -> blocks? execute_suite_loop(repo_root, output_directory, psi_roster, selector_roster, optimizer_roster, suite_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine suite_label(
+        suite_index: u64
+    ) -> @[u8]
+        requires suite_index < RUST_SUITE_COUNT
+        reaches none {
+        transition suite_index {
+            0u64 -> "optimizer-rust-psi",
+            1u64 -> "optimizer-rust-wire",
+            2u64 -> "optimizer-shift-proofs",
+            3u64 -> "optimizer-published-objects",
+            4u64 -> "optimizer-rust-selector",
+            5u64 -> "optimizer-tests",
+            _ -> "optimizer-minima"
+        }
+    }
+
+    machine run_single_rust_suite(
+        repo_root: @[u8],
+        output_directory: @[u8],
+        psi_roster: @|page_arena|::TextList,
+        selector_roster: @|page_arena|::TextList,
+        optimizer_roster: @|page_arena|::TextList,
+        suite_index: u64
+    ) -> bool8
+        requires suite_index < RUST_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let label: @[u8] = suite_label(suite_index);
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> false,
+            |page_arena|::TextListOpenOutcome::Ready { list as args } ->
+                match |page_arena|::text_list_open() {
+                    |page_arena|::TextListOpenOutcome::Failed -> {
+                        |page_arena|::text_list_close(move args);
+                        false
+                    },
+                    |page_arena|::TextListOpenOutcome::Ready { list as env_list } -> {
+                        let built_args: |page_arena|::TextListOutcome = build_suite_mbx_args(move args, suite_index);
+                        match built_args {
+                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                |page_arena|::text_list_close(move kept);
+                                |page_arena|::text_list_close(move env_list);
+                                false
+                            },
+                            |page_arena|::TextListOutcome::Ready { list as ready_args } ->
+                                match build_suite_env(move env_list, suite_index) {
+                                    |page_arena|::TextListOutcome::Failed { list as kept_env } -> {
+                                        |page_arena|::text_list_close(move kept_env);
+                                        |page_arena|::text_list_close(move ready_args);
+                                        false
+                                    },
+                                    |page_arena|::TextListOutcome::Ready { list as ready_env } ->
+                                        match blocks? |repository|::discover_tool_path("mbx") {
+                                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                |page_arena|::text_list_close(move ready_args);
+                                                |page_arena|::text_list_close(move ready_env);
+                                                false
+                                            },
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena as mbx_path_arena } -> {
+                                                let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
+                                                    arena_slice(@mbx_path_arena),
+                                                    @ready_args,
+                                                    repo_root,
+                                                    @ready_env,
+                                                    "",
+                                                    1800000u64,
+                                                    0u32
+                                                );
+                                                |page_arena|::arena_close(move mbx_path_arena);
+                                                |page_arena|::text_list_close(move ready_args);
+                                                |page_arena|::text_list_close(move ready_env);
+                                                blocks? evaluate_rust_suite_capture(
+                                                    output_directory,
+                                                    label,
+                                                    suite_index,
+                                                    psi_roster,
+                                                    selector_roster,
+                                                    optimizer_roster,
+                                                    move capture
+                                                )
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine build_suite_mbx_args(
+        args: |page_arena|::TextList,
+        suite_index: u64
+    ) -> |page_arena|::TextListOutcome
+        requires suite_index < RUST_SUITE_COUNT
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let base: |page_arena|::TextListOutcome = push_list_three(|page_arena|::TextListOutcome::Ready { list: move args }, "test", "--locked", "-p");
+        let suite_specific_args: |page_arena|::TextListOutcome = match suite_index {
+            0u64 -> push_list_four(move base, "lowered-program-to-checked-program", "--lib", "--", |dag_reports|::psi_module_prefix()),
+            1u64 -> push_list_four(move base, "terminal-wire", "--lib", "--", |dag_reports|::wire_module_prefix()),
+            2u64 -> push_list_four(move base, "proof-admission", "--lib", "--", "shift"),
+            3u64 -> push_list_three(move base, "published-object-verification", "--lib", "--"),
+            4u64 -> push_list_three(move base, "target-operations-to-selected-instructions", "--lib", "--"),
+            5u64 -> {
+                let head: |page_arena|::TextListOutcome = push_list_five(
+                    move base,
+                    "selected-instructions-to-selected-instructions",
+                    "--release",
+                    "--lib",
+                    "--features",
+                    "dag-bytes"
+                );
+                let exact_arg: |page_arena|::TextListOutcome = push_list_two(move head, "--", "--exact");
+                let skip_zero: |page_arena|::TextListOutcome = push_list_two(move exact_arg, "--skip", |dag_reports|::timing_test_at(0u64));
+                let skip_one: |page_arena|::TextListOutcome = push_list_two(move skip_zero, "--skip", |dag_reports|::timing_test_at(1u64));
+                push_list_two(move skip_one, "--skip", |dag_reports|::timing_test_at(2u64))
+            },
+            _ -> {
+                let head: |page_arena|::TextListOutcome = push_list_five(
+                    move base,
+                    "selected-instructions-to-selected-instructions",
+                    "--release",
+                    "--lib",
+                    "--features",
+                    "dag-bytes"
+                );
+                let exact_arg: |page_arena|::TextListOutcome = push_list_two(move head, "--", "--exact");
+                let positives: |page_arena|::TextListOutcome = push_list_two(
+                    move exact_arg,
+                    |dag_reports|::positive_test_at(0u64),
+                    |dag_reports|::positive_test_at(1u64)
+                );
+                push_list_one(move positives, "--nocapture")
+            }
+        };
+        let tail_fmt: |page_arena|::TextListOutcome = push_list_four(move suite_specific_args, "--format", "pretty", "--color", "never");
+        push_list_two(move tail_fmt, "--test-threads", "1")
+    }
+
+    machine build_suite_env(
+        env_list: |page_arena|::TextList,
+        suite_index: u64
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        // `push_standard_plus_cargo_env` builds the child environment strictly from non-DAG allowlisted
+        // host variables plus the 8 Cargo/Rustc build vars, scrubbing every `OMEGA_DAG_*` inherited var.
+        let base_env: |page_arena|::TextListOutcome = |producer_pin|::push_standard_plus_cargo_env(move env_list, "", "", "");
+        transition suite_index == SUITE_OPTIMIZER || suite_index == SUITE_MINIMA {
+            false -> base_env,
+            true -> {
+                let with_cases: |page_arena|::TextListOutcome = push_list_one(move base_env, "OMEGA_DAG_CASES=990");
+                match suite_index == SUITE_MINIMA {
+                    false -> with_cases,
+                    true ->
+                        push_list_four(
+                            move with_cases,
+                            "OMEGA_DAG_REQUIRE_LINEAGE=1",
+                            "OMEGA_DAG_REQUIRE_CALLS=1",
+                            "OMEGA_DAG_REQUIRE_EXACT=1",
+                            "OMEGA_DAG_REQUIRE_MINIMA=1"
+                        )
+                }
+            }
+        }
+    }
+
+    machine evaluate_rust_suite_capture(
+        output_directory: @[u8],
+        label: @[u8],
+        suite_index: u64,
+        psi_roster: @|page_arena|::TextList,
+        selector_roster: @|page_arena|::TextList,
+        optimizer_roster: @|page_arena|::TextList,
+        capture: |process_runner|::CommandCapture
+    ) -> bool8
+        requires suite_index < RUST_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition move capture {
+            |process_runner|::CommandCapture::Failed { kind as _unused_spawn } -> {
+                |stderr|::ErrorConsole::write("qualify: failed spawning mbx for ");
+                |stderr|::ErrorConsole::write_line(label);
+                false
+            },
+            |process_runner|::CommandCapture::Completed { result } -> {
+                let wrote_logs: bool8 = blocks? |arithmetic|::write_variant_logs(output_directory, label, @result);
+                let process_succeeded: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
+                let suite_ok: bool8 = blocks? check_and_record_suite(
+                    output_directory,
+                    label,
+                    suite_index,
+                    process_succeeded,
+                    arena_slice(@result.stdout_arena),
+                    arena_slice(@result.stderr_arena),
+                    psi_roster,
+                    selector_roster,
+                    optimizer_roster
+                );
+                |process_runner|::completed_capture_close(move result);
+                wrote_logs && suite_ok
+            }
+        }
+    }
+
+    machine check_and_record_suite(
+        output_directory: @[u8],
+        label: @[u8],
+        suite_index: u64,
+        process_succeeded: bool8,
+        stdout_bytes: @[u8],
+        stderr_bytes: @[u8],
+        psi_roster: @|page_arena|::TextList,
+        selector_roster: @|page_arena|::TextList,
+        optimizer_roster: @|page_arena|::TextList
+    ) -> bool8
+        requires suite_index < RUST_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition process_succeeded {
+            false -> {
+                |stderr|::ErrorConsole::write("qualify: suite exited non-zero for ");
+                |stderr|::ErrorConsole::write_line(label);
+                false
+            },
+            true ->
+                match validate_suite_output(suite_index, stdout_bytes, stderr_bytes, psi_roster, selector_roster, optimizer_roster) {
+                    |dag_reports|::RosterOutcome::Failed -> {
+                        |stderr|::ErrorConsole::write("qualify: suite validation failed for ");
+                        |stderr|::ErrorConsole::write_line(label);
+                        false
+                    },
+                    |dag_reports|::RosterOutcome::Ready { list as passed_names } -> {
+                        let receipt_ok: bool8 = blocks? write_suite_receipt(output_directory, label, suite_index, suite_index == SUITE_MINIMA, @passed_names);
+                        |page_arena|::text_list_close(move passed_names);
+                        receipt_ok
+                    }
+                }
+        }
+    }
+
+    machine validate_suite_output(
+        suite_index: u64,
+        stdout_bytes: @[u8],
+        stderr_bytes: @[u8],
+        psi_roster: @|page_arena|::TextList,
+        selector_roster: @|page_arena|::TextList,
+        optimizer_roster: @|page_arena|::TextList
+    ) -> |dag_reports|::RosterOutcome
+        requires suite_index < RUST_SUITE_COUNT
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition suite_index {
+            0u64 ->
+                match |dag_reports|::verify_passing_tests(stdout_bytes, psi_roster, false, 0u64, false) {
+                    |dag_reports|::RosterOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                    |dag_reports|::RosterOutcome::Ready { list as passed } ->
+                        match |dag_reports|::verify_psi_regressions(@passed) {
+                            true -> |dag_reports|::RosterOutcome::Ready { list: move passed },
+                            false -> {
+                                |page_arena|::text_list_close(move passed);
+                                |dag_reports|::RosterOutcome::Failed
+                            }
+                        }
+                },
+            1u64 ->
+                match build_static_wire_roster() {
+                    |dag_reports|::RosterOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                    |dag_reports|::RosterOutcome::Ready { list as required_roster } -> {
+                        let outcome: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(stdout_bytes, @required_roster, false, 0u64, false);
+                        |page_arena|::text_list_close(move required_roster);
+                        outcome
+                    }
+                },
+            2u64 ->
+                match build_static_shift_roster() {
+                    |dag_reports|::RosterOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                    |dag_reports|::RosterOutcome::Ready { list as required_roster } -> {
+                        let outcome: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(stdout_bytes, @required_roster, false, 0u64, false);
+                        |page_arena|::text_list_close(move required_roster);
+                        outcome
+                    }
+                },
+            3u64 ->
+                match build_static_published_roster() {
+                    |dag_reports|::RosterOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                    |dag_reports|::RosterOutcome::Ready { list as required_roster } -> {
+                        let outcome: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(stdout_bytes, @required_roster, true, 0u64, false);
+                        |page_arena|::text_list_close(move required_roster);
+                        outcome
+                    }
+                },
+            4u64 -> |dag_reports|::verify_passing_tests(stdout_bytes, selector_roster, true, 0u64, false),
+            5u64 -> |dag_reports|::verify_passing_tests(stdout_bytes, optimizer_roster, true, |dag_reports|::TIMING_TEST_COUNT, true),
+            _ ->
+                match build_static_positive_roster() {
+                    |dag_reports|::RosterOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                    |dag_reports|::RosterOutcome::Ready { list as required_roster } -> {
+                        let outcome: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(stdout_bytes, @required_roster, false, 0u64, false);
+                        |page_arena|::text_list_close(move required_roster);
+                        match move outcome {
+                            |dag_reports|::RosterOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                            |dag_reports|::RosterOutcome::Ready { list as passed } ->
+                                match |dag_reports|::check_dag_reports(stderr_bytes) {
+                                    true -> |dag_reports|::RosterOutcome::Ready { list: move passed },
+                                    false -> {
+                                        |page_arena|::text_list_close(move passed);
+                                        |dag_reports|::RosterOutcome::Failed
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine build_static_wire_roster(
+    ) -> |dag_reports|::RosterOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        build_wire_step(|page_arena|::text_list_open(), 0u64)
+
+        machine build_wire_step(
+            opened: |page_arena|::TextListOpenOutcome,
+            index: u64
+        ) -> |dag_reports|::RosterOutcome
+            requires index <= |dag_reports|::WIRE_TEST_COUNT
+            terminates by |dag_reports|::WIRE_TEST_COUNT - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition move opened {
+                |page_arena|::TextListOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                |page_arena|::TextListOpenOutcome::Ready { list } ->
+                    match index >= |dag_reports|::WIRE_TEST_COUNT {
+                        true -> |dag_reports|::RosterOutcome::Ready { list: move list },
+                        false ->
+                            match |page_arena|::text_list_push(move list, |dag_reports|::wire_test_at(index)) {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    |dag_reports|::RosterOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as next_list } ->
+                                    build_wire_step(|page_arena|::TextListOpenOutcome::Ready { list: move next_list }, index + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine build_static_shift_roster(
+    ) -> |dag_reports|::RosterOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        build_shift_step(|page_arena|::text_list_open(), 0u64)
+
+        machine build_shift_step(
+            opened: |page_arena|::TextListOpenOutcome,
+            index: u64
+        ) -> |dag_reports|::RosterOutcome
+            requires index <= |dag_reports|::SHIFT_PROOF_COUNT
+            terminates by |dag_reports|::SHIFT_PROOF_COUNT - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition move opened {
+                |page_arena|::TextListOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                |page_arena|::TextListOpenOutcome::Ready { list } ->
+                    match index >= |dag_reports|::SHIFT_PROOF_COUNT {
+                        true -> |dag_reports|::RosterOutcome::Ready { list: move list },
+                        false ->
+                            match |page_arena|::text_list_push(move list, |dag_reports|::shift_proof_at(index)) {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    |dag_reports|::RosterOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as next_list } ->
+                                    build_shift_step(|page_arena|::TextListOpenOutcome::Ready { list: move next_list }, index + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine build_static_published_roster(
+    ) -> |dag_reports|::RosterOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        build_published_step(|page_arena|::text_list_open(), 0u64)
+
+        machine build_published_step(
+            opened: |page_arena|::TextListOpenOutcome,
+            index: u64
+        ) -> |dag_reports|::RosterOutcome
+            requires index <= |dag_reports|::PUBLISHED_OBJECT_COUNT
+            terminates by |dag_reports|::PUBLISHED_OBJECT_COUNT - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition move opened {
+                |page_arena|::TextListOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+                |page_arena|::TextListOpenOutcome::Ready { list } ->
+                    match index >= |dag_reports|::PUBLISHED_OBJECT_COUNT {
+                        true -> |dag_reports|::RosterOutcome::Ready { list: move list },
+                        false ->
+                            match |page_arena|::text_list_push(move list, |dag_reports|::published_object_at(index)) {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    |dag_reports|::RosterOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as next_list } ->
+                                    build_published_step(|page_arena|::TextListOpenOutcome::Ready { list: move next_list }, index + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine build_static_positive_roster(
+    ) -> |dag_reports|::RosterOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> |dag_reports|::RosterOutcome::Failed,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match push_list_two(
+                        |page_arena|::TextListOutcome::Ready { list: move list },
+                        |dag_reports|::positive_test_at(0u64),
+                        |dag_reports|::positive_test_at(1u64)
+                    ) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        |dag_reports|::RosterOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready } -> |dag_reports|::RosterOutcome::Ready { list: move ready }
+                }
+        }
+    }
+
+    machine write_suite_receipt(
+        output_directory: @[u8],
+        label: @[u8],
+        suite_index: u64,
+        strict_flag: bool8,
+        passed_names: @|page_arena|::TextList
+    ) -> bool8
+        requires suite_index < RUST_SUITE_COUNT
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let passed_count: u64 = |page_arena|::text_list_count(passed_names);
+        transition |page_arena|::open_arena(2048u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let with_tests_open: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "{\"tests\":[");
+                let with_tests: |page_arena|::ArenaGrowOutcome = append_json_string_list(move with_tests_open, passed_names, 0u64, passed_count);
+                let with_strict: |page_arena|::ArenaGrowOutcome = push_slice_part(
+                    move with_tests,
+                    match strict_flag {
+                        true -> "],\"strict\":true",
+                        false -> "],\"strict\":false"
+                    }
+                );
+                let with_excluded: |page_arena|::ArenaGrowOutcome = match suite_index == SUITE_OPTIMIZER {
+                    false -> push_slice_part(move with_strict, ""),
+                    true -> append_excluded_timing_tests(move with_strict)
+                };
+                let with_regressions: |page_arena|::ArenaGrowOutcome = match suite_index == SUITE_PSI {
+                    false -> push_slice_part(move with_excluded, ""),
+                    true -> append_psi_regressions_json(move with_excluded)
+                };
+                let completed: |page_arena|::ArenaGrowOutcome = push_slice_part(move with_regressions, "}\n");
+                match completed {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as body } -> {
+                        let report_written: bool8 = blocks? |arithmetic|::write_labeled_ext(
+                            output_directory,
+                            label,
+                            "-passed.json",
+                            |page_arena|::checked_add_u64(label.length, 32u64),
+                            @body
+                        );
+                        |page_arena|::arena_close(move body);
+                        report_written
+                    }
+                }
+            }
+        }
+
+        machine append_json_string_list(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            list: @|page_arena|::TextList,
+            position: u64,
+            total: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> move outcome,
+                false -> {
+                    let with_comma: |page_arena|::ArenaGrowOutcome = match position > 0u64 {
+                        true -> push_slice_part(move outcome, ","),
+                        false -> push_slice_part(move outcome, "")
+                    };
+                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+                    let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
+                    let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                    let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+                    let with_item: |page_arena|::ArenaGrowOutcome = push_json_string_part(move with_comma, @backing[item_start..item_end]);
+                    append_json_string_list(move with_item, list, position + 1u64, total)
+                }
+            }
+        }
+
+        machine append_excluded_timing_tests(
+            outcome: |page_arena|::ArenaGrowOutcome
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let opened: |page_arena|::ArenaGrowOutcome = push_slice_part(move outcome, ",\"excluded_timing_tests\":[");
+            let filled: |page_arena|::ArenaGrowOutcome = append_timing_item(move opened, 0u64);
+            push_slice_part(move filled, "]")
+        }
+
+        machine append_timing_item(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            index: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires index <= |dag_reports|::TIMING_TEST_COUNT
+            terminates by |dag_reports|::TIMING_TEST_COUNT - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition index >= |dag_reports|::TIMING_TEST_COUNT {
+                true -> move outcome,
+                false -> {
+                    let with_comma: |page_arena|::ArenaGrowOutcome = match index > 0u64 {
+                        true -> push_slice_part(move outcome, ","),
+                        false -> push_slice_part(move outcome, "")
+                    };
+                    let with_name: |page_arena|::ArenaGrowOutcome = push_json_string_part(move with_comma, |dag_reports|::timing_test_at(index));
+                    append_timing_item(move with_name, index + 1u64)
+                }
+            }
+        }
+
+        machine append_psi_regressions_json(
+            outcome: |page_arena|::ArenaGrowOutcome
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let opened: |page_arena|::ArenaGrowOutcome = push_slice_part(move outcome, ",\"regressions_by_rule\":{");
+            let filled: |page_arena|::ArenaGrowOutcome = append_regression_entry(move opened, 0u64);
+            push_slice_part(move filled, "}")
+        }
+
+        machine append_regression_entry(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            rule_index: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires rule_index <= |dag_reports|::PSI_RULE_COUNT
+            terminates by |dag_reports|::PSI_RULE_COUNT - rule_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition rule_index >= |dag_reports|::PSI_RULE_COUNT {
+                true -> move outcome,
+                false -> {
+                    let with_comma: |page_arena|::ArenaGrowOutcome = match rule_index > 0u64 {
+                        true -> push_slice_part(move outcome, ","),
+                        false -> push_slice_part(move outcome, "")
+                    };
+                    let with_key: |page_arena|::ArenaGrowOutcome = push_slice_part(
+                        push_json_string_part(move with_comma, |dag_reports|::psi_rule_case_name_at(rule_index)),
+                        ":"
+                    );
+                    let with_module: |page_arena|::ArenaGrowOutcome = push_slice_part(move with_key, "\"");
+                    let with_prefix: |page_arena|::ArenaGrowOutcome = push_slice_part(move with_module, |dag_reports|::psi_module_prefix());
+                    let with_test: |page_arena|::ArenaGrowOutcome = push_slice_part(move with_prefix, |dag_reports|::psi_rule_test_at(rule_index));
+                    let with_close: |page_arena|::ArenaGrowOutcome = push_slice_part(move with_test, "\"");
+                    append_regression_entry(move with_close, rule_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine verify_selected_samples_with_producer(
+    repo_root: @[u8],
+    output_directory: @[u8],
+    library_root: @[u8],
+    target_host: @[u8],
+    host_target: @[u8],
+    is_windows_host: bool8,
+    producer: @|producer_pin|::PreparedProducer,
+    requested_samples: @|page_arena|::TextList
+) -> SampleBatchOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let total: u64 = |page_arena|::text_list_count(requested_samples);
+    transition |page_arena|::open_arena(4096u64) {
+        |page_arena|::ArenaOpenOutcome::Failed -> make_failed_batch("qualify: failed allocating sample rows buffer"),
+        |page_arena|::ArenaOpenOutcome::Ready { arena as initial_rows } ->
+            match |page_arena|::open_arena(512u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move initial_rows);
+                    make_failed_batch("qualify: failed allocating sample errors buffer")
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as initial_errors } ->
+                    match |page_arena|::arena_push_slice(move initial_rows, "[\n") {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::arena_close(move initial_errors);
+                            make_failed_batch("qualify: failed starting sample rows buffer")
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as open_rows } ->
+                            blocks? verify_sample_step(
+                                repo_root,
+                                output_directory,
+                                library_root,
+                                target_host,
+                                host_target,
+                                is_windows_host,
+                                producer,
+                                requested_samples,
+                                0u64,
+                                total,
+                                true,
+                                move open_rows,
+                                move initial_errors
+                            )
+                    }
+            }
+    }
+
+    machine make_failed_batch(
+        message: @[u8]
+    ) -> SampleBatchOutcome
+        reaches none {
+        SampleBatchOutcome::FailedStatic { message: message }
+    }
+
+    machine verify_sample_step(
+        repo_root: @[u8],
+        output_directory: @[u8],
+        library_root: @[u8],
+        target_host: @[u8],
+        host_target: @[u8],
+        is_windows_host: bool8,
+        producer: @|producer_pin|::PreparedProducer,
+        requested_samples: @|page_arena|::TextList,
+        position: u64,
+        total: u64,
+        all_succeeded: bool8,
+        rows_arena: |page_arena|::PageArena,
+        errors_arena: |page_arena|::PageArena
+    ) -> SampleBatchOutcome
+        requires position <= total
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition position >= total {
+            true -> {
+                let closed_rows: |page_arena|::ArenaGrowOutcome = push_slice_part(|page_arena|::ArenaGrowOutcome::Ready { arena: move rows_arena }, "\n]\n");
+                let wrote_rows: bool8 = match closed_rows {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_rows } -> {
+                        let write_succeeded: bool8 = blocks? |arithmetic|::write_rel_file(output_directory, "sample-rows.json", @ready_rows);
+                        |page_arena|::arena_close(move ready_rows);
+                        write_succeeded
+                    }
+                };
+                match !wrote_rows {
+                    true -> {
+                        |page_arena|::arena_close(move errors_arena);
+                        make_failed_batch("qualify: failed writing sample-rows.json")
+                    },
+                    false ->
+                        match all_succeeded {
+                            true -> {
+                                |page_arena|::arena_close(move errors_arena);
+                                SampleBatchOutcome::Passed
+                            },
+                            false -> SampleBatchOutcome::FailedArena { error_message: move errors_arena }
+                        }
+                }
+            },
+            false -> {
+                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@requested_samples.payload.run);
+                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(requested_samples, position, backing.length);
+                let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
+                let sample_relative_path: @[u8] = @backing[item_start..item_end];
+
+                let producer_ok: bool8 = blocks? |producer_pin|::verify_prepared_producer(producer);
+                match !producer_ok {
+                    true -> {
+                        |page_arena|::arena_close(move rows_arena);
+                        |page_arena|::arena_close(move errors_arena);
+                        make_failed_batch("producer integrity check failed during sample verification")
+                    },
+                    false -> {
+                        let outcome_text_out: |page_arena|::ArenaOpenOutcome = blocks? run_verified_sample_full(
+                            repo_root,
+                            output_directory,
+                            library_root,
+                            target_host,
+                            host_target,
+                            is_windows_host,
+                            arena_slice(@producer.cli_path),
+                            sample_relative_path
+                        );
+                        match outcome_text_out {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move rows_arena);
+                                |page_arena|::arena_close(move errors_arena);
+                                make_failed_batch("sample verification allocation failed")
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as result_arena } -> {
+                                let result_text: @[u8] = arena_slice(@result_arena);
+                                let passed_state: bool8 = is_accepted_sample_outcome(result_text);
+                                let sep_rows: |page_arena|::ArenaGrowOutcome = maybe_push_row_separator(move rows_arena, position > 0u64);
+                                let next_rows: |page_arena|::ArenaGrowOutcome = append_sample_observation_json(
+                                    move sep_rows,
+                                    sample_relative_path,
+                                    passed_state,
+                                    result_text
+                                );
+                                let next_errors: |page_arena|::ArenaGrowOutcome = maybe_append_failure_line(
+                                    move errors_arena,
+                                    passed_state,
+                                    sample_relative_path,
+                                    result_text
+                                );
+                                |page_arena|::arena_close(move result_arena);
+                                match next_rows {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_rows } -> {
+                                        |page_arena|::arena_close(move kept_rows);
+                                        match next_errors {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept_err } -> |page_arena|::arena_close(move kept_err),
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_err } -> |page_arena|::arena_close(move ready_err)
+                                        };
+                                        make_failed_batch("qualify: out of memory appending sample row")
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_rows } ->
+                                        match next_errors {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept_err } -> {
+                                                |page_arena|::arena_close(move ready_rows);
+                                                |page_arena|::arena_close(move kept_err);
+                                                make_failed_batch("qualify: out of memory appending sample error")
+                                            },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_errors } ->
+                                                blocks? verify_sample_step(
+                                                    repo_root,
+                                                    output_directory,
+                                                    library_root,
+                                                    target_host,
+                                                    host_target,
+                                                    is_windows_host,
+                                                    producer,
+                                                    requested_samples,
+                                                    position + 1u64,
+                                                    total,
+                                                    all_succeeded && passed_state,
+                                                    move ready_rows,
+                                                    move ready_errors
+                                                )
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_accepted_sample_outcome(
+        outcome_text: @[u8]
+    ) -> bool8
+        reaches none {
+        |byte_text|::starts_with(outcome_text, "pass (") || |byte_text|::bytes_equal(outcome_text, "rejected") || |byte_text|::bytes_equal(
+            outcome_text,
+            "incomplete"
+        )
+    }
+
+    machine maybe_append_failure_line(
+        errors_arena: |page_arena|::PageArena,
+        passed_state: bool8,
+        sample_relative_path: @[u8],
+        detail_text: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition passed_state {
+            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move errors_arena },
+            false -> append_failure_line(move errors_arena, sample_relative_path, detail_text)
+        }
+    }
+
+    machine append_failure_line(
+        errors_arena: |page_arena|::PageArena,
+        sample_relative_path: @[u8],
+        detail_text: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::arena_used_bytes(@errors_arena) > 0u64 {
+            true ->
+                push_slice_part(
+                    push_slice_part(push_slice_part(|page_arena|::arena_push_slice(move errors_arena, "\n"), sample_relative_path), ": "),
+                    detail_text
+                ),
+            false -> push_slice_part(push_slice_part(|page_arena|::arena_push_slice(move errors_arena, sample_relative_path), ": "), detail_text)
+        }
+    }
+
+    machine run_verified_sample_full(
+        repo_root: @[u8],
+        output_directory: @[u8],
+        library_root: @[u8],
+        target_host: @[u8],
+        host_target: @[u8],
+        is_windows_host: bool8,
+        cli_path: @[u8],
+        sample_relative_path: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let sample_dir_reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, |page_arena|::checked_add_u64(sample_relative_path.length, 32u64));
+        let evidence_reserve: u64 = |page_arena|::checked_add_u64(output_directory.length, |page_arena|::checked_add_u64(sample_relative_path.length, 32u64));
+        transition |page_arena|::open_arena(sample_dir_reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as sample_base } ->
+                match |host_io|::path_join_into(move sample_base, repo_root, sample_relative_path) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as sample_dir_arena } ->
+                        match |page_arena|::open_arena(evidence_reserve) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move sample_dir_arena);
+                                |page_arena|::ArenaOpenOutcome::Failed
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as evidence_base } ->
+                                match join_path_checked(|host_io|::path_join_into(move evidence_base, output_directory, "samples"), sample_relative_path) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::arena_close(move sample_dir_arena);
+                                        |page_arena|::ArenaOpenOutcome::Failed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as evidence_dir_arena } -> {
+                                        let sample_dir: @[u8] = arena_slice(@sample_dir_arena);
+                                        let evidence_dir: @[u8] = arena_slice(@evidence_dir_arena);
+                                        let evidence_outcome: |page_arena|::ArenaOpenOutcome = match blocks? |arithmetic|::ensure_directory_path(evidence_dir) {
+                                            false -> copy_text_open("failed creating sample evidence directory"),
+                                            true ->
+                                                blocks? discover_and_verify_one(
+                                                    repo_root,
+                                                    sample_dir,
+                                                    sample_relative_path,
+                                                    cli_path,
+                                                    library_root,
+                                                    target_host,
+                                                    host_target,
+                                                    is_windows_host,
+                                                    evidence_dir
+                                                )
+                                        };
+                                        |page_arena|::arena_close(move evidence_dir_arena);
+                                        |page_arena|::arena_close(move sample_dir_arena);
+                                        evidence_outcome
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine discover_and_verify_one(
+        repo_root: @[u8],
+        sample_dir: @[u8],
+        sample_relative_path: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        target_host: @[u8],
+        host_target: @[u8],
+        is_windows_host: bool8,
+        evidence_dir: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::TextListOpenOutcome::Ready { list as empty_filters } -> {
+                let discovery_outcome: |discovery|::SampleDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory(
+                    sample_dir,
+                    repo_root,
+                    @empty_filters,
+                    false
+                );
+                |page_arena|::text_list_close(move empty_filters);
+                match discovery_outcome {
+                    |discovery|::SampleDiscoveryOutcome::Failed -> copy_text_open("sample discovery failed"),
+                    |discovery|::SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
+                        |page_arena|::arena_close(move unmatched_paths);
+                        copy_text_open("sample discovery failed")
+                    },
+                    |discovery|::SampleDiscoveryOutcome::Ready { inventory } -> {
+                        let discovery_result: |page_arena|::ArenaOpenOutcome = match inventory.sample_count != 1u64 {
+                            true -> copy_text_open("expected exactly one sample at requested path"),
+                            false ->
+                                blocks? run_discovered_sample(
+                                    repo_root,
+                                    sample_dir,
+                                    sample_relative_path,
+                                    list_item_from(@inventory.roles, 0u64),
+                                    list_item_from(@inventory.entries, 0u64),
+                                    cli_path,
+                                    library_root,
+                                    target_host,
+                                    host_target,
+                                    is_windows_host,
+                                    evidence_dir
+                                )
+                        };
+                        |discovery|::sample_inventory_close(move inventory);
+                        discovery_result
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_discovered_sample(
+        repo_root: @[u8],
+        sample_dir: @[u8],
+        sample_relative_path: @[u8],
+        role: @[u8],
+        entry_name: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        target_host: @[u8],
+        host_target: @[u8],
+        is_windows_host: bool8,
+        evidence_dir: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let has_build: bool8 = blocks? relative_path_exists(sample_dir, "build.omg");
+        let has_manifest: bool8 = blocks? relative_path_exists(sample_dir, "sample.json");
+        let has_fixture: bool8 = match has_manifest {
+            false -> false,
+            true -> blocks? sample_json_has_host_fixture(sample_dir)
+        };
+        let fixture_needed_on_target: bool8 = has_fixture && is_supported_fixture_target(target_host, host_target);
+        let fixture_prep: QualifyFixtureOutcome = blocks? maybe_prepare_qualify_fixture(
+            repo_root,
+            evidence_dir,
+            cli_path,
+            library_root,
+            sample_dir,
+            target_host,
+            host_target,
+            is_windows_host,
+            fixture_needed_on_target
+        );
+        transition fixture_prep {
+            QualifyFixtureOutcome::Failed -> copy_text_open("failed preparing host fixture"),
+            QualifyFixtureOutcome::Ready { fixture as ready_fixture } -> {
+                let sample_result: |page_arena|::ArenaOpenOutcome = blocks? invoke_verify_single_sample(
+                    repo_root,
+                    sample_dir,
+                    sample_relative_path,
+                    role,
+                    entry_name,
+                    cli_path,
+                    library_root,
+                    has_build,
+                    has_manifest,
+                    fixture_needed_on_target,
+                    @ready_fixture,
+                    target_host,
+                    evidence_dir
+                );
+                |foreign_fixture|::prepared_fixture_close(move ready_fixture);
+                sample_result
+            }
+        }
+    }
+
+    machine invoke_verify_single_sample(
+        repo_root: @[u8],
+        sample_dir: @[u8],
+        sample_relative_path: @[u8],
+        role: @[u8],
+        entry_name: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        has_build: bool8,
+        has_manifest: bool8,
+        effective_has_fixture: bool8,
+        fixture: @|foreign_fixture|::PreparedFixture,
+        target_host: @[u8],
+        evidence_dir: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let sample_outcome: |application|::SampleOutcome = blocks? |application|::verify_single_sample_full(
+            cli_path,
+            "",
+            cli_path,
+            library_root,
+            1u64,
+            repo_root,
+            sample_dir,
+            sample_relative_path,
+            role,
+            entry_name,
+            has_build,
+            has_manifest,
+            effective_has_fixture,
+            fixture,
+            target_host,
+            |application|::GateMode::Full,
+            evidence_dir
+        );
+        match sample_outcome {
+            |application|::SampleOutcome::AllocationFailed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |application|::SampleOutcome::Ready { state } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move state },
+            |application|::SampleOutcome::Failed { message } ->
+                match prefix_error_arena(move message) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                    |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena }
+                }
+        }
+    }
+
+    machine prefix_error_arena(
+        message: |page_arena|::PageArena
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let message_slice: @[u8] = arena_slice(@message);
+        let prefixed: |page_arena|::ArenaOpenOutcome = build_prefixed_error_arena(message_slice);
+        |page_arena|::arena_close(move message);
+        prefixed
+
+        machine build_prefixed_error_arena(
+            message_slice: @[u8]
+        ) -> |page_arena|::ArenaOpenOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let reserve: u64 = |page_arena|::checked_add_u64(message_slice.length, 16u64);
+            transition |page_arena|::open_arena(reserve) {
+                |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+                |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                    match |page_arena|::arena_push_slice(move arena, "error: ") {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::ArenaOpenOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as with_prefix } ->
+                            match |page_arena|::arena_push_slice(move with_prefix, message_slice) {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                    |page_arena|::arena_close(move kept);
+                                    |page_arena|::ArenaOpenOutcome::Failed
+                                },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine sample_json_has_host_fixture(
+        sample_dir: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? read_repo_relative_file(sample_dir, "sample.json") {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as json_bytes } ->
+                match |json_codec|::json_parse(arena_slice(@json_bytes)) {
+                    |json_codec|::JsonParseOutcome::Error { offset as _unused } -> {
+                        |page_arena|::arena_close(move json_bytes);
+                        false
+                    },
+                    |json_codec|::JsonParseOutcome::Ok { document } -> {
+                        let node: u64 = |json_codec|::json_object_get(@document, document.root_node, "host_fixture");
+                        let node_kind: u64 = |json_codec|::json_node_kind(@document, node);
+                        let has_fix: bool8 = node != |json_codec|::JSON_INVALID_NODE && node_kind != |json_codec|::JSON_NULL;
+                        |json_codec|::json_document_close(move document);
+                        |page_arena|::arena_close(move json_bytes);
+                        has_fix
+                    }
+                }
+        }
+    }
+
+    machine open_empty_prepared_fixture(
+    ) -> QualifyFixtureOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(1u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> QualifyFixtureOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as host_binary_arena } ->
+                match |page_arena|::open_arena(1u64) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move host_binary_arena);
+                        QualifyFixtureOutcome::Failed
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as host_sha256_arena } ->
+                        match |page_arena|::text_list_open() {
+                            |page_arena|::TextListOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move host_binary_arena);
+                                |page_arena|::arena_close(move host_sha256_arena);
+                                QualifyFixtureOutcome::Failed
+                            },
+                            |page_arena|::TextListOpenOutcome::Ready { list as library_paths_list } ->
+                                match |page_arena|::text_list_open() {
+                                    |page_arena|::TextListOpenOutcome::Failed -> {
+                                        |page_arena|::arena_close(move host_binary_arena);
+                                        |page_arena|::arena_close(move host_sha256_arena);
+                                        |page_arena|::text_list_close(move library_paths_list);
+                                        QualifyFixtureOutcome::Failed
+                                    },
+                                    |page_arena|::TextListOpenOutcome::Ready { list as library_sha256s_list } ->
+                                        QualifyFixtureOutcome::Ready {
+                                            fixture: |foreign_fixture|::PreparedFixture {
+                                                active: false,
+                                                host_binary: move host_binary_arena,
+                                                host_sha256: move host_sha256_arena,
+                                                library_paths: move library_paths_list,
+                                                library_sha256s: move library_sha256s_list,
+                                                allows_memset: false,
+                                                allows_host_audio: false,
+                                                scratch_filesystem: false,
+                                                retained_native_image: false
+                                            }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine maybe_prepare_qualify_fixture(
+        repo_root: @[u8],
+        evidence_dir: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        sample_dir: @[u8],
+        target_host: @[u8],
+        host_target: @[u8],
+        is_windows_host: bool8,
+        has_fixture: bool8
+    ) -> QualifyFixtureOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let supported: bool8 = has_fixture && is_supported_fixture_target(target_host, host_target);
+        transition !supported {
+            true -> open_empty_prepared_fixture(),
+            false -> blocks? prepare_fixture_from_manifest(repo_root, evidence_dir, cli_path, library_root, sample_dir, target_host, is_windows_host)
+        }
+    }
+
+    machine prepare_fixture_from_manifest(
+        repo_root: @[u8],
+        evidence_dir: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        sample_dir: @[u8],
+        target_host: @[u8],
+        is_windows_host: bool8
+    ) -> QualifyFixtureOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? read_repo_relative_file(sample_dir, "sample.json") {
+            |page_arena|::ArenaOpenOutcome::Failed -> QualifyFixtureOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as manifest_bytes } ->
+                match |json_codec|::json_parse(arena_slice(@manifest_bytes)) {
+                    |json_codec|::JsonParseOutcome::Error { offset as _unused } -> {
+                        |page_arena|::arena_close(move manifest_bytes);
+                        QualifyFixtureOutcome::Failed
+                    },
+                    |json_codec|::JsonParseOutcome::Ok { document } -> {
+                        let kinds_list_out: |page_arena|::TextListOpenOutcome = collect_fixture_kind_strings(@document);
+                        |json_codec|::json_document_close(move document);
+                        |page_arena|::arena_close(move manifest_bytes);
+                        match kinds_list_out {
+                            |page_arena|::TextListOpenOutcome::Failed -> QualifyFixtureOutcome::Failed,
+                            |page_arena|::TextListOpenOutcome::Ready { list as kinds } -> {
+                                let built: QualifyFixtureOutcome = blocks? build_fixture_set(
+                                    repo_root,
+                                    evidence_dir,
+                                    cli_path,
+                                    library_root,
+                                    @kinds,
+                                    target_host,
+                                    is_windows_host
+                                );
+                                |page_arena|::text_list_close(move kinds);
+                                built
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine collect_fixture_kind_strings(
+        document: @|json_codec|::JsonDocument
+    ) -> |page_arena|::TextListOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let node: u64 = |json_codec|::json_object_get(document, document.root_node, "host_fixture");
+        let kind: u64 = |json_codec|::json_node_kind(document, node);
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
+            |page_arena|::TextListOpenOutcome::Ready { list } ->
+                match kind == |json_codec|::JSON_STRING {
+                    true -> push_node_text_item(document, node, move list),
+                    false ->
+                        match kind == |json_codec|::JSON_ARRAY {
+                            true -> collect_kind_array(document, node, 0u64, |json_codec|::json_container_length(document, node), move list),
+                            false -> |page_arena|::TextListOpenOutcome::Ready { list: move list }
+                        }
+                }
+        }
+
+        machine push_node_text_item(
+            document: @|json_codec|::JsonDocument,
+            node: u64,
+            list: |page_arena|::TextList
+        ) -> |page_arena|::TextListOpenOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move list);
+                    |page_arena|::TextListOpenOutcome::Failed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                    match |json_codec|::json_node_push_text(document, node, move arena) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |page_arena|::text_list_close(move list);
+                            |page_arena|::TextListOpenOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                            let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move list, arena_slice(@ready));
+                            |page_arena|::arena_close(move ready);
+                            match pushed {
+                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                    |page_arena|::text_list_close(move kept);
+                                    |page_arena|::TextListOpenOutcome::Failed
+                                },
+                                |page_arena|::TextListOutcome::Ready { list as ready_list } ->
+                                    |page_arena|::TextListOpenOutcome::Ready { list: move ready_list }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine collect_kind_array(
+            document: @|json_codec|::JsonDocument,
+            array_node: u64,
+            position: u64,
+            total: u64,
+            list: |page_arena|::TextList
+        ) -> |page_arena|::TextListOpenOutcome
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> |page_arena|::TextListOpenOutcome::Ready { list: move list },
+                false -> {
+                    let elem: u64 = |json_codec|::json_array_get(document, array_node, position);
+                    match |json_codec|::json_node_kind(document, elem) == |json_codec|::JSON_STRING {
+                        false -> collect_kind_array(document, array_node, position + 1u64, total, move list),
+                        true ->
+                            match push_node_text_item(document, elem, move list) {
+                                |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
+                                |page_arena|::TextListOpenOutcome::Ready { list as next_list } ->
+                                    collect_kind_array(document, array_node, position + 1u64, total, move next_list)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_fixture_set(
+        repo_root: @[u8],
+        evidence_dir: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        kinds: @|page_arena|::TextList,
+        target_host: @[u8],
+        is_windows_host: bool8
+    ) -> QualifyFixtureOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let empty_fixture_outcome: QualifyFixtureOutcome = open_empty_prepared_fixture();
+        transition empty_fixture_outcome {
+            QualifyFixtureOutcome::Failed -> QualifyFixtureOutcome::Failed,
+            QualifyFixtureOutcome::Ready { fixture as initial_fixture } ->
+                match |page_arena|::open_arena(|page_arena|::checked_add_u64(evidence_dir.length, 16u64)) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |foreign_fixture|::prepared_fixture_close(move initial_fixture);
+                        QualifyFixtureOutcome::Failed
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as base_open } ->
+                        match |host_io|::path_join_into(move base_open, evidence_dir, "fixture") {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                |foreign_fixture|::prepared_fixture_close(move initial_fixture);
+                                QualifyFixtureOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as fixture_base_arena } -> {
+                                let built: QualifyFixtureOutcome = blocks? build_fixture_set_in_dir(
+                                    repo_root,
+                                    arena_slice(@fixture_base_arena),
+                                    cli_path,
+                                    library_root,
+                                    kinds,
+                                    target_host,
+                                    is_windows_host,
+                                    move initial_fixture
+                                );
+                                |page_arena|::arena_close(move fixture_base_arena);
+                                built
+                            }
+                        }
+                }
+        }
+    }
+
+    machine build_fixture_set_in_dir(
+        repo_root: @[u8],
+        fixture_base: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        kinds: @|page_arena|::TextList,
+        target_host: @[u8],
+        is_windows_host: bool8,
+        initial_fixture: |foreign_fixture|::PreparedFixture
+    ) -> QualifyFixtureOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |arithmetic|::ensure_directory_path(fixture_base) {
+            false -> {
+                |foreign_fixture|::prepared_fixture_close(move initial_fixture);
+                QualifyFixtureOutcome::Failed
+            },
+            true -> blocks? populate_fixture_kinds(repo_root, fixture_base, cli_path, library_root, kinds, target_host, is_windows_host, move initial_fixture)
+        }
+    }
+
+    machine populate_fixture_kinds(
+        repo_root: @[u8],
+        fixture_base: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        kinds: @|page_arena|::TextList,
+        target_host: @[u8],
+        is_windows_host: bool8,
+        fixture: |foreign_fixture|::PreparedFixture
+    ) -> QualifyFixtureOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let host_out: |foreign_fixture|::PreparedLibraryOutcome = blocks? |producer_pin|::build_and_retain_fixture_host(repo_root, fixture_base);
+        transition host_out {
+            |foreign_fixture|::PreparedLibraryOutcome::Failed -> {
+                |foreign_fixture|::prepared_fixture_close(move fixture);
+                QualifyFixtureOutcome::Failed
+            },
+            |foreign_fixture|::PreparedLibraryOutcome::Ready { library_path as host_bin, sha256_hex as host_sha } ->
+                match |page_arena|::open_arena(1u64) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move host_bin);
+                        |page_arena|::arena_close(move host_sha);
+                        |foreign_fixture|::prepared_fixture_close(move fixture);
+                        QualifyFixtureOutcome::Failed
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as empty_prep_tool } -> {
+                        |page_arena|::arena_close(move fixture.host_binary);
+                        |page_arena|::arena_close(move fixture.host_sha256);
+                        let with_host: |foreign_fixture|::PreparedFixture = |foreign_fixture|::PreparedFixture {
+                            active: fixture.active,
+                            host_binary: move host_bin,
+                            host_sha256: move host_sha,
+                            library_paths: move fixture.library_paths,
+                            library_sha256s: move fixture.library_sha256s,
+                            allows_memset: fixture.allows_memset,
+                            allows_host_audio: fixture.allows_host_audio,
+                            scratch_filesystem: fixture.scratch_filesystem,
+                            retained_native_image: fixture.retained_native_image
+                        };
+                        let count: u64 = |page_arena|::text_list_count(kinds);
+                        let populated_outcome: QualifyFixtureOutcome = blocks? apply_fixture_kinds_loop(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            0u64,
+                            count,
+                            target_host,
+                            is_windows_host,
+                            move empty_prep_tool,
+                            move with_host
+                        );
+                        match populated_outcome {
+                            QualifyFixtureOutcome::Failed -> QualifyFixtureOutcome::Failed,
+                            QualifyFixtureOutcome::Ready { fixture as populated } -> {
+                                let verified: bool8 = blocks? |foreign_fixture|::verify_prepared_fixture(@populated);
+                                match verified {
+                                    true -> QualifyFixtureOutcome::Ready { fixture: move populated },
+                                    false -> {
+                                        |foreign_fixture|::prepared_fixture_close(move populated);
+                                        QualifyFixtureOutcome::Failed
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine apply_fixture_kinds_loop(
+        repo_root: @[u8],
+        fixture_base: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        kinds: @|page_arena|::TextList,
+        position: u64,
+        total: u64,
+        target_host: @[u8],
+        is_windows_host: bool8,
+        prep_tool_arena: |page_arena|::PageArena,
+        fixture: |foreign_fixture|::PreparedFixture
+    ) -> QualifyFixtureOutcome
+        requires position <= total
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition position >= total {
+            true -> {
+                |page_arena|::arena_close(move prep_tool_arena);
+                QualifyFixtureOutcome::Ready {
+                    fixture: |foreign_fixture|::PreparedFixture {
+                        active: true,
+                        host_binary: move fixture.host_binary,
+                        host_sha256: move fixture.host_sha256,
+                        library_paths: move fixture.library_paths,
+                        library_sha256s: move fixture.library_sha256s,
+                        allows_memset: fixture.allows_memset,
+                        allows_host_audio: fixture.allows_host_audio,
+                        scratch_filesystem: fixture.scratch_filesystem,
+                        retained_native_image: fixture.retained_native_image
+                    }
+                }
+            },
+            false -> {
+                let kind: |foreign_fixture|::HostFixtureKind = |foreign_fixture|::parse_host_fixture_kind(list_item_from(kinds, position));
+                mutable cur_fix: |foreign_fixture|::PreparedFixture = move fixture;
+                match kind {
+                    |foreign_fixture|::HostFixtureKind::Unknown -> {
+                        |page_arena|::arena_close(move prep_tool_arena);
+                        |foreign_fixture|::prepared_fixture_close(move cur_fix);
+                        QualifyFixtureOutcome::Failed
+                    },
+                    |foreign_fixture|::HostFixtureKind::Memset -> {
+                        cur_fix.allows_memset = true;
+                        blocks? apply_fixture_kinds_loop(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position + 1u64,
+                            total,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        )
+                    },
+                    |foreign_fixture|::HostFixtureKind::RetainedNativeImage -> {
+                        cur_fix.retained_native_image = true;
+                        blocks? apply_fixture_kinds_loop(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position + 1u64,
+                            total,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        )
+                    },
+                    |foreign_fixture|::HostFixtureKind::ZeroLeafArrayStorage -> {
+                        let c_lib_outcome: |foreign_fixture|::PreparedLibraryOutcome = blocks? prepare_zero_leaf_c_lib(
+                            repo_root,
+                            fixture_base,
+                            target_host,
+                            is_windows_host
+                        );
+                        blocks? append_library_and_continue(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position,
+                            total,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix,
+                            move c_lib_outcome
+                        )
+                    },
+                    |foreign_fixture|::HostFixtureKind::HostAudioPlayback -> {
+                        cur_fix.scratch_filesystem = true;
+                        let is_linux_target: bool8 = |byte_text|::bytes_equal(target_host, "linux_x86_64") || |byte_text|::bytes_equal(
+                            target_host,
+                            "linux_arm64"
+                        );
+                        match !is_linux_target {
+                            true -> {
+                                cur_fix.allows_host_audio = true;
+                                blocks? apply_fixture_kinds_loop(
+                                    repo_root,
+                                    fixture_base,
+                                    cli_path,
+                                    library_root,
+                                    kinds,
+                                    position + 1u64,
+                                    total,
+                                    target_host,
+                                    is_windows_host,
+                                    move prep_tool_arena,
+                                    move cur_fix
+                                )
+                            },
+                            false -> {
+                                let alsa_outcome: |foreign_fixture|::PreparedLibraryOutcome = blocks? |foreign_fixture|::locate_linux_alsa(
+                                    fixture_base,
+                                    target_host
+                                );
+                                blocks? append_library_and_continue(
+                                    repo_root,
+                                    fixture_base,
+                                    cli_path,
+                                    library_root,
+                                    kinds,
+                                    position,
+                                    total,
+                                    target_host,
+                                    is_windows_host,
+                                    move prep_tool_arena,
+                                    move cur_fix,
+                                    move alsa_outcome
+                                )
+                            }
+                        }
+                    },
+                    |foreign_fixture|::HostFixtureKind::ArrayDivision ->
+                        blocks? step_spec_fixture_kind(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position,
+                            total,
+                            kind,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        ),
+                    |foreign_fixture|::HostFixtureKind::DarwinStat ->
+                        blocks? step_spec_fixture_kind(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position,
+                            total,
+                            kind,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        ),
+                    |foreign_fixture|::HostFixtureKind::NestedDivision ->
+                        blocks? step_spec_fixture_kind(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position,
+                            total,
+                            kind,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        ),
+                    |foreign_fixture|::HostFixtureKind::NestedRecordBacking ->
+                        blocks? step_spec_fixture_kind(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position,
+                            total,
+                            kind,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        ),
+                    |foreign_fixture|::HostFixtureKind::RetainedMutableBorrow ->
+                        blocks? step_spec_fixture_kind(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position,
+                            total,
+                            kind,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        ),
+                    |foreign_fixture|::HostFixtureKind::RetainedSharedBorrow ->
+                        blocks? step_spec_fixture_kind(
+                            repo_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            position,
+                            total,
+                            kind,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_arena,
+                            move cur_fix
+                        )
+                }
+            }
+        }
+
+        machine append_library_and_continue(
+            repo_root: @[u8],
+            fixture_base: @[u8],
+            cli_path: @[u8],
+            library_root: @[u8],
+            kinds: @|page_arena|::TextList,
+            position: u64,
+            total: u64,
+            target_host: @[u8],
+            is_windows_host: bool8,
+            prep_tool_arena: |page_arena|::PageArena,
+            cur_fix: |foreign_fixture|::PreparedFixture,
+            lib_outcome: |foreign_fixture|::PreparedLibraryOutcome
+        ) -> QualifyFixtureOutcome
+            requires position < total
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            transition lib_outcome {
+                |foreign_fixture|::PreparedLibraryOutcome::Failed -> {
+                    |page_arena|::arena_close(move prep_tool_arena);
+                    |foreign_fixture|::prepared_fixture_close(move cur_fix);
+                    QualifyFixtureOutcome::Failed
+                },
+                |foreign_fixture|::PreparedLibraryOutcome::Ready { library_path, sha256_hex } -> {
+                    let push_lib_outcome: QualifyFixtureOutcome = push_lib_to_fixture(move cur_fix, arena_slice(@library_path), arena_slice(@sha256_hex));
+                    match push_lib_outcome {
+                        QualifyFixtureOutcome::Failed -> {
+                            |page_arena|::arena_close(move library_path);
+                            |page_arena|::arena_close(move sha256_hex);
+                            |page_arena|::arena_close(move prep_tool_arena);
+                            QualifyFixtureOutcome::Failed
+                        },
+                        QualifyFixtureOutcome::Ready { fixture as next_fix } -> {
+                            |page_arena|::arena_close(move library_path);
+                            |page_arena|::arena_close(move sha256_hex);
+                            blocks? apply_fixture_kinds_loop(
+                                repo_root,
+                                fixture_base,
+                                cli_path,
+                                library_root,
+                                kinds,
+                                position + 1u64,
+                                total,
+                                target_host,
+                                is_windows_host,
+                                move prep_tool_arena,
+                                move next_fix
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        machine step_spec_fixture_kind(
+            repo_root: @[u8],
+            fixture_base: @[u8],
+            cli_path: @[u8],
+            library_root: @[u8],
+            kinds: @|page_arena|::TextList,
+            position: u64,
+            total: u64,
+            kind: |foreign_fixture|::HostFixtureKind,
+            target_host: @[u8],
+            is_windows_host: bool8,
+            prep_tool_arena: |page_arena|::PageArena,
+            cur_fix: |foreign_fixture|::PreparedFixture
+        ) -> QualifyFixtureOutcome
+            requires position < total
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            let lib_res: |foreign_fixture|::PreparedLibraryOutcome = blocks? prepare_spec_kind_lib(
+                repo_root,
+                fixture_base,
+                cli_path,
+                library_root,
+                kind,
+                target_host,
+                is_windows_host,
+                @prep_tool_arena
+            );
+            blocks? append_library_and_continue(
+                repo_root,
+                fixture_base,
+                cli_path,
+                library_root,
+                kinds,
+                position,
+                total,
+                target_host,
+                is_windows_host,
+                move prep_tool_arena,
+                move cur_fix,
+                move lib_res
+            )
+        }
+    }
+
+    machine prepare_zero_leaf_c_lib(
+        repo_root: @[u8],
+        fixture_base: @[u8],
+        target_host: @[u8],
+        is_windows_host: bool8
+    ) -> |foreign_fixture|::PreparedLibraryOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let is_macos: bool8 = |byte_text|::bytes_equal(target_host, "macos_arm64") || |byte_text|::bytes_equal(target_host, "macos_x86_64");
+        transition |page_arena|::open_arena(64u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as family_initial } ->
+                match |foreign_fixture|::push_fixture_family_path(move family_initial, |foreign_fixture|::HostFixtureKind::ZeroLeafArrayStorage) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |foreign_fixture|::PreparedLibraryOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as family_relative } ->
+                        match |page_arena|::open_arena(|page_arena|::checked_add_u64(repo_root.length, 128u64)) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                |page_arena|::arena_close(move family_relative);
+                                |foreign_fixture|::PreparedLibraryOutcome::Failed
+                            },
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as family_base } -> {
+                                let family_joined: |page_arena|::ArenaGrowOutcome = join_path_checked(
+                                    |host_io|::path_join_into(move family_base, repo_root, "samples"),
+                                    arena_slice(@family_relative)
+                                );
+                                |page_arena|::arena_close(move family_relative);
+                                match family_joined {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |foreign_fixture|::PreparedLibraryOutcome::Failed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as family_dir } ->
+                                        match blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host) {
+                                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                |page_arena|::arena_close(move family_dir);
+                                                |foreign_fixture|::PreparedLibraryOutcome::Failed
+                                            },
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena as cc_arena } -> {
+                                                let compiled: |foreign_fixture|::PreparedLibraryOutcome = blocks? |foreign_fixture|::compile_c_fixture(
+                                                    arena_slice(@cc_arena),
+                                                    arena_slice(@family_dir),
+                                                    fixture_base,
+                                                    "omega_zeroleaf_fixture",
+                                                    is_windows_host,
+                                                    is_macos
+                                                );
+                                                |page_arena|::arena_close(move cc_arena);
+                                                |page_arena|::arena_close(move family_dir);
+                                                compiled
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine push_lib_to_fixture(
+        fixture: |foreign_fixture|::PreparedFixture,
+        path: @[u8],
+        sha256_hex: @[u8]
+    ) -> QualifyFixtureOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_push(move fixture.library_paths, path) {
+            |page_arena|::TextListOutcome::Failed { list as kept_paths } -> {
+                |page_arena|::arena_close(move fixture.host_binary);
+                |page_arena|::arena_close(move fixture.host_sha256);
+                |page_arena|::text_list_close(move kept_paths);
+                |page_arena|::text_list_close(move fixture.library_sha256s);
+                QualifyFixtureOutcome::Failed
+            },
+            |page_arena|::TextListOutcome::Ready { list as ready_paths } ->
+                match |page_arena|::text_list_push(move fixture.library_sha256s, sha256_hex) {
+                    |page_arena|::TextListOutcome::Failed { list as kept_shas } -> {
+                        |page_arena|::arena_close(move fixture.host_binary);
+                        |page_arena|::arena_close(move fixture.host_sha256);
+                        |page_arena|::text_list_close(move ready_paths);
+                        |page_arena|::text_list_close(move kept_shas);
+                        QualifyFixtureOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as ready_shas } ->
+                        QualifyFixtureOutcome::Ready {
+                            fixture: |foreign_fixture|::PreparedFixture {
+                                active: fixture.active,
+                                host_binary: move fixture.host_binary,
+                                host_sha256: move fixture.host_sha256,
+                                library_paths: move ready_paths,
+                                library_sha256s: move ready_shas,
+                                allows_memset: fixture.allows_memset,
+                                allows_host_audio: fixture.allows_host_audio,
+                                scratch_filesystem: fixture.scratch_filesystem,
+                                retained_native_image: fixture.retained_native_image
+                            }
+                        }
+                }
+        }
+    }
+
+    machine prepare_spec_kind_lib(
+        repo_root: @[u8],
+        fixture_base: @[u8],
+        cli_path: @[u8],
+        library_root: @[u8],
+        kind: |foreign_fixture|::HostFixtureKind,
+        target_host: @[u8],
+        is_windows_host: bool8,
+        prep_tool_arena: @|page_arena|::PageArena
+    ) -> |foreign_fixture|::PreparedLibraryOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? resolve_prep_tool_arena(repo_root, fixture_base, cli_path, library_root, is_windows_host, prep_tool_arena) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as tool_path } -> {
+                let library_outcome: |foreign_fixture|::PreparedLibraryOutcome = blocks? prepare_with_tool_path(
+                    repo_root,
+                    fixture_base,
+                    kind,
+                    target_host,
+                    is_windows_host,
+                    arena_slice(@tool_path)
+                );
+                |page_arena|::arena_close(move tool_path);
+                library_outcome
+            }
+        }
+
+        machine resolve_prep_tool_arena(
+            repo_root: @[u8],
+            fixture_base: @[u8],
+            cli_path: @[u8],
+            library_root: @[u8],
+            is_windows_host: bool8,
+            prep_tool_arena: @|page_arena|::PageArena
+        ) -> |page_arena|::ArenaOpenOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            transition arena_slice(prep_tool_arena).length > 0u64 {
+                true -> copy_text_open(arena_slice(prep_tool_arena)),
+                false -> blocks? |foreign_fixture|::build_spec_fixture_prepare(repo_root, cli_path, library_root, fixture_base, is_windows_host)
+            }
+        }
+
+        machine prepare_with_tool_path(
+            repo_root: @[u8],
+            fixture_base: @[u8],
+            kind: |foreign_fixture|::HostFixtureKind,
+            target_host: @[u8],
+            is_windows_host: bool8,
+            tool_path_slice: @[u8]
+        ) -> |foreign_fixture|::PreparedLibraryOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as family_initial } ->
+                    match |foreign_fixture|::push_fixture_family_path(move family_initial, kind) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            |foreign_fixture|::PreparedLibraryOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as family_relative } ->
+                            match |page_arena|::open_arena(|page_arena|::checked_add_u64(repo_root.length, 128u64)) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move family_relative);
+                                    |foreign_fixture|::PreparedLibraryOutcome::Failed
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as family_base } -> {
+                                    let family_joined: |page_arena|::ArenaGrowOutcome = join_path_checked(
+                                        |host_io|::path_join_into(move family_base, repo_root, "samples"),
+                                        arena_slice(@family_relative)
+                                    );
+                                    |page_arena|::arena_close(move family_relative);
+                                    match family_joined {
+                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                            |page_arena|::arena_close(move kept);
+                                            |foreign_fixture|::PreparedLibraryOutcome::Failed
+                                        },
+                                        |page_arena|::ArenaGrowOutcome::Ready { arena as family_dir } -> {
+                                            let prepared_library: |foreign_fixture|::PreparedLibraryOutcome = blocks? prepare_with_family_dir(
+                                                fixture_base,
+                                                kind,
+                                                target_host,
+                                                is_windows_host,
+                                                tool_path_slice,
+                                                arena_slice(@family_dir)
+                                            );
+                                            |page_arena|::arena_close(move family_dir);
+                                            prepared_library
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+
+        machine prepare_with_family_dir(
+            fixture_base: @[u8],
+            kind: |foreign_fixture|::HostFixtureKind,
+            target_host: @[u8],
+            is_windows_host: bool8,
+            tool_path_slice: @[u8],
+            family_dir_slice: @[u8]
+        ) -> |foreign_fixture|::PreparedLibraryOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
+                |page_arena|::ArenaOpenOutcome::Ready { arena as def_initial } ->
+                    match |foreign_fixture|::push_prepare_spec_define(move def_initial, kind) {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_define } -> {
+                            |page_arena|::arena_close(move kept_define);
+                            |foreign_fixture|::PreparedLibraryOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as def_arena } ->
+                            match |page_arena|::open_arena(64u64) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move def_arena);
+                                    |foreign_fixture|::PreparedLibraryOutcome::Failed
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as stem_initial } ->
+                                    match |foreign_fixture|::push_prepare_spec_stem(move stem_initial, kind) {
+                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_stem } -> {
+                                            |page_arena|::arena_close(move kept_stem);
+                                            |page_arena|::arena_close(move def_arena);
+                                            |foreign_fixture|::PreparedLibraryOutcome::Failed
+                                        },
+                                        |page_arena|::ArenaGrowOutcome::Ready { arena as stem_arena } ->
+                                            match blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host) {
+                                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                    |page_arena|::arena_close(move def_arena);
+                                                    |page_arena|::arena_close(move stem_arena);
+                                                    |foreign_fixture|::PreparedLibraryOutcome::Failed
+                                                },
+                                                |page_arena|::ArenaOpenOutcome::Ready { arena as cc_arena } -> {
+                                                    let fixture_result: |foreign_fixture|::PreparedLibraryOutcome = blocks? |foreign_fixture|::run_prepare_fixture(
+                                                        tool_path_slice,
+                                                        arena_slice(@cc_arena),
+                                                        family_dir_slice,
+                                                        fixture_base,
+                                                        arena_slice(@stem_arena),
+                                                        arena_slice(@def_arena),
+                                                        target_host,
+                                                        |foreign_fixture|::prepare_spec_controls(kind),
+                                                        |foreign_fixture|::prepare_spec_darwin_stat(kind),
+                                                        is_windows_host
+                                                    );
+                                                    |page_arena|::arena_close(move cc_arena);
+                                                    |page_arena|::arena_close(move stem_arena);
+                                                    |page_arena|::arena_close(move def_arena);
+                                                    fixture_result
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine close_grow_if(
+        outcome: |page_arena|::ArenaGrowOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::ArenaGrowOutcome::Failed { arena } -> |page_arena|::arena_close(move arena),
+            |page_arena|::ArenaGrowOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
+        }
+    }
+
+    machine close_open_if(
+        outcome: |page_arena|::ArenaOpenOutcome
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::ArenaOpenOutcome::Failed -> {},
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
+        }
+    }
+
+    machine copy_text_open(
+        text: @[u8]
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::open_arena(|page_arena|::checked_add_u64(text.length, 1u64)) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, text) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+        }
+    }
+
+    machine list_item_from(
+        list: @|page_arena|::TextList,
+        slot_index: u64
+    ) -> @[u8]
+        reaches none {
+        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
+        let span_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
+        @backing[span_start..span_end]
+    }
+
+    machine relative_path_exists(
+        base_dir: @[u8],
+        relative_name: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let reserve: u64 = |page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(relative_name.length, 8u64));
+        transition |page_arena|::open_arena(reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |host_io|::path_join_into(move arena, base_dir, relative_name) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as full_path } -> {
+                        let exists: bool8 = blocks? |arithmetic|::path_exists_any(arena_slice(@full_path));
+                        |page_arena|::arena_close(move full_path);
+                        exists
+                    }
+                }
+        }
+    }
+
+    machine maybe_push_row_separator(
+        arena: |page_arena|::PageArena,
+        need_separator: bool8
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition need_separator {
+            true -> |page_arena|::arena_push_slice(move arena, ",\n"),
+            false -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena }
+        }
+    }
+
+    machine append_sample_observation_json(
+        outcome: |page_arena|::ArenaGrowOutcome,
+        sample_relative_path: @[u8],
+        passed_state: bool8,
+        outcome_or_error: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let prefix: |page_arena|::ArenaGrowOutcome = push_slice_part(move outcome, "  {\"project\":");
+        let with_project: |page_arena|::ArenaGrowOutcome = push_json_string_part(move prefix, sample_relative_path);
+        let key_slice: @[u8] = match passed_state {
+            true -> ",\"outcome\":",
+            false -> ",\"error\":"
+        };
+        let with_key: |page_arena|::ArenaGrowOutcome = push_slice_part(move with_project, key_slice);
+        let with_value: |page_arena|::ArenaGrowOutcome = push_json_string_part(move with_key, outcome_or_error);
+        push_slice_part(move with_value, "}")
+    }
+}
+
+machine read_repo_relative_file(
+    repo_root: @[u8],
+    relative_path: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, |page_arena|::checked_add_u64(relative_path.length, 8u64));
+    transition |page_arena|::open_arena(reserve) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |host_io|::path_join_into(move arena, repo_root, relative_path) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    |page_arena|::ArenaOpenOutcome::Failed
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as full_path } -> {
+                    let file_read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_slice(@full_path));
+                    |page_arena|::arena_close(move full_path);
+                    match move file_read_outcome {
+                        |host_io|::FileReadOutcome::Failed { kind as _unused_read_error } -> |page_arena|::ArenaOpenOutcome::Failed,
+                        |host_io|::FileReadOutcome::Ready { arena as bytes_arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move bytes_arena }
+                    }
+                }
+            }
+    }
+}
+
+machine arena_slice(
+    arena: @|page_arena|::PageArena
+) -> @[u8]
+    reaches none {
+    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
+    @full[0..used]
+}
+
+machine close_roster_outcome(
+    outcome: |dag_reports|::RosterOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |dag_reports|::RosterOutcome::Failed -> {},
+        |dag_reports|::RosterOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
+    }
+}
+
+machine push_slice_part(
+    outcome: |page_arena|::ArenaGrowOutcome,
+    slice: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_slice(move ready, slice)
+    }
+}
+
+machine join_path_checked(
+    outcome: |page_arena|::ArenaGrowOutcome,
+    segment: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as base_arena } -> {
+            let base_slice: @[u8] = arena_slice(@base_arena);
+            match |page_arena|::open_arena(|page_arena|::checked_add_u64(base_slice.length, |page_arena|::checked_add_u64(segment.length, 8u64))) {
+                |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaGrowOutcome::Failed { arena: move base_arena },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as joined } -> {
+                    let result: |page_arena|::ArenaGrowOutcome = |host_io|::path_join_into(move joined, base_slice, segment);
+                    |page_arena|::arena_close(move base_arena);
+                    result
+                }
+            }
+        }
+    }
+}
+
+machine push_json_string_part(
+    outcome: |page_arena|::ArenaGrowOutcome,
+    bytes: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |json_codec|::json_push_escaped_string(move ready, bytes)
+    }
+}
+
+machine push_list_one(
+    outcome: |page_arena|::TextListOutcome,
+    item: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+        |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_push(move list, item)
+    }
+}
+
+machine push_list_two(
+    outcome: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    push_list_one(push_list_one(move outcome, first), second)
+}
+
+machine push_list_three(
+    outcome: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    push_list_one(push_list_two(move outcome, first, second), third)
+}
+
+machine push_list_four(
+    outcome: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8],
+    fourth: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    push_list_one(push_list_three(move outcome, first, second, third), fourth)
+}
+
+machine push_list_five(
+    outcome: |page_arena|::TextListOutcome,
+    first: @[u8],
+    second: @[u8],
+    third: @[u8],
+    fourth: @[u8],
+    fifth: @[u8]
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    push_list_one(push_list_four(move outcome, first, second, third, fourth), fifth)
+}

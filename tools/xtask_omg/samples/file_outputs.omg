@@ -1,0 +1,462 @@
+use foundation/byte_text.omg;
+use foundation/host_io.omg;
+use foundation/page_arena.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Declared `output_files` path validation, regular-file snapshotting
+// (refusing symbolic links along every component), and streaming byte comparison.
+
+public data OutputCompareOutcome [copy] {
+    case Matched;
+    case PresentVsAbsent;
+    case AbsentVsPresent;
+    case DiffersAtByte(offset: u64);
+    case Failed;
+}
+
+public data SnapshotOutcome [copy] {
+    case Missing;
+    case Snapshotted;
+    case Rejected;
+    case AllocationFailed;
+}
+
+public machine is_safe_relative_path(
+    relative_path: @[u8]
+) -> bool8
+    reaches none {
+    transition relative_path.length == 0u64 {
+        true -> false,
+        false -> scan_segments(relative_path, 0u64)
+    }
+
+    machine scan_segments(
+        path: @[u8],
+        start_offset: u64
+    ) -> bool8
+        requires start_offset <= path.length
+        terminates by path.length - start_offset
+        reaches none {
+        transition start_offset >= path.length {
+            true -> false,
+            false -> {
+                let first_slash: u64 = |byte_text|::find_byte(path, 47u8, start_offset);
+                let segment: @[u8] = @path[start_offset..first_slash];
+                let bad_part: bool8 = segment.length == 0u64 || |byte_text|::bytes_equal(segment, ".") || |byte_text|::bytes_equal(segment, "..")
+                    || has_forbidden_separator(segment);
+                match bad_part {
+                    true -> false,
+                    false ->
+                        match first_slash < path.length {
+                            false -> true,
+                            true ->
+                                match first_slash + 1u64 >= path.length {
+                                    true -> false,
+                                    false -> scan_segments(path, first_slash + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_forbidden_separator(
+        segment: @[u8]
+    ) -> bool8
+        reaches none {
+        check_byte(segment, 0u64)
+
+        machine check_byte(
+            bytes: @[u8],
+            position: u64
+        ) -> bool8
+            requires position <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> false,
+                false -> {
+                    let current: u8 = bytes[position];
+                    match current == 92u8 || current == 58u8 {
+                        true -> true,
+                        false -> check_byte(bytes, position + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine snapshot_regular_file(
+    source_root: @[u8],
+    relative_path: @[u8],
+    destination_file: @[u8]
+) -> SnapshotOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition is_safe_relative_path(relative_path) {
+        false -> SnapshotOutcome::Rejected,
+        true ->
+            match blocks? |host_io|::symlink_stat(source_root) {
+                |host_io|::FileStatInfo::Missing -> SnapshotOutcome::Rejected,
+                |host_io|::FileStatInfo::Error { kind as error_kind } -> {
+                    let _unused_error_kind: |filesystem|::ErrorKind = error_kind;
+                    SnapshotOutcome::Rejected
+                },
+                |host_io|::FileStatInfo::Ok { kind, byte_count as file_byte_count } -> {
+                    let _unused_byte_count: u64 = file_byte_count;
+                    match kind {
+                        |filesystem|::FileKind::Directory -> blocks? walk_and_check_components(source_root, relative_path, destination_file),
+                        |filesystem|::FileKind::File -> SnapshotOutcome::Rejected,
+                        |filesystem|::FileKind::Other -> SnapshotOutcome::Rejected,
+                        |filesystem|::FileKind::Symlink -> SnapshotOutcome::Rejected,
+                        |filesystem|::FileKind::CharacterDevice -> SnapshotOutcome::Rejected,
+                        |filesystem|::FileKind::BlockDevice -> SnapshotOutcome::Rejected,
+                        |filesystem|::FileKind::Fifo -> SnapshotOutcome::Rejected,
+                        |filesystem|::FileKind::Socket -> SnapshotOutcome::Rejected
+                    }
+                }
+            }
+    }
+
+    machine walk_and_check_components(
+        source_root: @[u8],
+        relative_path: @[u8],
+        destination_file: @[u8]
+    ) -> SnapshotOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let required_path_bytes: u64 = |page_arena|::checked_add_u64(source_root.length, |page_arena|::checked_add_u64(relative_path.length, 2u64));
+        transition |page_arena|::open_arena(required_path_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> SnapshotOutcome::AllocationFailed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
+                match |page_arena|::arena_push_slice(move path_arena, source_root) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        SnapshotOutcome::AllocationFailed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as seeded } -> blocks? step_component(move seeded, relative_path, 0u64, destination_file)
+                }
+        }
+    }
+
+    machine step_component(
+        working_arena: |page_arena|::PageArena,
+        relative_path: @[u8],
+        offset: u64,
+        destination_file: @[u8]
+    ) -> SnapshotOutcome
+        requires offset <= relative_path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= relative_path.length {
+            true -> blocks? copy_verified_target(move working_arena, destination_file),
+            false -> {
+                let slash_offset: u64 = |byte_text|::find_byte(relative_path, 47u8, offset);
+                let has_more_components: bool8 = slash_offset < relative_path.length;
+                let part: @[u8] = @relative_path[offset..slash_offset];
+                let with_sep: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_byte(move working_arena, 47u8);
+                let with_part: |page_arena|::ArenaGrowOutcome = push_grow_slice(move with_sep, part);
+                match with_part {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        SnapshotOutcome::AllocationFailed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
+                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
+                        let stat: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(@full[0..used]);
+                        match stat {
+                            |host_io|::FileStatInfo::Missing -> {
+                                |page_arena|::arena_close(move joined);
+                                SnapshotOutcome::Missing
+                            },
+                            |host_io|::FileStatInfo::Error { kind as error_kind } -> {
+                                let _unused_error_kind: |filesystem|::ErrorKind = error_kind;
+                                |page_arena|::arena_close(move joined);
+                                SnapshotOutcome::Rejected
+                            },
+                            |host_io|::FileStatInfo::Ok { kind, byte_count as file_byte_count } -> {
+                                let _unused_byte_count: u64 = file_byte_count;
+                                match kind {
+                                    |filesystem|::FileKind::Symlink -> {
+                                        |page_arena|::arena_close(move joined);
+                                        SnapshotOutcome::Rejected
+                                    },
+                                    |filesystem|::FileKind::Directory ->
+                                        match has_more_components {
+                                            false -> {
+                                                |page_arena|::arena_close(move joined);
+                                                SnapshotOutcome::Rejected
+                                            },
+                                            true -> blocks? step_component(move joined, relative_path, slash_offset + 1u64, destination_file)
+                                        },
+                                    |filesystem|::FileKind::File ->
+                                        match has_more_components {
+                                            true -> {
+                                                |page_arena|::arena_close(move joined);
+                                                SnapshotOutcome::Rejected
+                                            },
+                                            false -> blocks? copy_verified_target(move joined, destination_file)
+                                        },
+                                    |filesystem|::FileKind::Other -> {
+                                        |page_arena|::arena_close(move joined);
+                                        SnapshotOutcome::Rejected
+                                    },
+                                    |filesystem|::FileKind::CharacterDevice -> {
+                                        |page_arena|::arena_close(move joined);
+                                        SnapshotOutcome::Rejected
+                                    },
+                                    |filesystem|::FileKind::BlockDevice -> {
+                                        |page_arena|::arena_close(move joined);
+                                        SnapshotOutcome::Rejected
+                                    },
+                                    |filesystem|::FileKind::Fifo -> {
+                                        |page_arena|::arena_close(move joined);
+                                        SnapshotOutcome::Rejected
+                                    },
+                                    |filesystem|::FileKind::Socket -> {
+                                        |page_arena|::arena_close(move joined);
+                                        SnapshotOutcome::Rejected
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine push_grow_slice(
+            grow_state: |page_arena|::ArenaGrowOutcome,
+            slice_bytes: @[u8]
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition grow_state {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_slice(move target_arena, slice_bytes)
+            }
+        }
+    }
+
+    machine copy_verified_target(
+        target_arena: |page_arena|::PageArena,
+        destination_file: @[u8]
+    ) -> SnapshotOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@target_arena.run);
+        let used: u64 = |page_arena|::minimum_u64(target_arena.used_bytes, full.length);
+        let path_slice: @[u8] = @full[0..used];
+        let stat: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(path_slice);
+        let is_regular: bool8 = match stat {
+            |host_io|::FileStatInfo::Ok { kind, byte_count as file_byte_count } -> {
+                let _unused_byte_count: u64 = file_byte_count;
+                match kind {
+                    |filesystem|::FileKind::File -> true,
+                    |filesystem|::FileKind::Directory -> false,
+                    |filesystem|::FileKind::Other -> false,
+                    |filesystem|::FileKind::Symlink -> false,
+                    |filesystem|::FileKind::CharacterDevice -> false,
+                    |filesystem|::FileKind::BlockDevice -> false,
+                    |filesystem|::FileKind::Fifo -> false,
+                    |filesystem|::FileKind::Socket -> false
+                }
+            },
+            |host_io|::FileStatInfo::Missing -> false,
+            |host_io|::FileStatInfo::Error { kind as error_kind } -> {
+                let _unused_error_kind: |filesystem|::ErrorKind = error_kind;
+                false
+            }
+        };
+        match is_regular {
+            false -> {
+                |page_arena|::arena_close(move target_arena);
+                SnapshotOutcome::Rejected
+            },
+            true ->
+                match blocks? |host_io|::read_file_exact(path_slice) {
+                    |host_io|::FileReadOutcome::Failed { kind as error_kind } -> {
+                        let _unused_error_kind: |filesystem|::ErrorKind = error_kind;
+                        |page_arena|::arena_close(move target_arena);
+                        SnapshotOutcome::Rejected
+                    },
+                    |host_io|::FileReadOutcome::Ready { arena as file_bytes } -> {
+                        |page_arena|::arena_close(move target_arena);
+                        let parent_ready: bool8 = blocks? ensure_parent_directory_exists(destination_file);
+                        match parent_ready {
+                            false -> {
+                                |page_arena|::arena_close(move file_bytes);
+                                SnapshotOutcome::Rejected
+                            },
+                            true -> {
+                                let content_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_bytes.run);
+                                let content_used: u64 = |page_arena|::minimum_u64(file_bytes.used_bytes, content_full.length);
+                                let wrote: bool8 = blocks? |host_io|::create_new_file_exact(destination_file, @content_full[0..content_used]);
+                                |page_arena|::arena_close(move file_bytes);
+                                match wrote {
+                                    true -> SnapshotOutcome::Snapshotted,
+                                    false -> SnapshotOutcome::Rejected
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+
+        machine ensure_parent_directory_exists(
+            destination_path: @[u8]
+        ) -> bool8
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let parent_end: u64 = rfind_path_separator(destination_path, destination_path.length);
+            transition parent_end == 0u64 || parent_end >= destination_path.length {
+                true -> true,
+                false -> blocks? |host_io|::ensure_dir_all(@destination_path[0..parent_end])
+            }
+        }
+
+        machine rfind_path_separator(
+            path: @[u8],
+            limit: u64
+        ) -> u64
+            requires limit <= path.length
+            ensures result <= path.length
+            terminates by limit
+            reaches none {
+            transition limit == 0u64 {
+                true -> path.length,
+                false -> {
+                    let current_byte: u8 = path[limit - 1u64];
+                    match current_byte == 47u8 || current_byte == 92u8 {
+                        true -> limit - 1u64,
+                        false -> rfind_path_separator(path, limit - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compare_output_byte_slices(
+    left_bytes: @[u8],
+    first_present: bool8,
+    right_bytes: @[u8],
+    second_present: bool8
+) -> OutputCompareOutcome
+    reaches none {
+    transition !first_present && !second_present {
+        true -> OutputCompareOutcome::Matched,
+        false ->
+            match first_present && !second_present {
+                true -> OutputCompareOutcome::PresentVsAbsent,
+                false ->
+                    match !first_present && second_present {
+                        true -> OutputCompareOutcome::AbsentVsPresent,
+                        false -> first_byte_difference(left_bytes, right_bytes, 0u64)
+                    }
+            }
+    }
+}
+
+public machine compare_optional_files(
+    first_path: @[u8],
+    first_present: bool8,
+    second_path: @[u8],
+    second_present: bool8
+) -> OutputCompareOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition !first_present && !second_present {
+        true -> OutputCompareOutcome::Matched,
+        false ->
+            match first_present && !second_present {
+                true -> OutputCompareOutcome::PresentVsAbsent,
+                false ->
+                    match !first_present && second_present {
+                        true -> OutputCompareOutcome::AbsentVsPresent,
+                        false -> blocks? compare_two_files(first_path, second_path)
+                    }
+            }
+    }
+
+    machine compare_two_files(
+        left_path: @[u8],
+        right_path: @[u8]
+    ) -> OutputCompareOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |host_io|::read_file_exact(left_path) {
+            |host_io|::FileReadOutcome::Failed { kind as left_error } -> {
+                let _unused_left_error: |filesystem|::ErrorKind = left_error;
+                OutputCompareOutcome::Failed
+            },
+            |host_io|::FileReadOutcome::Ready { arena as left_arena } ->
+                match blocks? |host_io|::read_file_exact(right_path) {
+                    |host_io|::FileReadOutcome::Failed { kind as right_error } -> {
+                        let _unused_right_error: |filesystem|::ErrorKind = right_error;
+                        |page_arena|::arena_close(move left_arena);
+                        OutputCompareOutcome::Failed
+                    },
+                    |host_io|::FileReadOutcome::Ready { arena as right_arena } -> {
+                        let left_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@left_arena.run);
+                        let left_used: u64 = |page_arena|::minimum_u64(left_arena.used_bytes, left_full.length);
+                        let right_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@right_arena.run);
+                        let right_used: u64 = |page_arena|::minimum_u64(right_arena.used_bytes, right_full.length);
+                        let verdict: OutputCompareOutcome = first_byte_difference(@left_full[0..left_used], @right_full[0..right_used], 0u64);
+                        |page_arena|::arena_close(move left_arena);
+                        |page_arena|::arena_close(move right_arena);
+                        verdict
+                    }
+                }
+        }
+    }
+}
+
+machine first_byte_difference(
+    left: @[u8],
+    right: @[u8],
+    offset: u64
+) -> OutputCompareOutcome
+    requires offset <= left.length, offset <= right.length
+    terminates by left.length - offset
+    reaches none {
+    transition offset >= left.length || offset >= right.length {
+        true ->
+            match left.length == right.length {
+                true -> OutputCompareOutcome::Matched,
+                false -> OutputCompareOutcome::DiffersAtByte { offset: offset }
+            },
+        false ->
+            match left[offset] != right[offset] {
+                true -> OutputCompareOutcome::DiffersAtByte { offset: offset },
+                false -> first_byte_difference(left, right, offset + 1u64)
+            }
+    }
+}

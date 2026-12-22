@@ -1,0 +1,2485 @@
+use foundation/byte_text.omg;
+use foundation/page_arena.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// PerfAware iterative RFC-8259 JSON parser, query surface, and escaped emitter.
+//
+// Uses explicit page-backed arenas (`nodes`, `edges`, `bytes`, and parser `frames`)
+// so arbitrary nesting depth, arbitrary string lengths, and arbitrary document
+// sizes work with zero `Vec`, zero recursive stack overflow, and zero fixed caps.
+
+public const JSON_NULL: u64 = 0u64;
+public const JSON_BOOL: u64 = 1u64;
+public const JSON_NUMBER: u64 = 2u64;
+public const JSON_STRING: u64 = 3u64;
+public const JSON_ARRAY: u64 = 4u64;
+public const JSON_OBJECT: u64 = 5u64;
+
+public const JSON_INVALID_NODE: u64 = 18446744073709551615u64;
+
+public data JsonDocument [linear] {
+    bytes: |page_arena|::PageArena;
+    nodes: |page_arena|::PageArena;
+    edges: |page_arena|::PageArena;
+    node_count: u64;
+    edge_count: u64;
+    root_node: u64;
+}
+
+public data JsonParseOutcome {
+    case Error(offset: u64);
+    case Ok(document: JsonDocument);
+}
+
+public data ParsedF64 [copy] {
+    case Invalid;
+    case Ok(value: f64);
+}
+
+data ParserCursor [linear] {
+    succeeded: bool8;
+    cursor: u64;
+    frame_count: u64;
+    document: JsonDocument;
+    frames: |page_arena|::PageArena;
+}
+
+data NodeAppendOutcome [linear] {
+    succeeded: bool8;
+    node_id: u64;
+    document: JsonDocument;
+}
+
+data EdgeAppendOutcome [linear] {
+    succeeded: bool8;
+    edge_id: u64;
+    document: JsonDocument;
+}
+
+data FramePushOutcome [linear] {
+    succeeded: bool8;
+    frames: |page_arena|::PageArena;
+}
+
+data StringDecodeOutcome [linear] {
+    succeeded: bool8;
+    next_cursor: u64;
+    start_offset: u64;
+    byte_count: u64;
+    bytes: |page_arena|::PageArena;
+}
+
+public machine json_document_close(
+    document: JsonDocument
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |page_arena|::arena_close(move document.bytes);
+    |page_arena|::arena_close(move document.nodes);
+    |page_arena|::arena_close(move document.edges);
+}
+
+machine node_record_offset(
+    node_id: u64
+) -> u64
+    reaches none {
+    |page_arena|::minimum_u64(node_id, 768614336404564650u64) * 24u64
+}
+
+machine edge_record_offset(
+    edge_id: u64
+) -> u64
+    reaches none {
+    |page_arena|::minimum_u64(edge_id, 576460752303423487u64) * 32u64
+}
+
+machine frame_record_offset(
+    frame_slot: u64
+) -> u64
+    reaches none {
+    |page_arena|::minimum_u64(frame_slot, 329406144173384850u64) * 56u64
+}
+
+machine write_u64_le_into(
+    slice_mut: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires slice_mut.length >= 8u64, offset <= slice_mut.length - 8u64
+    reaches none {
+    slice_mut[offset] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value);
+    slice_mut[offset + 1u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 8u64);
+    slice_mut[offset + 2u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 16u64);
+    slice_mut[offset + 3u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 24u64);
+    slice_mut[offset + 4u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 32u64);
+    slice_mut[offset + 5u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 40u64);
+    slice_mut[offset + 6u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 48u64);
+    slice_mut[offset + 7u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(value >> 56u64);
+}
+
+public machine json_node_kind(
+    document: @JsonDocument,
+    node_id: u64
+) -> u64
+    reaches none {
+    transition node_id < document.node_count && node_id <= 768614336404564650u64 {
+        false -> JSON_NULL,
+        true -> {
+            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let used_bytes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
+            let table: @[u8] = @full_table[0..used_bytes];
+            let record_offset: u64 = node_record_offset(node_id);
+            match table.length >= 24u64 && record_offset <= table.length - 24u64 {
+                true -> |page_arena|::read_u64_le_at(table, record_offset),
+                false -> JSON_NULL
+            }
+        }
+    }
+}
+
+public machine json_node_bool(
+    document: @JsonDocument,
+    node_id: u64
+) -> bool8
+    reaches none {
+    transition node_id < document.node_count && node_id <= 768614336404564650u64 {
+        false -> false,
+        true -> {
+            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let used_bytes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
+            let table: @[u8] = @full_table[0..used_bytes];
+            let record_offset: u64 = node_record_offset(node_id);
+            match table.length >= 24u64 && record_offset <= table.length - 24u64 {
+                true -> |page_arena|::read_u64_le_at(table, record_offset) == JSON_BOOL && |page_arena|::read_u64_le_at(table, record_offset + 8u64) != 0u64,
+                false -> false
+            }
+        }
+    }
+}
+
+public machine json_node_span(
+    document: @JsonDocument,
+    node_id: u64
+) -> |byte_text|::ByteSpan
+    reaches none {
+    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let payload_bytes: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
+    let table_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+    let table_bytes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, table_full.length);
+    let table: @[u8] = @table_full[0..table_bytes];
+    let record_offset: u64 = node_record_offset(node_id);
+    let in_bounds: bool8 = node_id < document.node_count && node_id <= 768614336404564650u64 && table.length >= 24u64 && record_offset <= table.length - 24u64;
+    let kind_tag: u64 = match in_bounds {
+        true -> |page_arena|::read_u64_le_at(table, record_offset),
+        false -> JSON_NULL
+    };
+    let is_text: bool8 = in_bounds && (kind_tag == JSON_STRING || kind_tag == JSON_NUMBER);
+    let start_offset: u64 = match is_text {
+        true -> |page_arena|::read_u64_le_at(table, record_offset + 8u64),
+        false -> 0u64
+    };
+    let byte_count: u64 = match is_text {
+        true -> |page_arena|::read_u64_le_at(table, record_offset + 16u64),
+        false -> 0u64
+    };
+    let valid: bool8 = is_text && start_offset <= payload_bytes && byte_count <= payload_bytes - start_offset;
+    let final_start: u64 = match valid {
+        true -> start_offset,
+        false -> 0u64
+    };
+    let final_end: u64 = match valid {
+        true -> start_offset + byte_count,
+        false -> 0u64
+    };
+    |byte_text|::ByteSpan { start: final_start, end: final_end }
+}
+
+public machine json_node_equals(
+    document: @JsonDocument,
+    node_id: u64,
+    expected: @[u8]
+) -> bool8
+    reaches none {
+    let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
+    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
+    let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
+    |byte_text|::bytes_equal(@payload_full[safe_start..safe_end], expected)
+}
+
+public machine json_node_push_text(
+    document: @JsonDocument,
+    node_id: u64,
+    target: |page_arena|::PageArena
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
+    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
+    let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
+    |page_arena|::arena_push_slice(move target, @payload_full[safe_start..safe_end])
+}
+
+public machine json_node_u64(
+    document: @JsonDocument,
+    node_id: u64
+) -> |byte_text|::ParsedU64
+    reaches none {
+    transition json_node_kind(document, node_id) == JSON_NUMBER {
+        false -> |byte_text|::ParsedU64::Invalid,
+        true -> {
+            let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
+            let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+            let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
+            let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
+            |byte_text|::parse_u64_decimal(@payload_full[safe_start..safe_end])
+        }
+    }
+}
+
+public machine json_node_i64(
+    document: @JsonDocument,
+    node_id: u64
+) -> |byte_text|::ParsedI64
+    reaches none {
+    transition json_node_kind(document, node_id) == JSON_NUMBER {
+        false -> |byte_text|::ParsedI64::Invalid,
+        true -> {
+            let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
+            let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+            let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
+            let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
+            |byte_text|::parse_i64_decimal(@payload_full[safe_start..safe_end])
+        }
+    }
+}
+
+public machine is_valid_json_number_lexeme(
+    bytes: @[u8]
+) -> bool8
+    reaches none {
+    transition bytes.length == 0u64 {
+        true -> false,
+        false -> {
+            let int_start: u64 = match bytes[0] == 45u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            check_integer(bytes, int_start)
+        }
+    }
+
+    machine check_integer(
+        bytes: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= bytes.length
+        reaches none {
+        transition position >= bytes.length {
+            true -> false,
+            false -> {
+                let first_digit: u8 = bytes[position];
+                match first_digit == 48u8 {
+                    true -> {
+                        let after_zero: u64 = position + 1u64;
+                        match after_zero < bytes.length && bytes[after_zero] >= 48u8 && bytes[after_zero] <= 57u8 {
+                            true -> false,
+                            false -> check_fraction(bytes, after_zero)
+                        }
+                    },
+                    false ->
+                        match first_digit >= 49u8 && first_digit <= 57u8 {
+                            true -> {
+                                let after_int: u64 = skip_ascii_digits(bytes, position + 1u64);
+                                check_fraction(bytes, after_int)
+                            },
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_fraction(
+        bytes: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= bytes.length
+        reaches none {
+        transition position >= bytes.length {
+            true -> true,
+            false ->
+                match bytes[position] == 46u8 {
+                    false -> check_exponent(bytes, position),
+                    true -> {
+                        let frac_start: u64 = position + 1u64;
+                        match frac_start < bytes.length && bytes[frac_start] >= 48u8 && bytes[frac_start] <= 57u8 {
+                            false -> false,
+                            true -> {
+                                let after_frac: u64 = skip_ascii_digits(bytes, frac_start + 1u64);
+                                check_exponent(bytes, after_frac)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine check_exponent(
+        bytes: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= bytes.length
+        reaches none {
+        transition position >= bytes.length {
+            true -> true,
+            false -> {
+                let marker: u8 = bytes[position];
+                match marker == 101u8 || marker == 69u8 {
+                    false -> false,
+                    true -> {
+                        let after_marker: u64 = position + 1u64;
+                        let exp_digits_start: u64 = match after_marker < bytes.length && (bytes[after_marker] == 43u8 || bytes[after_marker] == 45u8) {
+                            true -> after_marker + 1u64,
+                            false -> after_marker
+                        };
+                        match exp_digits_start < bytes.length && bytes[exp_digits_start] >= 48u8 && bytes[exp_digits_start] <= 57u8 {
+                            false -> false,
+                            true -> skip_ascii_digits(bytes, exp_digits_start + 1u64) == bytes.length
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine skip_ascii_digits(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures position <= result, result <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position < bytes.length && bytes[position] >= 48u8 && bytes[position] <= 57u8 {
+            true -> skip_ascii_digits(bytes, position + 1u64),
+            false -> position
+        }
+    }
+}
+
+public machine parse_f64_decimal(
+    text: @[u8]
+) -> ParsedF64
+    reaches none {
+    transition text.length == 0u64 || !is_valid_json_number_lexeme(text) {
+        true -> ParsedF64::Invalid,
+        false -> parse_signed(text)
+    }
+
+    machine parse_signed(
+        bytes: @[u8]
+    ) -> ParsedF64
+        requires bytes.length > 0u64
+        reaches none {
+        let is_negative: bool8 = bytes[0] == 45u8;
+        let digit_start: u64 = match is_negative {
+            true -> 1u64,
+            false -> 0u64
+        };
+        transition digit_start >= bytes.length {
+            true -> ParsedF64::Invalid,
+            false -> parse_mantissa(bytes, digit_start, 0.0f64, 0u64, false, false, 0i64, is_negative)
+        }
+    }
+
+    machine digit_byte_to_f64(
+        digit_value: u8
+    ) -> f64
+        reaches none {
+        transition digit_value {
+            0u8 -> 0.0f64,
+            1u8 -> 1.0f64,
+            2u8 -> 2.0f64,
+            3u8 -> 3.0f64,
+            4u8 -> 4.0f64,
+            5u8 -> 5.0f64,
+            6u8 -> 6.0f64,
+            7u8 -> 7.0f64,
+            8u8 -> 8.0f64,
+            _ -> 9.0f64
+        }
+    }
+
+    machine parse_mantissa(
+        bytes: @[u8],
+        position: u64,
+        mantissa: f64,
+        digit_count: u64,
+        seen_dot: bool8,
+        in_fraction: bool8,
+        fraction_exponent: i64,
+        is_negative: bool8
+    ) -> ParsedF64
+        requires position <= bytes.length, fraction_exponent >= -10000i64, fraction_exponent <= 10000i64
+        terminates by bytes.length - position
+        reaches none {
+        transition position < bytes.length {
+            false -> finish_float(mantissa, digit_count, fraction_exponent, is_negative),
+            true -> {
+                let current: u8 = bytes[position];
+                match current >= 48u8 && current <= 57u8 {
+                    true -> {
+                        let digit_float: f64 = digit_byte_to_f64(current - 48u8);
+                        let next_mantissa: f64 = (mantissa * 10.0f64) + digit_float;
+                        let next_exponent: i64 = match in_fraction && fraction_exponent > - 10000i64 {
+                            true -> fraction_exponent - 1i64,
+                            false -> fraction_exponent
+                        };
+                        let next_digits: u64 = match digit_count < 1000000000u64 {
+                            true -> digit_count + 1u64,
+                            false -> digit_count
+                        };
+                        parse_mantissa(bytes, position + 1u64, next_mantissa, next_digits, seen_dot, in_fraction, next_exponent, is_negative)
+                    },
+                    false ->
+                        match current == 46u8 && !seen_dot {
+                            true -> parse_mantissa(bytes, position + 1u64, mantissa, digit_count, true, true, fraction_exponent, is_negative),
+                            false ->
+                                match (current == 101u8 || current == 69u8) && digit_count > 0u64 {
+                                    true -> parse_exponent(bytes, position + 1u64, mantissa, fraction_exponent, is_negative),
+                                    false -> ParsedF64::Invalid
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_exponent(
+        bytes: @[u8],
+        position: u64,
+        mantissa: f64,
+        base_exponent: i64,
+        is_negative: bool8
+    ) -> ParsedF64
+        requires position <= bytes.length, base_exponent >= -10000i64, base_exponent <= 10000i64
+        reaches none {
+        transition position < bytes.length {
+            false -> ParsedF64::Invalid,
+            true -> {
+                let exponent_negative: bool8 = bytes[position] == 45u8;
+                let exponent_start: u64 = match exponent_negative || bytes[position] == 43u8 {
+                    true -> position + 1u64,
+                    false -> position
+                };
+                match exponent_start < bytes.length {
+                    false -> ParsedF64::Invalid,
+                    true ->
+                        match |byte_text|::parse_u64_decimal(@bytes[exponent_start..bytes.length]) {
+                            |byte_text|::ParsedU64::Invalid -> ParsedF64::Invalid,
+                            |byte_text|::ParsedU64::Ok { value } -> {
+                                let clamped: u64 = |page_arena|::minimum_u64(value, 400u64);
+                                let signed_exponent: i64 = match exponent_negative {
+                                    true -> base_exponent - (clamped as i64),
+                                    false -> base_exponent + (clamped as i64)
+                                };
+                                finish_float(mantissa, 1u64, signed_exponent, is_negative)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine finish_float(
+        mantissa: f64,
+        digit_count: u64,
+        exponent_ten: i64,
+        is_negative: bool8
+    ) -> ParsedF64
+        requires exponent_ten >= -20000i64, exponent_ten <= 20000i64
+        reaches none {
+        transition digit_count == 0u64 {
+            true -> ParsedF64::Invalid,
+            false -> {
+                let scaled: f64 = scale_power_ten(mantissa, exponent_ten);
+                let signed_value: f64 = match is_negative {
+                    true -> 0.0f64 - scaled,
+                    false -> scaled
+                };
+                ParsedF64::Ok { value: signed_value }
+            }
+        }
+    }
+
+    machine scale_power_ten(
+        value: f64,
+        exponent_ten: i64
+    ) -> f64
+        requires exponent_ten >= -20000i64, exponent_ten <= 20000i64
+        reaches none {
+        transition exponent_ten > 0i64 {
+            true -> mul_loop(value, |page_arena|::minimum_u64(exponent_ten as u64, 350u64)),
+            false ->
+                match exponent_ten < 0i64 {
+                    true -> div_loop(value, |page_arena|::minimum_u64((0i64 - exponent_ten) as u64, 350u64)),
+                    false -> value
+                }
+        }
+    }
+
+    machine mul_loop(
+        value: f64,
+        remaining: u64
+    ) -> f64
+        terminates by remaining
+        reaches none {
+        transition remaining > 0u64 {
+            true -> mul_loop(value * 10.0f64, remaining - 1u64),
+            false -> value
+        }
+    }
+
+    machine div_loop(
+        value: f64,
+        remaining: u64
+    ) -> f64
+        terminates by remaining
+        reaches none {
+        transition remaining > 0u64 {
+            true -> div_loop(value / 10.0f64, remaining - 1u64),
+            false -> value
+        }
+    }
+}
+
+public machine json_node_f64(
+    document: @JsonDocument,
+    node_id: u64
+) -> ParsedF64
+    reaches none {
+    transition json_node_kind(document, node_id) == JSON_NUMBER {
+        false -> ParsedF64::Invalid,
+        true -> {
+            let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
+            let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+            let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
+            let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
+            parse_f64_decimal(@payload_full[safe_start..safe_end])
+        }
+    }
+}
+
+public machine json_container_length(
+    document: @JsonDocument,
+    node_id: u64
+) -> u64
+    reaches none {
+    transition node_id < document.node_count && node_id <= 768614336404564650u64 {
+        false -> 0u64,
+        true -> {
+            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let used_length: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
+            let table: @[u8] = @full_table[0..used_length];
+            let record_offset: u64 = node_record_offset(node_id);
+            match table.length >= 24u64 && record_offset <= table.length - 24u64 {
+                false -> 0u64,
+                true -> {
+                    let kind_tag: u64 = |page_arena|::read_u64_le_at(table, record_offset);
+                    match kind_tag == JSON_ARRAY || kind_tag == JSON_OBJECT {
+                        true -> |page_arena|::read_u64_le_at(table, record_offset + 16u64),
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine json_array_get(
+    document: @JsonDocument,
+    array_node_id: u64,
+    element_position: u64
+) -> u64
+    reaches none {
+    transition array_node_id < document.node_count && array_node_id <= 768614336404564650u64 {
+        false -> JSON_INVALID_NODE,
+        true -> {
+            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let used_length: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
+            let node_table: @[u8] = @full_table[0..used_length];
+            let node_offset: u64 = node_record_offset(array_node_id);
+            match node_table.length >= 24u64 && node_offset <= node_table.length - 24u64 {
+                false -> JSON_INVALID_NODE,
+                true -> {
+                    let kind_tag: u64 = |page_arena|::read_u64_le_at(node_table, node_offset);
+                    match kind_tag == JSON_ARRAY {
+                        false -> JSON_INVALID_NODE,
+                        true -> {
+                            let first_plus_one: u64 = |page_arena|::read_u64_le_at(node_table, node_offset + 8u64);
+                            let total_count: u64 = |page_arena|::read_u64_le_at(node_table, node_offset + 16u64);
+                            match element_position < total_count && first_plus_one > 0u64 {
+                                false -> JSON_INVALID_NODE,
+                                true -> walk_edges_to(document, first_plus_one - 1u64, element_position, total_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_edges_to(
+        document: @JsonDocument,
+        edge_id: u64,
+        remaining_steps: u64,
+        fuel: u64
+    ) -> u64
+        terminates by fuel
+        reaches none {
+        transition fuel == 0u64 || edge_id >= document.edge_count || edge_id > 576460752303423487u64 {
+            true -> JSON_INVALID_NODE,
+            false -> {
+                let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+                let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
+                let edge_table: @[u8] = @full_edges[0..used_edges];
+                let edge_offset: u64 = edge_record_offset(edge_id);
+                match edge_table.length >= 32u64 && edge_offset <= edge_table.length - 32u64 {
+                    false -> JSON_INVALID_NODE,
+                    true ->
+                        match remaining_steps == 0u64 {
+                            true -> |page_arena|::read_u64_le_at(edge_table, edge_offset + 16u64),
+                            false -> {
+                                let next_plus_one: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 24u64);
+                                match next_plus_one == 0u64 {
+                                    true -> JSON_INVALID_NODE,
+                                    false -> walk_edges_to(document, next_plus_one - 1u64, remaining_steps - 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine json_object_get(
+    document: @JsonDocument,
+    object_node_id: u64,
+    key_name: @[u8]
+) -> u64
+    reaches none {
+    transition object_node_id < document.node_count && object_node_id <= 768614336404564650u64 {
+        false -> JSON_INVALID_NODE,
+        true -> {
+            let full_nodes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let used_nodes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_nodes.length);
+            let node_table: @[u8] = @full_nodes[0..used_nodes];
+            let node_offset: u64 = node_record_offset(object_node_id);
+            match node_table.length >= 24u64 && node_offset <= node_table.length - 24u64 {
+                false -> JSON_INVALID_NODE,
+                true -> {
+                    let kind_tag: u64 = |page_arena|::read_u64_le_at(node_table, node_offset);
+                    match kind_tag == JSON_OBJECT {
+                        false -> JSON_INVALID_NODE,
+                        true -> {
+                            let first_plus_one: u64 = |page_arena|::read_u64_le_at(node_table, node_offset + 8u64);
+                            let total_count: u64 = |page_arena|::read_u64_le_at(node_table, node_offset + 16u64);
+                            match first_plus_one == 0u64 {
+                                true -> JSON_INVALID_NODE,
+                                false -> find_matching_key(document, first_plus_one - 1u64, key_name, total_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_matching_key(
+        document: @JsonDocument,
+        edge_id: u64,
+        key_name: @[u8],
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+        reaches none {
+        transition remaining == 0u64 || edge_id >= document.edge_count || edge_id > 576460752303423487u64 {
+            true -> JSON_INVALID_NODE,
+            false -> {
+                let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+                let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
+                let edge_table: @[u8] = @full_edges[0..used_edges];
+                let edge_offset: u64 = edge_record_offset(edge_id);
+                match edge_table.length >= 32u64 && edge_offset <= edge_table.length - 32u64 {
+                    false -> JSON_INVALID_NODE,
+                    true -> {
+                        let key_offset: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset);
+                        let key_count: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 8u64);
+                        let value_node: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 16u64);
+                        let next_plus_one: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 24u64);
+                        let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+                        let payload_used: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
+                        let payload: @[u8] = @payload_full[0..payload_used];
+                        let matches_key: bool8 = match key_offset <= payload.length && key_count <= 18446744073709551615u64 - key_offset {
+                            false -> false,
+                            true -> {
+                                let key_end: u64 = key_offset + key_count;
+                                match key_end <= payload.length {
+                                    false -> false,
+                                    true -> |byte_text|::bytes_equal(@payload[key_offset..key_end], key_name)
+                                }
+                            }
+                        };
+                        match matches_key {
+                            true -> value_node,
+                            false ->
+                                match next_plus_one == 0u64 {
+                                    true -> JSON_INVALID_NODE,
+                                    false -> find_matching_key(document, next_plus_one - 1u64, key_name, remaining - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine json_object_has_duplicate_keys(
+    document: @JsonDocument,
+    object_node_id: u64
+) -> bool8
+    reaches none {
+    let total_entries: u64 = json_container_length(document, object_node_id);
+    check_outer(document, object_node_id, 0u64, total_entries)
+
+    machine check_outer(
+        document: @JsonDocument,
+        object_node_id: u64,
+        outer_index: u64,
+        total_entries: u64
+    ) -> bool8
+        requires outer_index <= total_entries
+        terminates by total_entries - outer_index
+        reaches none {
+        transition outer_index >= total_entries {
+            true -> false,
+            false -> {
+                let outer_span: |byte_text|::ByteSpan = json_object_entry_key_span(document, object_node_id, outer_index);
+                match check_inner(document, object_node_id, outer_span, outer_index + 1u64, total_entries) {
+                    true -> true,
+                    false -> check_outer(document, object_node_id, outer_index + 1u64, total_entries)
+                }
+            }
+        }
+    }
+
+    machine check_inner(
+        document: @JsonDocument,
+        object_node_id: u64,
+        target_span: |byte_text|::ByteSpan,
+        inner_index: u64,
+        total_entries: u64
+    ) -> bool8
+        requires inner_index <= total_entries
+        terminates by total_entries - inner_index
+        reaches none {
+        transition inner_index >= total_entries {
+            true -> false,
+            false -> {
+                let candidate_span: |byte_text|::ByteSpan = json_object_entry_key_span(document, object_node_id, inner_index);
+                let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+                let payload_used: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
+                let payload: @[u8] = @payload_full[0..payload_used];
+                let target_end: u64 = |page_arena|::minimum_u64(target_span.end, payload.length);
+                let target_start: u64 = |page_arena|::minimum_u64(target_span.start, target_end);
+                let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, payload.length);
+                let candidate_start: u64 = |page_arena|::minimum_u64(candidate_span.start, candidate_end);
+                match |byte_text|::bytes_equal(@payload[target_start..target_end], @payload[candidate_start..candidate_end]) {
+                    true -> true,
+                    false -> check_inner(document, object_node_id, target_span, inner_index + 1u64, total_entries)
+                }
+            }
+        }
+    }
+}
+
+public machine json_object_entry_key_span(
+    document: @JsonDocument,
+    object_node_id: u64,
+    entry_position: u64
+) -> |byte_text|::ByteSpan
+    reaches none {
+    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let payload_length: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
+    let edge_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+    let edge_length: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, edge_full.length);
+    let edge_table: @[u8] = @edge_full[0..edge_length];
+    let edge_id: u64 = json_object_edge_at(document, object_node_id, entry_position);
+    let edge_offset: u64 = edge_record_offset(edge_id);
+    let in_bounds: bool8 = edge_id < document.edge_count && edge_id <= 576460752303423487u64 && edge_table.length >= 32u64 && edge_offset <= edge_table.length - 32u64;
+    let key_offset: u64 = match in_bounds {
+        true -> |page_arena|::read_u64_le_at(edge_table, edge_offset),
+        false -> 0u64
+    };
+    let key_count: u64 = match in_bounds {
+        true -> |page_arena|::read_u64_le_at(edge_table, edge_offset + 8u64),
+        false -> 0u64
+    };
+    let valid_key: bool8 = in_bounds && key_offset <= payload_length && key_count <= payload_length - key_offset;
+    let final_start: u64 = match valid_key {
+        true -> key_offset,
+        false -> 0u64
+    };
+    let final_end: u64 = match valid_key {
+        true -> key_offset + key_count,
+        false -> 0u64
+    };
+    |byte_text|::ByteSpan { start: final_start, end: final_end }
+}
+
+public machine json_object_entry_key_push(
+    document: @JsonDocument,
+    object_node_id: u64,
+    entry_position: u64,
+    target: |page_arena|::PageArena
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let span: |byte_text|::ByteSpan = json_object_entry_key_span(document, object_node_id, entry_position);
+    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
+    let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
+    |page_arena|::arena_push_slice(move target, @payload_full[safe_start..safe_end])
+}
+
+public machine json_object_entry_value(
+    document: @JsonDocument,
+    object_node_id: u64,
+    entry_position: u64
+) -> u64
+    reaches none {
+    let edge_id: u64 = json_object_edge_at(document, object_node_id, entry_position);
+    transition edge_id < document.edge_count && edge_id <= 576460752303423487u64 {
+        false -> JSON_INVALID_NODE,
+        true -> {
+            let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+            let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
+            let edge_table: @[u8] = @full_edges[0..used_edges];
+            let edge_offset: u64 = edge_record_offset(edge_id);
+            match edge_table.length >= 32u64 && edge_offset <= edge_table.length - 32u64 {
+                true -> |page_arena|::read_u64_le_at(edge_table, edge_offset + 16u64),
+                false -> JSON_INVALID_NODE
+            }
+        }
+    }
+}
+
+machine json_object_edge_at(
+    document: @JsonDocument,
+    object_node_id: u64,
+    entry_position: u64
+) -> u64
+    reaches none {
+    transition object_node_id < document.node_count && object_node_id <= 768614336404564650u64 {
+        false -> JSON_INVALID_NODE,
+        true -> {
+            let full_nodes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let used_nodes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_nodes.length);
+            let node_table: @[u8] = @full_nodes[0..used_nodes];
+            let node_offset: u64 = node_record_offset(object_node_id);
+            match node_table.length >= 24u64 && node_offset <= node_table.length - 24u64 {
+                false -> JSON_INVALID_NODE,
+                true -> {
+                    let kind_tag: u64 = |page_arena|::read_u64_le_at(node_table, node_offset);
+                    match kind_tag == JSON_OBJECT {
+                        false -> JSON_INVALID_NODE,
+                        true -> {
+                            let first_plus_one: u64 = |page_arena|::read_u64_le_at(node_table, node_offset + 8u64);
+                            let total_count: u64 = |page_arena|::read_u64_le_at(node_table, node_offset + 16u64);
+                            match entry_position < total_count && first_plus_one > 0u64 {
+                                false -> JSON_INVALID_NODE,
+                                true -> step_edge(document, first_plus_one - 1u64, entry_position, total_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_edge(
+        document: @JsonDocument,
+        edge_id: u64,
+        steps_left: u64,
+        fuel: u64
+    ) -> u64
+        terminates by fuel
+        reaches none {
+        transition fuel == 0u64 || edge_id >= document.edge_count || edge_id > 576460752303423487u64 {
+            true -> JSON_INVALID_NODE,
+            false ->
+                match steps_left == 0u64 {
+                    true -> edge_id,
+                    false -> {
+                        let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+                        let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
+                        let edge_table: @[u8] = @full_edges[0..used_edges];
+                        let edge_offset: u64 = edge_record_offset(edge_id);
+                        match edge_table.length >= 32u64 && edge_offset <= edge_table.length - 32u64 {
+                            false -> JSON_INVALID_NODE,
+                            true -> {
+                                let next_plus_one: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 24u64);
+                                match next_plus_one == 0u64 {
+                                    true -> JSON_INVALID_NODE,
+                                    false -> step_edge(document, next_plus_one - 1u64, steps_left - 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Iterative parser state:
+// Frame layout (32 bytes): container_node_id, first_edge_plus_one, last_edge_plus_one, item_count, plus pending_key_off, pending_key_count, expecting_flag (56 bytes per frame).
+public machine json_parse(
+    input: @[u8]
+) -> JsonParseOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let initial_bytes: u64 = match input.length < 4096u64 {
+        true -> 4096u64,
+        false -> input.length
+    };
+    transition |page_arena|::open_arena(initial_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> JsonParseOutcome::Error { offset: 0u64 },
+        |page_arena|::ArenaOpenOutcome::Ready { arena as reserved_bytes } ->
+            match |page_arena|::open_arena(4096u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::arena_close(move reserved_bytes);
+                    JsonParseOutcome::Error { offset: 0u64 }
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as reserved_nodes } ->
+                    match |page_arena|::open_arena(4096u64) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::arena_close(move reserved_bytes);
+                            |page_arena|::arena_close(move reserved_nodes);
+                            JsonParseOutcome::Error { offset: 0u64 }
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as reserved_edges } ->
+                            match |page_arena|::open_arena(4096u64) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::arena_close(move reserved_bytes);
+                                    |page_arena|::arena_close(move reserved_nodes);
+                                    |page_arena|::arena_close(move reserved_edges);
+                                    JsonParseOutcome::Error { offset: 0u64 }
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as reserved_frames } -> {
+                                    let seeded_doc: JsonDocument = JsonDocument {
+                                        bytes: move reserved_bytes,
+                                        nodes: move reserved_nodes,
+                                        edges: move reserved_edges,
+                                        node_count: 0u64,
+                                        edge_count: 0u64,
+                                        root_node: JSON_INVALID_NODE
+                                    };
+                                    parse_driver(input, move seeded_doc, move reserved_frames)
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine parse_driver(
+        input: @[u8],
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> JsonParseOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start_position: u64 = skip_whitespace(input, 0u64);
+        let parsed: ParserCursor = parse_value_loop(input, start_position, 0u64, move document, move frames, false, 0u64, 0u64);
+        |page_arena|::arena_close(move parsed.frames);
+        transition !parsed.succeeded || parsed.document.root_node == JSON_INVALID_NODE {
+            true -> {
+                json_document_close(move parsed.document);
+                JsonParseOutcome::Error { offset: parsed.cursor }
+            },
+            false -> {
+                match parsed.cursor <= input.length {
+                    false -> {
+                        json_document_close(move parsed.document);
+                        JsonParseOutcome::Error { offset: parsed.cursor }
+                    },
+                    true -> {
+                        let tail_position: u64 = skip_whitespace(input, parsed.cursor);
+                        match tail_position == input.length {
+                            true -> JsonParseOutcome::Ok { document: move parsed.document },
+                            false -> {
+                                json_document_close(move parsed.document);
+                                JsonParseOutcome::Error { offset: tail_position }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine skip_whitespace(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures result <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position < bytes.length && |byte_text|::is_ascii_whitespace(bytes[position]) {
+            true -> skip_whitespace(bytes, position + 1u64),
+            false -> position
+        }
+    }
+
+    machine parse_value_loop(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena,
+        after_value: bool8,
+        pending_node: u64,
+        step_budget: u64
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let _budget_used: u64 = step_budget;
+        transition after_value {
+            true -> attach_and_continue(input, position, frame_count, move document, move frames, pending_node),
+            false -> read_next_value(input, position, frame_count, move document, move frames)
+        }
+    }
+
+    machine read_next_value(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let current_position: u64 = skip_whitespace(input, position);
+        transition current_position < input.length {
+            false -> ParserCursor {
+                    succeeded: false,
+                    cursor: current_position,
+                    frame_count: frame_count,
+                    document: move document,
+                    frames: move frames
+                },
+            true -> {
+                let head_byte: u8 = input[current_position];
+                match head_byte {
+                    91u8 -> open_array(input, current_position + 1u64, frame_count, move document, move frames),
+                    123u8 -> open_object(input, current_position + 1u64, frame_count, move document, move frames),
+                    34u8 -> read_string_value(input, current_position, frame_count, move document, move frames),
+                    116u8 -> read_true(input, current_position, frame_count, move document, move frames),
+                    102u8 -> read_false(input, current_position, frame_count, move document, move frames),
+                    110u8 -> read_null(input, current_position, frame_count, move document, move frames),
+                    _ -> read_number_value(input, current_position, frame_count, move document, move frames)
+                }
+            }
+        }
+    }
+
+    machine open_array(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let next_position: u64 = skip_whitespace(input, position);
+        let appended: NodeAppendOutcome = append_node(move document, JSON_ARRAY, 0u64, 0u64);
+        transition appended.succeeded {
+            false -> ParserCursor {
+                    succeeded: false,
+                    cursor: next_position,
+                    frame_count: frame_count,
+                    document: move appended.document,
+                    frames: move frames
+                },
+            true -> {
+                let array_node: u64 = appended.node_id;
+                match next_position < input.length && input[next_position] == 93u8 {
+                    true -> parse_value_loop(input, next_position + 1u64, frame_count, move appended.document, move frames, true, array_node, 0u64),
+                    false -> {
+                        let pushed_frame: FramePushOutcome = push_frame(move frames, frame_count, array_node);
+                        match pushed_frame.succeeded {
+                            false ->
+                                ParserCursor {
+                                    succeeded: false,
+                                    cursor: next_position,
+                                    frame_count: frame_count,
+                                    document: move appended.document,
+                                    frames: move pushed_frame.frames
+                                },
+                            true ->
+                                match frame_count < 329406144173384850u64 {
+                                    true ->
+                                        parse_value_loop(
+                                            input,
+                                            next_position,
+                                            frame_count + 1u64,
+                                            move appended.document,
+                                            move pushed_frame.frames,
+                                            false,
+                                            0u64,
+                                            0u64
+                                        ),
+                                    false ->
+                                        ParserCursor {
+                                            succeeded: false,
+                                            cursor: next_position,
+                                            frame_count: frame_count,
+                                            document: move appended.document,
+                                            frames: move pushed_frame.frames
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine open_object(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let next_position: u64 = skip_whitespace(input, position);
+        let appended: NodeAppendOutcome = append_node(move document, JSON_OBJECT, 0u64, 0u64);
+        transition appended.succeeded {
+            false -> ParserCursor {
+                    succeeded: false,
+                    cursor: next_position,
+                    frame_count: frame_count,
+                    document: move appended.document,
+                    frames: move frames
+                },
+            true -> {
+                let object_node: u64 = appended.node_id;
+                match next_position < input.length && input[next_position] == 125u8 {
+                    true -> parse_value_loop(input, next_position + 1u64, frame_count, move appended.document, move frames, true, object_node, 0u64),
+                    false -> {
+                        let pushed_frame: FramePushOutcome = push_frame(move frames, frame_count, object_node);
+                        match pushed_frame.succeeded {
+                            false ->
+                                ParserCursor {
+                                    succeeded: false,
+                                    cursor: next_position,
+                                    frame_count: frame_count,
+                                    document: move appended.document,
+                                    frames: move pushed_frame.frames
+                                },
+                            true ->
+                                match frame_count < 329406144173384850u64 {
+                                    true -> read_object_key(input, next_position, frame_count + 1u64, move appended.document, move pushed_frame.frames),
+                                    false ->
+                                        ParserCursor {
+                                            succeeded: false,
+                                            cursor: next_position,
+                                            frame_count: frame_count,
+                                            document: move appended.document,
+                                            frames: move pushed_frame.frames
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_object_key(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length, frame_count > 0u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let key_position: u64 = skip_whitespace(input, position);
+        transition key_position < input.length && input[key_position] == 34u8 {
+            false -> ParserCursor {
+                    succeeded: false,
+                    cursor: key_position,
+                    frame_count: frame_count,
+                    document: move document,
+                    frames: move frames
+                },
+            true -> {
+                let string_outcome: StringDecodeOutcome = decode_json_string(input, key_position, move document.bytes);
+                let updated_doc: JsonDocument = JsonDocument {
+                    bytes: move string_outcome.bytes,
+                    nodes: move document.nodes,
+                    edges: move document.edges,
+                    node_count: document.node_count,
+                    edge_count: document.edge_count,
+                    root_node: document.root_node
+                };
+                match string_outcome.succeeded && string_outcome.next_cursor <= input.length {
+                    false ->
+                        ParserCursor {
+                            succeeded: false,
+                            cursor: string_outcome.next_cursor,
+                            frame_count: frame_count,
+                            document: move updated_doc,
+                            frames: move frames
+                        },
+                    true -> {
+                        let colon_position: u64 = skip_whitespace(input, string_outcome.next_cursor);
+                        match colon_position < input.length && input[colon_position] == 58u8 {
+                            false ->
+                                ParserCursor {
+                                    succeeded: false,
+                                    cursor: colon_position,
+                                    frame_count: frame_count,
+                                    document: move updated_doc,
+                                    frames: move frames
+                                },
+                            true -> {
+                                mutable next_frames: |page_arena|::PageArena = move frames;
+                                set_frame_pending_key(@mutable next_frames, frame_count - 1u64, string_outcome.start_offset, string_outcome.byte_count);
+                                parse_value_loop(input, colon_position + 1u64, frame_count, move updated_doc, move next_frames, false, 0u64, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_string_value(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let string_outcome: StringDecodeOutcome = decode_json_string(input, position, move document.bytes);
+        let next_doc: JsonDocument = JsonDocument {
+            bytes: move string_outcome.bytes,
+            nodes: move document.nodes,
+            edges: move document.edges,
+            node_count: document.node_count,
+            edge_count: document.edge_count,
+            root_node: document.root_node
+        };
+        transition string_outcome.succeeded && string_outcome.next_cursor <= input.length {
+            false ->
+                ParserCursor {
+                    succeeded: false,
+                    cursor: string_outcome.next_cursor,
+                    frame_count: frame_count,
+                    document: move next_doc,
+                    frames: move frames
+                },
+            true -> {
+                let appended: NodeAppendOutcome = append_node(move next_doc, JSON_STRING, string_outcome.start_offset, string_outcome.byte_count);
+                match appended.succeeded {
+                    false ->
+                        ParserCursor {
+                            succeeded: false,
+                            cursor: string_outcome.next_cursor,
+                            frame_count: frame_count,
+                            document: move appended.document,
+                            frames: move frames
+                        },
+                    true -> parse_value_loop(input, string_outcome.next_cursor, frame_count, move appended.document, move frames, true, appended.node_id, 0u64)
+                }
+            }
+        }
+    }
+
+    machine read_true(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition input.length - position >= 4u64 && |byte_text|::bytes_equal(@input[position..position + 4u64], "true") {
+            false -> ParserCursor {
+                    succeeded: false,
+                    cursor: position,
+                    frame_count: frame_count,
+                    document: move document,
+                    frames: move frames
+                },
+            true -> {
+                let appended: NodeAppendOutcome = append_node(move document, JSON_BOOL, 1u64, 0u64);
+                match appended.succeeded {
+                    false ->
+                        ParserCursor {
+                            succeeded: false,
+                            cursor: position,
+                            frame_count: frame_count,
+                            document: move appended.document,
+                            frames: move frames
+                        },
+                    true -> parse_value_loop(input, position + 4u64, frame_count, move appended.document, move frames, true, appended.node_id, 0u64)
+                }
+            }
+        }
+    }
+
+    machine read_false(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition input.length - position >= 5u64 && |byte_text|::bytes_equal(@input[position..position + 5u64], "false") {
+            false -> ParserCursor {
+                    succeeded: false,
+                    cursor: position,
+                    frame_count: frame_count,
+                    document: move document,
+                    frames: move frames
+                },
+            true -> {
+                let appended: NodeAppendOutcome = append_node(move document, JSON_BOOL, 0u64, 0u64);
+                match appended.succeeded {
+                    false ->
+                        ParserCursor {
+                            succeeded: false,
+                            cursor: position,
+                            frame_count: frame_count,
+                            document: move appended.document,
+                            frames: move frames
+                        },
+                    true -> parse_value_loop(input, position + 5u64, frame_count, move appended.document, move frames, true, appended.node_id, 0u64)
+                }
+            }
+        }
+    }
+
+    machine read_null(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition input.length - position >= 4u64 && |byte_text|::bytes_equal(@input[position..position + 4u64], "null") {
+            false -> ParserCursor {
+                    succeeded: false,
+                    cursor: position,
+                    frame_count: frame_count,
+                    document: move document,
+                    frames: move frames
+                },
+            true -> {
+                let appended: NodeAppendOutcome = append_node(move document, JSON_NULL, 0u64, 0u64);
+                match appended.succeeded {
+                    false ->
+                        ParserCursor {
+                            succeeded: false,
+                            cursor: position,
+                            frame_count: frame_count,
+                            document: move appended.document,
+                            frames: move frames
+                        },
+                    true -> parse_value_loop(input, position + 4u64, frame_count, move appended.document, move frames, true, appended.node_id, 0u64)
+                }
+            }
+        }
+    }
+
+    machine read_number_value(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let end_position: u64 = scan_number_end(input, position);
+        transition end_position == position {
+            true -> ParserCursor {
+                    succeeded: false,
+                    cursor: position,
+                    frame_count: frame_count,
+                    document: move document,
+                    frames: move frames
+                },
+            false -> {
+                let number_lexeme: @[u8] = @input[position..end_position];
+                match valid_number_lexeme(number_lexeme) {
+                    false -> ParserCursor {
+                            succeeded: false,
+                            cursor: position,
+                            frame_count: frame_count,
+                            document: move document,
+                            frames: move frames
+                        },
+                    true -> {
+                        let start_offset: u64 = |page_arena|::arena_used_bytes(@document.bytes);
+                        match |page_arena|::arena_push_slice(move document.bytes, number_lexeme) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                let kept_doc: JsonDocument = JsonDocument {
+                                    bytes: move kept,
+                                    nodes: move document.nodes,
+                                    edges: move document.edges,
+                                    node_count: document.node_count,
+                                    edge_count: document.edge_count,
+                                    root_node: document.root_node
+                                };
+                                ParserCursor {
+                                    succeeded: false,
+                                    cursor: position,
+                                    frame_count: frame_count,
+                                    document: move kept_doc,
+                                    frames: move frames
+                                }
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as next_bytes } -> {
+                                let grown_doc: JsonDocument = JsonDocument {
+                                    bytes: move next_bytes,
+                                    nodes: move document.nodes,
+                                    edges: move document.edges,
+                                    node_count: document.node_count,
+                                    edge_count: document.edge_count,
+                                    root_node: document.root_node
+                                };
+                                let appended: NodeAppendOutcome = append_node(move grown_doc, JSON_NUMBER, start_offset, number_lexeme.length);
+                                match appended.succeeded {
+                                    false ->
+                                        ParserCursor {
+                                            succeeded: false,
+                                            cursor: position,
+                                            frame_count: frame_count,
+                                            document: move appended.document,
+                                            frames: move frames
+                                        },
+                                    true ->
+                                        parse_value_loop(input, end_position, frame_count, move appended.document, move frames, true, appended.node_id, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_number_end(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures result >= position, result <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position < bytes.length {
+            false -> position,
+            true -> {
+                let current: u8 = bytes[position];
+                let is_num_char: bool8 = (current >= 48u8 && current <= 57u8) || current == 45u8 || current == 43u8 || current == 46u8 || current == 101u8
+                    || current == 69u8;
+                match is_num_char {
+                    true -> scan_number_end(bytes, position + 1u64),
+                    false -> position
+                }
+            }
+        }
+    }
+
+    machine valid_number_lexeme(
+        lexeme: @[u8]
+    ) -> bool8
+        reaches none {
+        is_valid_json_number_lexeme(lexeme)
+    }
+
+    machine attach_and_continue(
+        input: @[u8],
+        position: u64,
+        frame_count: u64,
+        document: JsonDocument,
+        frames: |page_arena|::PageArena,
+        value_node: u64
+    ) -> ParserCursor
+        requires position <= input.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition frame_count == 0u64 {
+            true -> {
+                let finished_doc: JsonDocument = JsonDocument {
+                    bytes: move document.bytes,
+                    nodes: move document.nodes,
+                    edges: move document.edges,
+                    node_count: document.node_count,
+                    edge_count: document.edge_count,
+                    root_node: value_node
+                };
+                ParserCursor {
+                    succeeded: true,
+                    cursor: position,
+                    frame_count: 0u64,
+                    document: move finished_doc,
+                    frames: move frames
+                }
+            },
+            false -> {
+                let top_frame_offset: u64 = frame_record_offset(frame_count - 1u64);
+                mutable frame_info: [u64; 7];
+                read_frame_words(@frames, top_frame_offset, @mutable frame_info);
+                let container_id: u64 = frame_info[0];
+                let container_kind: u64 = json_node_kind(@document, container_id);
+                let edge_appended: EdgeAppendOutcome = append_edge(move document, frame_info[4], frame_info[5], value_node);
+                match edge_appended.succeeded {
+                    false ->
+                        ParserCursor {
+                            succeeded: false,
+                            cursor: position,
+                            frame_count: frame_count,
+                            document: move edge_appended.document,
+                            frames: move frames
+                        },
+                    true -> {
+                        let new_edge: u64 = edge_appended.edge_id;
+                        mutable linked_doc: JsonDocument = move edge_appended.document;
+                        let new_edge_plus_one: u64 = match new_edge < 18446744073709551615u64 {
+                            true -> new_edge + 1u64,
+                            false -> 0u64
+                        };
+                        let first_plus_one: u64 = match frame_info[1] == 0u64 {
+                            true -> new_edge_plus_one,
+                            false -> frame_info[1]
+                        };
+                        maybe_link_edge_next(@mutable linked_doc, frame_info[2], new_edge_plus_one);
+                        let next_count: u64 = match frame_info[3] < 576460752303423487u64 {
+                            true -> frame_info[3] + 1u64,
+                            false -> frame_info[3]
+                        };
+                        mutable next_frames: |page_arena|::PageArena = move frames;
+                        update_frame_links(@mutable next_frames, frame_count - 1u64, first_plus_one, new_edge_plus_one, next_count);
+                        update_container_node(@mutable linked_doc, container_id, first_plus_one, next_count);
+                        let after_position: u64 = skip_whitespace(input, position);
+                        match after_position < input.length {
+                            false ->
+                                ParserCursor {
+                                    succeeded: false,
+                                    cursor: after_position,
+                                    frame_count: frame_count,
+                                    document: move linked_doc,
+                                    frames: move next_frames
+                                },
+                            true -> {
+                                let separator_byte: u8 = input[after_position];
+                                match container_kind == JSON_ARRAY {
+                                    true ->
+                                        match separator_byte {
+                                            44u8 ->
+                                                parse_value_loop(
+                                                    input,
+                                                    after_position + 1u64,
+                                                    frame_count,
+                                                    move linked_doc,
+                                                    move next_frames,
+                                                    false,
+                                                    0u64,
+                                                    0u64
+                                                ),
+                                            93u8 ->
+                                                parse_value_loop(
+                                                    input,
+                                                    after_position + 1u64,
+                                                    frame_count - 1u64,
+                                                    move linked_doc,
+                                                    move next_frames,
+                                                    true,
+                                                    container_id,
+                                                    0u64
+                                                ),
+                                            _ ->
+                                                ParserCursor {
+                                                    succeeded: false,
+                                                    cursor: after_position,
+                                                    frame_count: frame_count,
+                                                    document: move linked_doc,
+                                                    frames: move next_frames
+                                                }
+                                        },
+                                    false ->
+                                        match separator_byte {
+                                            44u8 -> read_object_key(input, after_position + 1u64, frame_count, move linked_doc, move next_frames),
+                                            125u8 ->
+                                                parse_value_loop(
+                                                    input,
+                                                    after_position + 1u64,
+                                                    frame_count - 1u64,
+                                                    move linked_doc,
+                                                    move next_frames,
+                                                    true,
+                                                    container_id,
+                                                    0u64
+                                                ),
+                                            _ ->
+                                                ParserCursor {
+                                                    succeeded: false,
+                                                    cursor: after_position,
+                                                    frame_count: frame_count,
+                                                    document: move linked_doc,
+                                                    frames: move next_frames
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+
+    machine append_node(
+        document: JsonDocument,
+        kind_tag: u64,
+        first_payload: u64,
+        second_payload: u64
+    ) -> NodeAppendOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let new_id: u64 = document.node_count;
+        transition new_id < 768614336404564650u64 {
+            false -> NodeAppendOutcome { succeeded: false, node_id: 0u64, document: move document },
+            true ->
+                match |page_arena|::arena_push_u64_le(move document.nodes, kind_tag) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                        NodeAppendOutcome {
+                            succeeded: false,
+                            node_id: 0u64,
+                            document: JsonDocument {
+                                bytes: move document.bytes,
+                                nodes: move kept,
+                                edges: move document.edges,
+                                node_count: document.node_count,
+                                edge_count: document.edge_count,
+                                root_node: document.root_node
+                            }
+                        },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_kind } ->
+                        match |page_arena|::arena_push_u64_le(move with_kind, first_payload) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                NodeAppendOutcome {
+                                    succeeded: false,
+                                    node_id: 0u64,
+                                    document: JsonDocument {
+                                        bytes: move document.bytes,
+                                        nodes: move kept,
+                                        edges: move document.edges,
+                                        node_count: document.node_count,
+                                        edge_count: document.edge_count,
+                                        root_node: document.root_node
+                                    }
+                                },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_first } ->
+                                match |page_arena|::arena_push_u64_le(move with_first, second_payload) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                        NodeAppendOutcome {
+                                            succeeded: false,
+                                            node_id: 0u64,
+                                            document: JsonDocument {
+                                                bytes: move document.bytes,
+                                                nodes: move kept,
+                                                edges: move document.edges,
+                                                node_count: document.node_count,
+                                                edge_count: document.edge_count,
+                                                root_node: document.root_node
+                                            }
+                                        },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_second } ->
+                                        NodeAppendOutcome {
+                                            succeeded: true,
+                                            node_id: new_id,
+                                            document: JsonDocument {
+                                                bytes: move document.bytes,
+                                                nodes: move with_second,
+                                                edges: move document.edges,
+                                                node_count: new_id + 1u64,
+                                                edge_count: document.edge_count,
+                                                root_node: document.root_node
+                                            }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_edge(
+        document: JsonDocument,
+        key_offset: u64,
+        key_count: u64,
+        value_node: u64
+    ) -> EdgeAppendOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let new_id: u64 = document.edge_count;
+        transition new_id < 576460752303423487u64 {
+            false -> EdgeAppendOutcome { succeeded: false, edge_id: 0u64, document: move document },
+            true ->
+                match |page_arena|::arena_push_u64_le(move document.edges, key_offset) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                        EdgeAppendOutcome {
+                            succeeded: false,
+                            edge_id: 0u64,
+                            document: JsonDocument {
+                                bytes: move document.bytes,
+                                nodes: move document.nodes,
+                                edges: move kept,
+                                node_count: document.node_count,
+                                edge_count: document.edge_count,
+                                root_node: document.root_node
+                            }
+                        },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_offset } ->
+                        match |page_arena|::arena_push_u64_le(move with_offset, key_count) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                EdgeAppendOutcome {
+                                    succeeded: false,
+                                    edge_id: 0u64,
+                                    document: JsonDocument {
+                                        bytes: move document.bytes,
+                                        nodes: move document.nodes,
+                                        edges: move kept,
+                                        node_count: document.node_count,
+                                        edge_count: document.edge_count,
+                                        root_node: document.root_node
+                                    }
+                                },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_length } ->
+                                match |page_arena|::arena_push_u64_le(move with_length, value_node) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                        EdgeAppendOutcome {
+                                            succeeded: false,
+                                            edge_id: 0u64,
+                                            document: JsonDocument {
+                                                bytes: move document.bytes,
+                                                nodes: move document.nodes,
+                                                edges: move kept,
+                                                node_count: document.node_count,
+                                                edge_count: document.edge_count,
+                                                root_node: document.root_node
+                                            }
+                                        },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_value } ->
+                                        match |page_arena|::arena_push_u64_le(move with_value, 0u64) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                EdgeAppendOutcome {
+                                                    succeeded: false,
+                                                    edge_id: 0u64,
+                                                    document: JsonDocument {
+                                                        bytes: move document.bytes,
+                                                        nodes: move document.nodes,
+                                                        edges: move kept,
+                                                        node_count: document.node_count,
+                                                        edge_count: document.edge_count,
+                                                        root_node: document.root_node
+                                                    }
+                                                },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_next } ->
+                                                EdgeAppendOutcome {
+                                                    succeeded: true,
+                                                    edge_id: new_id,
+                                                    document: JsonDocument {
+                                                        bytes: move document.bytes,
+                                                        nodes: move document.nodes,
+                                                        edges: move with_next,
+                                                        node_count: document.node_count,
+                                                        edge_count: new_id + 1u64,
+                                                        root_node: document.root_node
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine push_frame(
+        frames: |page_arena|::PageArena,
+        frame_count: u64,
+        container_node: u64
+    ) -> FramePushOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition frame_count < 329406144173384850u64 {
+            false -> FramePushOutcome { succeeded: false, frames: move frames },
+            true -> {
+                let needed_bytes: u64 = (frame_count + 1u64) * 56u64;
+                match |page_arena|::arena_reserve_exact(move frames, needed_bytes) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> FramePushOutcome { succeeded: false, frames: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as reserved } -> {
+                        mutable updated_frames: |page_arena|::PageArena = move reserved;
+                        let _used_ok: bool8 = |page_arena|::arena_set_used_bytes(@mutable updated_frames, needed_bytes);
+                        let frame_offset: u64 = frame_count * 56u64;
+                        init_frame_slot(@mutable updated_frames, frame_offset, container_node);
+                        FramePushOutcome { succeeded: true, frames: move updated_frames }
+                    }
+                }
+            }
+        }
+
+        machine init_frame_slot(
+            frames: @mutable |page_arena|::PageArena,
+            frame_offset: u64,
+            container_node: u64
+        )
+            reaches none {
+            let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable frames.run);
+            match slice_mut.length >= 56u64 && frame_offset <= slice_mut.length - 56u64 {
+                true -> {
+                    write_u64_le_into(slice_mut, frame_offset, container_node);
+                    write_u64_le_into(slice_mut, frame_offset + 8u64, 0u64);
+                    write_u64_le_into(slice_mut, frame_offset + 16u64, 0u64);
+                    write_u64_le_into(slice_mut, frame_offset + 24u64, 0u64);
+                    write_u64_le_into(slice_mut, frame_offset + 32u64, 0u64);
+                    write_u64_le_into(slice_mut, frame_offset + 40u64, 0u64);
+                    write_u64_le_into(slice_mut, frame_offset + 48u64, 0u64);
+                },
+                false -> noop()
+            }
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+
+    machine read_frame_words(
+        frames: @|page_arena|::PageArena,
+        frame_offset: u64,
+        out_words: @mutable [u64; 7]
+    )
+        reaches none {
+        let full_frames: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@frames.run);
+        let used_frames: u64 = |page_arena|::minimum_u64(frames.used_bytes, full_frames.length);
+        let slice_view: @[u8] = @full_frames[0..used_frames];
+        transition slice_view.length >= 56u64 && frame_offset <= slice_view.length - 56u64 {
+            true -> {
+                out_words[0] = |page_arena|::read_u64_le_at(slice_view, frame_offset);
+                out_words[1] = |page_arena|::read_u64_le_at(slice_view, frame_offset + 8u64);
+                out_words[2] = |page_arena|::read_u64_le_at(slice_view, frame_offset + 16u64);
+                out_words[3] = |page_arena|::read_u64_le_at(slice_view, frame_offset + 24u64);
+                out_words[4] = |page_arena|::read_u64_le_at(slice_view, frame_offset + 32u64);
+                out_words[5] = |page_arena|::read_u64_le_at(slice_view, frame_offset + 40u64);
+                out_words[6] = |page_arena|::read_u64_le_at(slice_view, frame_offset + 48u64);
+            },
+            false -> {
+                out_words[0] = 0u64;
+                out_words[1] = 0u64;
+                out_words[2] = 0u64;
+                out_words[3] = 0u64;
+                out_words[4] = 0u64;
+                out_words[5] = 0u64;
+                out_words[6] = 0u64;
+            }
+        }
+    }
+
+    machine set_frame_pending_key(
+        frames: @mutable |page_arena|::PageArena,
+        frame_slot: u64,
+        key_offset: u64,
+        key_count: u64
+    )
+        reaches none {
+        let frame_offset: u64 = frame_record_offset(frame_slot);
+        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable frames.run);
+        transition frame_slot <= 329406144173384850u64 && slice_mut.length >= 56u64 && frame_offset <= slice_mut.length - 56u64 {
+            true -> {
+                write_u64_le_into(slice_mut, frame_offset + 32u64, key_offset);
+                write_u64_le_into(slice_mut, frame_offset + 40u64, key_count);
+            },
+            false -> noop()
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+
+    machine update_frame_links(
+        frames: @mutable |page_arena|::PageArena,
+        frame_slot: u64,
+        first_plus_one: u64,
+        last_plus_one: u64,
+        item_count: u64
+    )
+        reaches none {
+        let frame_offset: u64 = frame_record_offset(frame_slot);
+        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable frames.run);
+        transition frame_slot <= 329406144173384850u64 && slice_mut.length >= 56u64 && frame_offset <= slice_mut.length - 56u64 {
+            true -> {
+                write_u64_le_into(slice_mut, frame_offset + 8u64, first_plus_one);
+                write_u64_le_into(slice_mut, frame_offset + 16u64, last_plus_one);
+                write_u64_le_into(slice_mut, frame_offset + 24u64, item_count);
+            },
+            false -> noop()
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+
+    machine maybe_link_edge_next(
+        document: @mutable JsonDocument,
+        prev_plus_one: u64,
+        next_plus_one: u64
+    )
+        reaches none {
+        transition prev_plus_one > 0u64 {
+            false -> noop(),
+            true -> {
+                let edge_id: u64 = prev_plus_one - 1u64;
+                let edge_offset: u64 = edge_record_offset(edge_id);
+                let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable document.edges.run);
+                match edge_id <= 576460752303423487u64 && slice_mut.length >= 32u64 && edge_offset <= slice_mut.length - 32u64 {
+                    true -> write_u64_le_into(slice_mut, edge_offset + 24u64, next_plus_one),
+                    false -> noop()
+                }
+            }
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+
+    machine update_container_node(
+        document: @mutable JsonDocument,
+        node_id: u64,
+        first_plus_one: u64,
+        item_count: u64
+    )
+        reaches none {
+        let node_offset: u64 = node_record_offset(node_id);
+        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable document.nodes.run);
+        transition node_id <= 768614336404564650u64 && slice_mut.length >= 24u64 && node_offset <= slice_mut.length - 24u64 {
+            true -> {
+                write_u64_le_into(slice_mut, node_offset + 8u64, first_plus_one);
+                write_u64_le_into(slice_mut, node_offset + 16u64, item_count);
+            },
+            false -> noop()
+        }
+
+        machine noop()
+            reaches none {
+        }
+    }
+
+    machine decode_json_string(
+        input: @[u8],
+        quote_position: u64,
+        bytes: |page_arena|::PageArena
+    ) -> StringDecodeOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start_offset: u64 = |page_arena|::arena_used_bytes(@bytes);
+        transition quote_position < input.length && input[quote_position] == 34u8 {
+            false -> StringDecodeOutcome {
+                    succeeded: false,
+                    next_cursor: quote_position,
+                    start_offset: start_offset,
+                    byte_count: 0u64,
+                    bytes: move bytes
+                },
+            true -> decode_loop(input, quote_position + 1u64, move bytes, start_offset)
+        }
+
+        machine decode_loop(
+            input: @[u8],
+            position: u64,
+            bytes: |page_arena|::PageArena,
+            start_offset: u64
+        ) -> StringDecodeOutcome
+            requires position <= input.length
+            terminates by input.length - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            match position < input.length {
+                false -> StringDecodeOutcome {
+                        succeeded: false,
+                        next_cursor: position,
+                        start_offset: start_offset,
+                        byte_count: 0u64,
+                        bytes: move bytes
+                    },
+                true -> {
+                    let current: u8 = input[position];
+                    match current == 34u8 {
+                        true -> {
+                            let end_offset: u64 = |page_arena|::arena_used_bytes(@bytes);
+                            let total: u64 = match end_offset >= start_offset {
+                                true -> end_offset - start_offset,
+                                false -> 0u64
+                            };
+                            StringDecodeOutcome {
+                                succeeded: true,
+                                next_cursor: position + 1u64,
+                                start_offset: start_offset,
+                                byte_count: total,
+                                bytes: move bytes
+                            }
+                        },
+                        false ->
+                            match current < 32u8 {
+                                true ->
+                                    StringDecodeOutcome {
+                                        succeeded: false,
+                                        next_cursor: position,
+                                        start_offset: start_offset,
+                                        byte_count: 0u64,
+                                        bytes: move bytes
+                                    },
+                                false ->
+                                    match current == 92u8 {
+                                        false ->
+                                            match |page_arena|::arena_push_byte(move bytes, current) {
+                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                    StringDecodeOutcome {
+                                                        succeeded: false,
+                                                        next_cursor: position,
+                                                        start_offset: start_offset,
+                                                        byte_count: 0u64,
+                                                        bytes: move kept
+                                                    },
+                                                |page_arena|::ArenaGrowOutcome::Ready { arena as next_bytes } ->
+                                                    decode_loop(input, position + 1u64, move next_bytes, start_offset)
+                                            },
+                                        true -> decode_escape(input, position + 1u64, move bytes, start_offset)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine decode_escape(
+            input: @[u8],
+            position: u64,
+            bytes: |page_arena|::PageArena,
+            start_offset: u64
+        ) -> StringDecodeOutcome
+            requires position <= input.length
+            terminates by input.length - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            match position < input.length {
+                false -> StringDecodeOutcome {
+                        succeeded: false,
+                        next_cursor: position,
+                        start_offset: start_offset,
+                        byte_count: 0u64,
+                        bytes: move bytes
+                    },
+                true -> {
+                    let escaped_byte: u8 = input[position];
+                    match escaped_byte {
+                        34u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 34u8),
+                        92u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 92u8),
+                        47u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 47u8),
+                        98u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 8u8),
+                        102u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 12u8),
+                        110u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 10u8),
+                        114u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 13u8),
+                        116u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 9u8),
+                        117u8 -> decode_unicode_escape(input, position + 1u64, move bytes, start_offset),
+                        _ -> StringDecodeOutcome {
+                                succeeded: false,
+                                next_cursor: position,
+                                start_offset: start_offset,
+                                byte_count: 0u64,
+                                bytes: move bytes
+                            }
+                    }
+                }
+            }
+        }
+
+        machine push_and_continue(
+            input: @[u8],
+            next_position: u64,
+            bytes: |page_arena|::PageArena,
+            start_offset: u64,
+            decoded_byte: u8
+        ) -> StringDecodeOutcome
+            requires next_position <= input.length
+            terminates by input.length - next_position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            match |page_arena|::arena_push_byte(move bytes, decoded_byte) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                    StringDecodeOutcome {
+                        succeeded: false,
+                        next_cursor: next_position,
+                        start_offset: start_offset,
+                        byte_count: 0u64,
+                        bytes: move kept
+                    },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as next_bytes } -> decode_loop(input, next_position, move next_bytes, start_offset)
+            }
+        }
+
+        machine parse_hex4(
+            bytes: @[u8],
+            offset: u64
+        ) -> |byte_text|::ParsedU64
+            requires bytes.length >= 4u64, offset <= bytes.length - 4u64
+            reaches none {
+            let nibble0: |byte_text|::ParsedU64 = hex_digit_value(bytes[offset]);
+            let nibble1: |byte_text|::ParsedU64 = hex_digit_value(bytes[offset + 1u64]);
+            let nibble2: |byte_text|::ParsedU64 = hex_digit_value(bytes[offset + 2u64]);
+            let nibble3: |byte_text|::ParsedU64 = hex_digit_value(bytes[offset + 3u64]);
+            match nibble0 {
+                |byte_text|::ParsedU64::Ok { value as digit0 } ->
+                    match nibble1 {
+                        |byte_text|::ParsedU64::Ok { value as digit1 } ->
+                            match nibble2 {
+                                |byte_text|::ParsedU64::Ok { value as digit2 } ->
+                                    match nibble3 {
+                                        |byte_text|::ParsedU64::Ok { value as digit3 } ->
+                                            |byte_text|::ParsedU64::Ok {
+                                                value: (((digit0 & 15u64) * 4096u64) + ((digit1 & 15u64) * 256u64)) + (((digit2 & 15u64) * 16u64) + (digit3 & 15u64))
+                                            },
+                                        |byte_text|::ParsedU64::Invalid -> |byte_text|::ParsedU64::Invalid
+                                    },
+                                |byte_text|::ParsedU64::Invalid -> |byte_text|::ParsedU64::Invalid
+                            },
+                        |byte_text|::ParsedU64::Invalid -> |byte_text|::ParsedU64::Invalid
+                    },
+                |byte_text|::ParsedU64::Invalid -> |byte_text|::ParsedU64::Invalid
+            }
+        }
+
+        machine hex_digit_value(
+            hex_byte: u8
+        ) -> |byte_text|::ParsedU64
+            reaches none {
+            match hex_byte >= 48u8 && hex_byte <= 57u8 {
+                true -> |byte_text|::ParsedU64::Ok {
+                        value: |numeric_conversion|::widen_u8_to_u64(hex_byte - 48u8)
+                    },
+                false ->
+                    match hex_byte >= 97u8 && hex_byte <= 102u8 {
+                        true -> |byte_text|::ParsedU64::Ok {
+                                value: |numeric_conversion|::widen_u8_to_u64((hex_byte - 97u8) + 10u8)
+                            },
+                        false ->
+                            match hex_byte >= 65u8 && hex_byte <= 70u8 {
+                                true -> |byte_text|::ParsedU64::Ok {
+                                        value: |numeric_conversion|::widen_u8_to_u64((hex_byte - 65u8) + 10u8)
+                                    },
+                                false -> |byte_text|::ParsedU64::Invalid
+                            }
+                    }
+            }
+        }
+
+        machine decode_unicode_escape(
+            input: @[u8],
+            position: u64,
+            bytes: |page_arena|::PageArena,
+            start_offset: u64
+        ) -> StringDecodeOutcome
+            requires position <= input.length
+            terminates by input.length - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            match input.length - position >= 4u64 {
+                false -> StringDecodeOutcome {
+                        succeeded: false,
+                        next_cursor: position,
+                        start_offset: start_offset,
+                        byte_count: 0u64,
+                        bytes: move bytes
+                    },
+                true ->
+                    match parse_hex4(input, position) {
+                        |byte_text|::ParsedU64::Invalid ->
+                            StringDecodeOutcome {
+                                succeeded: false,
+                                next_cursor: position,
+                                start_offset: start_offset,
+                                byte_count: 0u64,
+                                bytes: move bytes
+                            },
+                        |byte_text|::ParsedU64::Ok { value as code_unit } -> {
+                            let next_after_u1: u64 = position + 4u64;
+                            match code_unit >= 0xD800u64 && code_unit <= 0xDBFFu64 {
+                                false ->
+                                    match code_unit >= 0xDC00u64 && code_unit <= 0xDFFFu64 {
+                                        true ->
+                                            StringDecodeOutcome {
+                                                succeeded: false,
+                                                next_cursor: next_after_u1,
+                                                start_offset: start_offset,
+                                                byte_count: 0u64,
+                                                bytes: move bytes
+                                            },
+                                        false -> push_utf8_codepoint(input, next_after_u1, move bytes, start_offset, code_unit)
+                                    },
+                                true -> {
+                                    let has_pair: bool8 = input.length >= 6u64 && next_after_u1 <= input.length - 6u64 && input[next_after_u1] == 92u8
+                                        && input[next_after_u1 + 1u64] == 117u8;
+                                    match has_pair {
+                                        false ->
+                                            StringDecodeOutcome {
+                                                succeeded: false,
+                                                next_cursor: next_after_u1,
+                                                start_offset: start_offset,
+                                                byte_count: 0u64,
+                                                bytes: move bytes
+                                            },
+                                        true ->
+                                            match parse_hex4(input, next_after_u1 + 2u64) {
+                                                |byte_text|::ParsedU64::Invalid ->
+                                                    StringDecodeOutcome {
+                                                        succeeded: false,
+                                                        next_cursor: next_after_u1,
+                                                        start_offset: start_offset,
+                                                        byte_count: 0u64,
+                                                        bytes: move bytes
+                                                    },
+                                                |byte_text|::ParsedU64::Ok { value as low_unit } ->
+                                                    match low_unit >= 0xDC00u64 && low_unit <= 0xDFFFu64 {
+                                                        false ->
+                                                            StringDecodeOutcome {
+                                                                succeeded: false,
+                                                                next_cursor: next_after_u1,
+                                                                start_offset: start_offset,
+                                                                byte_count: 0u64,
+                                                                bytes: move bytes
+                                                            },
+                                                        true -> {
+                                                            let high_ten: u64 = (code_unit - 0xD800u64) & 0x3FFu64;
+                                                            let low_ten: u64 = (low_unit - 0xDC00u64) & 0x3FFu64;
+                                                            let full_codepoint: u64 = 0x10000u64 + ((high_ten * 1024u64) + low_ten);
+                                                            push_utf8_codepoint(input, next_after_u1 + 6u64, move bytes, start_offset, full_codepoint)
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine push_utf8_codepoint(
+            input: @[u8],
+            next_position: u64,
+            bytes: |page_arena|::PageArena,
+            start_offset: u64,
+            codepoint: u64
+        ) -> StringDecodeOutcome
+            requires next_position <= input.length
+            terminates by input.length - next_position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            mutable utf8_encoded: [u8; 4];
+            let encoded_bytes: u64 = match codepoint < 0x80u64 {
+                true -> {
+                    utf8_encoded[0] = |numeric_conversion|::narrow_u64_to_u8_wrapping(codepoint);
+                    1u64
+                },
+                false ->
+                    match codepoint < 0x800u64 {
+                        true -> {
+                            utf8_encoded[0] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0xC0u64 | (codepoint >> 6u64));
+                            utf8_encoded[1] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0x80u64 | (codepoint & 0x3Fu64));
+                            2u64
+                        },
+                        false ->
+                            match codepoint < 0x10000u64 {
+                                true -> {
+                                    utf8_encoded[0] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0xE0u64 | (codepoint >> 12u64));
+                                    utf8_encoded[1] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0x80u64 | ((codepoint >> 6u64) & 0x3Fu64));
+                                    utf8_encoded[2] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0x80u64 | (codepoint & 0x3Fu64));
+                                    3u64
+                                },
+                                false -> {
+                                    utf8_encoded[0] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0xF0u64 | (codepoint >> 18u64));
+                                    utf8_encoded[1] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0x80u64 | ((codepoint >> 12u64) & 0x3Fu64));
+                                    utf8_encoded[2] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0x80u64 | ((codepoint >> 6u64) & 0x3Fu64));
+                                    utf8_encoded[3] = |numeric_conversion|::narrow_u64_to_u8_wrapping(0x80u64 | (codepoint & 0x3Fu64));
+                                    4u64
+                                }
+                            }
+                    }
+            };
+            match |page_arena|::arena_push_slice(move bytes, @utf8_encoded[0..encoded_bytes]) {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                    StringDecodeOutcome {
+                        succeeded: false,
+                        next_cursor: next_position,
+                        start_offset: start_offset,
+                        byte_count: 0u64,
+                        bytes: move kept
+                    },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as next_bytes } -> decode_loop(input, next_position, move next_bytes, start_offset)
+            }
+        }
+    }
+}
+
+public machine json_push_escaped_string(
+    arena: |page_arena|::PageArena,
+    text: @[u8]
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::arena_push_byte(move arena, 34u8) {
+        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+        |page_arena|::ArenaGrowOutcome::Ready { arena as quoted_start } -> push_body(move quoted_start, text, 0u64)
+    }
+
+    machine push_body(
+        arena: |page_arena|::PageArena,
+        text: @[u8],
+        position: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= text.length
+        terminates by text.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position < text.length {
+            false -> |page_arena|::arena_push_byte(move arena, 34u8),
+            true -> {
+                let current_byte: u8 = text[position];
+                let step: |page_arena|::ArenaGrowOutcome = match current_byte {
+                    34u8 -> |page_arena|::arena_push_slice(move arena, "\\\""),
+                    92u8 -> |page_arena|::arena_push_slice(move arena, "\\\\"),
+                    8u8 -> |page_arena|::arena_push_slice(move arena, "\\b"),
+                    12u8 -> |page_arena|::arena_push_slice(move arena, "\\f"),
+                    10u8 -> |page_arena|::arena_push_slice(move arena, "\\n"),
+                    13u8 -> |page_arena|::arena_push_slice(move arena, "\\r"),
+                    9u8 -> |page_arena|::arena_push_slice(move arena, "\\t"),
+                    _ ->
+                        match current_byte < 32u8 {
+                            true -> {
+                                mutable unicode_esc: [u8; 6];
+                                unicode_esc[0] = 92u8;
+                                unicode_esc[1] = 117u8;
+                                unicode_esc[2] = 48u8;
+                                unicode_esc[3] = 48u8;
+                                let high: u8 = current_byte >> 4u8;
+                                let low: u8 = current_byte & 15u8;
+                                unicode_esc[4] = match high < 10u8 {
+                                    true -> 48u8 + high,
+                                    false -> 87u8 + high
+                                };
+                                unicode_esc[5] = match low < 10u8 {
+                                    true -> 48u8 + low,
+                                    false -> 87u8 + low
+                                };
+                                |page_arena|::arena_push_slice(move arena, @unicode_esc[..])
+                            },
+                            false -> |page_arena|::arena_push_byte(move arena, current_byte)
+                        }
+                };
+                match step {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> push_body(move next_arena, text, position + 1u64)
+                }
+            }
+        }
+    }
+}

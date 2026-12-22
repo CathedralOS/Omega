@@ -1,0 +1,449 @@
+use {omega}/language/core/numeric/numeric_conversion.omg;
+
+// Pure byte-slice predicates, scanning, splitting, and numeric conversions.
+
+public data ByteSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data ParsedU64 [copy] {
+    case Invalid;
+    case Ok(value: u64);
+}
+
+public data ParsedI64 [copy] {
+    case Invalid;
+    case Ok(value: i64);
+}
+
+public machine bytes_equal(
+    left_slice: @[u8],
+    right_slice: @[u8]
+) -> bool8
+    reaches none {
+    transition left_slice.length == right_slice.length {
+        false -> false,
+        true -> compare_at(left_slice, right_slice, 0u64)
+    }
+
+    machine compare_at(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        position: u64
+    ) -> bool8
+        requires left_bytes.length == right_bytes.length, position <= left_bytes.length
+        terminates by left_bytes.length - position
+        reaches none {
+        transition position < left_bytes.length {
+            false -> true,
+            true ->
+                match left_bytes[position] == right_bytes[position] {
+                    true -> compare_at(left_bytes, right_bytes, position + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+public machine starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool8
+    reaches none {
+    transition prefix.length <= haystack.length {
+        false -> false,
+        true -> bytes_equal(@haystack[0..prefix.length], prefix)
+    }
+}
+
+public machine ends_with(
+    haystack: @[u8],
+    suffix: @[u8]
+) -> bool8
+    reaches none {
+    transition suffix.length <= haystack.length {
+        false -> false,
+        true -> {
+            let start_offset: u64 = haystack.length - suffix.length;
+            bytes_equal(@haystack[start_offset..haystack.length], suffix)
+        }
+    }
+}
+
+public machine find_byte(
+    haystack: @[u8],
+    needle: u8,
+    start_offset: u64
+) -> u64
+    requires start_offset <= haystack.length
+    ensures start_offset <= result, result <= haystack.length
+    reaches none {
+    scan_byte(haystack, needle, start_offset)
+
+    machine scan_byte(
+        bytes: @[u8],
+        target: u8,
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures position <= result, result <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position < bytes.length {
+            false -> bytes.length,
+            true ->
+                match bytes[position] == target {
+                    true -> position,
+                    false -> scan_byte(bytes, target, position + 1u64)
+                }
+        }
+    }
+}
+
+public machine rfind_byte(
+    haystack: @[u8],
+    needle: u8,
+    end_offset: u64
+) -> u64
+    requires end_offset <= haystack.length
+    ensures result == haystack.length || result < end_offset
+    reaches none {
+    scan_backward(haystack, needle, end_offset)
+
+    machine scan_backward(
+        bytes: @[u8],
+        target: u8,
+        remaining: u64
+    ) -> u64
+        requires remaining <= bytes.length
+        ensures result == bytes.length || result < remaining
+        terminates by remaining
+        reaches none {
+        transition remaining == 0u64 {
+            true -> bytes.length,
+            false ->
+                match bytes[remaining - 1u64] == target {
+                    true -> remaining - 1u64,
+                    false -> scan_backward(bytes, target, remaining - 1u64)
+                }
+        }
+    }
+}
+
+public machine contains_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8
+    reaches none {
+    transition needle.length == 0u64 {
+        true -> true,
+        false ->
+            match needle.length <= haystack.length {
+                false -> false,
+                true -> find_subslice(haystack, needle, 0u64) < haystack.length
+            }
+    }
+}
+
+public machine find_subslice(
+    haystack: @[u8],
+    needle: @[u8],
+    start_offset: u64
+) -> u64
+    requires start_offset <= haystack.length
+    ensures start_offset <= result, result <= haystack.length
+    reaches none {
+    transition needle.length == 0u64 {
+        true -> start_offset,
+        false ->
+            match needle.length > haystack.length {
+                true -> haystack.length,
+                false -> scan_subslice(haystack, needle, start_offset)
+            }
+    }
+
+    machine scan_subslice(
+        bytes: @[u8],
+        pattern: @[u8],
+        position: u64
+    ) -> u64
+        requires pattern.length > 0u64, pattern.length <= bytes.length, position <= bytes.length
+        ensures position <= result, result <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        let last_start: u64 = bytes.length - pattern.length;
+        transition position <= last_start {
+            false -> bytes.length,
+            true ->
+                match bytes_equal(@bytes[position..position + pattern.length], pattern) {
+                    true -> position,
+                    false -> scan_subslice(bytes, pattern, position + 1u64)
+                }
+        }
+    }
+}
+
+public machine rfind_subslice(
+    haystack: @[u8],
+    needle: @[u8],
+    limit: u64
+) -> u64
+    requires limit <= haystack.length
+    ensures result <= haystack.length
+    reaches none {
+    transition needle.length == 0u64 {
+        true -> limit,
+        false ->
+            match needle.length > haystack.length {
+                true -> haystack.length,
+                false -> {
+                    let max_start: u64 = haystack.length - needle.length;
+                    let start_bound: u64 = match limit <= max_start {
+                        true -> limit,
+                        false -> max_start
+                    };
+                    reverse_scan_subslice(haystack, needle, start_bound)
+                }
+            }
+    }
+
+    machine reverse_scan_subslice(
+        bytes: @[u8],
+        pattern: @[u8],
+        position: u64
+    ) -> u64
+        requires pattern.length > 0u64, pattern.length <= bytes.length, position <= bytes.length - pattern.length
+        ensures result <= bytes.length
+        terminates by position
+        reaches none {
+        transition bytes_equal(@bytes[position..position + pattern.length], pattern) {
+            true -> position,
+            false ->
+                match position == 0u64 {
+                    true -> bytes.length,
+                    false -> reverse_scan_subslice(bytes, pattern, position - 1u64)
+                }
+        }
+    }
+}
+
+public machine is_ascii_whitespace(
+    byte_value: u8
+) -> bool8
+    reaches none {
+    byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
+}
+
+public machine trim_ascii_span(
+    text: @[u8]
+) -> ByteSpan
+    ensures result.start <= result.end, result.end <= text.length
+    reaches none {
+    let leading: u64 = count_leading(text, 0u64);
+    let trailing: u64 = count_trailing(text, leading, text.length);
+    ByteSpan { start: leading, end: trailing }
+
+    machine count_leading(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures result <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position < bytes.length && is_ascii_whitespace(bytes[position]) {
+            true -> count_leading(bytes, position + 1u64),
+            false -> position
+        }
+    }
+
+    machine count_trailing(
+        bytes: @[u8],
+        lower_bound: u64,
+        limit: u64
+    ) -> u64
+        requires lower_bound <= limit, limit <= bytes.length
+        ensures result >= lower_bound, result <= bytes.length
+        terminates by limit - lower_bound
+        reaches none {
+        transition limit > lower_bound {
+            true -> {
+                let candidate: u64 = limit - 1u64;
+                match is_ascii_whitespace(bytes[candidate]) {
+                    true -> count_trailing(bytes, lower_bound, candidate),
+                    false -> limit
+                }
+            },
+            false -> limit
+        }
+    }
+}
+
+public machine is_trimmed_non_empty(
+    text: @[u8]
+) -> bool8
+    reaches none {
+    let span: ByteSpan = trim_ascii_span(text);
+    span.end > span.start
+}
+
+public machine parse_u64_decimal(
+    text: @[u8]
+) -> ParsedU64
+    reaches none {
+    transition text.length == 0u64 {
+        true -> ParsedU64::Invalid,
+        false -> parse_digits(text, 0u64, 0u64)
+    }
+
+    machine parse_digits(
+        bytes: @[u8],
+        position: u64,
+        accumulator: u64
+    ) -> ParsedU64
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches none {
+        transition position < bytes.length {
+            false -> ParsedU64::Ok { value: accumulator },
+            true -> {
+                let digit_byte: u8 = bytes[position];
+                match digit_byte >= 48u8 && digit_byte <= 57u8 {
+                    false -> ParsedU64::Invalid,
+                    true -> {
+                        let digit: u64 = |numeric_conversion|::widen_u8_to_u64(digit_byte - 48u8);
+                        let max_div_ten: u64 = 1844674407370955161u64;
+                        match accumulator > max_div_ten {
+                            true -> ParsedU64::Invalid,
+                            false -> {
+                                let scaled: u64 = accumulator * 10u64;
+                                match digit > 18446744073709551615u64 - scaled {
+                                    true -> ParsedU64::Invalid,
+                                    false -> parse_digits(bytes, position + 1u64, scaled + digit)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_i64_decimal(
+    text: @[u8]
+) -> ParsedI64
+    reaches none {
+    transition text.length == 0u64 {
+        true -> ParsedI64::Invalid,
+        false ->
+            match text[0] == 45u8 {
+                true ->
+                    match text.length == 1u64 {
+                        true -> ParsedI64::Invalid,
+                        false -> parse_negative(@text[1..text.length])
+                    },
+                false -> {
+                    let tail_start: u64 = match text[0] == 43u8 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    match parse_u64_decimal(@text[tail_start..text.length]) {
+                        ParsedU64::Invalid -> ParsedI64::Invalid,
+                        ParsedU64::Ok { value } ->
+                            match value <= 9223372036854775807u64 {
+                                true -> ParsedI64::Ok { value: value as i64 },
+                                false -> ParsedI64::Invalid
+                            }
+                    }
+                }
+            }
+    }
+
+    machine parse_negative(
+        digits: @[u8]
+    ) -> ParsedI64
+        reaches none {
+        transition parse_u64_decimal(digits) {
+            ParsedU64::Invalid -> ParsedI64::Invalid,
+            ParsedU64::Ok { value } ->
+                match value == 9223372036854775808u64 {
+                    true -> ParsedI64::Ok { value: -9223372036854775808i64 },
+                    false ->
+                        match value <= 9223372036854775807u64 {
+                            true -> ParsedI64::Ok { value: 0i64 - (value as i64) },
+                            false -> ParsedI64::Invalid
+                        }
+                }
+        }
+    }
+}
+
+public machine compare_lex(
+    left: @[u8],
+    right: @[u8]
+) -> i8
+    reaches none {
+    scan_bytes(left, right, 0u64)
+
+    machine scan_bytes(
+        left: @[u8],
+        right: @[u8],
+        position: u64
+    ) -> i8
+        requires position <= left.length && position <= right.length
+        terminates by left.length - position
+        reaches none {
+        transition position >= left.length || position >= right.length {
+            true ->
+                match left.length < right.length {
+                    true -> -1i8,
+                    false ->
+                        match left.length > right.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
+                },
+            false ->
+                match left[position] < right[position] {
+                    true -> -1i8,
+                    false ->
+                        match left[position] > right[position] {
+                            true -> 1i8,
+                            false -> scan_bytes(left, right, position + 1u64)
+                        }
+                }
+        }
+    }
+}
+
+public machine is_lower_hex_64(
+    text: @[u8]
+) -> bool8
+    reaches none {
+    transition text.length == 64u64 {
+        false -> false,
+        true -> check_hex_chars(text, 0u64)
+    }
+
+    machine check_hex_chars(
+        bytes: @[u8],
+        position: u64
+    ) -> bool8
+        requires bytes.length == 64u64, position <= 64u64
+        terminates by 64u64 - position
+        reaches none {
+        transition position < 64u64 {
+            false -> true,
+            true -> {
+                let current: u8 = bytes[position];
+                let valid_char: bool8 = (current >= 48u8 && current <= 57u8) || (current >= 97u8 && current <= 102u8);
+                match valid_char {
+                    true -> check_hex_chars(bytes, position + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}

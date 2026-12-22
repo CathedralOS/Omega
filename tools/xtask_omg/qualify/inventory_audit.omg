@@ -1,0 +1,2603 @@
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_samples}/foundation/byte_text.omg;
+use {xtask_samples}/foundation/json_codec.omg;
+use {xtask_samples}/foundation/page_arena.omg;
+
+// Strict optimization inventory audit matching `tools/xtask/src/optimization_inventory.rs`:
+// parses `rules.md` (77-row Markdown table), `catalog.omg` (stripping line and
+// block comments at declaration level), and optionally
+// `optimization_selections.rs`, recomputes every phase bitmask, default-enabled
+// bitmask, `OPT_NAME_POOL`, lookup tables, and `opt_bit` branches from the parsed
+// rules, and fails closed on any missing, duplicate, extra, reordered, or drifted entry.
+
+public const EXPECTED_CATALOG_RULES: u64 = 77u64;
+
+data ParsedRules {
+    names: |page_arena|::TextList;
+    phases: |page_arena|::PageArena;
+    defaults: |page_arena|::PageArena;
+    name_pool: |page_arena|::PageArena;
+    applicabilities: |page_arena|::TextList;
+}
+
+data ParsedRulesOutcome {
+    case Failed;
+    case Ready(parsed: ParsedRules);
+}
+
+data StepRulesLineOutcome {
+    case Failed;
+    case Next(next_stage: u64, state: ParsedRules);
+}
+
+data PsiTablesOutcome {
+    case Failed;
+    case Ready(psi_arena: |page_arena|::PageArena, reverse_table_arena: |page_arena|::PageArena);
+}
+
+data InventoryAuditOutcome {
+    case Failed;
+    case Ready(json_arena: |page_arena|::PageArena);
+}
+
+public machine phase_name_slice(
+    phase_code: u8
+) -> @[u8]
+    reaches none {
+    transition phase_code {
+        0u8 -> "Psi",
+        2u8 -> "TargetOperations",
+        3u8 -> "SelectedLowering",
+        4u8 -> "PreAllocation",
+        5u8 -> "AllocationRecovery",
+        6u8 -> "PostAllocationMachine",
+        7u8 -> "FunctionRelativeLayout",
+        _ -> ""
+    }
+}
+
+public machine phase_code_from_name(
+    phase_name: @[u8]
+) -> u8
+    reaches none {
+    transition |byte_text|::bytes_equal(phase_name, "Psi") {
+        true -> 0u8,
+        false ->
+            match |byte_text|::bytes_equal(phase_name, "TargetOperations") {
+                true -> 2u8,
+                false ->
+                    match |byte_text|::bytes_equal(phase_name, "SelectedLowering") {
+                        true -> 3u8,
+                        false ->
+                            match |byte_text|::bytes_equal(phase_name, "PreAllocation") {
+                                true -> 4u8,
+                                false ->
+                                    match |byte_text|::bytes_equal(phase_name, "AllocationRecovery") {
+                                        true -> 5u8,
+                                        false ->
+                                            match |byte_text|::bytes_equal(phase_name, "PostAllocationMachine") {
+                                                true -> 6u8,
+                                                false ->
+                                                    match |byte_text|::bytes_equal(phase_name, "FunctionRelativeLayout") {
+                                                        true -> 7u8,
+                                                        false -> 255u8
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine strip_omega_comments(
+    source_bytes: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let reserve_bytes: u64 = match source_bytes.length == 0u64 {
+        true -> 1u64,
+        false -> source_bytes.length
+    };
+    transition |page_arena|::open_arena(reserve_bytes) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> strip_loop(source_bytes, 0u64, false, false, false, move arena)
+    }
+
+    machine strip_loop(
+        bytes: @[u8],
+        position: u64,
+        in_line_comment: bool8,
+        in_block_comment: bool8,
+        in_string: bool8,
+        output: |page_arena|::PageArena
+    ) -> |page_arena|::ArenaOpenOutcome
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition position >= bytes.length {
+            true ->
+                match in_block_comment || in_string {
+                    true -> {
+                        |page_arena|::arena_close(move output);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move output }
+                },
+            false -> {
+                let current_byte: u8 = bytes[position];
+                match in_line_comment {
+                    true ->
+                        match current_byte == 10u8 {
+                            true ->
+                                match |page_arena|::arena_push_byte(move output, 10u8) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        |page_arena|::ArenaOpenOutcome::Failed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } ->
+                                        strip_loop(bytes, position + 1u64, false, false, false, move pushed)
+                                },
+                            false -> strip_loop(bytes, position + 1u64, true, false, false, move output)
+                        },
+                    false ->
+                        match in_block_comment {
+                            true ->
+                                match current_byte == 42u8 && position + 1u64 < bytes.length && bytes[position + 1u64] == 47u8 {
+                                    true ->
+                                        match |page_arena|::arena_push_byte(move output, 32u8) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                |page_arena|::arena_close(move kept);
+                                                |page_arena|::ArenaOpenOutcome::Failed
+                                            },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } ->
+                                                strip_loop(bytes, position + 2u64, false, false, false, move pushed)
+                                        },
+                                    false -> strip_loop(bytes, position + 1u64, false, true, false, move output)
+                                },
+                            false ->
+                                match in_string {
+                                    true ->
+                                        match current_byte == 92u8 && position + 1u64 < bytes.length {
+                                            true ->
+                                                match |page_arena|::arena_push_slice(move output, @bytes[position..(position + 2u64)]) {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                        |page_arena|::arena_close(move kept);
+                                                        |page_arena|::ArenaOpenOutcome::Failed
+                                                    },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } ->
+                                                        strip_loop(bytes, position + 2u64, false, false, true, move pushed)
+                                                },
+                                            false ->
+                                                match |page_arena|::arena_push_byte(move output, current_byte) {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                        |page_arena|::arena_close(move kept);
+                                                        |page_arena|::ArenaOpenOutcome::Failed
+                                                    },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } ->
+                                                        strip_loop(bytes, position + 1u64, false, false, current_byte != 34u8, move pushed)
+                                                }
+                                        },
+                                    false ->
+                                        match current_byte == 47u8 && position + 1u64 < bytes.length && bytes[position + 1u64] == 47u8 {
+                                            true -> strip_loop(bytes, position + 2u64, true, false, false, move output),
+                                            false ->
+                                                match current_byte == 47u8 && position + 1u64 < bytes.length && bytes[position + 1u64] == 42u8 {
+                                                    true -> strip_loop(bytes, position + 2u64, false, true, false, move output),
+                                                    false ->
+                                                        match |page_arena|::arena_push_byte(move output, current_byte) {
+                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                                |page_arena|::arena_close(move kept);
+                                                                |page_arena|::ArenaOpenOutcome::Failed
+                                                            },
+                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } ->
+                                                                strip_loop(bytes, position + 1u64, false, false, current_byte == 34u8, move pushed)
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_catalog_and_rules_strict(
+    rules_bytes: @[u8],
+    catalog_bytes: @[u8]
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition run_inventory_audit(rules_bytes, catalog_bytes, @rules_bytes[0..0], false, false) {
+        InventoryAuditOutcome::Failed -> false,
+        InventoryAuditOutcome::Ready { json_arena } -> {
+            |page_arena|::arena_close(move json_arena);
+            true
+        }
+    }
+}
+
+public machine validate_catalog_rules_and_rust_strict(
+    rules_bytes: @[u8],
+    catalog_bytes: @[u8],
+    rust_selections_bytes: @[u8]
+) -> bool8
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition run_inventory_audit(rules_bytes, catalog_bytes, rust_selections_bytes, true, false) {
+        InventoryAuditOutcome::Failed -> false,
+        InventoryAuditOutcome::Ready { json_arena } -> {
+            |page_arena|::arena_close(move json_arena);
+            true
+        }
+    }
+}
+
+public machine validate_and_emit_optimization_inventory(
+    rules_bytes: @[u8],
+    catalog_bytes: @[u8],
+    rust_selections_bytes: @[u8]
+) -> |page_arena|::ArenaOpenOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition run_inventory_audit(rules_bytes, catalog_bytes, rust_selections_bytes, true, true) {
+        InventoryAuditOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        InventoryAuditOutcome::Ready { json_arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move json_arena }
+    }
+}
+
+machine run_inventory_audit(
+    rules_bytes: @[u8],
+    catalog_bytes: @[u8],
+    rust_selections_bytes: @[u8],
+    verify_rust_selections: bool8,
+    emit_inventory_json: bool8
+) -> InventoryAuditOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let pool_reserve: u64 = match rules_bytes.length == 0u64 {
+        true -> 1u64,
+        false -> rules_bytes.length
+    };
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> InventoryAuditOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list as rule_names } ->
+            match |page_arena|::open_arena(EXPECTED_CATALOG_RULES) {
+                |page_arena|::ArenaOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move rule_names);
+                    InventoryAuditOutcome::Failed
+                },
+                |page_arena|::ArenaOpenOutcome::Ready { arena as rule_phases } ->
+                    match |page_arena|::open_arena(EXPECTED_CATALOG_RULES) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::text_list_close(move rule_names);
+                            |page_arena|::arena_close(move rule_phases);
+                            InventoryAuditOutcome::Failed
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as rule_defaults } ->
+                            match |page_arena|::open_arena(pool_reserve) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::text_list_close(move rule_names);
+                                    |page_arena|::arena_close(move rule_phases);
+                                    |page_arena|::arena_close(move rule_defaults);
+                                    InventoryAuditOutcome::Failed
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as name_pool } ->
+                                    match |page_arena|::text_list_open() {
+                                        |page_arena|::TextListOpenOutcome::Failed -> {
+                                            |page_arena|::text_list_close(move rule_names);
+                                            |page_arena|::arena_close(move rule_phases);
+                                            |page_arena|::arena_close(move rule_defaults);
+                                            |page_arena|::arena_close(move name_pool);
+                                            InventoryAuditOutcome::Failed
+                                        },
+                                        |page_arena|::TextListOpenOutcome::Ready { list as rule_applicabilities } ->
+                                            parse_and_cross_check(
+                                                rules_bytes,
+                                                catalog_bytes,
+                                                rust_selections_bytes,
+                                                verify_rust_selections,
+                                                emit_inventory_json,
+                                                ParsedRules {
+                                                    names: move rule_names,
+                                                    phases: move rule_phases,
+                                                    defaults: move rule_defaults,
+                                                    name_pool: move name_pool,
+                                                    applicabilities: move rule_applicabilities
+                                                }
+                                            )
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine close_parsed_rules(
+        parsed: ParsedRules
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        |page_arena|::text_list_close(move parsed.names);
+        |page_arena|::arena_close(move parsed.phases);
+        |page_arena|::arena_close(move parsed.defaults);
+        |page_arena|::arena_close(move parsed.name_pool);
+        |page_arena|::text_list_close(move parsed.applicabilities);
+    }
+
+    machine parse_and_cross_check(
+        rules_bytes: @[u8],
+        catalog_bytes: @[u8],
+        rust_selections_bytes: @[u8],
+        verify_rust_selections: bool8,
+        emit_inventory_json: bool8,
+        initial_rules: ParsedRules
+    ) -> InventoryAuditOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition parse_rules_table(rules_bytes, 0u64, 0u64, move initial_rules) {
+            ParsedRulesOutcome::Failed -> InventoryAuditOutcome::Failed,
+            ParsedRulesOutcome::Ready { parsed } -> {
+                let parsed_count: u64 = |page_arena|::text_list_count(@parsed.names);
+                let catalog_valid: bool8 = match parsed_count == EXPECTED_CATALOG_RULES {
+                    false -> false,
+                    true ->
+                        match strip_omega_comments(catalog_bytes) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> false,
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as stripped_arena } -> {
+                                let stripped_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@stripped_arena.run);
+                                let stripped_used: u64 = |page_arena|::minimum_u64(stripped_arena.used_bytes, stripped_full.length);
+                                let checked: bool8 = verify_catalog_declarations(
+                                    @stripped_full[0..stripped_used],
+                                    @parsed.names,
+                                    @parsed.phases,
+                                    @parsed.defaults,
+                                    @parsed.name_pool
+                                );
+                                |page_arena|::arena_close(move stripped_arena);
+                                checked
+                            }
+                        }
+                };
+                let rust_valid: bool8 = match catalog_valid {
+                    false -> false,
+                    true ->
+                        match verify_rust_selections {
+                            false -> true,
+                            true -> verify_rust_optimization_selections(rust_selections_bytes, @parsed.names, @parsed.phases, @parsed.defaults)
+                        }
+                };
+                let audit_outcome: InventoryAuditOutcome = finalize_audit_outcome(
+                    rust_valid,
+                    emit_inventory_json,
+                    @parsed.names,
+                    @parsed.phases,
+                    @parsed.defaults,
+                    @parsed.applicabilities
+                );
+                close_parsed_rules(move parsed);
+                audit_outcome
+            }
+        }
+
+        machine finalize_audit_outcome(
+            rust_valid: bool8,
+            emit_inventory_json: bool8,
+            rule_names: @|page_arena|::TextList,
+            phases: @|page_arena|::PageArena,
+            defaults: @|page_arena|::PageArena,
+            applicabilities: @|page_arena|::TextList
+        ) -> InventoryAuditOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition !rust_valid {
+                true -> InventoryAuditOutcome::Failed,
+                false ->
+                    match emit_inventory_json {
+                        false ->
+                            match |page_arena|::open_arena(1u64) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> InventoryAuditOutcome::Failed,
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as placeholder_arena } ->
+                                    InventoryAuditOutcome::Ready { json_arena: move placeholder_arena }
+                            },
+                        true ->
+                            match build_optimization_inventory_json(rule_names, phases, defaults, applicabilities) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> InventoryAuditOutcome::Failed,
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as ready_json_arena } ->
+                                    InventoryAuditOutcome::Ready { json_arena: move ready_json_arena }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine parse_rules_table(
+        bytes: @[u8],
+        offset: u64,
+        stage: u64,
+        state: ParsedRules
+    ) -> ParsedRulesOutcome
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset >= bytes.length {
+            true ->
+                match stage == 2u64 {
+                    true -> ParsedRulesOutcome::Ready { parsed: move state },
+                    false -> {
+                        close_parsed_rules(move state);
+                        ParsedRulesOutcome::Failed
+                    }
+                },
+            false -> {
+                let newline_pos: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
+                let line_end: u64 = match newline_pos > offset && bytes[newline_pos - 1u64] == 13u8 {
+                    true -> newline_pos - 1u64,
+                    false -> newline_pos
+                };
+                let next_offset: u64 = match newline_pos < bytes.length {
+                    true -> newline_pos + 1u64,
+                    false -> bytes.length
+                };
+                match step_rules_table_line(@bytes[offset..line_end], stage, move state) {
+                    StepRulesLineOutcome::Failed -> ParsedRulesOutcome::Failed,
+                    StepRulesLineOutcome::Next { next_stage, state as next_state } -> parse_rules_table(bytes, next_offset, next_stage, move next_state)
+                }
+            }
+        }
+    }
+
+    machine step_rules_table_line(
+        line_bytes: @[u8],
+        stage: u64,
+        state: ParsedRules
+    ) -> StepRulesLineOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let trimmed_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line_bytes);
+        let trim_end: u64 = |page_arena|::minimum_u64(trimmed_span.end, line_bytes.length);
+        let trim_start: u64 = |page_arena|::minimum_u64(trimmed_span.start, trim_end);
+        let line: @[u8] = @line_bytes[trim_start..trim_end];
+        transition line.length == 0u64 || line[0] != 124u8 {
+            true -> StepRulesLineOutcome::Next { next_stage: stage, state: move state },
+            false ->
+                match stage {
+                    0u64 ->
+                        match |byte_text|::bytes_equal(line, "| Exact rule | Phase | Applicability | Status | Rollback | Owner review |") {
+                            true -> StepRulesLineOutcome::Next { next_stage: 1u64, state: move state },
+                            false -> {
+                                close_parsed_rules(move state);
+                                StepRulesLineOutcome::Failed
+                            }
+                        },
+                    1u64 ->
+                        match |byte_text|::bytes_equal(line, "| --- | --- | --- | --- | --- | --- |") {
+                            true -> StepRulesLineOutcome::Next { next_stage: 2u64, state: move state },
+                            false -> {
+                                close_parsed_rules(move state);
+                                StepRulesLineOutcome::Failed
+                            }
+                        },
+                    _ ->
+                        match parse_single_rule_row(line, move state) {
+                            ParsedRulesOutcome::Failed -> StepRulesLineOutcome::Failed,
+                            ParsedRulesOutcome::Ready { parsed as next_state } -> StepRulesLineOutcome::Next { next_stage: 2u64, state: move next_state }
+                        }
+                }
+        }
+    }
+
+    machine parse_single_rule_row(
+        line: @[u8],
+        state: ParsedRules
+    ) -> ParsedRulesOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        // Expect exact: | `<name>` | <Phase> | <Applicability> | <Default|Experimental> | `--disable-optimization <name>` | Required |
+        transition !|byte_text|::starts_with(line, "| `") || line.length < 3u64 {
+            true -> {
+                close_parsed_rules(move state);
+                ParsedRulesOutcome::Failed
+            },
+            false -> {
+                let name_end: u64 = |byte_text|::find_subslice(line, "` | ", 3u64);
+                match name_end >= line.length || line.length - name_end < 4u64 {
+                    true -> {
+                        close_parsed_rules(move state);
+                        ParsedRulesOutcome::Failed
+                    },
+                    false -> {
+                        let rule_name: @[u8] = @line[3..name_end];
+                        let after_name: u64 = name_end + 4u64;
+                        let phase_end: u64 = |byte_text|::find_subslice(line, " | ", after_name);
+                        match phase_end >= line.length || line.length - phase_end < 3u64 {
+                            true -> {
+                                close_parsed_rules(move state);
+                                ParsedRulesOutcome::Failed
+                            },
+                            false -> {
+                                let phase_name: @[u8] = @line[after_name..phase_end];
+                                let phase_code: u8 = phase_code_from_name(phase_name);
+                                let after_phase: u64 = phase_end + 3u64;
+                                let applicability_end: u64 = |byte_text|::find_subslice(line, " | ", after_phase);
+                                match phase_code == 255u8 || applicability_end >= line.length || line.length - applicability_end < 3u64 {
+                                    true -> {
+                                        close_parsed_rules(move state);
+                                        ParsedRulesOutcome::Failed
+                                    },
+                                    false -> {
+                                        let applicability: @[u8] = @line[after_phase..applicability_end];
+                                        let valid_applicability: bool8 = |byte_text|::bytes_equal(applicability, "Target-independent") || |byte_text|::bytes_equal(
+                                            applicability,
+                                            "x86-64"
+                                        ) || |byte_text|::bytes_equal(applicability, "x86-64 and AArch64");
+                                        let after_applicability: u64 = applicability_end + 3u64;
+                                        let status_end: u64 = |byte_text|::find_subslice(line, " | `--disable-optimization ", after_applicability);
+                                        match !valid_applicability || status_end >= line.length || line.length - status_end < 27u64 {
+                                            true -> {
+                                                close_parsed_rules(move state);
+                                                ParsedRulesOutcome::Failed
+                                            },
+                                            false -> {
+                                                let status_slice: @[u8] = @line[after_applicability..status_end];
+                                                let is_default: bool8 = |byte_text|::bytes_equal(status_slice, "Default");
+                                                let is_experimental: bool8 = |byte_text|::bytes_equal(status_slice, "Experimental");
+                                                let rollback_start: u64 = status_end + 27u64;
+                                                let rollback_end: u64 = |byte_text|::find_subslice(line, "` | Required |", rollback_start);
+                                                match !(is_default || is_experimental) || rollback_end >= line.length || line.length - rollback_end != 14u64 {
+                                                    true -> {
+                                                        close_parsed_rules(move state);
+                                                        ParsedRulesOutcome::Failed
+                                                    },
+                                                    false -> {
+                                                        let rollback_name: @[u8] = @line[rollback_start..rollback_end];
+                                                        match !|byte_text|::bytes_equal(rollback_name, rule_name) {
+                                                            true -> {
+                                                                close_parsed_rules(move state);
+                                                                ParsedRulesOutcome::Failed
+                                                            },
+                                                            false -> append_parsed_rule(rule_name, phase_code, is_default, applicability, move state)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_parsed_rule(
+        rule_name: @[u8],
+        phase_code: u8,
+        is_default: bool8,
+        applicability: @[u8],
+        state: ParsedRules
+    ) -> ParsedRulesOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let default_byte: u8 = match is_default {
+            true -> 1u8,
+            false -> 0u8
+        };
+        transition |page_arena|::text_list_push(move state.names, rule_name) {
+            |page_arena|::TextListOutcome::Failed { list as kept_names } -> {
+                |page_arena|::text_list_close(move kept_names);
+                |page_arena|::arena_close(move state.phases);
+                |page_arena|::arena_close(move state.defaults);
+                |page_arena|::arena_close(move state.name_pool);
+                |page_arena|::text_list_close(move state.applicabilities);
+                ParsedRulesOutcome::Failed
+            },
+            |page_arena|::TextListOutcome::Ready { list as next_names } ->
+                match |page_arena|::arena_push_byte(move state.phases, phase_code) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_phases } -> {
+                        |page_arena|::text_list_close(move next_names);
+                        |page_arena|::arena_close(move kept_phases);
+                        |page_arena|::arena_close(move state.defaults);
+                        |page_arena|::arena_close(move state.name_pool);
+                        |page_arena|::text_list_close(move state.applicabilities);
+                        ParsedRulesOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_phases } ->
+                        match |page_arena|::arena_push_byte(move state.defaults, default_byte) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept_defaults } -> {
+                                |page_arena|::text_list_close(move next_names);
+                                |page_arena|::arena_close(move next_phases);
+                                |page_arena|::arena_close(move kept_defaults);
+                                |page_arena|::arena_close(move state.name_pool);
+                                |page_arena|::text_list_close(move state.applicabilities);
+                                ParsedRulesOutcome::Failed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as next_defaults } ->
+                                match |page_arena|::arena_push_slice(move state.name_pool, rule_name) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_pool } -> {
+                                        |page_arena|::text_list_close(move next_names);
+                                        |page_arena|::arena_close(move next_phases);
+                                        |page_arena|::arena_close(move next_defaults);
+                                        |page_arena|::arena_close(move kept_pool);
+                                        |page_arena|::text_list_close(move state.applicabilities);
+                                        ParsedRulesOutcome::Failed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_pool } ->
+                                        match |page_arena|::text_list_push(move state.applicabilities, applicability) {
+                                            |page_arena|::TextListOutcome::Failed { list as kept_applicabilities } -> {
+                                                |page_arena|::text_list_close(move next_names);
+                                                |page_arena|::arena_close(move next_phases);
+                                                |page_arena|::arena_close(move next_defaults);
+                                                |page_arena|::arena_close(move next_pool);
+                                                |page_arena|::text_list_close(move kept_applicabilities);
+                                                ParsedRulesOutcome::Failed
+                                            },
+                                            |page_arena|::TextListOutcome::Ready { list as next_applicabilities } ->
+                                                ParsedRulesOutcome::Ready {
+                                                    parsed: ParsedRules {
+                                                        names: move next_names,
+                                                        phases: move next_phases,
+                                                        defaults: move next_defaults,
+                                                        name_pool: move next_pool,
+                                                        applicabilities: move next_applicabilities
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine verify_catalog_declarations(
+        stripped: @[u8],
+        rule_names: @|page_arena|::TextList,
+        rule_phases: @|page_arena|::PageArena,
+        rule_defaults: @|page_arena|::PageArena,
+        name_pool: @|page_arena|::PageArena
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pool_slice: @[u8] = arena_slice(name_pool);
+        let header_ok: bool8 = check_const_decl(stripped, "OPT_COUNT", "u64 = 77u64") && check_const_decl(stripped, "OPT_NONE", "u8 = 0u8") && check_const_decl(
+            stripped,
+            "OPT_PHASE_PSI",
+            "u8 = 0u8"
+        ) && check_const_decl(stripped, "OPT_PHASE_TARGET_OPERATIONS", "u8 = 2u8") && check_const_decl(stripped, "OPT_PHASE_SELECTED_LOWERING", "u8 = 3u8")
+            && check_const_decl(stripped, "OPT_PHASE_PRE_ALLOCATION", "u8 = 4u8") && check_const_decl(stripped, "OPT_PHASE_ALLOCATION_RECOVERY", "u8 = 5u8")
+            && check_const_decl(stripped, "OPT_PHASE_POST_ALLOCATION_MACHINE", "u8 = 6u8") && check_const_decl(
+            stripped,
+            "OPT_PHASE_FUNCTION_RELATIVE_LAYOUT",
+            "u8 = 7u8"
+        );
+
+        header_ok && check_computed_masks(stripped, rule_phases, rule_defaults) && check_name_pool_decl(stripped, pool_slice) && check_all_rule_consts(
+            stripped,
+            rule_names,
+            0u64
+        ) && check_array_tables(stripped, rule_names, rule_phases) && check_no_duplicate_or_extra_consts(stripped, rule_names)
+    }
+
+    machine arena_slice(
+        arena: @|page_arena|::PageArena
+    ) -> @[u8]
+        reaches none {
+        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+        let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
+        @full[0..used]
+    }
+
+    machine list_item(
+        list: @|page_arena|::TextList,
+        slot_index: u64
+    ) -> @[u8]
+        reaches none {
+        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+        let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
+        let span_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+        let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
+        @backing[span_start..span_end]
+    }
+
+    machine find_const_decl(
+        stripped: @[u8],
+        const_name: @[u8]
+    ) -> @[u8]
+        reaches none {
+        // Searches for declaration `const <const_name>:` outside strings and returns RHS up to `;` after `=`.
+        search_const_at(stripped, const_name, 0u64, false)
+
+        machine is_ident_boundary_before(
+            bytes: @[u8],
+            position: u64
+        ) -> bool8
+            requires position <= bytes.length
+            reaches none {
+            transition position == 0u64 {
+                true -> true,
+                false -> {
+                    let prev_byte: u8 = bytes[position - 1u64];
+                    prev_byte == 32u8 || prev_byte == 9u8 || prev_byte == 10u8 || prev_byte == 13u8 || prev_byte == 59u8 || prev_byte == 125u8
+                }
+            }
+        }
+
+        machine search_const_at(
+            bytes: @[u8],
+            const_name: @[u8],
+            offset: u64,
+            in_string: bool8
+        ) -> @[u8]
+            requires offset <= bytes.length
+            terminates by bytes.length - offset
+            reaches none {
+            transition offset >= bytes.length {
+                true -> @bytes[0..0],
+                false -> {
+                    let byte_value: u8 = bytes[offset];
+                    match in_string {
+                        true ->
+                            match byte_value == 92u8 && offset + 1u64 < bytes.length {
+                                true -> search_const_at(bytes, const_name, offset + 2u64, true),
+                                false -> search_const_at(bytes, const_name, offset + 1u64, byte_value != 34u8)
+                            },
+                        false ->
+                            match byte_value == 34u8 {
+                                true -> search_const_at(bytes, const_name, offset + 1u64, true),
+                                false ->
+                                    match bytes.length - offset >= 6u64 && is_ident_boundary_before(bytes, offset) && |byte_text|::bytes_equal(
+                                            @bytes[offset..(offset + 6u64)],
+                                            "const "
+                                        ) {
+                                        false -> search_const_at(bytes, const_name, offset + 1u64, false),
+                                        true -> {
+                                            let after_const: u64 = offset + 6u64;
+                                            let rest_tail: @[u8] = @bytes[after_const..bytes.length];
+                                            match const_name.length < rest_tail.length && rest_tail[const_name.length] == 58u8 && |byte_text|::bytes_equal(
+                                                    @rest_tail[0..const_name.length],
+                                                    const_name
+                                                ) {
+                                                false -> search_const_at(bytes, const_name, after_const, false),
+                                                true -> {
+                                                    let after_colon: u64 = const_name.length + 1u64;
+                                                    match after_colon > rest_tail.length {
+                                                        true -> @bytes[0..0],
+                                                        false -> {
+                                                            let semi_pos: u64 = find_semicolon_after_assign(rest_tail, after_colon, false, false);
+                                                            match semi_pos < rest_tail.length && semi_pos >= after_colon {
+                                                                false -> @bytes[0..0],
+                                                                true -> {
+                                                                    let initializer_text: @[u8] = @rest_tail[after_colon..semi_pos];
+                                                                    let trimmed_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(initializer_text);
+                                                                    let trimmed_end: u64 = |page_arena|::minimum_u64(trimmed_span.end, initializer_text.length);
+                                                                    let trimmed_start: u64 = |page_arena|::minimum_u64(trimmed_span.start, trimmed_end);
+                                                                    @initializer_text[trimmed_start..trimmed_end]
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine find_semicolon_after_assign(
+            bytes: @[u8],
+            position: u64,
+            in_string: bool8,
+            seen_assign: bool8
+        ) -> u64
+            requires position <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> bytes.length,
+                false -> {
+                    let byte_value: u8 = bytes[position];
+                    match in_string {
+                        true ->
+                            match byte_value == 92u8 && position + 1u64 < bytes.length {
+                                true -> find_semicolon_after_assign(bytes, position + 2u64, true, seen_assign),
+                                false -> find_semicolon_after_assign(bytes, position + 1u64, byte_value != 34u8, seen_assign)
+                            },
+                        false ->
+                            match byte_value == 59u8 && seen_assign {
+                                true -> position,
+                                false -> {
+                                    let next_seen_assign: bool8 = seen_assign || byte_value == 61u8;
+                                    find_semicolon_after_assign(bytes, position + 1u64, byte_value == 34u8, next_seen_assign)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_no_duplicate_or_extra_consts(
+        stripped: @[u8],
+        rule_names: @|page_arena|::TextList
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        scan_decl_consts(stripped, rule_names, 0u64, false, 0u128, 0u64)
+
+        machine is_boundary_before(
+            bytes: @[u8],
+            position: u64
+        ) -> bool8
+            requires position <= bytes.length
+            reaches none {
+            transition position == 0u64 {
+                true -> true,
+                false -> {
+                    let prev_byte: u8 = bytes[position - 1u64];
+                    prev_byte == 32u8 || prev_byte == 9u8 || prev_byte == 10u8 || prev_byte == 13u8 || prev_byte == 59u8 || prev_byte == 125u8
+                }
+            }
+        }
+
+        machine fixed_const_slot(
+            const_name: @[u8]
+        ) -> u64
+            reaches none {
+            match |byte_text|::bytes_equal(const_name, "OPT_COUNT") {
+                true -> 0u64,
+                false ->
+                    match |byte_text|::bytes_equal(const_name, "OPT_ALL_MASK") {
+                        true -> 1u64,
+                        false ->
+                            match |byte_text|::bytes_equal(const_name, "OPT_DEFAULT_ENABLED_MASK") {
+                                true -> 2u64,
+                                false ->
+                                    match |byte_text|::bytes_equal(const_name, "OPT_NONE") {
+                                        true -> 3u64,
+                                        false ->
+                                            match |byte_text|::bytes_equal(const_name, "OPT_PHASE_PSI") {
+                                                true -> 4u64,
+                                                false ->
+                                                    match |byte_text|::bytes_equal(const_name, "OPT_PHASE_TARGET_OPERATIONS") {
+                                                        true -> 5u64,
+                                                        false ->
+                                                            match |byte_text|::bytes_equal(const_name, "OPT_PHASE_SELECTED_LOWERING") {
+                                                                true -> 6u64,
+                                                                false ->
+                                                                    match |byte_text|::bytes_equal(const_name, "OPT_PHASE_PRE_ALLOCATION") {
+                                                                        true -> 7u64,
+                                                                        false ->
+                                                                            match |byte_text|::bytes_equal(const_name, "OPT_PHASE_ALLOCATION_RECOVERY") {
+                                                                                true -> 8u64,
+                                                                                false ->
+                                                                                    match |byte_text|::bytes_equal(
+                                                                                            const_name,
+                                                                                            "OPT_PHASE_POST_ALLOCATION_MACHINE"
+                                                                                        ) {
+                                                                                        true -> 9u64,
+                                                                                        false ->
+                                                                                            match |byte_text|::bytes_equal(
+                                                                                                    const_name,
+                                                                                                    "OPT_PHASE_FUNCTION_RELATIVE_LAYOUT"
+                                                                                                ) {
+                                                                                                true -> 10u64,
+                                                                                                false -> fixed_const_slot_masks(const_name)
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+
+            machine fixed_const_slot_masks(
+                const_name: @[u8]
+            ) -> u64
+                reaches none {
+                match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_PSI") {
+                    true -> 11u64,
+                    false ->
+                        match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_TARGET_OPERATIONS") {
+                            true -> 12u64,
+                            false ->
+                                match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_SELECTED_LOWERING") {
+                                    true -> 13u64,
+                                    false ->
+                                        match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_PRE_ALLOCATION") {
+                                            true -> 14u64,
+                                            false ->
+                                                match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_ALLOCATION_RECOVERY") {
+                                                    true -> 15u64,
+                                                    false ->
+                                                        match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_POST_ALLOCATION_MACHINE") {
+                                                            true -> 16u64,
+                                                            false ->
+                                                                match |byte_text|::bytes_equal(const_name, "OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT") {
+                                                                    true -> 17u64,
+                                                                    false ->
+                                                                        match |byte_text|::bytes_equal(const_name, "OPT_POST_TERMINAL_MASK") {
+                                                                            true -> 18u64,
+                                                                            false -> fixed_const_slot_tables(const_name)
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+
+            machine fixed_const_slot_tables(
+                const_name: @[u8]
+            ) -> u64
+                reaches none {
+                match |byte_text|::bytes_equal(const_name, "OPT_NAME_POOL_LEN") {
+                    true -> 19u64,
+                    false ->
+                        match |byte_text|::bytes_equal(const_name, "OPT_NAME_POOL") {
+                            true -> 20u64,
+                            false ->
+                                match |byte_text|::bytes_equal(const_name, "OPT_NAME_START") {
+                                    true -> 21u64,
+                                    false ->
+                                        match |byte_text|::bytes_equal(const_name, "OPT_NAME_LEN") {
+                                            true -> 22u64,
+                                            false ->
+                                                match |byte_text|::bytes_equal(const_name, "OPT_PHASE_TABLE") {
+                                                    true -> 23u64,
+                                                    false ->
+                                                        match |byte_text|::bytes_equal(const_name, "OPT_PSI_TAG_TABLE") {
+                                                            true -> 24u64,
+                                                            false ->
+                                                                match |byte_text|::bytes_equal(const_name, "PSI_TO_OPT_TABLE") {
+                                                                    true -> 25u64,
+                                                                    false -> 255u64
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+
+        machine find_rule_const_slot(
+            const_name: @[u8],
+            rule_names: @|page_arena|::TextList,
+            rule_index: u64
+        ) -> u64
+            requires rule_index <= EXPECTED_CATALOG_RULES
+            terminates by EXPECTED_CATALOG_RULES - rule_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let count: u64 = |page_arena|::text_list_count(rule_names);
+            transition rule_index >= count || rule_index >= EXPECTED_CATALOG_RULES {
+                true -> 255u64,
+                false -> {
+                    let rule_name: @[u8] = list_item(rule_names, rule_index);
+                    let reserve_size: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(rule_name.length, rule_name.length), 16u64);
+                    match |page_arena|::open_arena(reserve_size) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> 255u64,
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as name_arena } ->
+                            match build_rule_const_name(move name_arena, rule_name, 0u64) {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                    |page_arena|::arena_close(move kept);
+                                    255u64
+                                },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as built_name } -> {
+                                    let matched: bool8 = |byte_text|::bytes_equal(const_name, arena_slice(@built_name));
+                                    |page_arena|::arena_close(move built_name);
+                                    match matched {
+                                        true -> 26u64 + rule_index,
+                                        false -> find_rule_const_slot(const_name, rule_names, rule_index + 1u64)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine find_const_end(
+            bytes: @[u8],
+            position: u64,
+            in_string: bool8,
+            seen_assign: bool8
+        ) -> u64
+            requires position <= bytes.length
+            ensures position <= result, result <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> bytes.length,
+                false -> {
+                    let byte_value: u8 = bytes[position];
+                    match in_string {
+                        true ->
+                            match byte_value == 92u8 && position + 1u64 < bytes.length {
+                                true -> find_const_end(bytes, position + 2u64, true, seen_assign),
+                                false -> find_const_end(bytes, position + 1u64, byte_value != 34u8, seen_assign)
+                            },
+                        false ->
+                            match byte_value == 59u8 && seen_assign {
+                                true -> position + 1u64,
+                                false -> {
+                                    let next_seen_assign: bool8 = seen_assign || byte_value == 61u8;
+                                    find_const_end(bytes, position + 1u64, byte_value == 34u8, next_seen_assign)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine scan_decl_consts(
+            bytes: @[u8],
+            rule_names: @|page_arena|::TextList,
+            offset: u64,
+            in_string: bool8,
+            seen_mask: u128,
+            seen_count: u64
+        ) -> bool8
+            requires offset <= bytes.length, seen_count <= 103u64
+            terminates by bytes.length - offset
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition offset >= bytes.length {
+                true -> seen_count == 103u64,
+                false -> {
+                    let byte_value: u8 = bytes[offset];
+                    match in_string {
+                        true ->
+                            match byte_value == 92u8 && offset + 1u64 < bytes.length {
+                                true -> scan_decl_consts(bytes, rule_names, offset + 2u64, true, seen_mask, seen_count),
+                                false -> scan_decl_consts(bytes, rule_names, offset + 1u64, byte_value != 34u8, seen_mask, seen_count)
+                            },
+                        false ->
+                            match byte_value == 34u8 {
+                                true -> scan_decl_consts(bytes, rule_names, offset + 1u64, true, seen_mask, seen_count),
+                                false ->
+                                    match bytes.length - offset >= 6u64 && is_boundary_before(bytes, offset) && |byte_text|::bytes_equal(
+                                            @bytes[offset..(offset + 6u64)],
+                                            "const "
+                                        ) {
+                                        false -> scan_decl_consts(bytes, rule_names, offset + 1u64, false, seen_mask, seen_count),
+                                        true -> {
+                                            let name_start: u64 = offset + 6u64;
+                                            let colon_pos: u64 = |byte_text|::find_byte(bytes, 58u8, name_start);
+                                            match colon_pos <= name_start || colon_pos >= bytes.length {
+                                                true -> false,
+                                                false -> {
+                                                    let untrimmed_name: @[u8] = @bytes[name_start..colon_pos];
+                                                    let name_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(untrimmed_name);
+                                                    let name_end: u64 = |page_arena|::minimum_u64(name_span.end, untrimmed_name.length);
+                                                    let trim_name_start: u64 = |page_arena|::minimum_u64(name_span.start, name_end);
+                                                    let const_name: @[u8] = @untrimmed_name[trim_name_start..name_end];
+                                                    let fixed_slot: u64 = fixed_const_slot(const_name);
+                                                    let slot: u64 = match fixed_slot < 255u64 {
+                                                        true -> fixed_slot,
+                                                        false -> find_rule_const_slot(const_name, rule_names, 0u64)
+                                                    };
+                                                    match slot >= 103u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let slot_bit: u128 = 1u128 <<% (slot as u128);
+                                                            match (seen_mask & slot_bit) != 0u128 || seen_count >= 103u64 {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let decl_end: u64 = find_const_end(bytes, colon_pos + 1u64, false, false);
+                                                                    scan_decl_consts(
+                                                                        bytes,
+                                                                        rule_names,
+                                                                        decl_end,
+                                                                        false,
+                                                                        seen_mask | slot_bit,
+                                                                        seen_count + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_const_decl(
+        stripped: @[u8],
+        const_name: @[u8],
+        expected_initializer: @[u8]
+    ) -> bool8
+        reaches none {
+        let actual: @[u8] = find_const_decl(stripped, const_name);
+        actual.length > 0u64 && |byte_text|::bytes_equal(actual, expected_initializer)
+    }
+
+    machine check_computed_masks(
+        stripped: @[u8],
+        rule_phases: @|page_arena|::PageArena,
+        rule_defaults: @|page_arena|::PageArena
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let phases_slice: @[u8] = arena_slice(rule_phases);
+        let defaults_slice: @[u8] = arena_slice(rule_defaults);
+        let all_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 255u8, false, 0u64, 0u128);
+        let default_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 255u8, true, 0u64, 0u128);
+        let psi_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 0u8, false, 0u64, 0u128);
+        let post_mask: u128 = all_mask ^ psi_mask;
+        let target_operations_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 2u8, false, 0u64, 0u128);
+        let selected_lowering_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 3u8, false, 0u64, 0u128);
+        let pre_allocation_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 4u8, false, 0u64, 0u128);
+        let allocation_recovery_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 5u8, false, 0u64, 0u128);
+        let post_allocation_machine_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 6u8, false, 0u64, 0u128);
+        let function_relative_layout_mask: u128 = compute_phase_mask(phases_slice, defaults_slice, 7u8, false, 0u64, 0u128);
+
+        check_u128_decl(stripped, "OPT_ALL_MASK", all_mask) && check_u128_decl(stripped, "OPT_DEFAULT_ENABLED_MASK", default_mask) && check_u128_decl(
+            stripped,
+            "OPT_POST_TERMINAL_MASK",
+            post_mask
+        ) && check_u128_decl(stripped, "OPT_PHASE_MASK_PSI", psi_mask) && check_u128_decl(stripped, "OPT_PHASE_MASK_TARGET_OPERATIONS", target_operations_mask)
+            && check_u128_decl(stripped, "OPT_PHASE_MASK_SELECTED_LOWERING", selected_lowering_mask) && check_u128_decl(
+            stripped,
+            "OPT_PHASE_MASK_PRE_ALLOCATION",
+            pre_allocation_mask
+        ) && check_u128_decl(stripped, "OPT_PHASE_MASK_ALLOCATION_RECOVERY", allocation_recovery_mask) && check_u128_decl(
+            stripped,
+            "OPT_PHASE_MASK_POST_ALLOCATION_MACHINE",
+            post_allocation_machine_mask
+        ) && check_u128_decl(stripped, "OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT", function_relative_layout_mask)
+
+        machine compute_phase_mask(
+            phases: @[u8],
+            defaults: @[u8],
+            wanted_phase: u8,
+            require_default: bool8,
+            index: u64,
+            accumulator: u128
+        ) -> u128
+            requires index <= phases.length
+            terminates by phases.length - index
+            reaches none {
+            transition index >= phases.length || index >= defaults.length {
+                true -> accumulator,
+                false -> {
+                    let phase_match: bool8 = wanted_phase == 255u8 || phases[index] == wanted_phase;
+                    let default_match: bool8 = !require_default || defaults[index] == 1u8;
+                    let tag_num: u128 = (index + 1u64) as u128;
+                    let next_accumulator: u128 = match phase_match && default_match {
+                        true -> accumulator | (1u128 <<% tag_num),
+                        false -> accumulator
+                    };
+                    compute_phase_mask(phases, defaults, wanted_phase, require_default, index + 1u64, next_accumulator)
+                }
+            }
+        }
+
+        machine check_u128_decl(
+            stripped: @[u8],
+            const_name: @[u8],
+            expected_mask: u128
+        ) -> bool8
+            reaches none {
+            let initializer_text: @[u8] = find_const_decl(stripped, const_name);
+            transition !|byte_text|::starts_with(initializer_text, "u128 = ") || !|byte_text|::ends_with(initializer_text, "u128") || initializer_text.length < 11u64 {
+                true -> false,
+                false -> {
+                    let digits: @[u8] = @initializer_text[7..(initializer_text.length - 4u64)];
+                    parse_u128_checked_eq(digits, 0u64, 0u128, expected_mask)
+                }
+            }
+        }
+    }
+
+    machine parse_u128_checked_eq(
+        digits: @[u8],
+        position: u64,
+        accumulator: u128,
+        expected_mask: u128
+    ) -> bool8
+        requires position <= digits.length
+        terminates by digits.length - position
+        reaches none {
+        let max_u128_div_10: u128 = 34028236692093846346337460743176821145u128;
+        let max_u128_mod_10: u128 = 5u128;
+        transition position >= digits.length {
+            true -> position > 0u64 && accumulator == expected_mask,
+            false -> {
+                let digit_byte: u8 = digits[position];
+                match digit_byte >= 48u8 && digit_byte <= 57u8 {
+                    false -> false,
+                    true -> {
+                        let digit_value: u128 = (digit_byte - 48u8) as u128;
+                        let overflows: bool8 = accumulator > max_u128_div_10 || (accumulator == max_u128_div_10 && digit_value > max_u128_mod_10);
+                        match overflows {
+                            true -> false,
+                            false -> parse_u128_checked_eq(digits, position + 1u64, (accumulator *% 10u128) +% digit_value, expected_mask)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_name_pool_decl(
+        stripped: @[u8],
+        pool_slice: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pool_length_rhs: @[u8] = find_const_decl(stripped, "OPT_NAME_POOL_LEN");
+        let pool_rhs: @[u8] = find_const_decl(stripped, "OPT_NAME_POOL");
+        transition |page_arena|::open_arena(64u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let expected_pool_length: |page_arena|::ArenaGrowOutcome = push_u64_suffix(
+                    |page_arena|::arena_push_slice(move arena, "u64 = "),
+                    pool_slice.length,
+                    "u64"
+                );
+                let pool_length_ok: bool8 = match expected_pool_length {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as pool_length_arena } -> {
+                        let matched: bool8 = |byte_text|::bytes_equal(pool_length_rhs, arena_slice(@pool_length_arena));
+                        |page_arena|::arena_close(move pool_length_arena);
+                        matched
+                    }
+                };
+                match !pool_length_ok {
+                    true -> false,
+                    false -> verify_pool_type_and_contents(pool_rhs, pool_slice)
+                }
+            }
+        }
+
+        machine verify_pool_type_and_contents(
+            pool_rhs: @[u8],
+            pool_slice: @[u8]
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::open_arena(64u64) {
+                |page_arena|::ArenaOpenOutcome::Failed -> false,
+                |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                    let expected_prefix_grow: |page_arena|::ArenaGrowOutcome = push_u64_suffix(
+                        |page_arena|::arena_push_slice(move arena, "[u8; "),
+                        pool_slice.length,
+                        "] = \""
+                    );
+                    match expected_prefix_grow {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                            |page_arena|::arena_close(move kept);
+                            false
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as prefix_arena } -> {
+                            let expected_prefix: @[u8] = arena_slice(@prefix_arena);
+                            let required_total: u64 = |page_arena|::checked_add_u64(
+                                expected_prefix.length,
+                                |page_arena|::checked_add_u64(pool_slice.length, 1u64)
+                            );
+                            let matched: bool8 = pool_rhs.length == required_total && pool_rhs.length >= 1u64 && expected_prefix.length <= pool_rhs.length - 1u64
+                                && |byte_text|::starts_with(pool_rhs, expected_prefix) && pool_rhs[pool_rhs.length - 1u64] == 34u8 && |byte_text|::bytes_equal(
+                                @pool_rhs[expected_prefix.length..(pool_rhs.length - 1u64)],
+                                pool_slice
+                            );
+                            |page_arena|::arena_close(move prefix_arena);
+                            matched
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_u64_suffix(
+        outcome: |page_arena|::ArenaGrowOutcome,
+        number_value: u64,
+        suffix: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
+                match |page_arena|::arena_push_u64_decimal(move ready, number_value) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as numbered } -> |page_arena|::arena_push_slice(move numbered, suffix)
+                }
+        }
+    }
+
+    machine check_all_rule_consts(
+        stripped: @[u8],
+        rule_names: @|page_arena|::TextList,
+        rule_index: u64
+    ) -> bool8
+        requires rule_index <= EXPECTED_CATALOG_RULES
+        terminates by EXPECTED_CATALOG_RULES - rule_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let count: u64 = |page_arena|::text_list_count(rule_names);
+        transition rule_index >= count || rule_index >= EXPECTED_CATALOG_RULES {
+            true -> rule_index == EXPECTED_CATALOG_RULES && count == EXPECTED_CATALOG_RULES,
+            false -> {
+                let rule_name: @[u8] = list_item(rule_names, rule_index);
+                match check_single_rule_const(stripped, rule_name, rule_index + 1u64) {
+                    false -> false,
+                    true -> check_all_rule_consts(stripped, rule_names, rule_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_single_rule_const(
+        stripped: @[u8],
+        rule_name: @[u8],
+        tag_number: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let name_reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(rule_name.length, rule_name.length), 16u64);
+        transition |page_arena|::open_arena(name_reserve) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as const_name_arena } ->
+                match build_rule_const_name(move const_name_arena, rule_name, 0u64) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as key_arena } -> {
+                        let initializer_text: @[u8] = find_const_decl(stripped, arena_slice(@key_arena));
+                        |page_arena|::arena_close(move key_arena);
+                        match |page_arena|::open_arena(32u64) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> false,
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as expected_arena } ->
+                                match push_u64_suffix(|page_arena|::arena_push_slice(move expected_arena, "u8 = "), tag_number, "u8") {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        false
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as expected_initializer } -> {
+                                        let matched: bool8 = |byte_text|::bytes_equal(initializer_text, arena_slice(@expected_initializer));
+                                        |page_arena|::arena_close(move expected_initializer);
+                                        matched
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine build_rule_const_name(
+        arena: |page_arena|::PageArena,
+        rule_name: @[u8],
+        position: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires position <= rule_name.length
+        terminates by rule_name.length - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match position == 0u64 {
+            true ->
+                match |page_arena|::arena_push_slice(move arena, "OPT") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as seeded } -> step_const_letters(move seeded, rule_name, 0u64)
+                },
+            false -> step_const_letters(move arena, rule_name, position)
+        }
+
+        machine step_const_letters(
+            arena: |page_arena|::PageArena,
+            rule_name: @[u8],
+            position: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires position <= rule_name.length
+            terminates by rule_name.length - position
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= rule_name.length {
+                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+                false -> {
+                    let letter: u8 = rule_name[position];
+                    let is_upper: bool8 = letter >= 65u8 && letter <= 90u8;
+                    let upper_byte: u8 = match letter >= 97u8 && letter <= 122u8 {
+                        true -> letter - 32u8,
+                        false -> letter
+                    };
+                    match is_upper {
+                        true ->
+                            match |page_arena|::arena_push_byte(move arena, 95u8) {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as underscored } ->
+                                    match |page_arena|::arena_push_byte(move underscored, upper_byte) {
+                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                        |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } -> step_const_letters(move pushed, rule_name, position + 1u64)
+                                    }
+                            },
+                        false ->
+                            match |page_arena|::arena_push_byte(move arena, upper_byte) {
+                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                                |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } -> step_const_letters(move pushed, rule_name, position + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_array_tables(
+        stripped: @[u8],
+        rule_names: @|page_arena|::TextList,
+        rule_phases: @|page_arena|::PageArena
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let phases_slice: @[u8] = arena_slice(rule_phases);
+        let starts_ok: bool8 = check_name_start_table(stripped, rule_names);
+        let lengths_ok: bool8 = check_name_length_table(stripped, rule_names);
+        let phase_table_ok: bool8 = check_phase_table(stripped, phases_slice);
+        let psi_table_ok: bool8 = check_psi_tables(stripped, phases_slice);
+        let opt_bit_ok: bool8 = check_opt_bit_machine(stripped);
+        starts_ok && lengths_ok && phase_table_ok && psi_table_ok && opt_bit_ok
+    }
+
+    machine extract_array_body(
+        stripped: @[u8],
+        array_name: @[u8],
+        expected_type_header: @[u8]
+    ) -> @[u8]
+        reaches none {
+        let declaration_value: @[u8] = find_const_decl(stripped, array_name);
+        transition declaration_value.length > expected_type_header.length && |byte_text|::starts_with(declaration_value, expected_type_header)
+                && |byte_text|::ends_with(declaration_value, "]") {
+            false -> @declaration_value[0..0],
+            true -> @declaration_value[expected_type_header.length..(declaration_value.length - 1u64)]
+        }
+    }
+
+    machine check_name_start_table(
+        stripped: @[u8],
+        rule_names: @|page_arena|::TextList
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let body: @[u8] = extract_array_body(stripped, "OPT_NAME_START", "[u16; 78] = [");
+        transition |page_arena|::open_arena(2048u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let built: |page_arena|::ArenaGrowOutcome = build_starts_body(move arena, rule_names, 0u64, 0u64);
+                match built {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        let table_matches: bool8 = body.length > 0u64 && array_tokens_equal(body, arena_slice(@ready));
+                        |page_arena|::arena_close(move ready);
+                        table_matches
+                    }
+                }
+            }
+        }
+
+        machine build_starts_body(
+            arena: |page_arena|::PageArena,
+            rule_names: @|page_arena|::TextList,
+            index: u64,
+            running_offset: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires index <= 78u64
+            terminates by 78u64 - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition index >= 78u64 {
+                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+                false -> {
+                    let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move arena, index > 0u64);
+                    let entry_done: |page_arena|::ArenaGrowOutcome = push_u64_suffix(move prefix_done, running_offset, "u16");
+                    let next_offset: u64 = match index == 0u64 {
+                        true -> 0u64,
+                        false -> running_offset +% list_item(rule_names, index - 1u64).length
+                    };
+                    match entry_done {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } ->
+                            build_starts_body(move next_arena, rule_names, index + 1u64, next_offset)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_name_length_table(
+        stripped: @[u8],
+        rule_names: @|page_arena|::TextList
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let body: @[u8] = extract_array_body(stripped, "OPT_NAME_LEN", "[u16; 78] = [");
+        transition |page_arena|::open_arena(2048u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let built: |page_arena|::ArenaGrowOutcome = build_lengths_body(move arena, rule_names, 0u64);
+                match built {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        let table_matches: bool8 = body.length > 0u64 && array_tokens_equal(body, arena_slice(@ready));
+                        |page_arena|::arena_close(move ready);
+                        table_matches
+                    }
+                }
+            }
+        }
+
+        machine build_lengths_body(
+            arena: |page_arena|::PageArena,
+            rule_names: @|page_arena|::TextList,
+            index: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires index <= 78u64
+            terminates by 78u64 - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition index >= 78u64 {
+                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+                false -> {
+                    let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move arena, index > 0u64);
+                    let item_length: u64 = match index == 0u64 {
+                        true -> 0u64,
+                        false -> list_item(rule_names, index - 1u64).length
+                    };
+                    match push_u64_suffix(move prefix_done, item_length, "u16") {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> build_lengths_body(move next_arena, rule_names, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_phase_table(
+        stripped: @[u8],
+        phases_slice: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let body: @[u8] = extract_array_body(stripped, "OPT_PHASE_TABLE", "[u8; 78] = [");
+        transition |page_arena|::open_arena(1024u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
+                let built: |page_arena|::ArenaGrowOutcome = build_phase_body(move arena, phases_slice, 0u64);
+                match built {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        false
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
+                        let table_matches: bool8 = body.length > 0u64 && array_tokens_equal(body, arena_slice(@ready));
+                        |page_arena|::arena_close(move ready);
+                        table_matches
+                    }
+                }
+            }
+        }
+
+        machine build_phase_body(
+            arena: |page_arena|::PageArena,
+            phases_slice: @[u8],
+            index: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires index <= 78u64
+            terminates by 78u64 - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition index >= 78u64 {
+                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+                false -> {
+                    let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move arena, index > 0u64);
+                    let phase_byte_value: u64 = match index == 0u64 || index - 1u64 >= phases_slice.length {
+                        true -> 0u64,
+                        false -> phases_slice[index - 1u64] as u64
+                    };
+                    match push_u64_suffix(move prefix_done, phase_byte_value, "u8") {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> build_phase_body(move next_arena, phases_slice, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_psi_tables(
+        stripped: @[u8],
+        phases_slice: @[u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let psi_body: @[u8] = extract_array_body(stripped, "OPT_PSI_TAG_TABLE", "[u8; 78] = [");
+        let reverse_table_body: @[u8] = extract_array_body(stripped, "PSI_TO_OPT_TABLE", "[u8; 10] = [");
+        transition |page_arena|::open_arena(1024u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as psi_arena } ->
+                match |page_arena|::open_arena(256u64) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> {
+                        |page_arena|::arena_close(move psi_arena);
+                        false
+                    },
+                    |page_arena|::ArenaOpenOutcome::Ready { arena as reverse_table_arena } ->
+                        match build_psi_tables(move psi_arena, move reverse_table_arena, phases_slice, 0u64, 0u64) {
+                            PsiTablesOutcome::Failed -> false,
+                            PsiTablesOutcome::Ready { psi_arena as ready_psi_arena, reverse_table_arena as ready_reverse_arena } -> {
+                                let forward_ok: bool8 = psi_body.length > 0u64 && array_tokens_equal(psi_body, arena_slice(@ready_psi_arena));
+                                let reverse_ok: bool8 = reverse_table_body.length > 0u64 && array_tokens_equal(
+                                    reverse_table_body,
+                                    arena_slice(@ready_reverse_arena)
+                                );
+                                |page_arena|::arena_close(move ready_psi_arena);
+                                |page_arena|::arena_close(move ready_reverse_arena);
+                                forward_ok && reverse_ok
+                            }
+                        }
+                }
+        }
+
+        machine build_psi_tables(
+            psi_arena: |page_arena|::PageArena,
+            reverse_table_arena: |page_arena|::PageArena,
+            phases_slice: @[u8],
+            index: u64,
+            next_psi_tag: u64
+        ) -> PsiTablesOutcome
+            requires index <= 78u64, next_psi_tag <= index
+            terminates by 78u64 - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition index >= 78u64 {
+                true -> PsiTablesOutcome::Ready {
+                        psi_arena: move psi_arena,
+                        reverse_table_arena: move reverse_table_arena
+                    },
+                false -> {
+                    let prefix_done: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move psi_arena, index > 0u64);
+                    let is_psi: bool8 = index > 0u64 && index - 1u64 < phases_slice.length && phases_slice[index - 1u64] == 0u8;
+                    let psi_tag_num: u64 = match index == 0u64 {
+                        true -> 0u64,
+                        false ->
+                            match is_psi {
+                                true -> next_psi_tag + 1u64,
+                                false -> 0u64
+                            }
+                    };
+                    let next_tag: u64 = match is_psi {
+                        true -> next_psi_tag + 1u64,
+                        false -> next_psi_tag
+                    };
+                    match push_u64_suffix(move prefix_done, psi_tag_num, "u8") {
+                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_psi_arena } -> {
+                            |page_arena|::arena_close(move kept_psi_arena);
+                            |page_arena|::arena_close(move reverse_table_arena);
+                            PsiTablesOutcome::Failed
+                        },
+                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_psi_arena } ->
+                            match index == 0u64 || is_psi {
+                                false -> build_psi_tables(move next_psi_arena, move reverse_table_arena, phases_slice, index + 1u64, next_tag),
+                                true -> {
+                                    let reverse_comma_prefix: |page_arena|::ArenaGrowOutcome = maybe_push_comma(move reverse_table_arena, index > 0u64);
+                                    match push_u64_suffix(move reverse_comma_prefix, index, "u8") {
+                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_reverse_arena } -> {
+                                            |page_arena|::arena_close(move next_psi_arena);
+                                            |page_arena|::arena_close(move kept_reverse_arena);
+                                            PsiTablesOutcome::Failed
+                                        },
+                                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_reverse_arena } ->
+                                            build_psi_tables(move next_psi_arena, move next_reverse_arena, phases_slice, index + 1u64, next_tag)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine maybe_push_comma(
+        arena: |page_arena|::PageArena,
+        need_comma: bool8
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition need_comma {
+            true -> |page_arena|::arena_push_slice(move arena, ","),
+            false -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena }
+        }
+    }
+
+    machine check_opt_bit_machine(
+        stripped: @[u8]
+    ) -> bool8
+        reaches none {
+        // Require exactly one `machine opt_bit(tag: u8) -> u128 requires tag >= 1u8 && tag <= 77u8`
+        // whose `transition tag { ... }` body matches `1u8 -> 2u128, ..., 77u8 -> 2^77u128, _ -> 0u128`.
+        find_opt_bit_decl(stripped, 0u64, false)
+
+        machine is_ascii_whitespace(
+            byte_value: u8
+        ) -> bool8
+            reaches none {
+            byte_value == 32u8 || byte_value == 10u8 || byte_value == 13u8 || byte_value == 9u8
+        }
+
+        machine skip_ascii_whitespace(
+            bytes: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= bytes.length
+            ensures position <= result, result <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> bytes.length,
+                false ->
+                    match is_ascii_whitespace(bytes[position]) {
+                        true -> skip_ascii_whitespace(bytes, position + 1u64),
+                        false -> position
+                    }
+            }
+        }
+
+        machine find_opt_bit_decl(
+            bytes: @[u8],
+            offset: u64,
+            in_string: bool8
+        ) -> bool8
+            requires offset <= bytes.length
+            terminates by bytes.length - offset
+            reaches none {
+            transition offset >= bytes.length {
+                true -> false,
+                false -> {
+                    let byte_value: u8 = bytes[offset];
+                    match in_string {
+                        true ->
+                            match byte_value == 92u8 && offset + 1u64 < bytes.length {
+                                true -> find_opt_bit_decl(bytes, offset + 2u64, true),
+                                false -> find_opt_bit_decl(bytes, offset + 1u64, byte_value != 34u8)
+                            },
+                        false ->
+                            match byte_value == 34u8 {
+                                true -> find_opt_bit_decl(bytes, offset + 1u64, true),
+                                false ->
+                                    match bytes.length - offset >= 8u64 && (offset == 0u64 || is_ascii_whitespace(bytes[offset - 1u64])) && |byte_text|::bytes_equal(
+                                            @bytes[offset..(offset + 8u64)],
+                                            "machine "
+                                        ) {
+                                        false -> find_opt_bit_decl(bytes, offset + 1u64, false),
+                                        true -> {
+                                            let name_start: u64 = skip_ascii_whitespace(bytes, offset + 8u64);
+                                            let matches_name: bool8 = bytes.length >= 8u64 && name_start <= bytes.length - 8u64 && |byte_text|::bytes_equal(
+                                                @bytes[name_start..(name_start + 7u64)],
+                                                "opt_bit"
+                                            ) && (bytes[name_start + 7u64] == 40u8 || is_ascii_whitespace(bytes[name_start + 7u64]));
+                                            match !matches_name || bytes.length < 8u64 || name_start > bytes.length - 8u64 {
+                                                true -> find_opt_bit_decl(bytes, name_start, false),
+                                                false -> {
+                                                    let signature_start: u64 = name_start + 7u64;
+                                                    let open_brace: u64 = |byte_text|::find_byte(bytes, 123u8, signature_start);
+                                                    match open_brace >= bytes.length || has_another_opt_bit(bytes, open_brace + 1u64, false) {
+                                                        true -> false,
+                                                        false -> {
+                                                            let signature_slice: @[u8] = @bytes[signature_start..open_brace];
+                                                            let signature_matches: bool8 = array_tokens_equal(
+                                                                signature_slice,
+                                                                "(tag:u8)->u128requirestag>=1u8&&tag<=77u8"
+                                                            ) && |byte_text|::find_subslice(signature_slice, "requires", 0u64) < signature_slice.length;
+                                                            match !signature_matches {
+                                                                true -> false,
+                                                                false -> validate_opt_bit_body(bytes, open_brace + 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine has_another_opt_bit(
+            bytes: @[u8],
+            offset: u64,
+            in_string: bool8
+        ) -> bool8
+            requires offset <= bytes.length
+            terminates by bytes.length - offset
+            reaches none {
+            transition offset >= bytes.length {
+                true -> false,
+                false -> {
+                    let byte_value: u8 = bytes[offset];
+                    match in_string {
+                        true ->
+                            match byte_value == 92u8 && offset + 1u64 < bytes.length {
+                                true -> has_another_opt_bit(bytes, offset + 2u64, true),
+                                false -> has_another_opt_bit(bytes, offset + 1u64, byte_value != 34u8)
+                            },
+                        false ->
+                            match byte_value == 34u8 {
+                                true -> has_another_opt_bit(bytes, offset + 1u64, true),
+                                false ->
+                                    match bytes.length - offset >= 8u64 && (offset == 0u64 || is_ascii_whitespace(bytes[offset - 1u64])) && |byte_text|::bytes_equal(
+                                            @bytes[offset..(offset + 8u64)],
+                                            "machine "
+                                        ) {
+                                        false -> has_another_opt_bit(bytes, offset + 1u64, false),
+                                        true -> {
+                                            let name_start: u64 = skip_ascii_whitespace(bytes, offset + 8u64);
+                                            let matches_name: bool8 = bytes.length >= 8u64 && name_start <= bytes.length - 8u64 && |byte_text|::bytes_equal(
+                                                @bytes[name_start..(name_start + 7u64)],
+                                                "opt_bit"
+                                            ) && (bytes[name_start + 7u64] == 40u8 || is_ascii_whitespace(bytes[name_start + 7u64]));
+                                            match matches_name {
+                                                true -> true,
+                                                false -> has_another_opt_bit(bytes, name_start, false)
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine match_exact_literal(
+            bytes: @[u8],
+            position: u64,
+            literal: @[u8]
+        ) -> bool8
+            requires position <= bytes.length
+            reaches none {
+            bytes.length - position >= literal.length && |byte_text|::bytes_equal(@bytes[position..(position + literal.length)], literal)
+        }
+
+        machine validate_opt_bit_body(
+            bytes: @[u8],
+            position: u64
+        ) -> bool8
+            requires position <= bytes.length
+            reaches none {
+            let after_ws_one: u64 = skip_ascii_whitespace(bytes, position);
+            transition bytes.length < 10u64 || after_ws_one > bytes.length - 10u64 || !match_exact_literal(bytes, after_ws_one, "transition") {
+                true -> false,
+                false -> {
+                    let after_transition: u64 = after_ws_one + 10u64;
+                    let after_ws_two: u64 = skip_ascii_whitespace(bytes, after_transition);
+                    match after_ws_two == after_transition || bytes.length < 3u64 || after_ws_two > bytes.length - 3u64 || !match_exact_literal(
+                            bytes,
+                            after_ws_two,
+                            "tag"
+                        ) {
+                        true -> false,
+                        false -> {
+                            let after_tag_word: u64 = after_ws_two + 3u64;
+                            let brace_pos: u64 = skip_ascii_whitespace(bytes, after_tag_word);
+                            match brace_pos >= bytes.length || bytes[brace_pos] != 123u8 {
+                                true -> false,
+                                false -> validate_opt_bit_arms(bytes, brace_pos + 1u64, 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine parse_decimal_u64_exact(
+            digits: @[u8],
+            position: u64,
+            accumulator: u64,
+            expected: u64
+        ) -> bool8
+            requires position <= digits.length
+            terminates by digits.length - position
+            reaches none {
+            transition position >= digits.length {
+                true -> position > 0u64 && accumulator == expected,
+                false -> {
+                    let digit_byte: u8 = digits[position];
+                    match digit_byte >= 48u8 && digit_byte <= 57u8 {
+                        false -> false,
+                        true -> {
+                            let digit_value: u64 = (digit_byte - 48u8) as u64;
+                            let max_u64: u64 = 18446744073709551615u64;
+                            match accumulator >(max_u64 - digit_value) / 10u64 {
+                                true -> false,
+                                false -> parse_decimal_u64_exact(digits, position + 1u64, (accumulator *% 10u64) +% digit_value, expected)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scan_digits_end(
+            bytes: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= bytes.length
+            ensures position <= result, result <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> bytes.length,
+                false -> {
+                    let byte_value: u8 = bytes[position];
+                    match byte_value >= 48u8 && byte_value <= 57u8 {
+                        true -> scan_digits_end(bytes, position + 1u64),
+                        false -> position
+                    }
+                }
+            }
+        }
+
+        machine validate_opt_bit_arms(
+            bytes: @[u8],
+            position: u64,
+            expected_tag: u64
+        ) -> bool8
+            requires position <= bytes.length, expected_tag >= 1u64, expected_tag <= 78u64
+            terminates by 78u64 - expected_tag
+            reaches none {
+            let start: u64 = skip_ascii_whitespace(bytes, position);
+            transition expected_tag > 77u64 {
+                true -> {
+                    let after_wildcard: u64 = match start < bytes.length && bytes[start] == 95u8 {
+                        true -> skip_ascii_whitespace(bytes, start + 1u64),
+                        false -> bytes.length
+                    };
+                    let after_arrow: u64 = match bytes.length >= 2u64 && after_wildcard <= bytes.length - 2u64 && match_exact_literal(
+                            bytes,
+                            after_wildcard,
+                            "->"
+                        ) {
+                        true -> skip_ascii_whitespace(bytes, after_wildcard + 2u64),
+                        false -> bytes.length
+                    };
+                    let after_zero: u64 = match bytes.length >= 5u64 && after_arrow <= bytes.length - 5u64 && match_exact_literal(bytes, after_arrow, "0u128") {
+                        true -> skip_ascii_whitespace(bytes, after_arrow + 5u64),
+                        false -> bytes.length
+                    };
+                    let after_optional_comma: u64 = match after_zero < bytes.length && bytes[after_zero] == 44u8 {
+                        true -> skip_ascii_whitespace(bytes, after_zero + 1u64),
+                        false -> after_zero
+                    };
+                    let after_transition_close: u64 = match after_optional_comma < bytes.length && bytes[after_optional_comma] == 125u8 {
+                        true -> skip_ascii_whitespace(bytes, after_optional_comma + 1u64),
+                        false -> bytes.length
+                    };
+                    after_transition_close < bytes.length && bytes[after_transition_close] == 125u8
+                },
+                false -> {
+                    let tag_digits_end: u64 = scan_digits_end(bytes, start);
+                    let tag_ok: bool8 = tag_digits_end > start && bytes.length >= 2u64 && tag_digits_end <= bytes.length - 2u64 && parse_decimal_u64_exact(
+                        @bytes[start..tag_digits_end],
+                        0u64,
+                        0u64,
+                        expected_tag
+                    ) && match_exact_literal(bytes, tag_digits_end, "u8");
+                    match !tag_ok || bytes.length < 2u64 || tag_digits_end > bytes.length - 2u64 {
+                        true -> false,
+                        false -> {
+                            let arrow_pos: u64 = skip_ascii_whitespace(bytes, tag_digits_end + 2u64);
+                            match bytes.length < 2u64 || arrow_pos > bytes.length - 2u64 || !match_exact_literal(bytes, arrow_pos, "->") {
+                                true -> false,
+                                false -> {
+                                    let value_start: u64 = skip_ascii_whitespace(bytes, arrow_pos + 2u64);
+                                    let value_digits_end: u64 = scan_digits_end(bytes, value_start);
+                                    let expected_bit: u128 = 1u128 <<% (expected_tag as u128);
+                                    let value_ok: bool8 = value_digits_end > value_start && bytes.length >= 4u64 && value_digits_end <= bytes.length - 4u64
+                                        && parse_u128_checked_eq(@bytes[value_start..value_digits_end], 0u64, 0u128, expected_bit) && match_exact_literal(
+                                        bytes,
+                                        value_digits_end,
+                                        "u128"
+                                    );
+                                    match !value_ok || bytes.length < 4u64 || value_digits_end > bytes.length - 4u64 {
+                                        true -> false,
+                                        false -> {
+                                            let comma_offset: u64 = skip_ascii_whitespace(bytes, value_digits_end + 4u64);
+                                            match comma_offset < bytes.length && bytes[comma_offset] == 44u8 {
+                                                false -> false,
+                                                true -> validate_opt_bit_arms(bytes, comma_offset + 1u64, expected_tag + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine array_tokens_equal(
+        left: @[u8],
+        right: @[u8]
+    ) -> bool8
+        reaches none {
+        compare_ignoring_whitespace(left, 0u64, right, 0u64)
+
+        machine skip_whitespace(
+            bytes: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= bytes.length
+            ensures position <= result, result <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> bytes.length,
+                false -> {
+                    let current_byte: u8 = bytes[position];
+                    match current_byte == 32u8 || current_byte == 10u8 || current_byte == 13u8 || current_byte == 9u8 {
+                        true -> skip_whitespace(bytes, position + 1u64),
+                        false -> position
+                    }
+                }
+            }
+        }
+
+        machine compare_ignoring_whitespace(
+            left: @[u8],
+            left_offset: u64,
+            right: @[u8],
+            right_offset: u64
+        ) -> bool8
+            requires left_offset <= left.length, right_offset <= right.length
+            terminates by left.length - left_offset
+            reaches none {
+            let next_left: u64 = skip_whitespace(left, left_offset);
+            let next_right: u64 = skip_whitespace(right, right_offset);
+            transition next_left >= left.length || next_right >= right.length {
+                true -> next_left >= left.length && next_right >= right.length,
+                false ->
+                    match left[next_left] == right[next_right] {
+                        true -> compare_ignoring_whitespace(left, next_left + 1u64, right, next_right + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+
+    machine verify_rust_optimization_selections(
+        rust_selections_bytes: @[u8],
+        rule_names: @|page_arena|::TextList,
+        rule_phases: @|page_arena|::PageArena,
+        rule_defaults: @|page_arena|::PageArena
+    ) -> bool8
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition strip_omega_comments(rust_selections_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> false,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as stripped_rust_arena } -> {
+                let rust_stripped: @[u8] = arena_slice(@stripped_rust_arena);
+                let phases_ok: bool8 = check_rust_execution_phases(rust_stripped);
+                let vocab_ok: bool8 = phases_ok && check_rust_vocabulary(rust_stripped, rule_names, arena_slice(rule_phases));
+                let defaults_ok: bool8 = vocab_ok && check_rust_defaults(rust_stripped, rule_names, arena_slice(rule_defaults));
+                |page_arena|::arena_close(move stripped_rust_arena);
+                defaults_ok
+            }
+        }
+
+        machine is_ident_byte(
+            byte_value: u8
+        ) -> bool8
+            reaches none {
+            (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 48u8 && byte_value <= 57u8)
+                || byte_value == 95u8
+        }
+
+        machine skip_rust_ws(
+            bytes: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= bytes.length
+            ensures position <= result, result <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> bytes.length,
+                false -> {
+                    let current_byte: u8 = bytes[position];
+                    match current_byte == 32u8 || current_byte == 10u8 || current_byte == 13u8 || current_byte == 9u8 {
+                        true -> skip_rust_ws(bytes, position + 1u64),
+                        false -> position
+                    }
+                }
+            }
+        }
+
+        machine scan_rust_ident(
+            bytes: @[u8],
+            position: u64
+        ) -> u64
+            requires position <= bytes.length
+            ensures position <= result, result <= bytes.length
+            terminates by bytes.length - position
+            reaches none {
+            transition position >= bytes.length {
+                true -> bytes.length,
+                false ->
+                    match is_ident_byte(bytes[position]) {
+                        true -> scan_rust_ident(bytes, position + 1u64),
+                        false -> position
+                    }
+            }
+        }
+
+        machine parse_decimal_u64_strict(
+            digits: @[u8],
+            position: u64,
+            accumulator: u64,
+            expected: u64
+        ) -> bool8
+            requires position <= digits.length
+            terminates by digits.length - position
+            reaches none {
+            transition position >= digits.length {
+                true -> position > 0u64 && accumulator == expected,
+                false -> {
+                    let digit_byte: u8 = digits[position];
+                    match digit_byte >= 48u8 && digit_byte <= 57u8 {
+                        false -> false,
+                        true -> {
+                            let digit_value: u64 = (digit_byte - 48u8) as u64;
+                            let max_u64: u64 = 18446744073709551615u64;
+                            match accumulator >(max_u64 - digit_value) / 10u64 {
+                                true -> false,
+                                false -> parse_decimal_u64_strict(digits, position + 1u64, (accumulator *% 10u64) +% digit_value, expected)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_rust_execution_phases(
+            bytes: @[u8]
+        ) -> bool8
+            reaches none {
+            let enum_pos: u64 = |byte_text|::find_subslice(bytes, "pub enum OptimizationExecutionPhase", 0u64);
+            let open_brace: u64 = match bytes.length >= 35u64 && enum_pos <= bytes.length - 35u64 {
+                true -> skip_rust_ws(bytes, enum_pos + 35u64),
+                false -> bytes.length
+            };
+            transition open_brace >= bytes.length || bytes[open_brace] != 123u8 {
+                true -> false,
+                false -> step_phase_variants(bytes, open_brace + 1u64, 0u64)
+            }
+
+            machine step_phase_variants(
+                bytes: @[u8],
+                position: u64,
+                seen_bits: u64
+            ) -> bool8
+                requires position <= bytes.length
+                terminates by bytes.length - position
+                reaches none {
+                let start: u64 = skip_rust_ws(bytes, position);
+                transition start >= bytes.length {
+                    true -> false,
+                    false ->
+                        match bytes[start] == 125u8 {
+                            true -> seen_bits == 253u64,
+                            false -> {
+                                let name_end: u64 = scan_rust_ident(bytes, start);
+                                let phase_name: @[u8] = @bytes[start..name_end];
+                                let phase_code: u8 = phase_code_from_name(phase_name);
+                                let eq_pos: u64 = skip_rust_ws(bytes, name_end);
+                                match name_end == start || phase_code == 255u8 || eq_pos >= bytes.length || bytes[eq_pos] != 61u8 {
+                                    true -> false,
+                                    false -> {
+                                        let code_start: u64 = skip_rust_ws(bytes, eq_pos + 1u64);
+                                        let code_end: u64 = scan_rust_ident(bytes, code_start);
+                                        let code_ok: bool8 = parse_decimal_u64_strict(@bytes[code_start..code_end], 0u64, 0u64, phase_code as u64);
+                                        let phase_bit: u64 = 1u64 <<% (phase_code as u64);
+                                        match !code_ok || (seen_bits & phase_bit) != 0u64 {
+                                            true -> false,
+                                            false -> {
+                                                let after_code: u64 = skip_rust_ws(bytes, code_end);
+                                                match after_code < bytes.length && bytes[after_code] == 44u8 {
+                                                    true -> step_phase_variants(bytes, after_code + 1u64, seen_bits | phase_bit),
+                                                    false -> step_phase_variants(bytes, after_code, seen_bits | phase_bit)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+
+        machine check_rust_vocabulary(
+            bytes: @[u8],
+            rule_names: @|page_arena|::TextList,
+            phases_slice: @[u8]
+        ) -> bool8
+            reaches none {
+            let macro_pos: u64 = |byte_text|::find_subslice(bytes, "optimization_vocabulary!", 0u64);
+            let open_brace: u64 = match bytes.length >= 24u64 && macro_pos <= bytes.length - 24u64 {
+                true -> skip_rust_ws(bytes, macro_pos + 24u64),
+                false -> bytes.length
+            };
+            transition open_brace >= bytes.length || bytes[open_brace] != 123u8 {
+                true -> false,
+                false -> {
+                    let count_start: u64 = skip_rust_ws(bytes, open_brace + 1u64);
+                    let count_end: u64 = scan_rust_ident(bytes, count_start);
+                    let semi_pos: u64 = skip_rust_ws(bytes, count_end);
+                    let count_ok: bool8 = parse_decimal_u64_strict(@bytes[count_start..count_end], 0u64, 0u64, EXPECTED_CATALOG_RULES) && semi_pos < bytes.length
+                        && bytes[semi_pos] == 59u8;
+                    match !count_ok {
+                        true -> false,
+                        false -> step_vocab_entries(bytes, semi_pos + 1u64, rule_names, phases_slice, 0u64)
+                    }
+                }
+            }
+
+            machine step_vocab_entries(
+                bytes: @[u8],
+                position: u64,
+                rule_names: @|page_arena|::TextList,
+                phases_slice: @[u8],
+                rule_index: u64
+            ) -> bool8
+                requires position <= bytes.length, rule_index <= EXPECTED_CATALOG_RULES
+                terminates by EXPECTED_CATALOG_RULES - rule_index
+                reaches none {
+                let start: u64 = skip_rust_ws(bytes, position);
+                transition rule_index >= EXPECTED_CATALOG_RULES {
+                    true -> start < bytes.length && bytes[start] == 125u8,
+                    false -> {
+                        let name_end: u64 = scan_rust_ident(bytes, start);
+                        let expected_name: @[u8] = list_item(rule_names, rule_index);
+                        let eq_pos: u64 = skip_rust_ws(bytes, name_end);
+                        match name_end == start || !|byte_text|::bytes_equal(@bytes[start..name_end], expected_name) || eq_pos >= bytes.length
+                                || bytes[eq_pos] != 61u8 {
+                            true -> false,
+                            false -> {
+                                let tag_start: u64 = skip_rust_ws(bytes, eq_pos + 1u64);
+                                let tag_end: u64 = scan_rust_ident(bytes, tag_start);
+                                let tag_ok: bool8 = parse_decimal_u64_strict(@bytes[tag_start..tag_end], 0u64, 0u64, rule_index + 1u64);
+                                let arrow_pos: u64 = skip_rust_ws(bytes, tag_end);
+                                let arrow_ok: bool8 = tag_ok && bytes.length - arrow_pos >= 2u64 && |byte_text|::bytes_equal(
+                                    @bytes[arrow_pos..(arrow_pos + 2u64)],
+                                    "=>"
+                                );
+                                match !arrow_ok {
+                                    true -> false,
+                                    false -> {
+                                        let phase_start: u64 = skip_rust_ws(bytes, arrow_pos + 2u64);
+                                        let phase_end: u64 = scan_rust_ident(bytes, phase_start);
+                                        let parsed_phase: u8 = phase_code_from_name(@bytes[phase_start..phase_end]);
+                                        let phase_matches: bool8 = parsed_phase != 255u8 && rule_index < phases_slice.length && parsed_phase == phases_slice[rule_index];
+                                        let sep_pos: u64 = skip_rust_ws(bytes, phase_end);
+                                        match !phase_matches {
+                                            true -> false,
+                                            false ->
+                                                match sep_pos < bytes.length && bytes[sep_pos] == 44u8 {
+                                                    true -> step_vocab_entries(bytes, sep_pos + 1u64, rule_names, phases_slice, rule_index + 1u64),
+                                                    false ->
+                                                        match rule_index + 1u64 == EXPECTED_CATALOG_RULES {
+                                                            true -> step_vocab_entries(bytes, sep_pos, rule_names, phases_slice, rule_index + 1u64),
+                                                            false -> false
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_rust_defaults(
+            bytes: @[u8],
+            rule_names: @|page_arena|::TextList,
+            defaults_slice: @[u8]
+        ) -> bool8
+            reaches none {
+            let decl_pos: u64 = |byte_text|::find_subslice(bytes, "pub const DEFAULT_ENABLED:", 0u64);
+            let eq_pos: u64 = match decl_pos < bytes.length {
+                true -> |byte_text|::find_subslice(bytes, "= &[", decl_pos),
+                false -> bytes.length
+            };
+            let expected_mask: u128 = compute_expected_default_mask(defaults_slice, 0u64, 0u128);
+            transition bytes.length - eq_pos < 4u64 {
+                true -> false,
+                false -> step_default_items(bytes, eq_pos + 4u64, rule_names, 0u128, expected_mask)
+            }
+
+            machine compute_expected_default_mask(
+                defaults: @[u8],
+                index: u64,
+                accumulator: u128
+            ) -> u128
+                requires index <= defaults.length
+                terminates by defaults.length - index
+                reaches none {
+                transition index >= defaults.length {
+                    true -> accumulator,
+                    false -> {
+                        let next_mask: u128 = match defaults[index] == 1u8 {
+                            true -> accumulator | (1u128 <<% ((index + 1u64) as u128)),
+                            false -> accumulator
+                        };
+                        compute_expected_default_mask(defaults, index + 1u64, next_mask)
+                    }
+                }
+            }
+
+            machine find_rule_tag(
+                rule_name: @[u8],
+                rule_names: @|page_arena|::TextList,
+                index: u64
+            ) -> u64
+                requires index <= EXPECTED_CATALOG_RULES
+                terminates by EXPECTED_CATALOG_RULES - index
+                reaches none {
+                let count: u64 = |page_arena|::text_list_count(rule_names);
+                transition index >= count || index >= EXPECTED_CATALOG_RULES {
+                    true -> 0u64,
+                    false ->
+                        match |byte_text|::bytes_equal(rule_name, list_item(rule_names, index)) {
+                            true -> index + 1u64,
+                            false -> find_rule_tag(rule_name, rule_names, index + 1u64)
+                        }
+                }
+            }
+
+            machine step_default_items(
+                bytes: @[u8],
+                position: u64,
+                rule_names: @|page_arena|::TextList,
+                seen_mask: u128,
+                expected_mask: u128
+            ) -> bool8
+                requires position <= bytes.length
+                terminates by bytes.length - position
+                reaches none {
+                let start: u64 = skip_rust_ws(bytes, position);
+                transition start >= bytes.length {
+                    true -> false,
+                    false ->
+                        match bytes[start] == 93u8 {
+                            true -> seen_mask == expected_mask,
+                            false ->
+                                match bytes.length - start >= 6u64 && |byte_text|::bytes_equal(@bytes[start..(start + 6u64)], "Self::") {
+                                    false -> false,
+                                    true -> {
+                                        let name_start: u64 = start + 6u64;
+                                        let name_end: u64 = scan_rust_ident(bytes, name_start);
+                                        let rule_tag: u64 = find_rule_tag(@bytes[name_start..name_end], rule_names, 0u64);
+                                        match rule_tag == 0u64 {
+                                            true -> false,
+                                            false -> {
+                                                let rule_bit: u128 = 1u128 <<% (rule_tag as u128);
+                                                match (seen_mask & rule_bit) != 0u128 {
+                                                    true -> false,
+                                                    false -> {
+                                                        let after_name: u64 = skip_rust_ws(bytes, name_end);
+                                                        match after_name < bytes.length && bytes[after_name] == 44u8 {
+                                                            true ->
+                                                                step_default_items(bytes, after_name + 1u64, rule_names, seen_mask | rule_bit, expected_mask),
+                                                            false ->
+                                                                match after_name < bytes.length && bytes[after_name] == 93u8 {
+                                                                    true -> (seen_mask | rule_bit) == expected_mask,
+                                                                    false -> false
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_optimization_inventory_json(
+        rule_names: @|page_arena|::TextList,
+        rule_phases: @|page_arena|::PageArena,
+        rule_defaults: @|page_arena|::PageArena,
+        rule_applicabilities: @|page_arena|::TextList
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let phases_slice: @[u8] = arena_slice(rule_phases);
+        let defaults_slice: @[u8] = arena_slice(rule_defaults);
+        transition |page_arena|::open_arena(8192u64) {
+            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena as initial_arena } -> {
+                let header_done: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
+                    move initial_arena,
+                    "{\"scope\":\"Build selection metadata only\",\"rules\":["
+                );
+                let entries_done: |page_arena|::ArenaGrowOutcome = append_inventory_entries(
+                    move header_done,
+                    rule_names,
+                    phases_slice,
+                    defaults_slice,
+                    rule_applicabilities,
+                    0u64,
+                    0u64
+                );
+                match push_slice_outcome(move entries_done, "]}") {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        |page_arena|::ArenaOpenOutcome::Failed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+                }
+            }
+        }
+
+        machine push_slice_outcome(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            slice: @[u8]
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition outcome {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::arena_push_slice(move ready, slice)
+            }
+        }
+
+        machine append_inventory_entries(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            rule_names: @|page_arena|::TextList,
+            phases_slice: @[u8],
+            defaults_slice: @[u8],
+            rule_applicabilities: @|page_arena|::TextList,
+            index: u64,
+            next_psi_tag: u64
+        ) -> |page_arena|::ArenaGrowOutcome
+            requires index <= EXPECTED_CATALOG_RULES, next_psi_tag <= index
+            terminates by EXPECTED_CATALOG_RULES - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition index >= EXPECTED_CATALOG_RULES {
+                true -> move outcome,
+                false -> {
+                    let phase_code: u8 = match index < phases_slice.length {
+                        true -> phases_slice[index],
+                        false -> 255u8
+                    };
+                    let phase_name: @[u8] = phase_name_slice(phase_code);
+                    let status_text: @[u8] = match index < defaults_slice.length && defaults_slice[index] == 1u8 {
+                        true -> "Default",
+                        false -> "Experimental"
+                    };
+                    let psi_tag: u64 = match phase_code == 0u8 {
+                        true -> next_psi_tag + 1u64,
+                        false -> 0u64
+                    };
+                    let updated_psi_tag: u64 = match phase_code == 0u8 {
+                        true -> next_psi_tag + 1u64,
+                        false -> next_psi_tag
+                    };
+                    let rule_name: @[u8] = list_item(rule_names, index);
+                    let applicability: @[u8] = list_item(rule_applicabilities, index);
+                    let with_comma: |page_arena|::ArenaGrowOutcome = match index > 0u64 {
+                        true -> push_slice_outcome(move outcome, ","),
+                        false -> push_slice_outcome(move outcome, "")
+                    };
+                    let with_tag: |page_arena|::ArenaGrowOutcome = push_u64_suffix(push_slice_outcome(move with_comma, "{\"tag\":"), index + 1u64, ",\"name\":");
+                    let with_name: |page_arena|::ArenaGrowOutcome = push_json_string_part(move with_tag, rule_name);
+                    let with_phase: |page_arena|::ArenaGrowOutcome = push_json_string_part(push_slice_outcome(move with_name, ",\"phase\":"), phase_name);
+                    let with_target: |page_arena|::ArenaGrowOutcome = push_json_string_part(push_slice_outcome(move with_phase, ",\"target\":"), applicability);
+                    let with_status: |page_arena|::ArenaGrowOutcome = push_json_string_part(push_slice_outcome(move with_target, ",\"status\":"), status_text);
+                    let entry_done: |page_arena|::ArenaGrowOutcome = push_u64_suffix(push_slice_outcome(move with_status, ",\"psi_tag\":"), psi_tag, "}");
+                    append_inventory_entries(move entry_done, rule_names, phases_slice, defaults_slice, rule_applicabilities, index + 1u64, updated_psi_tag)
+                }
+            }
+        }
+
+        machine push_json_string_part(
+            outcome: |page_arena|::ArenaGrowOutcome,
+            text_bytes: @[u8]
+        ) -> |page_arena|::ArenaGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition outcome {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |json_codec|::json_push_escaped_string(move ready, text_bytes)
+            }
+        }
+    }
+}

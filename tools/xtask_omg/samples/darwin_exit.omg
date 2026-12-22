@@ -1,0 +1,493 @@
+use foundation/byte_text.omg;
+use foundation/host_io.omg;
+use foundation/json_codec.omg;
+use foundation/page_arena.omg;
+use foundation/process_runner.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Portable Darwin child-exit observer boundary (`--observe-darwin-exit`).
+//
+// On `macos_arm64` and `macos_x86_64`, `Build::select_provider` binds
+// `DarwinExitDarwin` from `darwin_exit_native.omg`, which installs a
+// `SIGCHLD` `SA_SIGINFO | SA_NOCLDSTOP | SA_ONSTACK` handler via `sigaction`
+// and captures the full signed 32-bit `si_status` before `waitpid` truncates
+// exit status to 8 bits. On Windows and Linux, `DarwinExitStub` fails closed.
+
+public data DarwinExitEvidence [copy] {
+    case None;
+    case SignedZero;
+    case Explicit(code: i32);
+}
+
+public data DarwinObserveOutcome [copy] {
+    case Failed;
+    case Exited(wait_status: i32, signed_code: i32);
+    case Signaled(wait_status: i32, signal_number: i32);
+}
+
+public boundary trait DarwinExitHost {
+    machine observe_to_file(
+        executable_path: @[u8],
+        record_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+public DarwinExitStub satisfies DarwinExitHost {
+    machine observe_to_file(
+        executable_path: @[u8],
+        record_path: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let _ignored_executable_length: u64 = executable_path.length;
+        let _ignored_record_length: u64 = record_path.length;
+        false
+    }
+}
+
+public machine observe_darwin_exit_to_file(
+    executable_path: @[u8],
+    record_path: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    blocks? DarwinExitHost::observe_to_file(executable_path, record_path)
+}
+
+public machine format_darwin_record(
+    arena: |page_arena|::PageArena,
+    outcome: DarwinObserveOutcome
+) -> |page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        DarwinObserveOutcome::Failed -> |page_arena|::ArenaGrowOutcome::Failed { arena: move arena },
+        DarwinObserveOutcome::Exited { wait_status, signed_code } -> {
+            let with_open: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_byte(move arena, 91u8);
+            let with_wait: |page_arena|::ArenaGrowOutcome = push_i32_step(move with_open, wait_status);
+            let with_comma: |page_arena|::ArenaGrowOutcome = push_slice_step(move with_wait, ",");
+            let with_signed: |page_arena|::ArenaGrowOutcome = push_i32_step(move with_comma, signed_code);
+            push_slice_step(move with_signed, "]\n")
+        },
+        DarwinObserveOutcome::Signaled { wait_status, signal_number as _signal_number } -> {
+            let with_open: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_byte(move arena, 91u8);
+            let with_wait: |page_arena|::ArenaGrowOutcome = push_i32_step(move with_open, wait_status);
+            push_slice_step(move with_wait, ",null]\n")
+        }
+    }
+
+    machine push_slice_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        bytes: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as accumulated } -> |page_arena|::arena_push_slice(move accumulated, bytes)
+        }
+    }
+
+    machine push_i32_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        value: i32
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as accumulated } -> |page_arena|::arena_push_i64_decimal(move accumulated, value as i64)
+        }
+    }
+}
+
+public data DarwinRecordParsed [copy] {
+    case Invalid;
+    case Ready(exited: bool8, exit_code: u32, signaled: bool8, signal_number: u32, evidence: DarwinExitEvidence);
+}
+
+public data DarwinRunOutcome {
+    case AllocationFailed;
+    case Failed(detail: |page_arena|::PageArena);
+    case Completed(
+        stdout_arena: |page_arena|::PageArena,
+        stderr_arena: |page_arena|::PageArena,
+        exited: bool8,
+        exit_code: u32,
+        signaled: bool8,
+        signal_number: u32,
+        evidence: DarwinExitEvidence
+    );
+}
+
+public machine darwin_run_outcome_close(
+    outcome: DarwinRunOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition outcome {
+        DarwinRunOutcome::AllocationFailed -> {},
+        DarwinRunOutcome::Failed { detail } -> |page_arena|::arena_close(move detail),
+        DarwinRunOutcome::Completed { stdout_arena, stderr_arena, exited as _exited, exit_code as _exit_code, signaled as _signaled, signal_number as _signal_number, evidence as _evidence } -> {
+            |page_arena|::arena_close(move stdout_arena);
+            |page_arena|::arena_close(move stderr_arena);
+        }
+    }
+}
+
+public machine parse_darwin_record_json(
+    bytes: @[u8]
+) -> DarwinRecordParsed
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |json_codec|::json_parse(bytes) {
+        |json_codec|::JsonParseOutcome::Error { offset as _offset } -> DarwinRecordParsed::Invalid,
+        |json_codec|::JsonParseOutcome::Ok { document } -> {
+            let root_node: u64 = document.root_node;
+            let root_kind: u64 = |json_codec|::json_node_kind(@document, root_node);
+            let element_count: u64 = |json_codec|::json_container_length(@document, root_node);
+            let valid_root: bool8 = root_kind == |json_codec|::JSON_ARRAY && element_count == 2u64;
+            let result: DarwinRecordParsed = match valid_root {
+                false -> DarwinRecordParsed::Invalid,
+                true -> decode_pair(@document, root_node)
+            };
+            |json_codec|::json_document_close(move document);
+            result
+        }
+    }
+
+    machine decode_pair(
+        document: @|json_codec|::JsonDocument,
+        root_node: u64
+    ) -> DarwinRecordParsed
+        reaches none {
+        let wait_node: u64 = |json_codec|::json_array_get(document, root_node, 0u64);
+        let full_node: u64 = |json_codec|::json_array_get(document, root_node, 1u64);
+        transition |json_codec|::json_node_i64(document, wait_node) {
+            |byte_text|::ParsedI64::Invalid -> DarwinRecordParsed::Invalid,
+            |byte_text|::ParsedI64::Ok { value as wait_status_signed } -> {
+                let wait_status_word: u64 = |numeric_conversion|::narrow_i64_to_u64_wrapping(wait_status_signed);
+                let term_signal: u64 = wait_status_word & 127u64;
+                transition term_signal == 127u64 {
+                    true -> DarwinRecordParsed::Invalid,
+                    false -> {
+                        let exited: bool8 = term_signal == 0u64;
+                        let exit_code: u32 = match exited {
+                            true -> ((wait_status_word >> 8u64) & 255u64) as u32,
+                            false -> 0u32
+                        };
+                        let signaled: bool8 = term_signal != 0u64;
+                        let signal_number: u32 = match signaled {
+                            true -> term_signal as u32,
+                            false -> 0u32
+                        };
+                        let full_kind: u64 = |json_codec|::json_node_kind(document, full_node);
+                        match full_kind == |json_codec|::JSON_NULL {
+                            true ->
+                                match exited {
+                                    true -> DarwinRecordParsed::Invalid,
+                                    false ->
+                                        DarwinRecordParsed::Ready {
+                                            exited: false,
+                                            exit_code: 0u32,
+                                            signaled: signaled,
+                                            signal_number: signal_number,
+                                            evidence: DarwinExitEvidence::None
+                                        }
+                                },
+                            false ->
+                                match exited {
+                                    false -> DarwinRecordParsed::Invalid,
+                                    true ->
+                                        match |json_codec|::json_node_i64(document, full_node) {
+                                            |byte_text|::ParsedI64::Invalid -> DarwinRecordParsed::Invalid,
+                                            |byte_text|::ParsedI64::Ok { value as full_code_i64 } ->
+                                                match full_code_i64 < -2147483648i64 || full_code_i64 > 2147483647i64 {
+                                                    true -> DarwinRecordParsed::Invalid,
+                                                    false -> {
+                                                        let full_low_byte: u64 = |numeric_conversion|::narrow_i64_to_u64_wrapping(full_code_i64) & 255u64;
+                                                        match full_low_byte != (exit_code as u64) {
+                                                            true -> DarwinRecordParsed::Invalid,
+                                                            false -> {
+                                                                let evidence: DarwinExitEvidence = match full_code_i64 == 0i64 {
+                                                                    true -> DarwinExitEvidence::SignedZero,
+                                                                    false -> DarwinExitEvidence::Explicit { code: full_code_i64 as i32 }
+                                                                };
+                                                                DarwinRecordParsed::Ready {
+                                                                    exited: true,
+                                                                    exit_code: exit_code,
+                                                                    signaled: false,
+                                                                    signal_number: 0u32,
+                                                                    evidence: evidence
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_darwin_observer_arguments(
+    artifact_path: @[u8],
+    record_path: @[u8]
+) -> |page_arena|::TextListOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_arena|::text_list_open() {
+        |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
+        |page_arena|::TextListOpenOutcome::Ready { list } -> {
+            let with_command: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move list, "sample-gate");
+            let with_flag: |page_arena|::TextListOutcome = push_arg_step(move with_command, "--observe-darwin-exit");
+            let with_artifact: |page_arena|::TextListOutcome = push_arg_step(move with_flag, artifact_path);
+            let with_record: |page_arena|::TextListOutcome = push_arg_step(move with_artifact, record_path);
+            match with_record {
+                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |page_arena|::text_list_close(move kept);
+                    |page_arena|::TextListOpenOutcome::Failed
+                },
+                |page_arena|::TextListOutcome::Ready { list as argv } -> |page_arena|::TextListOpenOutcome::Ready { list: move argv }
+            }
+        }
+    }
+
+    machine push_arg_step(
+        state: |page_arena|::TextListOutcome,
+        argument_text: @[u8]
+    ) -> |page_arena|::TextListOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
+            |page_arena|::TextListOutcome::Ready { list as list_tail } -> |page_arena|::text_list_push(move list_tail, argument_text)
+        }
+    }
+}
+
+public machine run_darwin_attributed(
+    observer_exe: @[u8],
+    artifact_path: @[u8],
+    scratch_dir: @[u8],
+    stdin_bytes: @[u8],
+    evidence_dir: @[u8],
+    env_list: @|page_arena|::TextList
+) -> DarwinRunOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let reserve: u64 = |page_arena|::checked_add_u64(evidence_dir.length, 48u64);
+    transition |page_arena|::open_arena(reserve) {
+        |page_arena|::ArenaOpenOutcome::Failed -> DarwinRunOutcome::AllocationFailed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena as record_base } ->
+            match |host_io|::path_join_into(move record_base, evidence_dir, "native-child-status.json") {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    DarwinRunOutcome::AllocationFailed
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as record_arena } ->
+                    blocks? prepare_and_spawn_observer(observer_exe, artifact_path, scratch_dir, stdin_bytes, move record_arena, env_list)
+            }
+    }
+
+    machine make_failed(
+        message: @[u8]
+    ) -> DarwinRunOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let initial_bytes: u64 = match message.length == 0u64 {
+            true -> 64u64,
+            false -> message.length
+        };
+        transition |page_arena|::open_arena(initial_bytes) {
+            |page_arena|::ArenaOpenOutcome::Failed -> DarwinRunOutcome::AllocationFailed,
+            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                match |page_arena|::arena_push_slice(move arena, message) {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                        |page_arena|::arena_close(move kept);
+                        DarwinRunOutcome::AllocationFailed
+                    },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> DarwinRunOutcome::Failed { detail: move ready }
+                }
+        }
+    }
+
+    machine make_failed_with_stderr(
+        prefix: @[u8],
+        stderr_bytes: @[u8]
+    ) -> DarwinRunOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(stderr_bytes);
+        let trim_end: u64 = |page_arena|::minimum_u64(trim_span.end, stderr_bytes.length);
+        let trim_start: u64 = |page_arena|::minimum_u64(trim_span.start, trim_end);
+        let trimmed: @[u8] = @stderr_bytes[trim_start..trim_end];
+        transition trimmed.length == 0u64 {
+            true -> make_failed(prefix),
+            false -> {
+                let reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(prefix.length, 2u64), trimmed.length);
+                match |page_arena|::open_arena(reserve) {
+                    |page_arena|::ArenaOpenOutcome::Failed -> DarwinRunOutcome::AllocationFailed,
+                    |page_arena|::ArenaOpenOutcome::Ready { arena } ->
+                        match |page_arena|::arena_push_slice(move arena, prefix) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                |page_arena|::arena_close(move kept);
+                                DarwinRunOutcome::AllocationFailed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_prefix } ->
+                                match |page_arena|::arena_push_slice(move after_prefix, ": ") {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                        |page_arena|::arena_close(move kept);
+                                        DarwinRunOutcome::AllocationFailed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_colon } ->
+                                        match |page_arena|::arena_push_slice(move after_colon, trimmed) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                |page_arena|::arena_close(move kept);
+                                                DarwinRunOutcome::AllocationFailed
+                                            },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> DarwinRunOutcome::Failed { detail: move ready }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine prepare_and_spawn_observer(
+        observer_exe: @[u8],
+        artifact_path: @[u8],
+        scratch_dir: @[u8],
+        stdin_bytes: @[u8],
+        record_arena: |page_arena|::PageArena,
+        env_list: @|page_arena|::TextList
+    ) -> DarwinRunOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let record_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@record_arena.run);
+        let record_used: u64 = |page_arena|::minimum_u64(record_arena.used_bytes, record_full.length);
+        let record_path: @[u8] = @record_full[0..record_used];
+        transition build_darwin_observer_arguments(artifact_path, record_path) {
+            |page_arena|::TextListOpenOutcome::Failed -> {
+                |page_arena|::arena_close(move record_arena);
+                DarwinRunOutcome::AllocationFailed
+            },
+            |page_arena|::TextListOpenOutcome::Ready { list as argv } -> {
+                let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
+                    observer_exe,
+                    @argv,
+                    scratch_dir,
+                    env_list,
+                    stdin_bytes,
+                    600000u64,
+                    0u32
+                );
+                |page_arena|::text_list_close(move argv);
+                blocks? finalize_observer_capture(move capture, move record_arena)
+            }
+        }
+    }
+
+    machine finalize_observer_capture(
+        capture: |process_runner|::CommandCapture,
+        record_arena: |page_arena|::PageArena
+    ) -> DarwinRunOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition capture {
+            |process_runner|::CommandCapture::Failed { kind as _kind } -> {
+                |page_arena|::arena_close(move record_arena);
+                make_failed("Darwin exit observer failed to spawn")
+            },
+            |process_runner|::CommandCapture::Completed { result } ->
+                match result.timed_out || !result.exited || result.exit_code != 0u32 {
+                    true -> {
+                        let stderr_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@result.stderr_arena.run);
+                        let stderr_used: u64 = |page_arena|::minimum_u64(result.stderr_arena.used_bytes, stderr_full.length);
+                        let detail_outcome: DarwinRunOutcome = make_failed_with_stderr("Darwin exit observer failed", @stderr_full[0..stderr_used]);
+                        |page_arena|::arena_close(move result.stdout_arena);
+                        |page_arena|::arena_close(move result.stderr_arena);
+                        |page_arena|::arena_close(move record_arena);
+                        detail_outcome
+                    },
+                    false -> {
+                        let record_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@record_arena.run);
+                        let record_used: u64 = |page_arena|::minimum_u64(record_arena.used_bytes, record_full.length);
+                        let read_out: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@record_full[0..record_used]);
+                        |page_arena|::arena_close(move record_arena);
+                        match read_out {
+                            |host_io|::FileReadOutcome::Failed { kind as _read_error } -> {
+                                |page_arena|::arena_close(move result.stdout_arena);
+                                |page_arena|::arena_close(move result.stderr_arena);
+                                make_failed("failed reading Darwin exit observer record")
+                            },
+                            |host_io|::FileReadOutcome::Ready { arena as json_arena } -> {
+                                let json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_arena.run);
+                                let json_used: u64 = |page_arena|::minimum_u64(json_arena.used_bytes, json_full.length);
+                                let parsed: DarwinRecordParsed = parse_darwin_record_json(@json_full[0..json_used]);
+                                |page_arena|::arena_close(move json_arena);
+                                match parsed {
+                                    DarwinRecordParsed::Invalid -> {
+                                        |page_arena|::arena_close(move result.stdout_arena);
+                                        |page_arena|::arena_close(move result.stderr_arena);
+                                        make_failed("invalid Darwin exit observer record JSON")
+                                    },
+                                    DarwinRecordParsed::Ready { exited, exit_code, signaled, signal_number, evidence } ->
+                                        DarwinRunOutcome::Completed {
+                                            stdout_arena: move result.stdout_arena,
+                                            stderr_arena: move result.stderr_arena,
+                                            exited: exited,
+                                            exit_code: exit_code,
+                                            signaled: signaled,
+                                            signal_number: signal_number,
+                                            evidence: evidence
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
