@@ -159,25 +159,7 @@ public machine test_domain_wire_tags_and_quotient_licenses()
     require_true(|dqw|::decode_multiplicity_tag(0u8) == 0u8);
     require_true(|dqw|::decode_multiplicity_tag(4u8) == 0u8);
 
-    // 3. AccessPermissions canonical swap prohibition
-    let perms_ok: |dqw|::AccessPermissionsWire = |dqw|::AccessPermissionsWire {
-        read: true,
-        take: false,
-        write: true,
-        swap: false,
-        atomic_bits: 3u16
-    };
-    let perms_swap: |dqw|::AccessPermissionsWire = |dqw|::AccessPermissionsWire {
-        read: true,
-        take: false,
-        write: false,
-        swap: true,
-        atomic_bits: 0u16
-    };
-    require_true(|dqw|::can_encode_access_permissions(perms_ok));
-    require_true(!|dqw|::can_encode_access_permissions(perms_swap));
-
-    // 4. Quotient adaptation license wire decoding: [Mint=1, Input(op=7, pos=2), Result(op=9)]
+    // 3. Quotient adaptation license wire decoding: [Mint=1, Input(op=7, pos=2), Result(op=9)]
     let lic_wire: [u8; 15] = [
         1u8,
         2u8,
@@ -202,7 +184,7 @@ public machine test_domain_wire_tags_and_quotient_licenses()
     let l3: |dqw|::QuotientLicense = |dqw|::decode_quotient_license(@lic_wire[..], l2.next_offset);
     require_true(l3.kind == 3u8 && l3.operation == 9u32 && l3.next_offset == 15u64);
 
-    // 5. Bounded count check: count=2 with 16 remaining bytes passes min_elem=8, fails min_elem=9
+    // 4. Bounded count check: count=2 with 16 remaining bytes passes min_elem=8, fails min_elem=9
     let cnt_wire: [u8; 20] = [
         2u8,
         0u8,

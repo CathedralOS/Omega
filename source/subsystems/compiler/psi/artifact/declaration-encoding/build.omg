@@ -9,9 +9,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_declaration_encoding" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../access/policies" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "terms/order_and_domains" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "terms/term_tables_and_access" }));
     _ = builder.tests.group::<|detest|::PsiDeclarationEncodingTests::run>();
     _ = builder.tests.group::<|ictest|::IntCrashTests::run>();
     _ = builder.tests.group::<|prtest|::PlacesResultsTests::run>();

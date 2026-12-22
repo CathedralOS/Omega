@@ -1070,6 +1070,7 @@ public machine test_portable_psi_artifact_edges()
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_artifact_codec", "../codec", false);
     check_directory_edge_case("compiler/psi/artifact/codec", "psi_optimization_selections", "../optimization-selections", false);
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_publication_records", "../publication", false);
+    check_directory_edge_case("compiler/psi/artifact/declaration-encoding", "psi_access_policies", "../../access/policies", true);
     check_directory_edge_case("compiler/psi/artifact/declaration-encoding", "psi_artifact_wire", "../wire", false);
     check_directory_edge_case("compiler/psi/artifact/publication", "psi_callable_encoding", "../callable-encoding", false);
     check_directory_edge_case("compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi", "psi_artifact_wire", "../../../../psi/artifact/wire", true);

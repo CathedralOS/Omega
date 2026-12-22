@@ -25,21 +25,6 @@ public machine decode_multiplicity_tag(
     }
 }
 
-// AccessPermissions canonical check: swap must be false (reserved in observation family tag).
-public data AccessPermissionsWire [copy] {
-    read: bool8;
-    take: bool8;
-    write: bool8;
-    swap: bool8;
-    atomic_bits: u16;
-}
-
-public machine can_encode_access_permissions(
-    p: AccessPermissionsWire
-) -> bool8 {
-    !p.swap
-}
-
 public data ReadU32Result [copy] {
     ok: bool8;
     value: u32;
