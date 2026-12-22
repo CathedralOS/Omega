@@ -1188,8 +1188,8 @@ public machine check_type_bounds(
                             let required: u8 = binding_multiplicity(resolved.multiplicity[binder - 1]);
                             let actual: u8 = stored_multiplicity(resolved, @typed.pool, ty, typed.pool.count);
                             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                            let indexed: bool8 = resolved.parameter_role[binder - 1] == |rside|::PARAMETER_VALUE
-                                && (kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_GENERIC_PARAM);
+                            let indexed: bool8 = resolved.parameter_role[binder - 1] == |rside|::PARAMETER_VALUE && (kind == |tside|::TY_KIND_INPUT_INDEX
+                                || kind == |tside|::TY_KIND_GENERIC_PARAM);
                             let carrier: u32 = match indexed {
                                 true -> get_sym_type(typed, |tside|::type_data_a(@typed.pool, ty)),
                                 false -> parameter

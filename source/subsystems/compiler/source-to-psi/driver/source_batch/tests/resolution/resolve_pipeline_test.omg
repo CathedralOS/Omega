@@ -81,8 +81,14 @@ public machine test_written_indices_keep_their_carrier_and_binding()
     mutable workspace: |envelope|::Stage03Workspace;
     let same: @[u8] = "data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f<a: address, b: address>(r: R<a>) { take::<a>(move r); }";
     require_ok(|envelope|::parse_resolve_and_type_text(same, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    refuse("data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f<a: address, b: address>(r: R<a>) { take::<b>(move r); }", @mutable workspace);
-    refuse("data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f(a: address, b: u64, r: R<a>) { take::<b>(move r); }", @mutable workspace);
+    refuse(
+        "data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f<a: address, b: address>(r: R<a>) { take::<b>(move r); }",
+        @mutable workspace
+    );
+    refuse(
+        "data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f(a: address, b: u64, r: R<a>) { take::<b>(move r); }",
+        @mutable workspace
+    );
 
     machine refuse(
         source: @[u8],

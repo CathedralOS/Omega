@@ -639,7 +639,8 @@ machine has_value_index(
             true -> {
                 let kind: u8 = resolved.symbol_kind[id - 1];
                 transition {
-                    kind == |rside|::KIND_GENERIC_PARAM -> resolved.parameter_role[id - 1] == |rside|::PARAMETER_VALUE && |tside|::is_int_type(
+                    kind == |rside|::KIND_GENERIC_PARAM ->
+                        resolved.parameter_role[id - 1] == |rside|::PARAMETER_VALUE && |tside|::is_int_type(
                             @typed.pool,
                             |type_declarations|::get_sym_type(typed, id as u32)
                         ),
@@ -743,7 +744,14 @@ machine check_call_arguments(
                                 }
                             },
                             fk == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) ->
-                                accepts_generic_call_argument(resolved, pool, infer, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                                accepts_generic_call_argument(
+                                    resolved,
+                                    pool,
+                                    infer,
+                                    |tside|::type_data_a(pool, formal),
+                                    |tside|::type_data_a(pool, actual),
+                                    depth - 1
+                                ),
                             fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
                                 |compatibility|::compatible_application(pool, infer, formal, actual),
                             fk == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE ->
