@@ -608,9 +608,36 @@ public machine run_lineage_snapshot_edge_vectors()
             _ -> false
         }
     );
+    require_true(
+        match workspace.resolution {
+            |request|::Resolution::Named { revision, tree, content, member } ->
+                revision.start == 111 && revision.end == 111 && tree.start == 115 && tree.end == 115 && content.start == 119 && content.end == 119
+                    && member.start == 123 && member.end == workspace.role_offset,
+            _ -> false
+        }
+    );
     // A complete directory and truncated revision must not expose a partial owner.
     let partial: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, 108u64);
-    require_true(!partial.complete && partial.origin in |request|::PackageOrigin::Anonymous);
+    require_true(!partial.complete && partial.origin in |request|::PackageOrigin::Anonymous && partial.resolution in |request|::Resolution::Absent);
+
+    // Different lengths make field swaps and inclusion of a length prefix visible.
+    poke_u32(@mutable buffer[..], 107, 1);
+    poke_u32(@mutable buffer[..], 112, 2);
+    poke_u32(@mutable buffer[..], 118, 3);
+    poke_u32(@mutable buffer[..], 125, 4);
+    poke_u32(@mutable buffer[..], 133, |request|::ROLE_PACKAGE);
+    poke_u32(@mutable buffer[..], 137, 0);
+    let sized: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20, 141);
+    require_true(
+        sized.complete && sized.role_offset == 133 && match sized.resolution {
+            |request|::Resolution::Named { revision, tree, content, member } ->
+                revision.start == 111 && revision.end == 112 && tree.start == 116 && tree.end == 118 && content.start == 122 && content.end == 125
+                    && member.start == 129 && member.end == 133,
+            _ -> false
+        }
+    );
+    let truncated: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20, 132);
+    require_true(!truncated.complete && truncated.resolution in |request|::Resolution::Absent);
 
     // Invalid lineage tag 6 refuses at the start of the payload.
     let len_bad_lin: u64 = build_rich_request(@mutable buffer[..], 6u8, 1u32, 1u32, 0u32);
