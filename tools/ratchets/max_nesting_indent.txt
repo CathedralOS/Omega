@@ -932,7 +932,6 @@
 120 source/subsystems/compiler/psi/semantics/proofs/claims/closed-reach/closed_reach.omg
 64 source/subsystems/compiler/psi/semantics/proofs/claims/complete-claims/complete_claims.omg
 64 source/subsystems/compiler/psi/semantics/proofs/claims/theorems/theorems.omg
-64 source/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_and_bitwise_arithmetic/ieee_and_bitwise_laws.omg
 108 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/abstraction.omg
 100 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_and_proof_evidence.omg
 76 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena/terms_and_whnf.omg

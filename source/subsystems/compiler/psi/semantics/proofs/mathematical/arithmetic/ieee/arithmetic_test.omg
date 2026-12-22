@@ -1,9 +1,8 @@
-use bitwise_and_clamp.omg as bac;
 use ieee_meaning_order.omg as imo;
-use ieee_and_bitwise_laws.omg as ibl;
+use arithmetic.omg as ibl;
 use division_and_square_root.omg as idse;
 
-public trait IeeeAndBitwiseLawsTests {
+public trait IeeeArithmeticTests {
     machine run()
         crashes? Trap;
 }
@@ -21,99 +20,8 @@ machine require_true(
     }
 }
 
-public machine test_bitwise_binary_add_laws_and_carry_decomposition()
-    satisfies IeeeAndBitwiseLawsTests::run
-    crashes? Trap {
-    // Verify all 8 law specs mirroring `bitwise/binary_add_laws.rs` + fail-closed invalid ID.
-    let spec_double_add: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_DOUBLE_ADD);
-    let spec_cancel: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_SUB_ADD_CANCEL_RIGHT);
-    let spec_succ_double: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_SUCC_DOUBLE);
-    let spec_succ_odd: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_SUCC_ODD);
-    let spec_add_dd: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_ADD_DOUBLE_DOUBLE);
-    let spec_add_do: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_ADD_DOUBLE_ODD);
-    let spec_add_od: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_ADD_ODD_DOUBLE);
-    let spec_add_oo: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_ADD_ODD_ODD);
-    let spec_invalid: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(8u32);
-
-    require_true(spec_double_add.valid && spec_double_add.int_arg_count == 2u8 && !spec_double_add.has_carry);
-    require_true(spec_cancel.valid && spec_cancel.premise_count == 0u8);
-    require_true(spec_succ_double.valid && spec_succ_double.premise_count == 2u8 && !spec_succ_double.has_carry);
-    require_true(spec_succ_odd.valid && spec_succ_odd.premise_count == 3u8 && spec_succ_odd.has_carry);
-    require_true(spec_add_dd.valid && !spec_add_dd.has_carry);
-    require_true(spec_add_do.valid && !spec_add_do.has_carry);
-    require_true(spec_add_od.valid && !spec_add_od.has_carry);
-    require_true(spec_add_oo.valid && spec_add_oo.int_arg_count == 7u8 && spec_add_oo.premise_count == 5u8 && spec_add_oo.has_carry);
-    require_true(!spec_invalid.valid);
-
-    let pos_12: |bac|::KernelInt = |ibl|::kernel_int_from_i64(12i64);
-    let pos_7: |bac|::KernelInt = |ibl|::kernel_int_from_i64(7i64);
-    let pos_14: |bac|::KernelInt = |ibl|::kernel_int_from_i64(14i64);
-    let pos_15: |bac|::KernelInt = |ibl|::kernel_int_from_i64(15i64);
-    let pos_16: |bac|::KernelInt = |ibl|::kernel_int_from_i64(16i64);
-    let pos_8: |bac|::KernelInt = |ibl|::kernel_int_from_i64(8i64);
-    let neg_5: |bac|::KernelInt = |ibl|::kernel_int_from_i64(-5i64);
-    let neg_6: |bac|::KernelInt = |ibl|::kernel_int_from_i64(-6i64);
-    let neg_10: |bac|::KernelInt = |ibl|::kernel_int_from_i64(-10i64);
-    let neg_9: |bac|::KernelInt = |ibl|::kernel_int_from_i64(-9i64);
-    let neg_4: |bac|::KernelInt = |ibl|::kernel_int_from_i64(-4i64);
-    let neg_8: |bac|::KernelInt = |ibl|::kernel_int_from_i64(-8i64);
-
-    // `int_double_add` and `int_sub_add_cancel_right` on positive, negative, and mixed signs.
-    require_true(|ibl|::prove_int_double_add(pos_12, pos_7).proved);
-    require_true(|ibl|::prove_int_double_add(pos_12, neg_5).proved);
-    require_true(|ibl|::prove_int_double_add(neg_5, neg_6).proved);
-    require_true(|ibl|::prove_int_sub_add_cancel_right(pos_12, pos_7).proved);
-    require_true(|ibl|::prove_int_sub_add_cancel_right(neg_5, pos_12).proved);
-    require_true(|ibl|::prove_int_sub_add_cancel_right(neg_6, neg_5).proved);
-
-    // `int_succ_double` and `int_succ_odd` (including negative twin rejecting bad witness).
-    require_true(|ibl|::prove_int_succ_double(pos_7, pos_14, pos_15).proved);
-    require_true(|ibl|::prove_int_succ_double(neg_5, neg_10, neg_9).proved);
-    require_true(!|ibl|::prove_int_succ_double(pos_7, pos_14, pos_16).proved);
-
-    let succ_odd_pos: |ibl|::BinaryAddTheoremRecord = |ibl|::prove_int_succ_odd(pos_7, pos_8, pos_15, pos_16);
-    require_true(succ_odd_pos.proved && succ_odd_pos.carry_out && succ_odd_pos.law_id == |ibl|::LAW_INT_SUCC_ODD);
-    let succ_odd_neg: |ibl|::BinaryAddTheoremRecord = |ibl|::prove_int_succ_odd(neg_5, neg_4, neg_9, neg_8);
-    require_true(succ_odd_neg.proved && succ_odd_neg.carry_out);
-    require_true(!|ibl|::prove_int_succ_odd(pos_7, pos_8, pos_15, pos_14).proved);
-
-    // Parity/carry step laws: dd, do, od, oo on positive, negative, and mixed operands.
-    let step_dd: |ibl|::BinaryAddTheoremRecord = |ibl|::prove_int_add_parity_step(pos_12, neg_6);
-    require_true(step_dd.proved && step_dd.law_id == |ibl|::LAW_INT_ADD_DOUBLE_DOUBLE && !step_dd.carry_out);
-    let step_do: |ibl|::BinaryAddTheoremRecord = |ibl|::prove_int_add_parity_step(pos_12, pos_7);
-    require_true(step_do.proved && step_do.law_id == |ibl|::LAW_INT_ADD_DOUBLE_ODD && !step_do.carry_out);
-    let step_od: |ibl|::BinaryAddTheoremRecord = |ibl|::prove_int_add_parity_step(neg_5, pos_12);
-    require_true(step_od.proved && step_od.law_id == |ibl|::LAW_INT_ADD_ODD_DOUBLE && !step_od.carry_out);
-    let step_oo: |ibl|::BinaryAddTheoremRecord = |ibl|::prove_int_add_parity_step(pos_7, neg_5);
-    require_true(step_oo.proved && step_oo.law_id == |ibl|::LAW_INT_ADD_ODD_ODD && step_oo.carry_out);
-
-    // Negative twin: forged half sum must be rejected by `prove_int_add_odd_odd`.
-    let bad_oo: |ibl|::BinaryAddTheoremRecord = |ibl|::prove_int_add_odd_odd(
-        pos_7,
-        pos_15,
-        |ibl|::kernel_int_from_i64(22i64),
-        |ibl|::kernel_int_from_i64(3i64),
-        pos_7,
-        |ibl|::kernel_int_from_i64(10i64),
-        |ibl|::kernel_int_from_i64(12i64)
-    );
-    require_true(!bad_oo.proved);
-
-    // Bitwise no-overlap and carry-decomposition laws on unsigned words and `KernelInt`.
-    require_true(|ibl|::prove_nat_add_no_overlap(165u64, 90u64)); // 0b10100101 & 0b01011010 == 0
-    require_true(!|ibl|::prove_nat_add_no_overlap(12u64, 10u64)); // overlapping bits rejected
-    require_true(|ibl|::prove_nat_add_carry_identity(12u64, 10u64));
-    require_true(|ibl|::prove_nat_add_carry_identity(123456789u64, 987654321u64));
-
-    require_true(|ibl|::prove_int_add_no_overlap(|ibl|::kernel_int_from_i64(165i64), |ibl|::kernel_int_from_i64(90i64)));
-    require_true(!|ibl|::prove_int_add_no_overlap(pos_12, pos_7));
-    require_true(|ibl|::prove_int_add_carry_identity(pos_12, pos_7));
-    require_true(|ibl|::prove_int_add_carry_identity(pos_12, neg_5));
-    require_true(|ibl|::prove_int_add_carry_identity(neg_5, neg_6));
-}
-
 public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
-    satisfies IeeeAndBitwiseLawsTests::run
+    satisfies IeeeArithmeticTests::run
     crashes? Trap {
     let nan_val: |imo|::IeeeMeaning = |ibl|::ieee_nan();
     let pos_inf: |imo|::IeeeMeaning = |ibl|::ieee_pos_inf();
@@ -171,7 +79,7 @@ public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
 }
 
 public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
-    satisfies IeeeAndBitwiseLawsTests::run
+    satisfies IeeeArithmeticTests::run
     crashes? Trap {
     // Exact widening Binary32 -> Binary64 and narrow(widen(x)) == x roundtrip.
     let min_sub_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(1u32);
@@ -221,7 +129,7 @@ public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
 }
 
 public machine test_ieee_rounded_arithmetic_and_theorem_builders()
-    satisfies IeeeAndBitwiseLawsTests::run
+    satisfies IeeeArithmeticTests::run
     crashes? Trap {
     let f64_fmt: u8 = |ibl|::IEEE_FMT_BINARY64;
     let f32_fmt: u8 = |ibl|::IEEE_FMT_BINARY32;
@@ -297,9 +205,10 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     require_true(|ibl|::ieee_meaning_to_f32_bits(f32_tie_up) == 1266679810u32);
     require_true(|ibl|::ieee_meaning_to_f64_bits(f64_u128_max) == 5183643171103440896u64);
 
-    // `ieee_from_kernel_int` negative integer conversion.
-    let neg_one_from_int: |imo|::IeeeMeaning = |ibl|::ieee_from_kernel_int(f64_fmt, rne, |ibl|::kernel_int_from_i64(-1i64));
+    let neg_one_from_int: |imo|::IeeeMeaning = |ibl|::ieee_from_u128(f64_fmt, rne, true, 0, 1);
     require_true(|ibl|::ieee_meaning_structural_eq(neg_one_from_int, neg_one_64));
+    let neg_two_to_64: |imo|::IeeeMeaning = |ibl|::ieee_from_u128(f64_fmt, rne, true, 1, 0);
+    require_true(|ibl|::ieee_meaning_to_f64_bits(neg_two_to_64) == 0xc3f0000000000000u64);
 
     // Algebraic theorem builders (commutativity, sub == add(neg), fma(a, b, ±0) == mul(a, b)).
     require_true(|ibl|::prove_ieee_add_comm(f64_fmt, rne, pi_64, euler_64).proved);
@@ -309,12 +218,9 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     require_true(|ibl|::prove_ieee_fma_zero_addend_eq_mul(f32_fmt, rne, pi_32, euler_32).proved);
 }
 
-public machine test_clamp_power_and_signed_zero_laws()
-    satisfies IeeeAndBitwiseLawsTests::run
+public machine test_signed_zero_laws()
+    satisfies IeeeArithmeticTests::run
     crashes? Trap {
-    require_true(|bac|::int_clamp_range_i64(-5i64, 5i64, 12i64) == 5i64);
-    require_true(|bac|::pow2_u64(4u32) == 16u64);
-
     let z: |imo|::IeeeMeaning = |ibl|::ieee_pos_zero();
     let one: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64);
     require_true(|imo|::ieee_lt(z, one) && |imo|::ieee_eq(z, z));
@@ -322,7 +228,7 @@ public machine test_clamp_power_and_signed_zero_laws()
 }
 
 public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics()
-    satisfies IeeeAndBitwiseLawsTests::run
+    satisfies IeeeArithmeticTests::run
     crashes? Trap {
     require_true(|ibl|::verify_bitlist_split_prepend_roundtrip(305419896u64, 16u8));
 
@@ -356,7 +262,7 @@ public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics()
 }
 
 public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification()
-    satisfies IeeeAndBitwiseLawsTests::run
+    satisfies IeeeArithmeticTests::run
     crashes? Trap {
     let pos_zero_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(0u64);
     let neg_zero_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9223372036854775808u64);
@@ -444,7 +350,7 @@ public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification()
 }
 
 public machine test_ieee_div_rounds_at_the_range_limits()
-    satisfies IeeeAndBitwiseLawsTests::run
+    satisfies IeeeArithmeticTests::run
     crashes? Trap {
     let f: u8 = |ibl|::IEEE_FMT_BINARY64;
     let smallest: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(1);

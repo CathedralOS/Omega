@@ -1,0 +1,10 @@
+use meaning_test.omg as ibtest;
+use arithmetic_test.omg as ibltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_mathematical_ieee" };
+    _ = builder.tests.group::<|ibtest|::IeeeMeaningTests::run>();
+    _ = builder.tests.group::<|ibltest|::IeeeArithmeticTests::run>();
+}

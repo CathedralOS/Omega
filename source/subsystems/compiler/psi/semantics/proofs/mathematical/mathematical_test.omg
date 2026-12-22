@@ -16,9 +16,9 @@ use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
 use typing/plain_and_indexed_data.omg as plain_idx;
 use {psi_mathematical_term_arena}/handles.omg;
-use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
-use {psi_mathematical_ieee_and_bitwise_arithmetic}/division_and_square_root.omg as ieee_div;
-use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_meaning_order.omg as ieee_meaning;
+use {psi_mathematical_ieee}/arithmetic.omg as ieee_arithmetic;
+use {psi_mathematical_ieee}/division_and_square_root.omg as ieee_div;
+use {psi_mathematical_ieee}/ieee_meaning_order.omg as ieee_meaning;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
 use term/quotient_and_levels/quotient_family_laws.omg as quot_laws;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -3575,14 +3575,14 @@ public machine test_arithmetic_and_term_operations()
     crashes? Trap {
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
-    // arithmetic/ieee_and_bitwise_arithmetic
-    require_true(|ieee_bit|::u64_bit_len(0u64) == 0u64);
-    require_true(|ieee_bit|::u64_bit_len(8u64) == 4u64);
+    // arithmetic/ieee
+    require_true(|ieee_arithmetic|::u64_bit_len(0u64) == 0u64);
+    require_true(|ieee_arithmetic|::u64_bit_len(8u64) == 4u64);
 
     // Square root consumes the shared IEEE representation.
-    let four: |ieee_meaning|::IeeeMeaning = |ieee_bit|::ieee_meaning_from_f64_bits(0x4010000000000000u64);
-    let two: |ieee_meaning|::IeeeMeaning = |ieee_div|::eval_ieee_sqrt(|ieee_bit|::IEEE_FMT_BINARY64, |ieee_bit|::IEEE_DIR_RNE, four);
-    require_true(|ieee_bit|::ieee_meaning_to_f64_bits(two) == 0x4000000000000000u64);
+    let four: |ieee_meaning|::IeeeMeaning = |ieee_arithmetic|::ieee_meaning_from_f64_bits(0x4010000000000000u64);
+    let two: |ieee_meaning|::IeeeMeaning = |ieee_div|::eval_ieee_sqrt(|ieee_arithmetic|::IEEE_FMT_BINARY64, |ieee_arithmetic|::IEEE_DIR_RNE, four);
+    require_true(|ieee_arithmetic|::ieee_meaning_to_f64_bits(two) == 0x4000000000000000u64);
 
     // arithmetic/integer_arithmetic
     let levels: [|lv|::LevelNode; 3] = |int_core|::universe_levels();
