@@ -1608,6 +1608,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     let empty_ctx: [u32; 0] = [];
 
     // 1. Leaf refusal and universe/formation rules.
+    mutable judgment_ctx: [u32; 24];
+    mutable judgment_frames: [|tc|::JudgmentFrame; 48];
     let dummy_res: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable terms[..],
         tlen,
@@ -1616,11 +1618,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_dum.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_dum.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(dummy_res.status == |tc|::TYPE_ERR_DUMMY);
 
@@ -1632,11 +1633,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_v0.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_v0.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(unbound_res.status == |tc|::TYPE_ERR_UNBOUND_VAR);
 
@@ -1648,11 +1648,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_pi_te.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_pi_te.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(pi_te_res.status == |tc|::TYPE_OK);
     tlen = pi_te_res.next_term_len;
@@ -1667,11 +1666,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_sg_ee.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_sg_ee.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(sg_ee_res.status == |tc|::TYPE_OK);
     tlen = sg_ee_res.next_term_len;
@@ -1686,11 +1684,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_sg_te.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_sg_te.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(sg_te_res.status == |tc|::TYPE_OK);
     tlen = sg_te_res.next_term_len;
@@ -1706,11 +1703,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_sq_t.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_sq_t.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(sq_ok.status == |tc|::TYPE_OK);
     tlen = sq_ok.next_term_len;
@@ -1725,11 +1721,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_sq_e.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_sq_e.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(sq_bad.status == |tc|::TYPE_ERR_STRICT_SQUASH_DOMAIN);
 
@@ -1741,11 +1736,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_bx_e.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_bx_e.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(bx_ok.status == |tc|::TYPE_OK);
     tlen = bx_ok.next_term_len;
@@ -1760,11 +1754,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_bx_t.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_bx_t.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(bx_bad.status == |tc|::TYPE_ERR_NON_STRICT_BOX_DOMAIN);
 
@@ -1776,11 +1769,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_id_e.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_id_e.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(id_bad.status == |tc|::TYPE_ERR_STRICT_ID_DOMAIN);
 
@@ -1793,11 +1785,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_id_lam.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_id_lam.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(lam_ty.status == |tc|::TYPE_OK);
     tlen = lam_ty.next_term_len;
@@ -1812,11 +1803,10 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        r_bad_app.handle,
-        0u32,
-        0u32,
-        |tw|::budget_default()
+        |tc|::Judgment::Infer { term: r_bad_app.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(bad_app_res.status == |tc|::TYPE_ERR_NOT_A_FUNCTION);
 
@@ -1829,11 +1819,14 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_app_id.handle,
-        r_z0.handle,
-        r_two.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_app_id.handle,
+            right: r_z0.handle,
+            shared_type: r_two.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(beta_eq.status == |tc|::TYPE_OK && beta_eq.converted);
     tlen = beta_eq.next_term_len;
@@ -1847,11 +1840,14 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_z0.handle,
-        r_z1.handle,
-        r_two.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_z0.handle,
+            right: r_z1.handle,
+            shared_type: r_two.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(z_neq.status == |tc|::TYPE_OK && !z_neq.converted);
     tlen = z_neq.next_term_len;
@@ -1866,11 +1862,14 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_sq_i0.handle,
-        r_sq_i1.handle,
-        r_sq_t.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_sq_i0.handle,
+            right: r_sq_i1.handle,
+            shared_type: r_sq_t.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(strict_eq.status == |tc|::TYPE_OK && strict_eq.converted);
     tlen = strict_eq.next_term_len;
@@ -1950,11 +1949,14 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_eta_lam.handle,
-        r_c_f.handle,
-        r_pi_tt.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_eta_lam.handle,
+            right: r_c_f.handle,
+            shared_type: r_pi_tt.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(eta_lam_eq.status == |tc|::TYPE_OK && eta_lam_eq.converted);
     tlen = eta_lam_eq.next_term_len;
@@ -2008,11 +2010,14 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_eta_pair.handle,
-        r_c_p.handle,
-        r_sg_tt.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_eta_pair.handle,
+            right: r_c_p.handle,
+            shared_type: r_sg_tt.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(eta_pair_eq.status == |tc|::TYPE_OK && eta_pair_eq.converted);
 }
@@ -2500,7 +2505,9 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     );
     require_true(inf_bad.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 
-    // `OP_CONVERT` fails closed on dummy-to-dummy, OOB-to-OOB, and constants with differing universe levels.
+    // Conversion fails closed on dummy-to-dummy, OOB-to-OOB, and constants with differing universe levels.
+    mutable judgment_ctx: [u32; 24];
+    mutable judgment_frames: [|tc|::JudgmentFrame; 48];
     let conv_dummy: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable terms[..],
         tlen,
@@ -2509,11 +2516,14 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_dummy.handle,
-        r_dummy.handle,
-        r_two.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_dummy.handle,
+            right: r_dummy.handle,
+            shared_type: r_two.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(conv_dummy.status != |tc|::TYPE_OK || !conv_dummy.converted);
 
@@ -2525,11 +2535,10 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        99u32,
-        99u32,
-        r_two.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert { left: 99u32, right: 99u32, shared_type: r_two.handle },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(conv_oob.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 
@@ -2541,11 +2550,14 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_c0_l0.handle,
-        r_c0_l1.handle,
-        r_two.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_c0_l0.handle,
+            right: r_c0_l1.handle,
+            shared_type: r_two.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(conv_const_diff.status == |tc|::TYPE_OK && !conv_const_diff.converted);
 
@@ -2557,11 +2569,14 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_c0_l0.handle,
-        r_c0_l0_dup.handle,
-        r_two.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_c0_l0.handle,
+            right: r_c0_l0_dup.handle,
+            shared_type: r_two.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(conv_const_same.status == |tc|::TYPE_OK && conv_const_same.converted);
 
@@ -2573,11 +2588,14 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_CONVERT,
-        r_bad_sort.handle,
-        r_bad_sort.handle,
-        r_type0.handle,
-        |tw|::budget_default()
+        |tc|::Judgment::Convert {
+            left: r_bad_sort.handle,
+            right: r_bad_sort.handle,
+            shared_type: r_type0.handle
+        },
+        |tw|::budget_default(),
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
     );
     require_true(conv_bad_sort.status == |tc|::TYPE_OK && !conv_bad_sort.converted);
 }
@@ -4439,7 +4457,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(dc_short.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
 
-    // 3. `drive_judgment_slice`: 72 nested Pi binders exceed both 32-ctx and 64-frame legacy limits.
+    // 3. Infer a 72-binder Pi with dirty storage, then exhaust each buffer independently.
     mutable pi_terms: [|tw|::TermNode; 512];
     mutable pi_levels: [|lv|::LevelNode; 512];
     let pi_lv0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable pi_levels[..], 0u32, 0u32);
@@ -4456,26 +4474,10 @@ public machine test_unbounded_typing_and_conversion_slices()
     require_true(rpi.status == |tw|::KERNEL_OK);
 
     let empty_ctx: [u32; 0] = [];
-    let legacy_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
-        @mutable pi_terms[..],
-        rpi.next_len,
-        @mutable pi_levels[..],
-        pi_lv0.next_len,
-        @decls[..],
-        @empty_ctx[..],
-        0u32,
-        |tc|::OP_INFER,
-        rpi.handle,
-        0u32,
-        0u32,
-        |tw|::Budget { remaining_steps: 4096u32 }
-    );
-    require_true(legacy_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
-
     mutable big_ctx: [u32; 96];
     mutable big_frames: [|tc|::JudgmentFrame; 96];
     fill_dirty_u32(@mutable big_ctx[..], 1234u32, 0u64);
-    let slice_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let deep_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4483,20 +4485,17 @@ public machine test_unbounded_typing_and_conversion_slices()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        rpi.handle,
-        0u32,
-        0u32,
+        |tc|::Judgment::Infer { term: rpi.handle },
         |tw|::Budget { remaining_steps: 4096u32 },
         @mutable big_ctx[..],
         @mutable big_frames[..]
     );
-    require_true(slice_pi.status == |tc|::TYPE_OK);
-    let res_idx: u64 = slice_pi.term as u64;
-    require_true(res_idx < (slice_pi.next_term_len as u64) && res_idx < pi_terms.length && pi_terms[res_idx].tag == |tw|::TERM_SORT);
+    require_true(deep_pi.status == |tc|::TYPE_OK);
+    let res_idx: u64 = deep_pi.term as u64;
+    require_true(res_idx < (deep_pi.next_term_len as u64) && res_idx < pi_terms.length && pi_terms[res_idx].tag == |tw|::TERM_SORT);
 
     // Fail-closed twins for undersized ctx, undersized frames, and init_ctx > ctx.length.
-    let short_ctx_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let short_ctx_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4504,16 +4503,13 @@ public machine test_unbounded_typing_and_conversion_slices()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        rpi.handle,
-        0u32,
-        0u32,
+        |tc|::Judgment::Infer { term: rpi.handle },
         |tw|::Budget { remaining_steps: 4096u32 },
         @mutable big_ctx[0u64..32u64],
         @mutable big_frames[..]
     );
     require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
-    let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4521,17 +4517,14 @@ public machine test_unbounded_typing_and_conversion_slices()
         @decls[..],
         @empty_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        rpi.handle,
-        0u32,
-        0u32,
+        |tc|::Judgment::Infer { term: rpi.handle },
         |tw|::Budget { remaining_steps: 4096u32 },
         @mutable big_ctx[..],
         @mutable big_frames[0u64..32u64]
     );
     require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let two_init_ctx: [u32; 2] = [0u32, 0u32];
-    let init_overflow_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let init_overflow_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4539,10 +4532,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @decls[..],
         @two_init_ctx[..],
         0u32,
-        |tc|::OP_INFER,
-        0u32,
-        0u32,
-        0u32,
+        |tc|::Judgment::Infer { term: 0u32 },
         |tw|::Budget { remaining_steps: 64u32 },
         @mutable big_ctx[0u64..1u64],
         @mutable big_frames[..]

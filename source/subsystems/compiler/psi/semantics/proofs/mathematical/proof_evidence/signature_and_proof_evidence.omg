@@ -116,7 +116,7 @@ public machine check_signature(
                         },
                     _ -> {
                         let empty_ctx: [u32; 0] = [];
-                        let inf: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+                        let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
                             terms,
                             term_len,
                             levels,
@@ -124,10 +124,7 @@ public machine check_signature(
                             @decls[0..pos],
                             @empty_ctx[..],
                             d.level_arity,
-                            |tc|::OP_INFER,
-                            d.ty,
-                            0u32,
-                            0u32,
+                            |tc|::Judgment::Infer { term: d.ty },
                             budget,
                             scratch_ctx,
                             scratch_frames
@@ -167,7 +164,7 @@ public machine check_signature(
                                                     scratch_frames
                                                 ),
                                             _ -> {
-                                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+                                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
                                                     terms,
                                                     sr.next_term_len,
                                                     levels,
@@ -175,10 +172,7 @@ public machine check_signature(
                                                     @decls[0..pos],
                                                     @empty_ctx[..],
                                                     d.level_arity,
-                                                    |tc|::OP_CHECK,
-                                                    d.body,
-                                                    d.ty,
-                                                    0u32,
+                                                    |tc|::Judgment::Check { term: d.body, expected: d.ty },
                                                     sr.budget,
                                                     scratch_ctx,
                                                     scratch_frames
@@ -303,7 +297,7 @@ public machine verify_mathematical_proof_evidence(
         terminates by ctx.length - ctx_index {
         transition ctx_index < ctx.length {
             true -> {
-                let inf: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+                let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
                     terms,
                     term_len,
                     levels,
@@ -311,10 +305,7 @@ public machine verify_mathematical_proof_evidence(
                     decls,
                     @ctx[0..ctx_index],
                     level_arity,
-                    |tc|::OP_INFER,
-                    ctx[ctx_index],
-                    0u32,
-                    0u32,
+                    |tc|::Judgment::Infer { term: ctx[ctx_index] },
                     budget,
                     scratch_ctx,
                     scratch_frames
@@ -363,7 +354,7 @@ public machine verify_mathematical_proof_evidence(
             },
             _ -> {
                 // Verify `expected` forms a sort, then check `term : expected`.
-                let einf: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+                let einf: |tc|::JudgmentResult = |tc|::drive_judgment(
                     terms,
                     term_len,
                     levels,
@@ -371,10 +362,7 @@ public machine verify_mathematical_proof_evidence(
                     decls,
                     ctx,
                     level_arity,
-                    |tc|::OP_INFER,
-                    expected,
-                    0u32,
-                    0u32,
+                    |tc|::Judgment::Infer { term: expected },
                     budget,
                     scratch_ctx,
                     scratch_frames
@@ -402,7 +390,7 @@ public machine verify_mathematical_proof_evidence(
                                     budget: esr.budget
                                 },
                             _ -> {
-                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
                                     terms,
                                     esr.next_term_len,
                                     levels,
@@ -410,10 +398,7 @@ public machine verify_mathematical_proof_evidence(
                                     decls,
                                     ctx,
                                     level_arity,
-                                    |tc|::OP_CHECK,
-                                    term,
-                                    expected,
-                                    0u32,
+                                    |tc|::Judgment::Check { term: term, expected: expected },
                                     esr.budget,
                                     scratch_ctx,
                                     scratch_frames

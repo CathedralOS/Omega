@@ -28,10 +28,6 @@ public const TYPE_ERR_ARENA_FULL: u8 = 16u8;
 public const TYPE_ERR_STACK_OVERFLOW: u8 = 17u8;
 public const TYPE_ERR_INVALID_HANDLE: u8 = 18u8;
 
-public const OP_INFER: u8 = 0u8;
-public const OP_CHECK: u8 = 1u8;
-public const OP_CONVERT: u8 = 2u8;
-
 const FRAME_FORMATION_DOMAIN: u8 = 1u8;
 const FRAME_FORMATION_CODOMAIN: u8 = 2u8;
 const FRAME_LAYER: u8 = 3u8;
@@ -98,11 +94,10 @@ public data JudgmentFrame [copy] {
     e: u32;
 }
 
-data OperationState [copy] {
-    kind: u8;
-    arg_a: u32;
-    arg_b: u32;
-    arg_c: u32;
+public data Judgment [copy] {
+    case Infer(term: u32);
+    case Check(term: u32, expected: u32);
+    case Convert(left: u32, right: u32, shared_type: u32);
 }
 
 data ValueState [copy] {
@@ -114,7 +109,7 @@ data ValueState [copy] {
 data DriverStep [copy] {
     kind: u8;
     err_status: u8;
-    next_op: OperationState;
+    next_op: Judgment;
     value: ValueState;
     next_term_len: u32;
     next_level_len: u32;
@@ -130,8 +125,8 @@ data PushTermOutcome [copy] {
 }
 
 machine empty_operation(
-) -> OperationState {
-    OperationState { kind: 0u8, arg_a: 0u32, arg_b: 0u32, arg_c: 0u32 }
+) -> Judgment {
+    Judgment::Infer { term: 0 }
 }
 
 machine empty_value(
@@ -184,7 +179,7 @@ machine step_value(
 }
 
 machine step_next_operation(
-    operation: OperationState,
+    operation: Judgment,
     term_len: u32,
     level_len: u32,
     ctx_len: u64,
@@ -209,7 +204,7 @@ machine push_frame_and_next(
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
     frame: JudgmentFrame,
-    operation: OperationState,
+    operation: Judgment,
     term_len: u32,
     level_len: u32,
     ctx_len: u64,
@@ -1494,11 +1489,10 @@ machine enter_heads_once(
                                             d: shared_type,
                                             e: 0u32
                                         },
-                                        OperationState {
-                                            kind: OP_CONVERT,
-                                            arg_a: left_node.c0,
-                                            arg_b: right_node.c0,
-                                            arg_c: shared_type
+                                        Judgment::Convert {
+                                            left: left_node.c0,
+                                            right: right_node.c0,
+                                            shared_type: shared_type
                                         },
                                         term_len,
                                         level_len,
@@ -1518,11 +1512,10 @@ machine enter_heads_once(
                                             d: shared_type,
                                             e: 0u32
                                         },
-                                        OperationState {
-                                            kind: OP_CONVERT,
-                                            arg_a: left_node.c0,
-                                            arg_b: right_node.c0,
-                                            arg_c: shared_type
+                                        Judgment::Convert {
+                                            left: left_node.c0,
+                                            right: right_node.c0,
+                                            shared_type: shared_type
                                         },
                                         term_len,
                                         level_len,
@@ -1554,11 +1547,10 @@ machine enter_heads_once(
                                                             d: 0u32,
                                                             e: 0u32
                                                         },
-                                                        OperationState {
-                                                            kind: OP_CONVERT,
-                                                            arg_a: left_node.c1,
-                                                            arg_b: right_node.c1,
-                                                            arg_c: codomain_type
+                                                        Judgment::Convert {
+                                                            left: left_node.c1,
+                                                            right: right_node.c1,
+                                                            shared_type: codomain_type
                                                         },
                                                         whnf_type.next_len,
                                                         level_len,
@@ -1602,11 +1594,10 @@ machine enter_heads_once(
                                                             d: left_node.c0,
                                                             e: 0u32
                                                         },
-                                                        OperationState {
-                                                            kind: OP_CONVERT,
-                                                            arg_a: left_node.c0,
-                                                            arg_b: right_node.c0,
-                                                            arg_c: domain_type
+                                                        Judgment::Convert {
+                                                            left: left_node.c0,
+                                                            right: right_node.c0,
+                                                            shared_type: domain_type
                                                         },
                                                         whnf_type.next_len,
                                                         level_len,
@@ -1640,12 +1631,7 @@ machine enter_heads_once(
                                             d: right_node.c1,
                                             e: 0u32
                                         },
-                                        OperationState {
-                                            kind: OP_INFER,
-                                            arg_a: left_node.c0,
-                                            arg_b: 0u32,
-                                            arg_c: 0u32
-                                        },
+                                        Judgment::Infer { term: left_node.c0 },
                                         term_len,
                                         level_len,
                                         ctx_len,
@@ -1664,12 +1650,7 @@ machine enter_heads_once(
                                             d: 0u32,
                                             e: 0u32
                                         },
-                                        OperationState {
-                                            kind: OP_INFER,
-                                            arg_a: left_node.c0,
-                                            arg_b: 0u32,
-                                            arg_c: 0u32
-                                        },
+                                        Judgment::Infer { term: left_node.c0 },
                                         term_len,
                                         level_len,
                                         ctx_len,
@@ -1688,12 +1669,7 @@ machine enter_heads_once(
                                             d: 0u32,
                                             e: 0u32
                                         },
-                                        OperationState {
-                                            kind: OP_INFER,
-                                            arg_a: left_node.c0,
-                                            arg_b: 0u32,
-                                            arg_c: 0u32
-                                        },
+                                        Judgment::Infer { term: left_node.c0 },
                                         term_len,
                                         level_len,
                                         ctx_len,
@@ -1712,11 +1688,10 @@ machine enter_heads_once(
                                             d: left_node.c2,
                                             e: right_node.c2
                                         },
-                                        OperationState {
-                                            kind: OP_CONVERT,
-                                            arg_a: left_node.c0,
-                                            arg_b: right_node.c0,
-                                            arg_c: shared_type
+                                        Judgment::Convert {
+                                            left: left_node.c0,
+                                            right: right_node.c0,
+                                            shared_type: shared_type
                                         },
                                         term_len,
                                         level_len,
@@ -1734,11 +1709,10 @@ machine enter_heads_once(
                                                 true -> {
                                                     let carrier_type: u32 = terms[head_index].c0;
                                                     step_next_operation(
-                                                        OperationState {
-                                                            kind: OP_CONVERT,
-                                                            arg_a: left_node.c1,
-                                                            arg_b: right_node.c1,
-                                                            arg_c: carrier_type
+                                                        Judgment::Convert {
+                                                            left: left_node.c1,
+                                                            right: right_node.c1,
+                                                            shared_type: carrier_type
                                                         },
                                                         whnf_type.next_len,
                                                         level_len,
@@ -1762,11 +1736,10 @@ machine enter_heads_once(
                                 },
                                 19u8 ->
                                     step_next_operation(
-                                        OperationState {
-                                            kind: OP_CONVERT,
-                                            arg_a: left_node.c0,
-                                            arg_b: right_node.c0,
-                                            arg_c: shared_type
+                                        Judgment::Convert {
+                                            left: left_node.c0,
+                                            right: right_node.c0,
+                                            shared_type: shared_type
                                         },
                                         term_len,
                                         level_len,
@@ -1776,11 +1749,10 @@ machine enter_heads_once(
                                     ),
                                 22u8 ->
                                     step_next_operation(
-                                        OperationState {
-                                            kind: OP_CONVERT,
-                                            arg_a: left_node.c0,
-                                            arg_b: right_node.c0,
-                                            arg_c: shared_type
+                                        Judgment::Convert {
+                                            left: left_node.c0,
+                                            right: right_node.c0,
+                                            shared_type: shared_type
                                         },
                                         term_len,
                                         level_len,
@@ -1799,11 +1771,10 @@ machine enter_heads_once(
                                                 true -> {
                                                     let payload_type: u32 = terms[head_index].c0;
                                                     step_next_operation(
-                                                        OperationState {
-                                                            kind: OP_CONVERT,
-                                                            arg_a: left_node.c1,
-                                                            arg_b: right_node.c1,
-                                                            arg_c: payload_type
+                                                        Judgment::Convert {
+                                                            left: left_node.c1,
+                                                            right: right_node.c1,
+                                                            shared_type: payload_type
                                                         },
                                                         whnf_type.next_len,
                                                         level_len,
@@ -1926,11 +1897,10 @@ machine enter_heads_once(
                                                                                     d: 0u32,
                                                                                     e: 0u32
                                                                                 },
-                                                                                OperationState {
-                                                                                    kind: OP_CONVERT,
-                                                                                    arg_a: lambda_body,
-                                                                                    arg_b: applied_term.handle,
-                                                                                    arg_c: codomain_type
+                                                                                Judgment::Convert {
+                                                                                    left: lambda_body,
+                                                                                    right: applied_term.handle,
+                                                                                    shared_type: codomain_type
                                                                                 },
                                                                                 applied_term.next_len,
                                                                                 level_len,
@@ -2053,11 +2023,10 @@ machine enter_heads_once(
                                                                                     d: other_fst.handle,
                                                                                     e: 0u32
                                                                                 },
-                                                                                OperationState {
-                                                                                    kind: OP_CONVERT,
-                                                                                    arg_a: pair_first,
-                                                                                    arg_b: other_fst.handle,
-                                                                                    arg_c: domain_type
+                                                                                Judgment::Convert {
+                                                                                    left: pair_first,
+                                                                                    right: other_fst.handle,
+                                                                                    shared_type: domain_type
                                                                                 },
                                                                                 other_snd.next_len,
                                                                                 level_len,
@@ -2160,7 +2129,7 @@ machine start_non_strict_once(
     }
 }
 
-// Single-step operation dispatch (`OP_INFER`, `OP_CHECK`, `OP_CONVERT`).
+// Dispatch one judgment and schedule its next continuation.
 // Mirrors `operations.rs::step_operation` 1:1.
 machine step_op_once(
     terms: @mutable [|terms_mod|::TermNode],
@@ -2173,14 +2142,14 @@ machine step_op_once(
     level_arity: u32,
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
-    operation: OperationState,
+    operation: Judgment,
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
-    match operation.kind {
-        0u8 -> {
-            let term_index: u64 = operation.arg_a as u64;
+    match operation {
+        Judgment::Infer { term } -> {
+            let term_index: u64 = term as u64;
             match term_index >= (term_len as u64) || term_index >= terms.length {
                 true -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
@@ -2199,7 +2168,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2218,7 +2187,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2237,7 +2206,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2256,7 +2225,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2275,7 +2244,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2294,7 +2263,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2313,7 +2282,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2332,7 +2301,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2351,7 +2320,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2370,7 +2339,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2389,7 +2358,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2408,7 +2377,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2427,7 +2396,7 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2446,25 +2415,14 @@ machine step_op_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: node.c0, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
                                 budget
                             ),
                         _ -> {
-                            let leaf: JudgmentResult = infer_leaf_type(
-                                terms,
-                                term_len,
-                                levels,
-                                level_len,
-                                decls,
-                                @ctx[..],
-                                ctx_len,
-                                level_arity,
-                                operation.arg_a,
-                                budget
-                            );
+                            let leaf: JudgmentResult = infer_leaf_type(terms, term_len, levels, level_len, decls, @ctx[..], ctx_len, level_arity, term, budget);
                             match leaf.status == TYPE_OK {
                                 true ->
                                     step_value(
@@ -2482,15 +2440,15 @@ machine step_op_once(
                 }
             }
         },
-        1u8 -> {
-            let term_index: u64 = operation.arg_a as u64;
+        Judgment::Check { term, expected } -> {
+            let term_index: u64 = term as u64;
             match term_index >= (term_len as u64) || term_index >= terms.length {
                 true -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
                     let node: |terms_mod|::TermNode = terms[term_index];
                     match node.tag == |terms_mod|::TERM_PAIR {
                         true -> {
-                            let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, operation.arg_b, budget);
+                            let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, expected, budget);
                             match whnf_expected.status != |terms_mod|::KERNEL_OK {
                                 true ->
                                     step_error(
@@ -2519,12 +2477,7 @@ machine step_op_once(
                                                     d: 0u32,
                                                     e: 0u32
                                                 },
-                                                OperationState {
-                                                    kind: OP_CHECK,
-                                                    arg_a: node.c0,
-                                                    arg_b: domain_type,
-                                                    arg_c: 0u32
-                                                },
+                                                Judgment::Check { term: node.c0, expected: domain_type },
                                                 whnf_expected.next_len,
                                                 level_len,
                                                 ctx_len,
@@ -2538,18 +2491,13 @@ machine step_op_once(
                                                 JudgmentFrame {
                                                     kind: FRAME_CHECK_ACTUAL,
                                                     flag: 0u8,
-                                                    a: operation.arg_b,
+                                                    a: expected,
                                                     b: 0u32,
                                                     c: 0u32,
                                                     d: 0u32,
                                                     e: 0u32
                                                 },
-                                                OperationState {
-                                                    kind: OP_INFER,
-                                                    arg_a: operation.arg_a,
-                                                    arg_b: 0u32,
-                                                    arg_c: 0u32
-                                                },
+                                                Judgment::Infer { term: term },
                                                 whnf_expected.next_len,
                                                 level_len,
                                                 ctx_len,
@@ -2562,13 +2510,7 @@ machine step_op_once(
                         _ ->
                             match node.tag == |terms_mod|::TERM_LAMBDA {
                                 true -> {
-                                    let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
-                                        terms,
-                                        term_len,
-                                        decls,
-                                        operation.arg_b,
-                                        budget
-                                    );
+                                    let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, expected, budget);
                                     match whnf_expected.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(
@@ -2598,12 +2540,7 @@ machine step_op_once(
                                                             d: 0u32,
                                                             e: 0u32
                                                         },
-                                                        OperationState {
-                                                            kind: OP_CHECK,
-                                                            arg_a: node.c1,
-                                                            arg_b: codomain_type,
-                                                            arg_c: 0u32
-                                                        },
+                                                        Judgment::Check { term: node.c1, expected: codomain_type },
                                                         whnf_expected.next_len,
                                                         level_len,
                                                         ctx_len + 1u64,
@@ -2617,18 +2554,13 @@ machine step_op_once(
                                                         JudgmentFrame {
                                                             kind: FRAME_CHECK_ACTUAL,
                                                             flag: 0u8,
-                                                            a: operation.arg_b,
+                                                            a: expected,
                                                             b: 0u32,
                                                             c: 0u32,
                                                             d: 0u32,
                                                             e: 0u32
                                                         },
-                                                        OperationState {
-                                                            kind: OP_INFER,
-                                                            arg_a: operation.arg_a,
-                                                            arg_b: 0u32,
-                                                            arg_c: 0u32
-                                                        },
+                                                        Judgment::Infer { term: term },
                                                         whnf_expected.next_len,
                                                         level_len,
                                                         ctx_len,
@@ -2645,18 +2577,13 @@ machine step_op_once(
                                         JudgmentFrame {
                                             kind: FRAME_CHECK_ACTUAL,
                                             flag: 0u8,
-                                            a: operation.arg_b,
+                                            a: expected,
                                             b: 0u32,
                                             c: 0u32,
                                             d: 0u32,
                                             e: 0u32
                                         },
-                                        OperationState {
-                                            kind: OP_INFER,
-                                            arg_a: operation.arg_a,
-                                            arg_b: 0u32,
-                                            arg_c: 0u32
-                                        },
+                                        Judgment::Infer { term: term },
                                         term_len,
                                         level_len,
                                         ctx_len,
@@ -2667,11 +2594,11 @@ machine step_op_once(
                 }
             }
         },
-        2u8 ->
-            match terms_structurally_equal(@terms[..], term_len, @levels[..], level_len, operation.arg_a, operation.arg_b) {
+        Judgment::Convert { left, right, shared_type } ->
+            match terms_structurally_equal(@terms[..], term_len, @levels[..], level_len, left, right) {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
-                    let shared_type_index: u64 = operation.arg_c as u64;
+                    let shared_type_index: u64 = shared_type as u64;
                     match shared_type_index < (term_len as u64) && shared_type_index < terms.length && terms[shared_type_index].tag == |terms_mod|::TERM_SORT
                             && terms[shared_type_index].payload <= 1u32 {
                         true ->
@@ -2685,9 +2612,9 @@ machine step_op_once(
                                 ctx_len,
                                 frames,
                                 frame_top,
-                                operation.arg_a,
-                                operation.arg_b,
-                                operation.arg_c,
+                                left,
+                                right,
+                                shared_type,
                                 budget
                             ),
                         _ ->
@@ -2697,18 +2624,13 @@ machine step_op_once(
                                 JudgmentFrame {
                                     kind: FRAME_CONV_SHARED_SORT,
                                     flag: 0u8,
-                                    a: operation.arg_a,
-                                    b: operation.arg_b,
-                                    c: operation.arg_c,
+                                    a: left,
+                                    b: right,
+                                    c: shared_type,
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState {
-                                    kind: OP_INFER,
-                                    arg_a: operation.arg_c,
-                                    arg_b: 0u32,
-                                    arg_c: 0u32
-                                },
+                                Judgment::Infer { term: shared_type },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2716,8 +2638,7 @@ machine step_op_once(
                             )
                     }
                 }
-            },
-        _ -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget)
+            }
     }
 }
 
@@ -2760,7 +2681,7 @@ machine resume_inferred_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: frame.b, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: frame.b },
                                 domain_sort.next_term_len,
                                 level_len,
                                 ctx_len + 1u64,
@@ -2887,7 +2808,7 @@ machine resume_inferred_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState { kind: OP_INFER, arg_a: frame.b, arg_b: 0u32, arg_c: 0u32 },
+                                Judgment::Infer { term: frame.b },
                                 domain_sort.next_term_len,
                                 level_len,
                                 ctx_len + 1u64,
@@ -2941,7 +2862,7 @@ machine resume_inferred_once(
                     d: 0u32,
                     e: 0u32
                 },
-                OperationState { kind: OP_INFER, arg_a: frame.a, arg_b: 0u32, arg_c: 0u32 },
+                Judgment::Infer { term: frame.a },
                 term_len,
                 level_len,
                 ctx_len,
@@ -3001,12 +2922,7 @@ machine resume_inferred_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState {
-                                    kind: OP_CHECK,
-                                    arg_a: frame.b,
-                                    arg_b: domain_type,
-                                    arg_c: 0u32
-                                },
+                                Judgment::Check { term: frame.b, expected: domain_type },
                                 whnf_result.next_len,
                                 level_len,
                                 ctx_len,
@@ -3135,7 +3051,7 @@ machine resume_inferred_once(
                                             d: 0u32,
                                             e: 0u32
                                         },
-                                        OperationState { kind: OP_CHECK, arg_a: frame.b, arg_b: frame.a, arg_c: 0u32 },
+                                        Judgment::Check { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
                                         ctx_len,
@@ -3154,7 +3070,7 @@ machine resume_inferred_once(
                                             d: 0u32,
                                             e: 0u32
                                         },
-                                        OperationState { kind: OP_CHECK, arg_a: frame.b, arg_b: frame.a, arg_c: 0u32 },
+                                        Judgment::Check { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
                                         ctx_len,
@@ -3177,7 +3093,7 @@ machine resume_inferred_once(
                     d: 0u32,
                     e: 0u32
                 },
-                OperationState { kind: OP_CHECK, arg_a: frame.b, arg_b: frame.a, arg_c: 0u32 },
+                Judgment::Check { term: frame.b, expected: frame.a },
                 term_len,
                 level_len,
                 ctx_len,
@@ -3247,7 +3163,7 @@ machine resume_inferred_once(
                                             d: 0u32,
                                             e: 0u32
                                         },
-                                        OperationState { kind: OP_CHECK, arg_a: frame.b, arg_b: frame.a, arg_c: 0u32 },
+                                        Judgment::Check { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
                                         ctx_len,
@@ -3319,12 +3235,7 @@ machine resume_inferred_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState {
-                                    kind: OP_CHECK,
-                                    arg_a: frame.b,
-                                    arg_b: pushed_empty.handle,
-                                    arg_c: 0u32
-                                },
+                                Judgment::Check { term: frame.b, expected: pushed_empty.handle },
                                 pushed_empty.next_len,
                                 level_len,
                                 ctx_len,
@@ -3359,11 +3270,10 @@ machine resume_inferred_once(
                                             d: 0u32,
                                             e: 0u32
                                         },
-                                        OperationState {
-                                            kind: OP_CONVERT,
-                                            arg_a: value_state.term,
-                                            arg_b: frame.a,
-                                            arg_c: pushed_sort.handle
+                                        Judgment::Convert {
+                                            left: value_state.term,
+                                            right: frame.a,
+                                            shared_type: pushed_sort.handle
                                         },
                                         pushed_sort.next_len,
                                         level_zero.next_len,
@@ -3416,12 +3326,7 @@ machine resume_conv_once(
                 true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
                 _ ->
                     step_next_operation(
-                        OperationState {
-                            kind: OP_CHECK,
-                            arg_a: frame.b,
-                            arg_b: substituted_type.handle,
-                            arg_c: 0u32
-                        },
+                        Judgment::Check { term: frame.b, expected: substituted_type.handle },
                         substituted_type.next_len,
                         level_len,
                         ctx_len,
@@ -3468,12 +3373,7 @@ machine resume_conv_once(
             match value_state.flag {
                 true ->
                     step_next_operation(
-                        OperationState {
-                            kind: OP_CONVERT,
-                            arg_a: frame.a,
-                            arg_b: frame.b,
-                            arg_c: frame.c
-                        },
+                        Judgment::Convert { left: frame.a, right: frame.b, shared_type: frame.c },
                         term_len,
                         level_len,
                         ctx_len,
@@ -3508,12 +3408,7 @@ machine resume_conv_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState {
-                                    kind: OP_CONVERT,
-                                    arg_a: frame.b,
-                                    arg_b: frame.c,
-                                    arg_c: frame.d
-                                },
+                                Judgment::Convert { left: frame.b, right: frame.c, shared_type: frame.d },
                                 term_len,
                                 level_len,
                                 ctx_len + 1u64,
@@ -3532,11 +3427,10 @@ machine resume_conv_once(
                         true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
                         _ ->
                             step_next_operation(
-                                OperationState {
-                                    kind: OP_CONVERT,
-                                    arg_a: frame.a,
-                                    arg_b: frame.b,
-                                    arg_c: substituted_type.handle
+                                Judgment::Convert {
+                                    left: frame.a,
+                                    right: frame.b,
+                                    shared_type: substituted_type.handle
                                 },
                                 substituted_type.next_len,
                                 level_len,
@@ -3569,12 +3463,7 @@ machine resume_conv_once(
                                     d: 0u32,
                                     e: 0u32
                                 },
-                                OperationState {
-                                    kind: OP_CONVERT,
-                                    arg_a: frame.c,
-                                    arg_b: frame.d,
-                                    arg_c: domain_type
-                                },
+                                Judgment::Convert { left: frame.c, right: frame.d, shared_type: domain_type },
                                 whnf_result.next_len,
                                 level_len,
                                 ctx_len,
@@ -3603,11 +3492,10 @@ machine resume_conv_once(
                     match head_index < (whnf_result.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_SIGMA {
                         true ->
                             step_next_operation(
-                                OperationState {
-                                    kind: OP_CONVERT,
-                                    arg_a: frame.a,
-                                    arg_b: frame.b,
-                                    arg_c: whnf_result.handle
+                                Judgment::Convert {
+                                    left: frame.a,
+                                    right: frame.b,
+                                    shared_type: whnf_result.handle
                                 },
                                 whnf_result.next_len,
                                 level_len,
@@ -3644,12 +3532,7 @@ machine resume_conv_once(
                             d: 0u32,
                             e: 0u32
                         },
-                        OperationState {
-                            kind: OP_CONVERT,
-                            arg_a: frame.b,
-                            arg_b: frame.c,
-                            arg_c: frame.a
-                        },
+                        Judgment::Convert { left: frame.b, right: frame.c, shared_type: frame.a },
                         term_len,
                         level_len,
                         ctx_len,
@@ -3660,10 +3543,9 @@ machine resume_conv_once(
     }
 }
 
-// Unbounded slice entry for the iterative dependent typing and typed conversion
-// driver over caller-owned `ctx` and `frames` slices (dirty-scratch safe; lifts
-// the 32-binding context and 64-frame continuation ceilings).
-public machine drive_judgment_slice(
+// Infer, check and convert with one iterative driver. Only the initial
+// context is copied. Frames and extended bindings are written before use.
+public machine drive_judgment(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -3671,10 +3553,7 @@ public machine drive_judgment_slice(
     decls: @[|terms_mod|::Declaration],
     init_ctx: @[u32],
     level_arity: u32,
-    op_kind: u8,
-    arg_a: u32,
-    arg_b: u32,
-    arg_c: u32,
+    initial_operation: Judgment,
     budget: |terms_mod|::Budget,
     ctx: @mutable [u32],
     frames: @mutable [JudgmentFrame]
@@ -3683,7 +3562,6 @@ public machine drive_judgment_slice(
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
         _ -> {
             copy_context_entries(init_ctx, ctx, 0u64);
-            let initial_operation: OperationState = OperationState { kind: op_kind, arg_a: arg_a, arg_b: arg_b, arg_c: arg_c };
             run_judgment_loop(
                 terms,
                 term_len,
@@ -3731,7 +3609,7 @@ public machine drive_judgment_slice(
         frames: @mutable [JudgmentFrame],
         frame_top: u64,
         is_step: bool8,
-        operation: OperationState,
+        operation: Judgment,
         value_state: ValueState,
         remaining_steps: u32
     ) -> JudgmentResult
@@ -3905,45 +3783,4 @@ public machine drive_judgment_slice(
             }
         }
     }
-}
-
-// Iterative dependent typing and typed conversion driver over the flat arenas.
-// Supports `OP_INFER`, `OP_CHECK`, and `OP_CONVERT` with explicit continuation
-// frames, `Pi`/`Sigma`/`Lambda`/`Pair`/`Apply`/`Fst`/`Snd`/`Id`/`Refl`/
-// `Squash`/`Box`/`EmptyElim`, strict-proposition proof irrelevance, delta
-// congruence, and eta expansion for `Lambda` and `Pair`.
-// Mirrors `judgments/{driver.rs, operations.rs, inferred_frames.rs, compared.rs, comparison.rs}`.
-public machine drive_judgment(
-    terms: @mutable [|terms_mod|::TermNode],
-    term_len: u32,
-    levels: @mutable [|levels_mod|::LevelNode],
-    level_len: u32,
-    decls: @[|terms_mod|::Declaration],
-    init_ctx: @[u32],
-    level_arity: u32,
-    op_kind: u8,
-    arg_a: u32,
-    arg_b: u32,
-    arg_c: u32,
-    budget: |terms_mod|::Budget
-) -> JudgmentResult
-    requires init_ctx.length <= 32u64 {
-    mutable frames: [JudgmentFrame; 64];
-    mutable ctx: [u32; 32];
-    drive_judgment_slice(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        init_ctx,
-        level_arity,
-        op_kind,
-        arg_a,
-        arg_b,
-        arg_c,
-        budget,
-        @mutable ctx[..],
-        @mutable frames[..]
-    )
 }
