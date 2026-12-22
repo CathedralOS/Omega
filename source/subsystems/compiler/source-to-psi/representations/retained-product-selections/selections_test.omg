@@ -14,7 +14,6 @@ use selections.omg as sel;
 public data SelectionsTestBufs {
     names: [|po|::ProductOperandName; 16];
     operands: [|po|::ProductStaticOperand; 16];
-    spans: [|st|::SourceSpan; 16];
     expr_spans: [|st|::SourceSpan; 8];
     arm_spans: [|st|::SourceSpan; 8];
     qualifiers: [|po|::FileQualifierHit; 8];
@@ -139,9 +138,13 @@ public machine test_mounted_declarations(
         has_declaration: true,
         declaration: builtin_span
     };
-    let n1: u64 = |sel|::collect_application_declaration_spans(@bufs.names[0..1], @bufs.operands[0..2], @mutable bufs.spans[..]);
-    assert_true(n1 == 1u64);
-    assert_true(bufs.spans[0].source_id.index == 23u64 && bufs.spans[0].span.start == 2u64 && bufs.spans[0].span.end == 6u64);
+    mutable first: |sel|::Declarations;
+    let only: |sel|::Declaration = |sel|::next_declaration(@bufs.names[0..1], @bufs.operands[0..2], @mutable first);
+    match only {
+        |sel|::Declaration::Span { value } -> assert_true(value.source_id.index == 23 && value.span.start == 2 && value.span.end == 6),
+        |sel|::Declaration::End -> assert_true(false)
+    };
+    assert_true(|sel|::next_declaration(@bufs.names[0..1], @bufs.operands[0..2], @mutable first) in |sel|::Declaration::End);
 
     // Case 2: non-builtin written name is emitted once (not duplicated by operand with same decl),
     // while an operand with a distinct declaration emits both!
@@ -174,11 +177,28 @@ public machine test_mounted_declarations(
         has_declaration: true,
         declaration: distinct_op_span
     };
-    let n2: u64 = |sel|::collect_application_declaration_spans(@bufs.names[0..2], @bufs.operands[0..4], @mutable bufs.spans[..]);
-    assert_true(n2 == 3u64);
-    assert_true(bufs.spans[0].source_id.index == 9u64);
-    assert_true(bufs.spans[1].source_id.index == 23u64);
-    assert_true(bufs.spans[2].source_id.index == 11u64);
+    mutable second: |sel|::Declarations;
+    expect(bufs, @mutable second, 9);
+    expect(bufs, @mutable second, 23);
+    expect(bufs, @mutable second, 11);
+    assert_true(|sel|::next_declaration(@bufs.names[0..2], @bufs.operands[0..4], @mutable second) in |sel|::Declaration::End);
+    // Even an overflowing path cannot hide an operand declaration.
+    bufs.operands[2].path_start = 18446744073709551615u64;
+    bufs.operands[2].path_len = 3;
+    mutable unspelled: |sel|::Declarations = |sel|::Declarations { name: 2, operand: 2 };
+    expect(bufs, @mutable unspelled, 9);
+
+    machine expect(
+        bufs: @SelectionsTestBufs,
+        cursor: @mutable |sel|::Declarations,
+        expected: u64
+    )
+        crashes? Trap {
+        match |sel|::next_declaration(@bufs.names[0..2], @bufs.operands[0..4], cursor) {
+            |sel|::Declaration::Span { value } -> assert_true(value.source_id.index == expected),
+            |sel|::Declaration::End -> assert_true(false)
+        }
+    }
 }
 
 public machine test_operator_family_and_selection(
@@ -214,6 +234,12 @@ public machine test_operator_family_and_selection(
     // Reject empty path and empty coordinates.
     assert_true(|sel|::validate_retained_operator_family(empty_span, @bufs.coords[0..3], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_EMPTY_PATH);
     assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[0..0], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_EMPTY_COORDS);
+
+    let invalid: |cu|::TextSpan = |cu|::TextSpan { start: 18446744073709551615u64, len: 2 };
+    assert_true(|sel|::validate_retained_operator_family(invalid, @bufs.coords[0..3], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_EMPTY_PATH);
+    bufs.coords[3] = bufs.coords[2];
+    bufs.coords[3].requirement_identity = invalid;
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[0..4], @bufs.text_pool[..]) == |sel|::FAMILY_ERR_EMPTY_REQ_ID);
 
     // Reject disallowed symbol kind (e.g. SYM_DATA).
     bufs.coords[3] = |sel|::RetainedOperatorCoordinate {
@@ -320,4 +346,20 @@ public machine test_product_operand_queries(
 
     let extent: |st|::SourceSpan = |po|::authored_operand_span(s1, @bufs.names[0..5], @bufs.expr_spans[0..2], @bufs.arm_spans[0..2]);
     assert_true(extent.source_id.index == 1u64 && extent.span.start == 10u64 && extent.span.end == 88u64);
+}
+
+public machine test_family_uses_the_retained_text_pool_extent(
+    bufs: @mutable SelectionsTestBufs
+)
+    satisfies RetainedProductSelectionsTests::run
+    crashes? Trap {
+    mutable pool: [u8; 1048581];
+    let path: |cu|::TextSpan = copy_bytes("Add", @mutable pool[..], 1048577);
+    bufs.coords[0] = |sel|::RetainedOperatorCoordinate {
+        declaration: make_decl(|sym|::SYM_OPERATOR, 1, 2),
+        requirement_identity: copy_bytes("a", @mutable pool[..], 1048580),
+        static_parameter_count: 0
+    };
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[0..1], @pool[..]) == |sel|::FAMILY_OK);
+    assert_true(|sel|::validate_retained_operator_family(path, @bufs.coords[0..1], @pool[0..1048580]) == |sel|::FAMILY_ERR_EMPTY_REQ_ID);
 }
