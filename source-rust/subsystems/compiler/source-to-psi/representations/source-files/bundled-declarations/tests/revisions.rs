@@ -296,6 +296,10 @@ fn installed_library_core_sources_match_the_authenticated_library() {
             BundledFile::CoreFloatOperations,
             BundledFile::CoreWaitWake,
             BundledFile::CoreWasmPrimitives,
+            BundledFile::CoreBacking,
+            BundledFile::CoreEach,
+            BundledFile::CoreRegion,
+            BundledFile::CoreResident,
         ],
     );
 }
