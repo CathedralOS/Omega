@@ -3736,45 +3736,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
         && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && bufs.selected_program.terminators[0u64].condition_vreg == bufs.selected_program.instructions[1u64].destination_vreg);
 
     // 2. Boolean COND_BRANCH(v0, NE=2, B1(ret v1), B2(ret v2)) -> CMP_ZERO(v0) + CSEL(v3, v1, v2, NE=2) + RETURN_VALUE(v3)!
-    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    single_function(@mutable bufs.selected_program, 1u64, 3u64);
-    bufs.selected_program.instruction_count = 0u64;
-    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 0u64,
-        instructions_len: 0u64,
-        ..
-    };
-    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 0u64,
-        instructions_len: 0u64,
-        ..
-    };
-    bufs.selected_program.blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 3u64,
-        instructions_start: 0u64,
-        instructions_len: 0u64,
-        ..
-    };
-    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 0u64,
-        branch_condition_kind: 2u64, // NE
-        taken_target_block: 2u64,
-        fallthrough_target_block: 3u64,
-        ..
-    };
-    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-        condition_vreg: 1u64,
-        ..
-    };
-    bufs.selected_program.terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-        condition_vreg: 2u64,
-        ..
-    };
+    boolean_return_diamond(bufs);
     let status_cond: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cond == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO
@@ -7798,4 +7760,94 @@ public machine test_forwarding_only_preserves_narrow_store_semantics(
     require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_ZEXT_U16);
     require_ok(bufs.selected_program.instructions[3].source_left_vreg == 1);
     require_ok(bufs.selected_program.instructions[3].memory_width_bytes == 0);
+}
+
+machine boolean_return_diamond(
+    bufs: @mutable RewriteTestBufs
+) {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    single_function(@mutable bufs.selected_program, 1u64, 3u64);
+    bufs.selected_program.instruction_count = 0u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 0u64,
+        ..
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 0u64,
+        instructions_len: 0u64,
+        ..
+    };
+    bufs.selected_program.blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 3u64,
+        instructions_start: 0u64,
+        instructions_len: 0u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 0u64,
+        branch_condition_kind: 2u64, // NE
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+}
+
+public machine test_return_conversion_reserves_function_registers(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // Unused parameters still own registers, but a different function's
+    // larger requirement does not exhaust this one's namespace.
+    boolean_return_diamond(bufs);
+    bufs.selected_program.functions[0].parameter_count = 12;
+    bufs.selected_program.vreg_count = |selected_ir|::MAX_SELECTED_VREGS;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.terminators[0].condition_vreg == 13);
+    require_ok(bufs.selected_program.vreg_count == |selected_ir|::MAX_SELECTED_VREGS);
+
+    with_argument(bufs, 199);
+    require_ok(bufs.selected_program.terminators[0].condition_vreg == 200);
+    require_ok(bufs.selected_program.vreg_count == 201);
+    with_argument(bufs, |selected_ir|::MAX_SELECTED_VREGS - 1);
+    require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH);
+    require_ok(bufs.selected_program.instruction_count == 1);
+
+    machine with_argument(
+        test: @mutable RewriteTestBufs,
+        argument: u64
+    )
+        crashes? Trap {
+        boolean_return_diamond(test);
+        test.selected_program.instruction_count = 1;
+        test.selected_program.blocks[0].instructions_len = 1;
+        test.selected_program.blocks[1].instructions_start = 1;
+        test.selected_program.blocks[2].instructions_start = 1;
+        test.selected_program.arguments.count = 1;
+        test.selected_program.arguments.vregs[0] = argument;
+        test.selected_program.arguments.parameter_bits[0] = 64;
+        test.selected_program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+            call_target_id: 1,
+            destination_vreg: 3,
+            arguments: |selected_ir|::CallArgumentSpan { start: 0, count: 1 },
+            ..
+        };
+        require_ok(|stage02|::rewrite_selected_instructions(@mutable test.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
+        require_ok(test.selected_program.arguments.vregs[0] == argument);
+    }
 }
