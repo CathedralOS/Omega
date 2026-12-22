@@ -22,7 +22,7 @@ use {system}/filesystem/filesystem_host.omg as fs_paths;
 use {system}/process_list/process_list.omg as proc_list;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 machine claims_ref(
 ) -> @[u8]
@@ -385,7 +385,7 @@ public machine check_mbx_version(
                         |ceiling|::build_check_entry("mbx", "fail", middle, has_fix, fix_text)
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                        let ready_raw_bytes_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                        let ready_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                         let ready_slice_view_5: @[u8] = @ready_raw_bytes_5[0..|bytes|::min_u64(ready.length, ready_raw_bytes_5.length)];
                         let entry: |ceiling|::CheckEntry = |ceiling|::build_check_entry("mbx", "fail", ready_slice_view_5, has_fix, fix_text);
                         |bytes|::buffer_release(move ready);
@@ -438,7 +438,7 @@ public machine check_mbx_version(
                                 |ceiling|::build_check_entry("mbx", "fail", version, true, fix_text)
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                let ready_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                let ready_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                 let ready_slice_view_6: @[u8] = @ready_raw_bytes_6[0..|bytes|::min_u64(ready.length, ready_raw_bytes_6.length)];
                                 let entry: |ceiling|::CheckEntry = |ceiling|::build_check_entry("mbx", "fail", ready_slice_view_6, true, fix_text);
                                 |bytes|::buffer_release(move ready);
@@ -472,7 +472,7 @@ public machine check_mbx_version(
                                 |ceiling|::build_check_entry("mbx", "warn", version, true, fix_text)
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                let ready_raw_bytes_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                let ready_raw_bytes_7: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                 let ready_slice_view_7: @[u8] = @ready_raw_bytes_7[0..|bytes|::min_u64(ready.length, ready_raw_bytes_7.length)];
                                 let entry: |ceiling|::CheckEntry = |ceiling|::build_check_entry("mbx", "warn", ready_slice_view_7, true, fix_text);
                                 |bytes|::buffer_release(move ready);
@@ -509,7 +509,7 @@ public machine check_mbx_version(
                                 |ceiling|::build_check_entry("mbx", "warn", version, true, fix_text)
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                let ready_raw_bytes_8: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                let ready_raw_bytes_8: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                 let ready_slice_view_8: @[u8] = @ready_raw_bytes_8[0..|bytes|::min_u64(ready.length, ready_raw_bytes_8.length)];
                                 let entry: |ceiling|::CheckEntry = |ceiling|::build_check_entry("mbx", "warn", ready_slice_view_8, true, fix_text);
                                 |bytes|::buffer_release(move ready);
@@ -642,7 +642,7 @@ machine run_doctor_cmd(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@buffer.run);
+        let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
         let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(buffer.length, slice_raw_bytes_1.length)];
         let slice: @[u8] = slice_bytes_1;
         let span_src_9: @[u8] = slice;
@@ -674,10 +674,10 @@ machine check_git_repository(
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let head_args: [@[u8]; 3] = ["rev-parse", "--verify", "HEAD"];
     let capture: CmdCapture = blocks? run_doctor_cmd("git", @head_args[..], repository_root);
-    let slice_raw_bytes_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@capture.stdout.run);
+    let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@capture.stdout.run);
     let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(capture.stdout.length, slice_raw_bytes_2.length)];
     let head_slice: @[u8] = slice_bytes_2;
-    let slice_raw_bytes_3: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@capture.stderr.run);
+    let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@capture.stderr.run);
     let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(capture.stderr.length, slice_raw_bytes_3.length)];
     let err_slice: @[u8] = slice_bytes_3;
     let entry: |ceiling|::CheckEntry = match capture.ran {
@@ -694,7 +694,7 @@ machine check_git_repository(
                     let short_head: @[u8] = @head_slice[0..short_len];
                     let rebase_args: [@[u8]; 3] = ["config", "--get", "pull.rebase"];
                     let rebase_cap: CmdCapture = blocks? run_doctor_cmd("git", @rebase_args[..], repository_root);
-                    let slice_raw_bytes_4: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rebase_cap.stdout.run);
+                    let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@rebase_cap.stdout.run);
                     let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(rebase_cap.stdout.length, slice_raw_bytes_4.length)];
                     let rebase_ok: bool8 = rebase_cap.ran && rebase_cap.exit_code == 0i32 && |bytes|::slice_equal(slice_bytes_4, "true");
                     release_cmd_capture(move rebase_cap);
@@ -750,7 +750,7 @@ machine check_git_repository(
                                         |ceiling|::build_check_entry(name, status, middle, has_fix, fix_text)
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                        let slice_raw_bytes_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                        let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                         let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(ready.length, slice_raw_bytes_5.length)];
                                         let out: |ceiling|::CheckEntry = |ceiling|::build_check_entry(name, status, slice_bytes_5, has_fix, fix_text);
                                         |bytes|::buffer_release(move ready);
@@ -772,16 +772,16 @@ machine check_rust_toolchain(
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let channel_buffer: |bytes|::DynamicBytes = blocks? read_toolchain_channel(repository_root);
-    let slice_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@channel_buffer.run);
+    let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@channel_buffer.run);
     let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(channel_buffer.length, slice_raw_bytes_6.length)];
     let channel_slice: @[u8] = slice_bytes_6;
     let has_channel: bool8 = channel_slice.length > 0u64;
     let rustc_args: [@[u8]; 1] = ["--version"];
     let capture: CmdCapture = blocks? run_doctor_cmd("rustc", @rustc_args[..], repository_root);
-    let slice_raw_bytes_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@capture.stdout.run);
+    let slice_raw_bytes_7: @[u8] = |pages|::as_slice::<u8>(@capture.stdout.run);
     let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(capture.stdout.length, slice_raw_bytes_7.length)];
     let ver_slice: @[u8] = slice_bytes_7;
-    let slice_raw_bytes_8: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@capture.stderr.run);
+    let slice_raw_bytes_8: @[u8] = |pages|::as_slice::<u8>(@capture.stderr.run);
     let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(capture.stderr.length, slice_raw_bytes_8.length)];
     let err_slice: @[u8] = slice_bytes_8;
     let result: |ceiling|::CheckEntry = match capture.ran {
@@ -795,7 +795,7 @@ machine check_rust_toolchain(
                     },
                 false -> {
                     let detail_buffer: |bytes|::DynamicBytes = format_detail(ver_slice, has_channel, channel_slice);
-                    let slice_raw_bytes_9: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@detail_buffer.run);
+                    let slice_raw_bytes_9: @[u8] = |pages|::as_slice::<u8>(@detail_buffer.run);
                     let slice_bytes_9: @[u8] = @slice_raw_bytes_9[0..|bytes|::min_u64(detail_buffer.length, slice_raw_bytes_9.length)];
                     let detail_slice: @[u8] = slice_bytes_9;
                     let mismatch: bool8 = has_channel && |bytes|::starts_with(channel_slice, "nightly") && !|bytes|::slice_contains(ver_slice, "nightly");
@@ -839,11 +839,11 @@ machine check_rust_toolchain(
                         let out: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(1024u64) {
                             |bytes|::BufferCreateOutcome::Failed -> empty_out,
                             |bytes|::BufferCreateOutcome::Ok { buffer as content_buffer } -> {
-                                let slice_raw_bytes_10: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@joined.run);
+                                let slice_raw_bytes_10: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                                 let slice_bytes_10: @[u8] = @slice_raw_bytes_10[0..|bytes|::min_u64(joined.length, slice_raw_bytes_10.length)];
                                 match blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_10, move content_buffer) {
                                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                                        let slice_raw_bytes_11: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                                        let slice_raw_bytes_11: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                                         let slice_bytes_11: @[u8] = @slice_raw_bytes_11[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_11.length)];
                                         let parsed: |bytes|::BufferAppendOutcome = parse_toolchain_channel_from_text(slice_bytes_11, move empty_out);
                                         |bytes|::buffer_release(move loaded);
@@ -939,14 +939,14 @@ machine check_rust_toolchain(
         let fix_text_fallback: @[u8] = "install the toolchain rust-toolchain.toml names";
         let out: |ceiling|::CheckEntry = match has_channel {
             false -> {
-                let slice_raw_bytes_12: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@detail_buffer.run);
+                let slice_raw_bytes_12: @[u8] = |pages|::as_slice::<u8>(@detail_buffer.run);
                 let slice_bytes_12: @[u8] = @slice_raw_bytes_12[0..|bytes|::min_u64(detail_buffer.length, slice_raw_bytes_12.length)];
                 |ceiling|::build_check_entry("rustc", "fail", slice_bytes_12, true, fix_text_fallback)
             },
             true ->
                 match |bytes|::buffer_allocate(128u64) {
                     |bytes|::BufferCreateOutcome::Failed -> {
-                        let slice_raw_bytes_13: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@detail_buffer.run);
+                        let slice_raw_bytes_13: @[u8] = |pages|::as_slice::<u8>(@detail_buffer.run);
                         let slice_bytes_13: @[u8] = @slice_raw_bytes_13[0..|bytes|::min_u64(detail_buffer.length, slice_raw_bytes_13.length)];
                         |ceiling|::build_check_entry("rustc", "fail", slice_bytes_13, true, fix_text_fallback)
                     },
@@ -954,7 +954,7 @@ machine check_rust_toolchain(
                         match |bytes|::buffer_append_bytes(move fix_buffer, "rustup toolchain install ") {
                             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                 |bytes|::buffer_release(move failed);
-                                let slice_raw_bytes_14: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@detail_buffer.run);
+                                let slice_raw_bytes_14: @[u8] = |pages|::as_slice::<u8>(@detail_buffer.run);
                                 let slice_bytes_14: @[u8] = @slice_raw_bytes_14[0..|bytes|::min_u64(detail_buffer.length, slice_raw_bytes_14.length)];
                                 |ceiling|::build_check_entry("rustc", "fail", slice_bytes_14, true, fix_text_fallback)
                             },
@@ -962,14 +962,14 @@ machine check_rust_toolchain(
                                 match |bytes|::buffer_append_bytes(move ok1, channel) {
                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                         |bytes|::buffer_release(move failed);
-                                        let slice_raw_bytes_15: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@detail_buffer.run);
+                                        let slice_raw_bytes_15: @[u8] = |pages|::as_slice::<u8>(@detail_buffer.run);
                                         let slice_bytes_15: @[u8] = @slice_raw_bytes_15[0..|bytes|::min_u64(detail_buffer.length, slice_raw_bytes_15.length)];
                                         |ceiling|::build_check_entry("rustc", "fail", slice_bytes_15, true, fix_text_fallback)
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_fix } -> {
-                                        let slice_raw_bytes_16: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@detail_buffer.run);
+                                        let slice_raw_bytes_16: @[u8] = |pages|::as_slice::<u8>(@detail_buffer.run);
                                         let slice_bytes_16: @[u8] = @slice_raw_bytes_16[0..|bytes|::min_u64(detail_buffer.length, slice_raw_bytes_16.length)];
-                                        let slice_raw_bytes_17: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_fix.run);
+                                        let slice_raw_bytes_17: @[u8] = |pages|::as_slice::<u8>(@ready_fix.run);
                                         let slice_bytes_17: @[u8] = @slice_raw_bytes_17[0..|bytes|::min_u64(ready_fix.length, slice_raw_bytes_17.length)];
                                         let entry_result: |ceiling|::CheckEntry = |ceiling|::build_check_entry(
                                             "rustc",
@@ -1014,7 +1014,7 @@ machine check_rust_toolchain(
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready_d } -> {
                                 let entry: |ceiling|::CheckEntry = match |bytes|::buffer_allocate(128u64) {
                                     |bytes|::BufferCreateOutcome::Failed -> {
-                                        let slice_raw_bytes_18: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_d.run);
+                                        let slice_raw_bytes_18: @[u8] = |pages|::as_slice::<u8>(@ready_d.run);
                                         let slice_bytes_18: @[u8] = @slice_raw_bytes_18[0..|bytes|::min_u64(ready_d.length, slice_raw_bytes_18.length)];
                                         |ceiling|::build_check_entry("rustc", "warn", slice_bytes_18, false, "")
                                     },
@@ -1022,7 +1022,7 @@ machine check_rust_toolchain(
                                         match |bytes|::buffer_append_bytes(move f_buffer, "rustup toolchain install ") {
                                             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                                 |bytes|::buffer_release(move failed);
-                                                let slice_raw_bytes_19: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_d.run);
+                                                let slice_raw_bytes_19: @[u8] = |pages|::as_slice::<u8>(@ready_d.run);
                                                 let slice_bytes_19: @[u8] = @slice_raw_bytes_19[0..|bytes|::min_u64(ready_d.length, slice_raw_bytes_19.length)];
                                                 |ceiling|::build_check_entry("rustc", "warn", slice_bytes_19, false, "")
                                             },
@@ -1030,14 +1030,14 @@ machine check_rust_toolchain(
                                                 match |bytes|::buffer_append_bytes(move with_install_prefix, channel) {
                                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                                         |bytes|::buffer_release(move failed);
-                                                        let slice_raw_bytes_20: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_d.run);
+                                                        let slice_raw_bytes_20: @[u8] = |pages|::as_slice::<u8>(@ready_d.run);
                                                         let slice_bytes_20: @[u8] = @slice_raw_bytes_20[0..|bytes|::min_u64(ready_d.length, slice_raw_bytes_20.length)];
                                                         |ceiling|::build_check_entry("rustc", "warn", slice_bytes_20, false, "")
                                                     },
                                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_f } -> {
-                                                        let slice_raw_bytes_21: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_d.run);
+                                                        let slice_raw_bytes_21: @[u8] = |pages|::as_slice::<u8>(@ready_d.run);
                                                         let slice_bytes_21: @[u8] = @slice_raw_bytes_21[0..|bytes|::min_u64(ready_d.length, slice_raw_bytes_21.length)];
-                                                        let slice_raw_bytes_22: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_f.run);
+                                                        let slice_raw_bytes_22: @[u8] = |pages|::as_slice::<u8>(@ready_f.run);
                                                         let slice_bytes_22: @[u8] = @slice_raw_bytes_22[0..|bytes|::min_u64(ready_f.length, slice_raw_bytes_22.length)];
                                                         let entry_result: |ceiling|::CheckEntry = |ceiling|::build_check_entry(
                                                             "rustc",
@@ -1088,7 +1088,7 @@ machine check_rust_link_probe(
                         |bytes|::BufferCreateOutcome::Failed ->
                             |ceiling|::build_check_entry("rust-link", "fail", "could not create scratch directory", false, ""),
                         |bytes|::BufferCreateOutcome::Ok { buffer as base_buffer } -> {
-                            let slice_raw_bytes_23: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@temp_dir.run);
+                            let slice_raw_bytes_23: @[u8] = |pages|::as_slice::<u8>(@temp_dir.run);
                             let slice_bytes_23: @[u8] = @slice_raw_bytes_23[0..|bytes|::min_u64(temp_dir.length, slice_raw_bytes_23.length)];
                             match |bytes|::path_join_to_buffer(move base_buffer, slice_bytes_23, "omega-doctor", is_win) {
                                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
@@ -1100,7 +1100,7 @@ machine check_rust_link_probe(
                                         |bytes|::BufferCreateOutcome::Failed ->
                                             |ceiling|::build_check_entry("rust-link", "fail", "could not create scratch directory", false, ""),
                                         |bytes|::BufferCreateOutcome::Ok { buffer as unique_buffer } -> {
-                                            let slice_raw_bytes_24: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@base_ready.run);
+                                            let slice_raw_bytes_24: @[u8] = |pages|::as_slice::<u8>(@base_ready.run);
                                             let slice_bytes_24: @[u8] = @slice_raw_bytes_24[0..|bytes|::min_u64(base_ready.length, slice_raw_bytes_24.length)];
                                             match blocks? |execution|::reserve_unique_directory(slice_bytes_24, move unique_buffer) {
                                                 |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
@@ -1108,7 +1108,7 @@ machine check_rust_link_probe(
                                                     |ceiling|::build_check_entry("rust-link", "fail", "could not create scratch directory", false, "")
                                                 },
                                                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
-                                                    let slice_raw_bytes_25: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@scratch_buffer.run);
+                                                    let slice_raw_bytes_25: @[u8] = |pages|::as_slice::<u8>(@scratch_buffer.run);
                                                     let slice_bytes_25: @[u8] = @slice_raw_bytes_25[0..|bytes|::min_u64(scratch_buffer.length, slice_raw_bytes_25.length)];
                                                     let scratch_slice: @[u8] = slice_bytes_25;
                                                     let probe_entry: |ceiling|::CheckEntry = blocks? run_probe_in_dir(repository_root, scratch_slice, is_win);
@@ -1178,10 +1178,10 @@ machine check_rust_link_probe(
             false -> "probe"
         };
         let bin_path: |bytes|::DynamicBytes = join_scratch_path(scratch_dir, bin_name, is_win);
-        let slice_raw_bytes_26: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@src_path.run);
+        let slice_raw_bytes_26: @[u8] = |pages|::as_slice::<u8>(@src_path.run);
         let slice_bytes_26: @[u8] = @slice_raw_bytes_26[0..|bytes|::min_u64(src_path.length, slice_raw_bytes_26.length)];
         let src_slice: @[u8] = slice_bytes_26;
-        let slice_raw_bytes_27: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@bin_path.run);
+        let slice_raw_bytes_27: @[u8] = |pages|::as_slice::<u8>(@bin_path.run);
         let slice_bytes_27: @[u8] = @slice_raw_bytes_27[0..|bytes|::min_u64(bin_path.length, slice_raw_bytes_27.length)];
         let bin_slice: @[u8] = slice_bytes_27;
         let wrote: bool8 = blocks? write_all_checked(src_slice, "fn main() { std::process::exit(7) }\n");
@@ -1195,10 +1195,10 @@ machine check_rust_link_probe(
                     true ->
                         match compile_cap.exit_code != 0i32 {
                             true -> {
-                                let slice_raw_bytes_28: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@compile_cap.stderr.run);
+                                let slice_raw_bytes_28: @[u8] = |pages|::as_slice::<u8>(@compile_cap.stderr.run);
                                 let slice_bytes_28: @[u8] = @slice_raw_bytes_28[0..|bytes|::min_u64(compile_cap.stderr.length, slice_raw_bytes_28.length)];
                                 let err_slice: @[u8] = slice_bytes_28;
-                                let slice_raw_bytes_29: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@compile_cap.stdout.run);
+                                let slice_raw_bytes_29: @[u8] = |pages|::as_slice::<u8>(@compile_cap.stdout.run);
                                 let slice_bytes_29: @[u8] = @slice_raw_bytes_29[0..|bytes|::min_u64(compile_cap.stdout.length, slice_raw_bytes_29.length)];
                                 let out_slice: @[u8] = slice_bytes_29;
                                 match err_slice.length == 0u64 {
@@ -1292,7 +1292,7 @@ machine check_rust_link_probe(
                                 |ceiling|::build_check_entry("rust-link", "fail", tail, false, "")
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                let slice_raw_bytes_30: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                let slice_raw_bytes_30: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                 let slice_bytes_30: @[u8] = @slice_raw_bytes_30[0..|bytes|::min_u64(ready.length, slice_raw_bytes_30.length)];
                                 let entry_result: |ceiling|::CheckEntry = |ceiling|::build_check_entry("rust-link", "fail", slice_bytes_30, false, "");
                                 |bytes|::buffer_release(move ready);
@@ -1330,7 +1330,7 @@ machine check_rust_link_probe(
                                         |ceiling|::build_check_entry("rust-link", "fail", "probe binary exited unexpectedly", false, "")
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                        let slice_raw_bytes_31: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                        let slice_raw_bytes_31: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                         let slice_bytes_31: @[u8] = @slice_raw_bytes_31[0..|bytes|::min_u64(ready.length, slice_raw_bytes_31.length)];
                                         let entry_result: |ceiling|::CheckEntry = |ceiling|::build_check_entry("rust-link", "fail", slice_bytes_31, false, "");
                                         |bytes|::buffer_release(move ready);
@@ -1372,11 +1372,11 @@ machine check_mbx(
                                 |bytes|::BufferCreateOutcome::Failed ->
                                     |ceiling|::build_check_entry("mbx", "fail", "could not read an mbx version from tools/mbx-version", false, ""),
                                 |bytes|::BufferCreateOutcome::Ok { buffer as pin_buffer } -> {
-                                    let slice_raw_bytes_32: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@pin_path.run);
+                                    let slice_raw_bytes_32: @[u8] = |pages|::as_slice::<u8>(@pin_path.run);
                                     let slice_bytes_32: @[u8] = @slice_raw_bytes_32[0..|bytes|::min_u64(pin_path.length, slice_raw_bytes_32.length)];
                                     match blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_32, move pin_buffer) {
                                         |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_pin } -> {
-                                            let slice_raw_bytes_33: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_pin.run);
+                                            let slice_raw_bytes_33: @[u8] = |pages|::as_slice::<u8>(@loaded_pin.run);
                                             let slice_bytes_33: @[u8] = @slice_raw_bytes_33[0..|bytes|::min_u64(loaded_pin.length, slice_raw_bytes_33.length)];
                                             let span_src_10: @[u8] = slice_bytes_33;
                                             let span_bounds_10: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_10);
@@ -1393,7 +1393,7 @@ machine check_mbx(
                                                         ""
                                                     ),
                                                 true -> {
-                                                    let slice_raw_bytes_34: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@capture.stdout.run);
+                                                    let slice_raw_bytes_34: @[u8] = |pages|::as_slice::<u8>(@capture.stdout.run);
                                                     let slice_bytes_34: @[u8] = @slice_raw_bytes_34[0..|bytes|::min_u64(capture.stdout.length, slice_raw_bytes_34.length)];
                                                     check_mbx_version(slice_bytes_34, trimmed_pin)
                                                 }
@@ -1441,10 +1441,10 @@ machine check_nextest(
     let entry_result: |ceiling|::CheckEntry = match capture.ran && capture.exit_code == 0i32 {
         false -> |ceiling|::build_check_entry("nextest", "fail", "mbx nextest unavailable", true, install_fix),
         true -> {
-            let slice_raw_bytes_35: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@capture.stdout.run);
+            let slice_raw_bytes_35: @[u8] = |pages|::as_slice::<u8>(@capture.stdout.run);
             let slice_bytes_35: @[u8] = @slice_raw_bytes_35[0..|bytes|::min_u64(capture.stdout.length, slice_raw_bytes_35.length)];
             let out_slice: @[u8] = slice_bytes_35;
-            let slice_raw_bytes_36: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@capture.stderr.run);
+            let slice_raw_bytes_36: @[u8] = |pages|::as_slice::<u8>(@capture.stderr.run);
             let slice_bytes_36: @[u8] = @slice_raw_bytes_36[0..|bytes|::min_u64(capture.stderr.length, slice_raw_bytes_36.length)];
             let err_slice: @[u8] = slice_bytes_36;
             let found: SemverTriplet = match out_slice.length == 0u64 {
@@ -1522,7 +1522,7 @@ machine check_nextest(
                                                                         |ceiling|::build_check_entry("nextest", status, "nextest", has_fix, fix_text)
                                                                     },
                                                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                                                        let slice_raw_bytes_37: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                                                        let slice_raw_bytes_37: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                                                         let slice_bytes_37: @[u8] = @slice_raw_bytes_37[0..|bytes|::min_u64(ready.length, slice_raw_bytes_37.length)];
                                                                         let out: |ceiling|::CheckEntry = |ceiling|::build_check_entry(
                                                                             "nextest",
@@ -1555,7 +1555,7 @@ machine check_claims_remote(
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let url_args: [@[u8]; 5] = ["remote", "get-url", "--push", "--all", "origin"];
     let url_cap: CmdCapture = blocks? run_doctor_cmd("git", @url_args[..], repository_root);
-    let slice_raw_bytes_38: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@url_cap.stdout.run);
+    let slice_raw_bytes_38: @[u8] = |pages|::as_slice::<u8>(@url_cap.stdout.run);
     let slice_bytes_38: @[u8] = @slice_raw_bytes_38[0..|bytes|::min_u64(url_cap.stdout.length, slice_raw_bytes_38.length)];
     let url_text: @[u8] = slice_bytes_38;
     let entry_result: |ceiling|::CheckEntry = match url_cap.ran && url_cap.exit_code == 0i32 {
@@ -1579,7 +1579,7 @@ machine check_claims_remote(
                                     match ls_cap.exit_code == 0i32 {
                                         true -> |ceiling|::build_check_entry("claims", "ok", "refs/heads/work/claims reachable", false, ""),
                                         false -> {
-                                            let slice_raw_bytes_39: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ls_cap.stderr.run);
+                                            let slice_raw_bytes_39: @[u8] = |pages|::as_slice::<u8>(@ls_cap.stderr.run);
                                             let slice_bytes_39: @[u8] = @slice_raw_bytes_39[0..|bytes|::min_u64(ls_cap.stderr.length, slice_raw_bytes_39.length)];
                                             let err_slice: @[u8] = slice_bytes_39;
                                             let short_len: u64 = |bytes|::min_u64(err_slice.length, 200u64);
@@ -1706,7 +1706,7 @@ machine check_claims_remote(
                                         |ceiling|::build_check_entry("claims", "warn", "origin push URLs mismatch", false, "")
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                        let slice_raw_bytes_40: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                        let slice_raw_bytes_40: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                         let slice_bytes_40: @[u8] = @slice_raw_bytes_40[0..|bytes|::min_u64(ready.length, slice_raw_bytes_40.length)];
                                         let out: |ceiling|::CheckEntry = |ceiling|::build_check_entry("claims", "warn", slice_bytes_40, false, "");
                                         |bytes|::buffer_release(move ready);
@@ -1739,7 +1739,7 @@ machine check_claims_remote(
                                 |ceiling|::build_check_entry("claims", "warn", "claims ref unreachable", true, claims_unreachable_fix())
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                let slice_raw_bytes_41: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                let slice_raw_bytes_41: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                 let slice_bytes_41: @[u8] = @slice_raw_bytes_41[0..|bytes|::min_u64(ready.length, slice_raw_bytes_41.length)];
                                 let out: |ceiling|::CheckEntry = |ceiling|::build_check_entry("claims", "warn", slice_bytes_41, true, claims_unreachable_fix());
                                 |bytes|::buffer_release(move ready);
@@ -1785,7 +1785,7 @@ machine check_host_with_arch(
                                             |ceiling|::build_check_entry("host", "ok", os_arch, false, "")
                                         },
                                         |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                                            let slice_raw_bytes_42: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                                            let slice_raw_bytes_42: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                             let slice_bytes_42: @[u8] = @slice_raw_bytes_42[0..|bytes|::min_u64(ready.length, slice_raw_bytes_42.length)];
                                             let out: |ceiling|::CheckEntry = |ceiling|::build_check_entry("host", "ok", slice_bytes_42, false, "");
                                             |bytes|::buffer_release(move ready);
@@ -1836,13 +1836,13 @@ machine print_check_line(
     |console|::Console::write("  ");
     |console|::Console::write(entry.name);
     |console|::Console::write(": ");
-    let slice_raw_bytes_43: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@entry.detail.run);
+    let slice_raw_bytes_43: @[u8] = |pages|::as_slice::<u8>(@entry.detail.run);
     let slice_bytes_43: @[u8] = @slice_raw_bytes_43[0..|bytes|::min_u64(entry.detail.length, slice_raw_bytes_43.length)];
     |console|::Console::write(slice_bytes_43);
     transition entry.has_fix {
         true -> {
             |console|::Console::write("  [fix: ");
-            let slice_raw_bytes_44: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@entry.fix.run);
+            let slice_raw_bytes_44: @[u8] = |pages|::as_slice::<u8>(@entry.fix.run);
             let slice_bytes_44: @[u8] = @slice_raw_bytes_44[0..|bytes|::min_u64(entry.fix.length, slice_raw_bytes_44.length)];
             |console|::Console::write(slice_bytes_44);
             |console|::Console::write_line("]");
@@ -1972,7 +1972,7 @@ machine append_doctor_report_json(
                             match |json|::append_json_string_field(move with_name, 3u64, "status", entry.status, true) {
                                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                                 |bytes|::BufferAppendOutcome::Ok { buffer as with_status } -> {
-                                    let slice_raw_bytes_45: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@entry.detail.run);
+                                    let slice_raw_bytes_45: @[u8] = |pages|::as_slice::<u8>(@entry.detail.run);
                                     let slice_bytes_45: @[u8] = @slice_raw_bytes_45[0..|bytes|::min_u64(entry.detail.length, slice_raw_bytes_45.length)];
                                     match |json|::append_json_string_field(move with_status, 3u64, "detail", slice_bytes_45, entry.has_fix) {
                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
@@ -1981,7 +1981,7 @@ machine append_doctor_report_json(
                                             match entry.has_fix {
                                                 false -> |bytes|::buffer_append_bytes(move with_detail, close_str),
                                                 true -> {
-                                                    let slice_raw_bytes_46: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@entry.fix.run);
+                                                    let slice_raw_bytes_46: @[u8] = |pages|::as_slice::<u8>(@entry.fix.run);
                                                     let slice_bytes_46: @[u8] = @slice_raw_bytes_46[0..|bytes|::min_u64(entry.fix.length, slice_raw_bytes_46.length)];
                                                     match |json|::append_json_string_field(move with_detail, 3u64, "fix", slice_bytes_46, false) {
                                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
@@ -2035,12 +2035,12 @@ public machine run_cli(
                             1i32
                         },
                         |repo|::RepoDiscoverOutcome::Found { root_buffer as found_root } -> {
-                            let slice_raw_bytes_47: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@found_root.run);
+                            let slice_raw_bytes_47: @[u8] = |pages|::as_slice::<u8>(@found_root.run);
                             let slice_bytes_47: @[u8] = @slice_raw_bytes_47[0..|bytes|::min_u64(found_root.length, slice_raw_bytes_47.length)];
                             let root_slice: @[u8] = slice_bytes_47;
                             let exit_code: i32 = match has_json_path && json_path_index < arguments.count {
                                 true -> {
-                                    let list_raw_text_48: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                    let list_raw_text_48: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                     let list_full_text_48: @[u8] = @list_raw_text_48[0..|bytes|::min_u64(arguments.text.length, list_raw_text_48.length)];
                                     let list_item_span_48: |slist|::StringSpanRange = |slist|::list_span(arguments, json_path_index, list_full_text_48.length);
                                     let list_item_view_48: @[u8] = @list_full_text_48[list_item_span_48.start..list_item_span_48.end];
@@ -2067,7 +2067,7 @@ public machine run_cli(
         transition index >= arguments.count {
             true -> 0i32,
             false -> {
-                let list_raw_text_49: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                let list_raw_text_49: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let list_full_text_49: @[u8] = @list_raw_text_49[0..|bytes|::min_u64(arguments.text.length, list_raw_text_49.length)];
                 let list_item_span_49: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_49.length);
                 let list_item_view_49: @[u8] = @list_full_text_49[list_item_span_49.start..list_item_span_49.end];
@@ -2248,7 +2248,7 @@ public machine run_cli(
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready_json } -> {
                                 let wrote: bool8 = match blocks? |fs_helpers|::ensure_parent_directory(json_path) {
                                     |fs_helpers|::WriteOutcome::Ok -> {
-                                        let slice_raw_bytes_50: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
+                                        let slice_raw_bytes_50: @[u8] = |pages|::as_slice::<u8>(@ready_json.run);
                                         let slice_bytes_50: @[u8] = @slice_raw_bytes_50[0..|bytes|::min_u64(ready_json.length, slice_raw_bytes_50.length)];
                                         match blocks? |filesystem|::Filesystem::write_all(json_path as + |fs_paths|::Path, slice_bytes_50) {
                                             |filesystem|::UnitResult::Ok -> true,

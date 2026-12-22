@@ -12,7 +12,7 @@ use host_platform.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
@@ -201,7 +201,7 @@ public machine arena_copy_to_new_buffer(
         |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable copy_buffer: |byte_buffers|::DynamicBytes = move buffer;
-            let writable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@mutable copy_buffer.run);
+            let writable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable copy_buffer.run);
             let target_bytes: u64 = |byte_buffers|::min_u64(span.length, writable_slice.length);
             let copied: u64 = |byte_buffers|::paged_copy_range(@arena.storage, span.offset, target_bytes, writable_slice);
             |byte_buffers|::buffer_set_length(@mutable copy_buffer, copied);
@@ -221,7 +221,7 @@ public machine arena_push_from_arena(
     transition arena_copy_to_new_buffer(source, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move target },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-            let buffer_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+            let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
             let bounded_length: u64 = |byte_buffers|::min_u64(buffer.length, buffer_slice.length);
             let push_outcome: TextArenaPushOutcome = arena_push_bytes(move target, @buffer_slice[0..bounded_length]);
             |byte_buffers|::buffer_release(move buffer);
@@ -332,7 +332,7 @@ public machine arena_push_span_joined2(
     transition arena_copy_to_new_buffer(@arena, first_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
-            let buffer_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@copy_buffer.run);
+            let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
             let bounded_length: u64 = |byte_buffers|::min_u64(copy_buffer.length, buffer_slice.length);
             let push_outcome: TextArenaPushOutcome = arena_push_joined2(move arena, @buffer_slice[0..bounded_length], second);
             |byte_buffers|::buffer_release(move copy_buffer);
@@ -354,7 +354,7 @@ public machine arena_push_span_joined3(
     transition arena_copy_to_new_buffer(@arena, first_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
-            let buffer_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@copy_buffer.run);
+            let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
             let bounded_length: u64 = |byte_buffers|::min_u64(copy_buffer.length, buffer_slice.length);
             let push_outcome: TextArenaPushOutcome = arena_push_joined3(move arena, @buffer_slice[0..bounded_length], second, third);
             |byte_buffers|::buffer_release(move copy_buffer);
@@ -398,7 +398,7 @@ public machine arena_push_os_span_joined(
     transition arena_copy_to_new_buffer(@arena, base_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
-            let buffer_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@copy_buffer.run);
+            let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
             let bounded_length: u64 = |byte_buffers|::min_u64(copy_buffer.length, buffer_slice.length);
             let push_outcome: TextArenaPushOutcome = arena_push_os_joined(move arena, @buffer_slice[0..bounded_length], leaf);
             |byte_buffers|::buffer_release(move copy_buffer);
@@ -418,7 +418,7 @@ public machine normalize_lexical_span_to_arena(
     transition arena_copy_to_new_buffer(@arena, source_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
-            let buffer_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@copy_buffer.run);
+            let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
             let bounded_length: u64 = |byte_buffers|::min_u64(copy_buffer.length, buffer_slice.length);
             let push_outcome: TextArenaPushOutcome = normalize_lexical_to_arena(@buffer_slice[0..bounded_length], move arena);
             |byte_buffers|::buffer_release(move copy_buffer);
@@ -1574,7 +1574,7 @@ public machine run_command_unbounded(
                 stderr: move stderr_ready
             },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as exe_path } -> {
-            let executable_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@exe_path.run);
+            let executable_bytes: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
             let exe_slice: @[u8] = @executable_bytes[0..|byte_buffers|::min_u64(exe_path.length, executable_bytes.length)];
             let empty_environment: [@[u8]; 0] = [];
             let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
@@ -1665,7 +1665,7 @@ public machine run_command_unbounded(
                                     true -> 59u8,
                                     false -> 58u8
                                 };
-                                let environment_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_env.run);
+                                let environment_bytes: @[u8] = |pages|::as_slice::<u8>(@path_env.run);
                                 let env_slice: @[u8] = @environment_bytes[0..|byte_buffers|::min_u64(path_env.length, environment_bytes.length)];
                                 let found: |byte_buffers|::BufferCreateOutcome = blocks? scan_path_segments(
                                     program_name,
@@ -1777,7 +1777,7 @@ public machine run_command_unbounded(
                                 |byte_buffers|::BufferCreateOutcome::Failed
                             },
                             true -> {
-                                let candidate_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@candidate.run);
+                                let candidate_bytes: @[u8] = |pages|::as_slice::<u8>(@candidate.run);
                                 let candidate_slice: @[u8] = @candidate_bytes[0..|byte_buffers|::min_u64(candidate.length, candidate_bytes.length)];
                                 let found_file: bool8 = blocks? check_is_regular_file_path(candidate_slice);
                                 match found_file {
@@ -2062,10 +2062,7 @@ public machine read_argument_to_buffer(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory {
     mutable working_buffer: |byte_buffers|::DynamicBytes = move buffer;
-    let first: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(
-        index,
-        |run|::Run::as_mut_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@mutable working_buffer.run)
-    );
+    let first: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(index, |pages|::as_mut_slice::<u8>(@mutable working_buffer.run));
     transition first {
         |arguments|::ArgumentRead::End -> {
             |byte_buffers|::buffer_set_length(@mutable working_buffer, 0u64);
@@ -2102,7 +2099,7 @@ public machine read_argument_to_buffer(
         mutable working_buffer: |byte_buffers|::DynamicBytes = move buffer;
         let outcome: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(
             index,
-            |run|::Run::as_mut_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@mutable working_buffer.run)
+            |pages|::as_mut_slice::<u8>(@mutable working_buffer.run)
         );
         transition outcome {
             |arguments|::ArgumentRead::Ok { length } -> {
@@ -2139,7 +2136,7 @@ public machine read_env_to_buffer(
     mutable working_buffer: |byte_buffers|::DynamicBytes = move buffer;
     let first: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable(
         name,
-        |run|::Run::as_mut_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@mutable working_buffer.run)
+        |pages|::as_mut_slice::<u8>(@mutable working_buffer.run)
     );
     transition first {
         |arguments|::EnvironmentRead::Missing -> {
@@ -2177,7 +2174,7 @@ public machine read_env_to_buffer(
         mutable working_buffer: |byte_buffers|::DynamicBytes = move buffer;
         let outcome: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable(
             name,
-            |run|::Run::as_mut_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@mutable working_buffer.run)
+            |pages|::as_mut_slice::<u8>(@mutable working_buffer.run)
         );
         transition outcome {
             |arguments|::EnvironmentRead::Ok { length } -> {
@@ -2264,7 +2261,7 @@ public machine collect_all_cli_arguments(
                 DynamicArgumentsOutcome::Failed
             },
             ArgReadOutcome::Ok { buffer as read_scratch } -> {
-                let scratch_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@read_scratch.run);
+                let scratch_bytes: @[u8] = |pages|::as_slice::<u8>(@read_scratch.run);
                 let argument_slice: @[u8] = @scratch_bytes[0..|byte_buffers|::min_u64(read_scratch.length, scratch_bytes.length)];
                 match arena_push_bytes(move arena, argument_slice) {
                     TextArenaPushOutcome::Failed { arena as failed_arena } -> {
@@ -2772,7 +2769,7 @@ public machine normalize_lexical_to_arena(
                             match arena_copy_to_new_buffer(@separator_arena, part_span) {
                                 |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move separator_arena },
                                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as part_bytes } -> {
-                                    let part_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@part_bytes.run);
+                                    let part_slice: @[u8] = |pages|::as_slice::<u8>(@part_bytes.run);
                                     let pushed_part: TextArenaPushOutcome = arena_push_bytes(
                                         move separator_arena,
                                         @part_slice[0..|byte_buffers|::min_u64(part_bytes.length, part_slice.length)]
@@ -3085,7 +3082,7 @@ public machine collect_files_with_ext(
                                                 }
                                             },
                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as directory_buffer } -> {
-                                                let directory_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_buffer.run);
+                                                let directory_bytes: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
                                                 let current_directory: @[u8] = @directory_bytes[0..|byte_buffers|::min_u64(directory_buffer.length, directory_bytes.length)];
                                                 match blocks? try_open_directory(current_directory) {
                                                     |filesystem|::OpenDirResult::Error { kind as _ } -> {
@@ -3266,7 +3263,7 @@ public machine collect_files_with_ext(
                         }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as directory_buffer } -> {
-                        let directory_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_buffer.run);
+                        let directory_bytes: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
                         let current_directory: @[u8] = @directory_bytes[0..|byte_buffers|::min_u64(directory_buffer.length, directory_bytes.length)];
                         let pushed_error: TextArenaListOutcome = append_violation_message(
                             move output_arena,
@@ -3355,7 +3352,7 @@ public machine collect_files_with_ext(
                                 }
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as directory_bytes_buffer } -> {
-                                let directory_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_bytes_buffer.run);
+                                let directory_bytes: @[u8] = |pages|::as_slice::<u8>(@directory_bytes_buffer.run);
                                 let current_directory: @[u8] = @directory_bytes[0..|byte_buffers|::min_u64(directory_bytes_buffer.length, directory_bytes.length)];
                                 let pushed_path: TextArenaPushOutcome = push_joined_os_path(move local_arena, current_directory, entry_name, is_windows);
                                 |byte_buffers|::buffer_release(move directory_bytes_buffer);
@@ -3489,7 +3486,7 @@ public machine collect_files_with_ext(
                                     move violations
                                 ),
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as link_bytes } -> {
-                                let link_bytes_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@link_bytes.run);
+                                let link_bytes_slice: @[u8] = |pages|::as_slice::<u8>(@link_bytes.run);
                                 let link_path: @[u8] = @link_bytes_slice[0..|byte_buffers|::min_u64(link_bytes.length, link_bytes_slice.length)];
                                 let is_resolved: bool8 = blocks? check_symlink_is_directory(link_path);
                                 |byte_buffers|::buffer_release(move link_bytes);
@@ -3953,7 +3950,7 @@ public machine write_stdout_buffer(
     buffer: @|byte_buffers|::DynamicBytes
 )
     reaches |process_authority|::StandardOutput {
-    let buffer_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+    let buffer_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
     |console|::Console::write_line(@buffer_bytes[0..|byte_buffers|::min_u64(buffer.length, buffer_bytes.length)]);
 }
 
@@ -3961,7 +3958,7 @@ public machine write_stderr_buffer(
     buffer: @|byte_buffers|::DynamicBytes
 )
     reaches |process_authority|::StandardError {
-    let buffer_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+    let buffer_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
     |stderr|::ErrorConsole::write_line(@buffer_bytes[0..|byte_buffers|::min_u64(buffer.length, buffer_bytes.length)]);
 }
 
@@ -4008,7 +4005,7 @@ public machine path_exists_arena_span(
     transition arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> false,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-            let buffer_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+            let buffer_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
             let exists: bool8 = blocks? path_exists(@buffer_bytes[0..|byte_buffers|::min_u64(buffer.length, buffer_bytes.length)]);
             |byte_buffers|::buffer_release(move buffer);
             exists
@@ -4029,7 +4026,7 @@ public machine read_file_exact_arena_span(
     transition arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> FileReadOutcome::Failed { contents: move destination },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_bytes } -> {
-            let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_bytes.run);
+            let path_slice: @[u8] = |pages|::as_slice::<u8>(@path_bytes.run);
             let file_outcome: FileReadOutcome = blocks? read_file_exact(
                 @path_slice[0..|byte_buffers|::min_u64(path_bytes.length, path_slice.length)],
                 move destination
@@ -4102,7 +4099,7 @@ public machine resolve_canonical_root(
         let canonical_status: |filesystem|::UnitResult = blocks? canonicalize_into(root as + |filesystem_host|::Path, @mutable output_buffer);
         transition canonical_status {
             |filesystem|::UnitResult::Ok -> {
-                let canonical_view: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@output_buffer.run);
+                let canonical_view: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
                 match |byte_buffers|::find_byte_from(canonical_view, 0u8, 0u64) {
                     |byte_buffers|::FindOutcome::Found { index as nul_index } ->
                         match nul_index > 0u64 {
@@ -4194,7 +4191,7 @@ public machine resolve_canonical_root(
     ) -> |filesystem|::UnitResult
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataQuery {
-        let writable: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@mutable buffer.run);
+        let writable: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         blocks? |filesystem|::Filesystem::canonicalize(path, writable)
     }
 }
@@ -4210,7 +4207,7 @@ public machine path_is_directory_arena_span(
     transition arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> false,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-            let buffer_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+            let buffer_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
             let is_directory: bool8 = blocks? path_is_directory(@buffer_bytes[0..|byte_buffers|::min_u64(buffer.length, buffer_bytes.length)]);
             |byte_buffers|::buffer_release(move buffer);
             is_directory
@@ -4384,7 +4381,7 @@ public machine list_immediate_entries(
                                 let resolved: u64 = match write_succeeded {
                                     false -> IMMEDIATE_ENTRY_OTHER,
                                     true -> {
-                                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_work.run);
+                                        let path_slice: @[u8] = |pages|::as_slice::<u8>(@path_work.run);
                                         blocks? path_entry_kind_checked(@path_slice[0..|byte_buffers|::min_u64(path_work.length, path_slice.length)])
                                     }
                                 };
@@ -4410,7 +4407,7 @@ public machine list_immediate_entries_arena_span(
     transition arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> ImmediateEntriesOutcome::OpenFailed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-            let path_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+            let path_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
             let outcome: ImmediateEntriesOutcome = blocks? list_immediate_entries(@path_bytes[0..|byte_buffers|::min_u64(buffer.length, path_bytes.length)]);
             |byte_buffers|::buffer_release(move buffer);
             outcome
@@ -4460,7 +4457,7 @@ public machine discover_workspace_root(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let candidate_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@candidate_buffer.run);
+        let candidate_slice_full: @[u8] = |pages|::as_slice::<u8>(@candidate_buffer.run);
         let bounded_active: u64 = |byte_buffers|::min_u64(active_length, candidate_slice_full.length);
         let candidate_directory: @[u8] = @candidate_slice_full[0..bounded_active];
         let has_build: u64 = blocks? probe_workspace_markers(candidate_directory, is_windows, @mutable probe_buffer);
@@ -4605,7 +4602,7 @@ public machine discover_workspace_root(
         transition wrote_succeeded {
             false -> 2u64,
             true -> {
-                let probe_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@probe_buffer.run);
+                let probe_slice: @[u8] = |pages|::as_slice::<u8>(@probe_buffer.run);
                 let target_path: @[u8] = @probe_slice[0..|byte_buffers|::min_u64(probe_buffer.length, probe_slice.length)];
                 match |byte_observation|::no_nul(target_path) {
                     false -> 2u64,
@@ -4668,7 +4665,7 @@ public machine discover_workspace_root(
         transition wrote_succeeded {
             false -> 2u64,
             true -> {
-                let probe_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@probe_buffer.run);
+                let probe_slice: @[u8] = |pages|::as_slice::<u8>(@probe_buffer.run);
                 let target_path: @[u8] = @probe_slice[0..|byte_buffers|::min_u64(probe_buffer.length, probe_slice.length)];
                 match |byte_observation|::no_nul(target_path) {
                     false -> 2u64,

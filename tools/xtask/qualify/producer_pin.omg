@@ -1,7 +1,7 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/stderr.omg;
 use {system}/console_process/console_process.omg;
@@ -72,7 +72,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -82,7 +82,7 @@ machine list_item(
     slot_index: u64
 ) -> @[u8]
     reaches none {
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
     let span_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
     let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
@@ -1298,7 +1298,7 @@ machine step_dirty_frame_once(
             crashes? Trap
             crashes? Abort {
             mutable target_arena: |page_arena|::PageArena = move link_arena;
-            let mut_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable target_arena.run);
+            let mut_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable target_arena.run);
             let bound: u64 = |page_arena|::minimum_u64(capacity, mut_slice.length);
             let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_link(
                 valid_path as + |filesystem_host|::Path,
@@ -2851,7 +2851,7 @@ machine normalize_target_name_arena(
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             mutable mut_arena: |page_arena|::PageArena = move arena;
-            let bytes_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable mut_arena.run);
+            let bytes_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mut_arena.run);
             let used: u64 = |page_arena|::minimum_u64(mut_arena.used_bytes, bytes_mut.length);
             replace_hyphen_loop(bytes_mut, 0u64, used);
             |page_arena|::ArenaOpenOutcome::Ready { arena: move mut_arena }

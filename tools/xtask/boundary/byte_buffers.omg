@@ -1,14 +1,11 @@
-// Self-contained byte-slice, exact `OsPageMemory` buffers, and zero-copy
+// Self-contained byte-slice, exact `OsPageMemory` buffers, and geometrically grown
 // `PagedBytes` slab chains for `tools/xtask/boundary/` (PerfAware No-Vec).
 
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public domain u8::BufferStorage;
-
 public data DynamicBytes [linear] {
-    run: |run|::Run<u8 in BufferStorage, u8> in |run|::Run::Live<u8 in BufferStorage, u8>;
+    run: |pages|::PageBuffer<u8>;
     length: u64;
 }
 
@@ -247,10 +244,9 @@ public machine buffer_allocate(
     transition rounded == 0u64 || rounded < target {
         true -> BufferCreateOutcome::Failed,
         false ->
-            match |virtual_memory|::VirtualMemoryHost::try_allocate(rounded) {
-                |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> BufferCreateOutcome::Failed,
-                |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                    let run: |run|::Run<u8 in BufferStorage, u8> in |run|::Run::Live<u8 in BufferStorage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in BufferStorage>(move extent);
+            match |pages|::allocate_bytes(rounded) {
+                |pages|::ZeroedAllocation::<u8>::Failed -> BufferCreateOutcome::Failed,
+                |pages|::ZeroedAllocation::<u8>::Ready { storage as run } -> {
                     BufferCreateOutcome::Ok { buffer: DynamicBytes { run: move run, length: 0u64 } }
                 }
             }
@@ -264,8 +260,7 @@ public machine buffer_release(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let DynamicBytes { run as live_run, length as _ } = move buffer;
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in BufferStorage>(move live_run);
-    |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move live_run);
 }
 
 public machine buffer_set_length(
@@ -319,7 +314,7 @@ public machine buffer_write_bytes(
     transition bytes.length <= capacity && bounded_length <= capacity - bytes.length {
         false -> false,
         true -> {
-            let destination: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable buffer.run);
+            let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
             let destination_length: u64 = destination.length;
             match bytes.length <= destination_length && bounded_length <= destination_length - bytes.length {
                 false -> false,
@@ -356,7 +351,7 @@ public machine buffer_write_os_normalized_bytes(
             match source_bytes.length <= capacity && bounded_length <= capacity - source_bytes.length {
                 false -> false,
                 true -> {
-                    let destination: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable buffer.run);
+                    let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
                     let destination_length: u64 = destination.length;
                     match source_bytes.length <= destination_length && bounded_length <= destination_length - source_bytes.length {
                         false -> false,
@@ -439,11 +434,11 @@ public machine buffer_write_joined3<'destination_lifetime, 'first_lifetime, 'sec
 }
 
 // Helpers for `DynamicBytes` callers: borrow bytes locally at the call site via
-// `|run|::Run::as_slice::<u8 in BufferStorage, u8>(@buffer.run)` instead of
-// returning a `Run::as_slice` view out of a machine call (native `DescriptorCallOrigins`
+// `|pages|::as_slice::<u8>(@buffer.run)` instead of
+// returning a `pages::as_slice` view out of a machine call (native `DescriptorCallOrigins`
 // requires view origins not to escape a boundary-call wrapper).
 
-// --- Zero-copy `OsPageMemory` slab arrays (`PagedBytes`) ---
+// --- `OsPageMemory` slab arrays (`PagedBytes`) ---
 
 public data SlabSlot {
     case Empty;
@@ -469,14 +464,7 @@ data ByteFindOutcome {
 public data PagedBytes {
     head_base: u64;
     head: DynamicBytes;
-    band_0: SlabBand;
-    band_1: SlabBand;
-    band_2: SlabBand;
-    band_3: SlabBand;
-    band_4: SlabBand;
-    band_5: SlabBand;
-    band_6: SlabBand;
-    band_7: SlabBand;
+    slabs: SlabBand;
     slab_count: u64;
     length: u64;
 }
@@ -549,130 +537,39 @@ machine slab_band_release(
     release_slab_slot(move slot_7);
 }
 
-machine slab_band_put(
-    band: SlabBand,
-    slot_index: u64,
-    base_offset: u64,
-    chunk: DynamicBytes
-) -> SlabBand
+machine fill_slot(
+    slot: @mutable SlabSlot,
+    incoming: SlabSlot
+)
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let SlabBand {
-        slot_0,
-        slot_1,
-        slot_2,
-        slot_3,
-        slot_4,
-        slot_5,
-        slot_6,
-        slot_7
-    } = move band;
-    let incoming: SlabSlot = SlabSlot::Filled { base_offset: base_offset, chunk: move chunk };
-    transition slot_index {
-        0u64 -> {
-            release_slab_slot(move slot_0);
-            SlabBand {
-                slot_0: move incoming,
-                slot_1: move slot_1,
-                slot_2: move slot_2,
-                slot_3: move slot_3,
-                slot_4: move slot_4,
-                slot_5: move slot_5,
-                slot_6: move slot_6,
-                slot_7: move slot_7
-            }
-        },
-        1u64 -> {
-            release_slab_slot(move slot_1);
-            SlabBand {
-                slot_0: move slot_0,
-                slot_1: move incoming,
-                slot_2: move slot_2,
-                slot_3: move slot_3,
-                slot_4: move slot_4,
-                slot_5: move slot_5,
-                slot_6: move slot_6,
-                slot_7: move slot_7
-            }
-        },
-        2u64 -> {
-            release_slab_slot(move slot_2);
-            SlabBand {
-                slot_0: move slot_0,
-                slot_1: move slot_1,
-                slot_2: move incoming,
-                slot_3: move slot_3,
-                slot_4: move slot_4,
-                slot_5: move slot_5,
-                slot_6: move slot_6,
-                slot_7: move slot_7
-            }
-        },
-        3u64 -> {
-            release_slab_slot(move slot_3);
-            SlabBand {
-                slot_0: move slot_0,
-                slot_1: move slot_1,
-                slot_2: move slot_2,
-                slot_3: move incoming,
-                slot_4: move slot_4,
-                slot_5: move slot_5,
-                slot_6: move slot_6,
-                slot_7: move slot_7
-            }
-        },
-        4u64 -> {
-            release_slab_slot(move slot_4);
-            SlabBand {
-                slot_0: move slot_0,
-                slot_1: move slot_1,
-                slot_2: move slot_2,
-                slot_3: move slot_3,
-                slot_4: move incoming,
-                slot_5: move slot_5,
-                slot_6: move slot_6,
-                slot_7: move slot_7
-            }
-        },
-        5u64 -> {
-            release_slab_slot(move slot_5);
-            SlabBand {
-                slot_0: move slot_0,
-                slot_1: move slot_1,
-                slot_2: move slot_2,
-                slot_3: move slot_3,
-                slot_4: move slot_4,
-                slot_5: move incoming,
-                slot_6: move slot_6,
-                slot_7: move slot_7
-            }
-        },
-        6u64 -> {
-            release_slab_slot(move slot_6);
-            SlabBand {
-                slot_0: move slot_0,
-                slot_1: move slot_1,
-                slot_2: move slot_2,
-                slot_3: move slot_3,
-                slot_4: move slot_4,
-                slot_5: move slot_5,
-                slot_6: move incoming,
-                slot_7: move slot_7
-            }
-        },
+    let previous: SlabSlot = move $slot;
+    $slot = move incoming;
+    release_slab_slot(move previous);
+}
+
+machine store_slab(
+    band: @mutable SlabBand,
+    index: u64,
+    base: u64,
+    chunk: DynamicBytes
+)
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let incoming: SlabSlot = SlabSlot::Filled { base_offset: base, chunk: move chunk };
+    transition index {
+        0u64 -> fill_slot(@mutable band.slot_0, move incoming),
+        1u64 -> fill_slot(@mutable band.slot_1, move incoming),
+        2u64 -> fill_slot(@mutable band.slot_2, move incoming),
+        3u64 -> fill_slot(@mutable band.slot_3, move incoming),
+        4u64 -> fill_slot(@mutable band.slot_4, move incoming),
+        5u64 -> fill_slot(@mutable band.slot_5, move incoming),
+        6u64 -> fill_slot(@mutable band.slot_6, move incoming),
+        7u64 -> fill_slot(@mutable band.slot_7, move incoming),
         _ -> {
-            release_slab_slot(move slot_7);
-            SlabBand {
-                slot_0: move slot_0,
-                slot_1: move slot_1,
-                slot_2: move slot_2,
-                slot_3: move slot_3,
-                slot_4: move slot_4,
-                slot_5: move slot_5,
-                slot_6: move slot_6,
-                slot_7: move incoming
-            }
+            crash Trap;
         }
     }
 }
@@ -690,14 +587,7 @@ public machine paged_create(
                 paged: PagedBytes {
                     head_base: 0u64,
                     head: move buffer,
-                    band_0: slab_band_empty(),
-                    band_1: slab_band_empty(),
-                    band_2: slab_band_empty(),
-                    band_3: slab_band_empty(),
-                    band_4: slab_band_empty(),
-                    band_5: slab_band_empty(),
-                    band_6: slab_band_empty(),
-                    band_7: slab_band_empty(),
+                    slabs: slab_band_empty(),
                     slab_count: 0u64,
                     length: 0u64
                 }
@@ -713,14 +603,7 @@ public machine paged_from_buffer(
     PagedBytes {
         head_base: 0u64,
         head: move buffer,
-        band_0: slab_band_empty(),
-        band_1: slab_band_empty(),
-        band_2: slab_band_empty(),
-        band_3: slab_band_empty(),
-        band_4: slab_band_empty(),
-        band_5: slab_band_empty(),
-        band_6: slab_band_empty(),
-        band_7: slab_band_empty(),
+        slabs: slab_band_empty(),
         slab_count: 0u64,
         length: used
     }
@@ -732,29 +615,9 @@ public machine paged_release(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let PagedBytes {
-        head_base as _,
-        head,
-        band_0,
-        band_1,
-        band_2,
-        band_3,
-        band_4,
-        band_5,
-        band_6,
-        band_7,
-        slab_count as _,
-        length as _
-    } = move paged;
+    let PagedBytes { head_base as _, head, slabs, slab_count as _, length as _ } = move paged;
     buffer_release(move head);
-    slab_band_release(move band_0);
-    slab_band_release(move band_1);
-    slab_band_release(move band_2);
-    slab_band_release(move band_3);
-    slab_band_release(move band_4);
-    slab_band_release(move band_5);
-    slab_band_release(move band_6);
-    slab_band_release(move band_7);
+    slab_band_release(move slabs);
 }
 
 public machine paged_extract_head_and_release_rest(
@@ -763,28 +626,8 @@ public machine paged_extract_head_and_release_rest(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let PagedBytes {
-        head_base as _,
-        head,
-        band_0,
-        band_1,
-        band_2,
-        band_3,
-        band_4,
-        band_5,
-        band_6,
-        band_7,
-        slab_count as _,
-        length as _
-    } = move paged;
-    slab_band_release(move band_0);
-    slab_band_release(move band_1);
-    slab_band_release(move band_2);
-    slab_band_release(move band_3);
-    slab_band_release(move band_4);
-    slab_band_release(move band_5);
-    slab_band_release(move band_6);
-    slab_band_release(move band_7);
+    let PagedBytes { head_base as _, head, slabs, slab_count as _, length as _ } = move paged;
+    slab_band_release(move slabs);
     move head
 }
 
@@ -796,233 +639,87 @@ public machine paged_reserve_head(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let head_used: u64 = min_u64(paged.head.length, paged.head.run.count);
-    let head_free: u64 = paged.head.run.count - head_used;
-    transition needed_bytes <= head_free {
+    let capacity: u64 = paged.head.run.count;
+    let used: u64 = min_u64(paged.head.length, capacity);
+    transition needed_bytes <= capacity - used {
         true -> PagedModifyOutcome::Ok { paged: move paged },
-        false ->
-            match head_used == 0u64 {
-                true -> {
-                    let target: u64 = max_u64(needed_bytes, min_new_slab_bytes);
-                    let PagedBytes {
-                        head_base,
-                        head,
-                        band_0,
-                        band_1,
-                        band_2,
-                        band_3,
-                        band_4,
-                        band_5,
-                        band_6,
-                        band_7,
-                        slab_count,
-                        length
-                    } = move paged;
-                    match buffer_reallocate_exact(move head, target) {
-                        BufferReuseOutcome::Failed { buffer as failed_head } ->
-                            PagedModifyOutcome::Failed {
-                                paged: PagedBytes {
-                                    head_base: head_base,
-                                    head: move failed_head,
-                                    band_0: move band_0,
-                                    band_1: move band_1,
-                                    band_2: move band_2,
-                                    band_3: move band_3,
-                                    band_4: move band_4,
-                                    band_5: move band_5,
-                                    band_6: move band_6,
-                                    band_7: move band_7,
-                                    slab_count: slab_count,
-                                    length: length
-                                }
-                            },
-                        BufferReuseOutcome::Ok { buffer as prepared_head } ->
-                            PagedModifyOutcome::Ok {
-                                paged: PagedBytes {
-                                    head_base: head_base,
-                                    head: move prepared_head,
-                                    band_0: move band_0,
-                                    band_1: move band_1,
-                                    band_2: move band_2,
-                                    band_3: move band_3,
-                                    band_4: move band_4,
-                                    band_5: move band_5,
-                                    band_6: move band_6,
-                                    band_7: move band_7,
-                                    slab_count: slab_count,
-                                    length: length
-                                }
-                            }
-                    }
+        false -> {
+            let minimum: u64 = max_u64(needed_bytes, min_new_slab_bytes);
+            let target: u64 = match used == 0u64 {
+                true -> minimum,
+                false -> max_u64(minimum, max_u64(65536u64, capacity +| capacity))
+            };
+            match buffer_allocate(target) {
+                BufferCreateOutcome::Failed -> PagedModifyOutcome::Failed { paged: move paged },
+                BufferCreateOutcome::Ok { buffer as next_head } -> install_head(move paged, move next_head, used)
+            }
+        }
+    }
+}
+
+// Each full head normally moves into a free slot without copying its bytes.
+// When all slots are occupied, pack the prefix once and keep growing. The
+// directory size bounds inline ownership, never the byte length of a file.
+machine install_head(
+    paged: PagedBytes,
+    next_head: DynamicBytes,
+    used: u64
+) -> PagedModifyOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let length: u64 = paged.length;
+    transition {
+        used != 0u64 && paged.slab_count >= 8u64 ->
+            match paged_flatten_exact_or_keep(move paged) {
+                PagedFlattenOutcome::Failed { paged as unchanged } -> {
+                    buffer_release(move next_head);
+                    PagedModifyOutcome::Failed { paged: move unchanged }
                 },
-                false ->
-                    match paged.slab_count < 64u64 {
-                        false -> PagedModifyOutcome::Failed { paged: move paged },
-                        true -> {
-                            let scaled_slab: u64 = paged.head.run.count +| paged.head.run.count;
-                            let next_slab_size: u64 = max_u64(needed_bytes, max_u64(min_new_slab_bytes, max_u64(65536u64, scaled_slab)));
-                            match buffer_allocate(next_slab_size) {
-                                BufferCreateOutcome::Failed -> PagedModifyOutcome::Failed { paged: move paged },
-                                BufferCreateOutcome::Ok { buffer as next_head } -> {
-                                    let PagedBytes {
-                                        head_base,
-                                        head as old_head,
-                                        band_0,
-                                        band_1,
-                                        band_2,
-                                        band_3,
-                                        band_4,
-                                        band_5,
-                                        band_6,
-                                        band_7,
-                                        slab_count,
-                                        length
-                                    } = move paged;
-                                    let band_index: u64 = slab_count / 8u64;
-                                    let slot_index: u64 = slab_count % 8u64;
-                                    match band_index {
-                                        0u64 ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: slab_band_put(move band_0, slot_index, head_base, move old_head),
-                                                    band_1: move band_1,
-                                                    band_2: move band_2,
-                                                    band_3: move band_3,
-                                                    band_4: move band_4,
-                                                    band_5: move band_5,
-                                                    band_6: move band_6,
-                                                    band_7: move band_7,
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            },
-                                        1u64 ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: move band_0,
-                                                    band_1: slab_band_put(move band_1, slot_index, head_base, move old_head),
-                                                    band_2: move band_2,
-                                                    band_3: move band_3,
-                                                    band_4: move band_4,
-                                                    band_5: move band_5,
-                                                    band_6: move band_6,
-                                                    band_7: move band_7,
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            },
-                                        2u64 ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: move band_0,
-                                                    band_1: move band_1,
-                                                    band_2: slab_band_put(move band_2, slot_index, head_base, move old_head),
-                                                    band_3: move band_3,
-                                                    band_4: move band_4,
-                                                    band_5: move band_5,
-                                                    band_6: move band_6,
-                                                    band_7: move band_7,
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            },
-                                        3u64 ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: move band_0,
-                                                    band_1: move band_1,
-                                                    band_2: move band_2,
-                                                    band_3: slab_band_put(move band_3, slot_index, head_base, move old_head),
-                                                    band_4: move band_4,
-                                                    band_5: move band_5,
-                                                    band_6: move band_6,
-                                                    band_7: move band_7,
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            },
-                                        4u64 ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: move band_0,
-                                                    band_1: move band_1,
-                                                    band_2: move band_2,
-                                                    band_3: move band_3,
-                                                    band_4: slab_band_put(move band_4, slot_index, head_base, move old_head),
-                                                    band_5: move band_5,
-                                                    band_6: move band_6,
-                                                    band_7: move band_7,
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            },
-                                        5u64 ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: move band_0,
-                                                    band_1: move band_1,
-                                                    band_2: move band_2,
-                                                    band_3: move band_3,
-                                                    band_4: move band_4,
-                                                    band_5: slab_band_put(move band_5, slot_index, head_base, move old_head),
-                                                    band_6: move band_6,
-                                                    band_7: move band_7,
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            },
-                                        6u64 ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: move band_0,
-                                                    band_1: move band_1,
-                                                    band_2: move band_2,
-                                                    band_3: move band_3,
-                                                    band_4: move band_4,
-                                                    band_5: move band_5,
-                                                    band_6: slab_band_put(move band_6, slot_index, head_base, move old_head),
-                                                    band_7: move band_7,
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            },
-                                        _ ->
-                                            PagedModifyOutcome::Ok {
-                                                paged: PagedBytes {
-                                                    head_base: length,
-                                                    head: move next_head,
-                                                    band_0: move band_0,
-                                                    band_1: move band_1,
-                                                    band_2: move band_2,
-                                                    band_3: move band_3,
-                                                    band_4: move band_4,
-                                                    band_5: move band_5,
-                                                    band_6: move band_6,
-                                                    band_7: slab_band_put(move band_7, slot_index, head_base, move old_head),
-                                                    slab_count: slab_count +| 1u64,
-                                                    length: length
-                                                }
-                                            }
-                                    }
-                                }
-                            }
+                PagedFlattenOutcome::Ok { buffer as prefix } -> {
+                    mutable packed: SlabBand = slab_band_empty();
+                    store_slab(@mutable packed, 0u64, 0u64, move prefix);
+                    PagedModifyOutcome::Ok {
+                        paged: PagedBytes {
+                            head_base: length,
+                            head: move next_head,
+                            slabs: move packed,
+                            slab_count: 1u64,
+                            length: length
                         }
                     }
+                }
+            },
+        _ -> {
+            let PagedBytes { head_base, head, slabs as previous, slab_count, length as _ } = move paged;
+            match used == 0u64 {
+                true -> {
+                    buffer_release(move head);
+                    PagedModifyOutcome::Ok {
+                        paged: PagedBytes {
+                            head_base: head_base,
+                            head: move next_head,
+                            slabs: move previous,
+                            slab_count: slab_count,
+                            length: length
+                        }
+                    }
+                },
+                false -> {
+                    mutable stored: SlabBand = move previous;
+                    store_slab(@mutable stored, slab_count, head_base, move head);
+                    PagedModifyOutcome::Ok {
+                        paged: PagedBytes {
+                            head_base: length,
+                            head: move next_head,
+                            slabs: move stored,
+                            slab_count: slab_count +| 1u64,
+                            length: length
+                        }
+                    }
+                }
             }
+        }
     }
 }
 
@@ -1063,7 +760,7 @@ public machine paged_append_posix_path(
             mutable working: PagedBytes = move reserved;
             let capacity: u64 = working.head.run.count;
             let safe_start: u64 = min_u64(working.head.length, capacity);
-            let destination: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable working.head.run);
+            let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable working.head.run);
             let destination_length: u64 = destination.length;
             match source_path.length <= destination_length && safe_start <= destination_length - source_path.length {
                 false -> PagedModifyOutcome::Failed { paged: move working },
@@ -1173,7 +870,7 @@ public machine paged_byte_at(
         local_offset: u64
     ) -> u8
         reaches none {
-        let byte_slice: @[u8] = |run|::Run::as_slice::<u8 in BufferStorage, u8>(@buffer.run);
+        let byte_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
         let bounded_length: u64 = min_u64(buffer.length, byte_slice.length);
         transition local_offset < bounded_length {
             true -> byte_slice[local_offset],
@@ -1236,37 +933,9 @@ public machine paged_byte_at(
         byte_offset: u64
     ) -> u8
         reaches none {
-        transition read_byte_in_band(@paged.band_7, byte_offset) {
+        transition read_byte_in_band(@paged.slabs, byte_offset) {
             ByteFindOutcome::Hit { value } -> value,
-            ByteFindOutcome::Miss ->
-                match read_byte_in_band(@paged.band_6, byte_offset) {
-                    ByteFindOutcome::Hit { value } -> value,
-                    ByteFindOutcome::Miss ->
-                        match read_byte_in_band(@paged.band_5, byte_offset) {
-                            ByteFindOutcome::Hit { value } -> value,
-                            ByteFindOutcome::Miss ->
-                                match read_byte_in_band(@paged.band_4, byte_offset) {
-                                    ByteFindOutcome::Hit { value } -> value,
-                                    ByteFindOutcome::Miss ->
-                                        match read_byte_in_band(@paged.band_3, byte_offset) {
-                                            ByteFindOutcome::Hit { value } -> value,
-                                            ByteFindOutcome::Miss ->
-                                                match read_byte_in_band(@paged.band_2, byte_offset) {
-                                                    ByteFindOutcome::Hit { value } -> value,
-                                                    ByteFindOutcome::Miss ->
-                                                        match read_byte_in_band(@paged.band_1, byte_offset) {
-                                                            ByteFindOutcome::Hit { value } -> value,
-                                                            ByteFindOutcome::Miss ->
-                                                                match read_byte_in_band(@paged.band_0, byte_offset) {
-                                                                    ByteFindOutcome::Hit { value } -> value,
-                                                                    ByteFindOutcome::Miss -> 0u8
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
+            ByteFindOutcome::Miss -> 0u8
         }
     }
 }
@@ -1297,7 +966,7 @@ public machine paged_equal_slice(
         expected: @[u8]
     ) -> bool8
         reaches none {
-        let byte_slice: @[u8] = |run|::Run::as_slice::<u8 in BufferStorage, u8>(@buffer.run);
+        let byte_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
         let bounded_length: u64 = min_u64(buffer.length, byte_slice.length);
         transition local_offset <= bounded_length && expected.length <= bounded_length - local_offset {
             false -> false,
@@ -1510,7 +1179,7 @@ public machine paged_read_u64_le(
         offset: u64
     ) -> u64
         reaches none {
-        let byte_slice: @[u8] = |run|::Run::as_slice::<u8 in BufferStorage, u8>(@buffer.run);
+        let byte_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
         let bounded_length: u64 = min_u64(buffer.length, byte_slice.length);
         transition bounded_length >= 8u64 && offset <= bounded_length - 8u64 {
             false -> 0u64,
@@ -1531,7 +1200,7 @@ public machine paged_zero_bytes_at(
         false -> {},
         true -> {
             match byte_offset < paged.head_base {
-                true -> zero_in_bands(paged, byte_offset, range_end),
+                true -> zero_in_band(@mutable paged.slabs, byte_offset, range_end),
                 false -> {}
             };
             zero_in_buffer(@mutable paged.head, paged.head_base, byte_offset, range_end);
@@ -1546,7 +1215,7 @@ public machine paged_zero_bytes_at(
     )
         reaches none {
         let length_now: u64 = buffer.length;
-        let writable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable buffer.run);
+        let writable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let bounded_length: u64 = min_u64(length_now, writable_slice.length);
         let slab_end: u64 = base_offset +| bounded_length;
         let overlap_start: u64 = max_u64(range_start, base_offset);
@@ -1587,22 +1256,6 @@ public machine paged_zero_bytes_at(
         zero_in_slot(@mutable band.slot_5, range_start, range_end);
         zero_in_slot(@mutable band.slot_6, range_start, range_end);
         zero_in_slot(@mutable band.slot_7, range_start, range_end);
-    }
-
-    machine zero_in_bands(
-        paged: @mutable PagedBytes,
-        range_start: u64,
-        range_end: u64
-    )
-        reaches none {
-        zero_in_band(@mutable paged.band_0, range_start, range_end);
-        zero_in_band(@mutable paged.band_1, range_start, range_end);
-        zero_in_band(@mutable paged.band_2, range_start, range_end);
-        zero_in_band(@mutable paged.band_3, range_start, range_end);
-        zero_in_band(@mutable paged.band_4, range_start, range_end);
-        zero_in_band(@mutable paged.band_5, range_start, range_end);
-        zero_in_band(@mutable paged.band_6, range_start, range_end);
-        zero_in_band(@mutable paged.band_7, range_start, range_end);
     }
 
     machine zero_window(
@@ -1651,7 +1304,7 @@ public machine paged_write_bytes_at(
         false -> {},
         true -> {
             match byte_offset < paged.head_base {
-                true -> write_in_bands(paged, byte_offset, range_end, bytes),
+                true -> write_in_band(@mutable paged.slabs, byte_offset, range_end, bytes),
                 false -> {}
             };
             write_in_buffer(@mutable paged.head, paged.head_base, byte_offset, range_end, bytes);
@@ -1667,7 +1320,7 @@ public machine paged_write_bytes_at(
     )
         reaches none {
         let length_now: u64 = buffer.length;
-        let writable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable buffer.run);
+        let writable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let bounded_length: u64 = min_u64(length_now, writable_slice.length);
         let slab_end: u64 = base_offset +| bounded_length;
         let overlap_start: u64 = max_u64(range_start, base_offset);
@@ -1717,23 +1370,6 @@ public machine paged_write_bytes_at(
         write_in_slot(@mutable band.slot_7, range_start, range_end, bytes);
     }
 
-    machine write_in_bands(
-        paged: @mutable PagedBytes,
-        range_start: u64,
-        range_end: u64,
-        bytes: @[u8]
-    )
-        reaches none {
-        write_in_band(@mutable paged.band_0, range_start, range_end, bytes);
-        write_in_band(@mutable paged.band_1, range_start, range_end, bytes);
-        write_in_band(@mutable paged.band_2, range_start, range_end, bytes);
-        write_in_band(@mutable paged.band_3, range_start, range_end, bytes);
-        write_in_band(@mutable paged.band_4, range_start, range_end, bytes);
-        write_in_band(@mutable paged.band_5, range_start, range_end, bytes);
-        write_in_band(@mutable paged.band_6, range_start, range_end, bytes);
-        write_in_band(@mutable paged.band_7, range_start, range_end, bytes);
-    }
-
     machine write_window(
         writable_bytes: @mutable [u8],
         bounded_length: u64,
@@ -1758,7 +1394,7 @@ machine copy_slice_into_buffer<'destination_lifetime, 'source_lifetime>(
 )
     reaches none {
     let length_now: u64 = destination.length;
-    let writable_slice: @'destination_lifetime mutable [u8] = |run|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable destination.run);
+    let writable_slice: @'destination_lifetime mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination.run);
     let bounded_length: u64 = min_u64(length_now, writable_slice.length);
     write_slice_window(writable_slice, bounded_length, byte_offset, bytes);
 
@@ -1804,60 +1440,20 @@ public machine paged_flatten_exact_or_keep(
     let head_base: u64 = paged.head_base;
     transition paged.slab_count == 0u64 {
         true -> {
-            let PagedBytes {
-                head_base as _,
-                head,
-                band_0,
-                band_1,
-                band_2,
-                band_3,
-                band_4,
-                band_5,
-                band_6,
-                band_7,
-                slab_count as _,
-                length as _
-            } = move paged;
-            slab_band_release(move band_0);
-            slab_band_release(move band_1);
-            slab_band_release(move band_2);
-            slab_band_release(move band_3);
-            slab_band_release(move band_4);
-            slab_band_release(move band_5);
-            slab_band_release(move band_6);
-            slab_band_release(move band_7);
+            let PagedBytes { head_base as _, head, slabs, slab_count as _, length as _ } = move paged;
+            slab_band_release(move slabs);
             PagedFlattenOutcome::Ok { buffer: move head }
         },
         false ->
             match buffer_allocate(total_bytes) {
                 BufferCreateOutcome::Failed -> PagedFlattenOutcome::Failed { paged: move paged },
                 BufferCreateOutcome::Ok { buffer as initial_output_buffer } -> {
-                    let PagedBytes {
-                        head_base as _,
-                        head,
-                        band_0,
-                        band_1,
-                        band_2,
-                        band_3,
-                        band_4,
-                        band_5,
-                        band_6,
-                        band_7,
-                        slab_count as _,
-                        length as _
-                    } = move paged;
+                    let PagedBytes { head_base as _, head, slabs, slab_count as _, length as _ } = move paged;
                     mutable output_buffer: DynamicBytes = move initial_output_buffer;
                     buffer_set_length(@mutable output_buffer, total_bytes);
                     copy_chunk_into(@head, head_base, @mutable output_buffer);
                     buffer_release(move head);
-                    let after_band_0: DynamicBytes = drain_band_into(move band_0, move output_buffer);
-                    let after_band_1: DynamicBytes = drain_band_into(move band_1, move after_band_0);
-                    let after_band_2: DynamicBytes = drain_band_into(move band_2, move after_band_1);
-                    let after_band_3: DynamicBytes = drain_band_into(move band_3, move after_band_2);
-                    let after_band_4: DynamicBytes = drain_band_into(move band_4, move after_band_3);
-                    let after_band_5: DynamicBytes = drain_band_into(move band_5, move after_band_4);
-                    let after_band_6: DynamicBytes = drain_band_into(move band_6, move after_band_5);
-                    let filled_buffer: DynamicBytes = drain_band_into(move band_7, move after_band_6);
+                    let filled_buffer: DynamicBytes = drain_band_into(move slabs, move output_buffer);
                     PagedFlattenOutcome::Ok { buffer: move filled_buffer }
                 }
             }
@@ -1914,7 +1510,7 @@ public machine paged_flatten_exact_or_keep(
         destination: @'destination_lifetime mutable DynamicBytes
     )
         reaches none {
-        let chunk_bytes: @'source_lifetime [u8] = |run|::Run::as_slice::<u8 in BufferStorage, u8>(@chunk.run);
+        let chunk_bytes: @'source_lifetime [u8] = |pages|::as_slice::<u8>(@chunk.run);
         let bounded_length: u64 = min_u64(chunk.length, chunk_bytes.length);
         copy_slice_into_buffer(destination, base_offset, @chunk_bytes[0..bounded_length]);
     }

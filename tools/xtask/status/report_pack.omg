@@ -1,6 +1,6 @@
 use inventory_check.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/discovery.omg;
 use {xtask_samples}/foundation/byte_text.omg;
@@ -540,7 +540,7 @@ public machine load_and_summarize_report(
     transition blocks? |host_io|::read_file_exact(report_path) {
         |host_io|::FileReadOutcome::Failed { kind as _unused_read_kind } -> make_load_error("cannot read --sample-gate file: ", report_path),
         |host_io|::FileReadOutcome::Ready { arena as file_arena } -> {
-            let file_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_arena.run);
+            let file_bytes: @[u8] = |pages|::as_slice::<u8>(@file_arena.run);
             let file_length: u64 = |page_arena|::minimum_u64(file_arena.used_bytes, file_bytes.length);
             let outcome: ReportLoadOutcome = summarize_report_bytes(
                 @file_bytes[0..file_length],
@@ -613,7 +613,7 @@ public machine summarize_report_bytes(
         crashes? Trap
         crashes? Abort {
         let root: u64 = document.root_node;
-        let document_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+        let document_bytes: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
         transition |json_codec|::json_node_kind(document, root) == |json_codec|::JSON_OBJECT {
             false -> {
                 |page_arena|::arena_close(move report_sha256);
@@ -1246,7 +1246,7 @@ machine record_category_sample(
         transition build_category_arena(group_slice, subcategory_slice) {
             |page_arena|::ArenaOpenOutcome::Failed -> ClusterStepOutcome::OutOfMemory { state: move state },
             |page_arena|::ArenaOpenOutcome::Ready { arena as category_arena } -> {
-                let category_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@category_arena.run);
+                let category_bytes: @[u8] = |pages|::as_slice::<u8>(@category_arena.run);
                 let category_length: u64 = |page_arena|::minimum_u64(category_arena.used_bytes, category_bytes.length);
                 let category_slice: @[u8] = @category_bytes[0..category_length];
                 let total_categories: u64 = |page_arena|::text_list_count(@state.categories.keys);
@@ -1394,7 +1394,7 @@ machine record_failure_cluster(
                     ClusterStepOutcome::OutOfMemory { state: move state }
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as diagnostic_arena } -> {
-                    let diagnostic_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@diagnostic_arena.run);
+                    let diagnostic_bytes: @[u8] = |pages|::as_slice::<u8>(@diagnostic_arena.run);
                     let diagnostic_length: u64 = |page_arena|::minimum_u64(diagnostic_arena.used_bytes, diagnostic_bytes.length);
                     let outcome: ClusterStepOutcome = record_normalized_cluster(@diagnostic_bytes[0..diagnostic_length], sample_name, move state);
                     |page_arena|::arena_close(move diagnostic_arena);
@@ -1506,7 +1506,7 @@ public machine list_item_view<'list>(
 ) -> @'list [u8]
     reaches none {
     let total: u64 = |page_arena|::text_list_count(list);
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     transition position < total {
         false -> @backing[0..0],
         true -> {
@@ -1542,7 +1542,7 @@ machine read_order_u64(
     slot_index: u64
 ) -> u64
     reaches none {
-    let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
     let byte_offset: u64 = safe_slot * 8u64;
     transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -1557,7 +1557,7 @@ machine write_order_u64(
     number_value: u64
 )
     reaches none {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
     let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
     let byte_offset: u64 = safe_slot * 8u64;
     match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {

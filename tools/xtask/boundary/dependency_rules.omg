@@ -9,7 +9,7 @@ use native_stages.omg;
 use paths.omg;
 use runtime.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 
 // --- Static 24-rule catalog (`dependencies::forbidden_rules` + `native_stages::rules`) ---
 // Rules 0..6: initial `dependencies.rs` rules before `native_stages::rules()`
@@ -375,11 +375,11 @@ public machine forbidden_dependency_violations(
                                                 |dependencies|::ViolationListOutcome::Failed { list: move violations }
                                             },
                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as dependency_directory_buffer } -> {
-                                                let owner_directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_directory_buffer.run);
+                                                let owner_directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@owner_directory_buffer.run);
                                                 let owner_directory: @[u8] = @owner_directory_slice_full[0..|byte_buffers|::min_u64(owner_directory_buffer.length, owner_directory_slice_full.length)];
-                                                let owner_name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_name_buffer.run);
+                                                let owner_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@owner_name_buffer.run);
                                                 let owner_name: @[u8] = @owner_name_slice_full[0..|byte_buffers|::min_u64(owner_name_buffer.length, owner_name_slice_full.length)];
-                                                let dependency_directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@dependency_directory_buffer.run);
+                                                let dependency_directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@dependency_directory_buffer.run);
                                                 let dependency_directory: @[u8] = @dependency_directory_slice_full[0..|byte_buffers|::min_u64(dependency_directory_buffer.length, dependency_directory_slice_full.length)];
                                                 let leaf_span: |runtime|::TextSpan = |runtime|::path_last_component_span(dependency_directory);
                                                 let leaf_end: u64 = |byte_buffers|::min_u64(leaf_span.offset +| leaf_span.length, dependency_directory.length);
@@ -808,7 +808,7 @@ machine run_roots(
                                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                                     },
                                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as package_name_buffer } -> {
-                                        let package_name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@package_name_buffer.run);
+                                        let package_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@package_name_buffer.run);
                                         let package_name: @[u8] = @package_name_slice_full[0..|byte_buffers|::min_u64(package_name_buffer.length, package_name_slice_full.length)];
                                         let pushed_root: StackPushOutcome = push_stack_item(
                                             move walk_arena_init,
@@ -953,7 +953,7 @@ machine run_roots(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as directory_buffer } -> {
-                        let directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_buffer.run);
+                        let directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
                         let directory_found: |byte_buffers|::FindOutcome = |runtime|::string_map_lookup(
                             @walk_arena,
                             @visited,
@@ -1093,7 +1093,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches none {
-        let directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_buffer.run);
+        let directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
         let directory_slice: @[u8] = @directory_slice_full[0..|byte_buffers|::min_u64(directory_buffer.length, directory_slice_full.length)];
         transition mode {
             0u64 -> |runtime|::under(directory_slice, forbidden_target),
@@ -1131,7 +1131,7 @@ machine run_roots(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as formatted_chain_buffer } -> {
-                        let chain_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@formatted_chain_buffer.run);
+                        let chain_slice_full: @[u8] = |pages|::as_slice::<u8>(@formatted_chain_buffer.run);
                         let chain_slice: @[u8] = @chain_slice_full[0..|byte_buffers|::min_u64(formatted_chain_buffer.length, chain_slice_full.length)];
                         let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined3(move violations, chain_slice, ": ", reason);
                         |byte_buffers|::buffer_release(move formatted_chain_buffer);
@@ -1159,7 +1159,7 @@ machine run_roots(
                     }
                 },
             false -> {
-                let directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_buffer.run);
+                let directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
                 let directory_slice: @[u8] = @directory_slice_full[0..|byte_buffers|::min_u64(directory_buffer.length, directory_slice_full.length)];
                 let package_lookup: |byte_buffers|::FindOutcome = |runtime|::string_map_lookup(@metadata.arena, @metadata.dir_to_package, directory_slice);
                 match package_lookup {
@@ -1173,7 +1173,7 @@ machine run_roots(
                                 |dependencies|::ViolationListOutcome::Failed { list: move violations }
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as formatted_chain_buffer } -> {
-                                let chain_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@formatted_chain_buffer.run);
+                                let chain_slice_full: @[u8] = |pages|::as_slice::<u8>(@formatted_chain_buffer.run);
                                 let chain_slice: @[u8] = @chain_slice_full[0..|byte_buffers|::min_u64(formatted_chain_buffer.length, chain_slice_full.length)];
                                 let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined3(
                                     move violations,
@@ -1238,7 +1238,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_buffer.run);
+        let directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
         let directory_slice: @[u8] = @directory_slice_full[0..|byte_buffers|::min_u64(directory_buffer.length, directory_slice_full.length)];
         let package_lookup: |byte_buffers|::FindOutcome = |runtime|::string_map_lookup(@metadata.arena, @metadata.dir_to_package, directory_slice);
         transition package_lookup {
@@ -1269,7 +1269,7 @@ machine run_roots(
                                 |dependencies|::ViolationListOutcome::Failed { list: move violations }
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as formatted_chain_buffer } -> {
-                                let chain_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@formatted_chain_buffer.run);
+                                let chain_slice_full: @[u8] = |pages|::as_slice::<u8>(@formatted_chain_buffer.run);
                                 let chain_slice: @[u8] = @chain_slice_full[0..|byte_buffers|::min_u64(formatted_chain_buffer.length, chain_slice_full.length)];
                                 let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined3(
                                     move violations,
@@ -1390,7 +1390,7 @@ machine run_roots(
                         match |runtime|::arena_copy_to_new_buffer(@metadata.arena, dependency_span) {
                             |byte_buffers|::BufferCreateOutcome::Failed -> StackPushOutcome::Failed { arena: move walk_arena, stack: move stack },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as dependency_directory_buffer } -> {
-                                let dependency_directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@dependency_directory_buffer.run);
+                                let dependency_directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@dependency_directory_buffer.run);
                                 let dependency_directory: @[u8] = @dependency_directory_slice_full[0..|byte_buffers|::min_u64(dependency_directory_buffer.length, dependency_directory_slice_full.length)];
                                 let name_span: |runtime|::TextSpan = match |runtime|::string_map_lookup(
                                         @metadata.arena,
@@ -1407,7 +1407,7 @@ machine run_roots(
                                         StackPushOutcome::Failed { arena: move walk_arena, stack: move stack }
                                     },
                                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as child_name_buffer } -> {
-                                        let child_name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@child_name_buffer.run);
+                                        let child_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@child_name_buffer.run);
                                         let child_name: @[u8] = @child_name_slice_full[0..|byte_buffers|::min_u64(child_name_buffer.length, child_name_slice_full.length)];
                                         let child_push_outcome: StackPushOutcome = push_stack_child(
                                             move walk_arena,
@@ -1519,7 +1519,7 @@ public machine exact_package_forbidden_dependencies(
                         match |runtime|::arena_copy_to_new_buffer(@metadata.arena, dependency_span) {
                             |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as dependency_directory_buffer } -> {
-                                let dependency_directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@dependency_directory_buffer.run);
+                                let dependency_directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@dependency_directory_buffer.run);
                                 let dependency_directory: @[u8] = @dependency_directory_slice_full[0..|byte_buffers|::min_u64(dependency_directory_buffer.length, dependency_directory_slice_full.length)];
                                 let is_forbidden: bool8 = in_exact_list(dependency_directory, forbidden, 0u64, forbidden.length);
                                 |byte_buffers|::buffer_release(move dependency_directory_buffer);
@@ -1539,7 +1539,7 @@ public machine exact_package_forbidden_dependencies(
                                             |byte_buffers|::BufferCreateOutcome::Failed ->
                                                 |dependencies|::ViolationListOutcome::Failed { list: move violations },
                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as dependency_name_buffer } -> {
-                                                let dependency_name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@dependency_name_buffer.run);
+                                                let dependency_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@dependency_name_buffer.run);
                                                 let dependency_name: @[u8] = @dependency_name_slice_full[0..|byte_buffers|::min_u64(dependency_name_buffer.length, dependency_name_slice_full.length)];
                                                 let pushed: |dependencies|::ViolationListOutcome = push_exact_message(
                                                     move violations,
@@ -1690,9 +1690,9 @@ public machine pipeline_dependency_violations(
                                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                                     },
                                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as dependency_directory_buffer } -> {
-                                        let owner_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_directory_buffer.run);
+                                        let owner_slice_full: @[u8] = |pages|::as_slice::<u8>(@owner_directory_buffer.run);
                                         let owner: @[u8] = @owner_slice_full[0..|byte_buffers|::min_u64(owner_directory_buffer.length, owner_slice_full.length)];
-                                        let dependency_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@dependency_directory_buffer.run);
+                                        let dependency_slice_full: @[u8] = |pages|::as_slice::<u8>(@dependency_directory_buffer.run);
                                         let dependency: @[u8] = @dependency_slice_full[0..|byte_buffers|::min_u64(dependency_directory_buffer.length, dependency_slice_full.length)];
                                         let violation_tag: @[u8] = dev_violation_tag(owner, dependency);
                                         |byte_buffers|::buffer_release(move owner_directory_buffer);
@@ -1715,9 +1715,9 @@ public machine pipeline_dependency_violations(
                                                                 |dependencies|::ViolationListOutcome::Failed { list: move violations }
                                                             },
                                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as dependency_name_buffer } -> {
-                                                                let owner_name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_name_buffer.run);
+                                                                let owner_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@owner_name_buffer.run);
                                                                 let owner_name: @[u8] = @owner_name_slice_full[0..|byte_buffers|::min_u64(owner_name_buffer.length, owner_name_slice_full.length)];
-                                                                let dependency_name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@dependency_name_buffer.run);
+                                                                let dependency_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@dependency_name_buffer.run);
                                                                 let dependency_name: @[u8] = @dependency_name_slice_full[0..|byte_buffers|::min_u64(dependency_name_buffer.length, dependency_name_slice_full.length)];
                                                                 let push_outcome: |dependencies|::ViolationListOutcome = push_dev_violation(
                                                                     move violations,
@@ -2069,7 +2069,7 @@ public machine pipeline_dependency_violations(
                 match |runtime|::arena_copy_to_new_buffer(@metadata.arena, path_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> QueueOutcome::Failed { arena: move arena, queue: move queue, seen: move seen },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_buffer } -> {
-                        let path_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+                        let path_slice_full: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                         let path: @[u8] = @path_slice_full[0..|byte_buffers|::min_u64(path_buffer.length, path_slice_full.length)];
                         match group_owns(group_index, path) {
                             false -> {
@@ -2084,7 +2084,7 @@ public machine pipeline_dependency_violations(
                                         QueueOutcome::Failed { arena: move arena, queue: move queue, seen: move seen }
                                     },
                                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as name_buffer } -> {
-                                        let name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@name_buffer.run);
+                                        let name_slice_full: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
                                         let name: @[u8] = @name_slice_full[0..|byte_buffers|::min_u64(name_buffer.length, name_slice_full.length)];
                                         let seed_outcome: QueueOutcome = enqueue_node(move arena, move queue, move seen, path, name);
                                         |byte_buffers|::buffer_release(move path_buffer);
@@ -2155,7 +2155,7 @@ public machine pipeline_dependency_violations(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_path_buffer } -> {
-                        let path_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_path_buffer.run);
+                        let path_slice_full: @[u8] = |pages|::as_slice::<u8>(@active_path_buffer.run);
                         let found_package: |byte_buffers|::FindOutcome = |runtime|::string_map_lookup(
                             @metadata.arena,
                             @metadata.dir_to_package,
@@ -2261,7 +2261,7 @@ public machine pipeline_dependency_violations(
                         violations: move violations
                     },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as chain_bytes } -> {
-                    let chain_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@chain_bytes.run);
+                    let chain_slice_full: @[u8] = |pages|::as_slice::<u8>(@chain_bytes.run);
                     let pushed: |dependencies|::ViolationListOutcome = push_forbidden_compiler_message(
                         move violations,
                         @chain_slice_full[0..|byte_buffers|::min_u64(chain_bytes.length, chain_slice_full.length)],
@@ -2362,7 +2362,7 @@ public machine pipeline_dependency_violations(
                                         violations: move violations
                                     },
                                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as next_directory_buffer } -> {
-                                    let next_directory_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_directory_buffer.run);
+                                    let next_directory_slice_full: @[u8] = |pages|::as_slice::<u8>(@next_directory_buffer.run);
                                     let next_directory: @[u8] = @next_directory_slice_full[0..|byte_buffers|::min_u64(next_directory_buffer.length, next_directory_slice_full.length)];
                                     match |runtime|::string_map_lookup(@arena, @seen, next_directory) {
                                         |byte_buffers|::FindOutcome::Found { index as _ } -> {
@@ -2413,9 +2413,9 @@ public machine pipeline_dependency_violations(
                                                             }
                                                         },
                                                         |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_path_buffer } -> {
-                                                            let next_name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_name_buffer.run);
+                                                            let next_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@next_name_buffer.run);
                                                             let next_name: @[u8] = @next_name_slice_full[0..|byte_buffers|::min_u64(next_name_buffer.length, next_name_slice_full.length)];
-                                                            let path_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_path_buffer.run);
+                                                            let path_slice_full: @[u8] = |pages|::as_slice::<u8>(@active_path_buffer.run);
                                                             let forbids_now: bool8 = group_forbids(
                                                                 group_index,
                                                                 @path_slice_full[0..|byte_buffers|::min_u64(active_path_buffer.length, path_slice_full.length)],
@@ -2521,7 +2521,7 @@ public machine pipeline_dependency_violations(
             transition |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> QueueOutcome::Failed { arena: move arena, queue: move queue, seen: move seen },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as parent_buffer } -> {
-                    let parent_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@parent_buffer.run);
+                    let parent_slice_full: @[u8] = |pages|::as_slice::<u8>(@parent_buffer.run);
                     let parent_chain: @[u8] = @parent_slice_full[0..|byte_buffers|::min_u64(parent_buffer.length, parent_slice_full.length)];
                     let required_capacity: u64 = parent_chain.length +| 4u64 +| next_name.length;
                     let allocation_outcome: |byte_buffers|::BufferCreateOutcome = |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(
@@ -2543,7 +2543,7 @@ public machine pipeline_dependency_violations(
                                     QueueOutcome::Failed { arena: move arena, queue: move queue, seen: move seen }
                                 },
                                 true -> {
-                                    let chain_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@chain_buffer.run);
+                                    let chain_slice_full: @[u8] = |pages|::as_slice::<u8>(@chain_buffer.run);
                                     let enqueue_outcome: QueueOutcome = enqueue_node(
                                         move arena,
                                         move queue,

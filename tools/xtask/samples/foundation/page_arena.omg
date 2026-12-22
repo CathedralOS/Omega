@@ -1,6 +1,5 @@
 use foundation/byte_text.omg;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -8,15 +7,13 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Page-backed PerfAware byte arena and contiguous slice table.
 //
 // Zero hidden reallocations (`Vec`/`growing.omg` are never used): callers
-// reserve exact page-rounded extents from `VirtualMemoryHost` (e.g., from
+// reserve exact page-rounded byte buffers from `pages` (e.g., from
 // `Filesystem::metadata_path` byte counts or `InsufficientStorage(required)`
-// replies) and release every extent explicitly with `arena_close` or
+// replies) and release every buffer explicitly with `arena_close` or
 // `text_list_close`.
 
-public domain u8::ArenaBacking requires self == self;
-
 public data PageArena [linear] {
-    run: |run|::Run<u8 in ArenaBacking, u8> in |run|::Run::Live<u8 in ArenaBacking, u8>;
+    run: |pages|::PageBuffer<u8>;
     used_bytes: u64;
     capacity_bytes: u64;
 }
@@ -88,8 +85,7 @@ public machine arena_close(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in ArenaBacking>(move arena.run);
-    |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move arena.run);
 }
 
 public machine open_arena(
@@ -111,14 +107,13 @@ public machine open_arena(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |virtual_memory|::VirtualMemoryHost::try_allocate(page_bytes) {
-            |virtual_memory|::VirtualMemoryResult::Failed { code as allocation_error_code } -> {
-                let _unused_code: i32 = allocation_error_code;
+        transition |pages|::allocate_bytes(page_bytes) {
+            |pages|::ZeroedAllocation::<u8>::Failed -> {
                 ArenaOpenOutcome::Failed
             },
-            |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                let backing_length: u64 = extent.length;
-                let byte_run: |run|::Run<u8 in ArenaBacking, u8> in |run|::Run::Live<u8 in ArenaBacking, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in ArenaBacking>(move extent);
+            |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+                let backing_length: u64 = storage.count;
+                let byte_run: |pages|::PageBuffer<u8> = move storage;
                 ArenaOpenOutcome::Ready {
                     arena: PageArena {
                         run: move byte_run,
@@ -188,14 +183,13 @@ public machine arena_reserve_exact(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |virtual_memory|::VirtualMemoryHost::try_allocate(page_bytes) {
-            |virtual_memory|::VirtualMemoryResult::Failed { code as allocation_error_code } -> {
-                let _unused_code: i32 = allocation_error_code;
+        transition |pages|::allocate_bytes(page_bytes) {
+            |pages|::ZeroedAllocation::<u8>::Failed -> {
                 ArenaGrowOutcome::Failed { arena: move old_arena }
             },
-            |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                let new_capacity: u64 = extent.length;
-                let new_run: |run|::Run<u8 in ArenaBacking, u8> in |run|::Run::Live<u8 in ArenaBacking, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in ArenaBacking>(move extent);
+            |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+                let new_capacity: u64 = storage.count;
+                let new_run: |pages|::PageBuffer<u8> = move storage;
                 let fresh_arena: PageArena = PageArena {
                     run: move new_run,
                     used_bytes: 0u64,
@@ -225,7 +219,7 @@ public machine arena_reserve_exact(
         copy_count: u64
     ) -> PageArena
         reaches none {
-        let old_slice: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@old_arena.run);
+        let old_slice: @[u8] = |pages|::as_slice::<u8>(@old_arena.run);
         copy_with_old_slice(move target_arena, old_slice, copy_count)
     }
 
@@ -237,7 +231,7 @@ public machine arena_reserve_exact(
         reaches none {
         mutable updated: PageArena = move target_arena;
         let valid_copy: u64 = minimum_u64(copy_count, old_slice.length);
-        let new_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ArenaBacking, u8>(@mutable updated.run);
+        let new_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable updated.run);
         let bounded_copy: u64 = minimum_u64(valid_copy, new_slice.length);
         copy_bytes_at(new_slice, 0u64, old_slice, 0u64, bounded_copy);
         updated.used_bytes = bounded_copy;
@@ -284,7 +278,7 @@ public machine arena_bytes_equal(
     expected: @[u8]
 ) -> bool8
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let limit: u64 = minimum_u64(arena.used_bytes, full.length);
     |byte_text|::bytes_equal(@full[0..limit], expected)
 }
@@ -294,7 +288,7 @@ public machine arena_contains_bytes(
     needle: @[u8]
 ) -> bool8
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let limit: u64 = minimum_u64(arena.used_bytes, full.length);
     |byte_text|::contains_bytes(@full[0..limit], needle)
 }
@@ -303,7 +297,7 @@ public machine arena_is_trimmed_non_empty(
     arena: @PageArena
 ) -> bool8
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let limit: u64 = minimum_u64(arena.used_bytes, full.length);
     |byte_text|::is_trimmed_non_empty(@full[0..limit])
 }
@@ -315,7 +309,7 @@ public machine arena_push_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@source.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@source.run);
     let limit: u64 = minimum_u64(source.used_bytes, full.length);
     arena_push_slice(move target, @full[0..limit])
 }
@@ -355,12 +349,12 @@ public machine arena_push_byte(
     }
 
     machine write_byte_into_run(
-        target_run: @mutable |run|::Run<u8 in ArenaBacking, u8> in |run|::Run::Live<u8 in ArenaBacking, u8>,
+        target_run: @mutable |pages|::PageBuffer<u8>,
         write_index: u64,
         byte_value: u8
     ) -> bool8
         reaches none {
-        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ArenaBacking, u8>(target_run);
+        let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(target_run);
         transition write_index < slice_mut.length {
             true -> {
                 slice_mut[write_index] = byte_value;
@@ -411,14 +405,14 @@ public machine arena_push_slice(
     }
 
     machine copy_slice_into_run(
-        target_run: @mutable |run|::Run<u8 in ArenaBacking, u8> in |run|::Run::Live<u8 in ArenaBacking, u8>,
+        target_run: @mutable |pages|::PageBuffer<u8>,
         offset: u64,
         count: u64,
         bytes: @[u8]
     ) -> bool8
         requires count <= bytes.length
         reaches none {
-        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ArenaBacking, u8>(target_run);
+        let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(target_run);
         transition offset <= slice_mut.length && count <= slice_mut.length - offset {
             true -> {
                 copy_bytes_at(slice_mut, offset, bytes, 0u64, count);
@@ -733,7 +727,7 @@ public machine text_list_push_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@source.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@source.run);
     let payload_limit: u64 = minimum_u64(source.used_bytes, payload_full.length);
     text_list_push(move list, @payload_full[0..payload_limit])
 }
@@ -814,7 +808,7 @@ public machine text_list_item_span(
 ) -> |byte_text|::ByteSpan
     ensures result.start <= result.end, result.end <= payload_limit
     reaches none {
-    let offset_full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@list.offsets.run);
+    let offset_full: @[u8] = |pages|::as_slice::<u8>(@list.offsets.run);
     let offset_used: u64 = minimum_u64(list.offsets.used_bytes, offset_full.length);
     let offset_table: @[u8] = @offset_full[0..offset_used];
     let payload_used: u64 = minimum_u64(list.payload.used_bytes, payload_limit);
@@ -852,7 +846,7 @@ public machine text_list_item_equals(
     expected: @[u8]
 ) -> bool8
     reaches none {
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@list.payload.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = text_list_item_span(list, position, payload_full.length);
     |byte_text|::bytes_equal(@payload_full[span.start..span.end], expected)
 }
@@ -863,7 +857,7 @@ public machine text_list_item_bytes_total(
 ) -> u64
     requires byte_limit <= 1000000000u64
     reaches none {
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in ArenaBacking, u8>(@list.payload.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     sum_loop(list, payload_full.length, 0u64, list.entry_count, 0u64, byte_limit)
 
     machine sum_loop(

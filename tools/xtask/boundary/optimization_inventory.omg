@@ -10,7 +10,7 @@ use dependencies.omg;
 use host_platform.omg;
 use runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const OPTIMIZATION_TOTAL_COUNT: u64 = 77u64;
@@ -576,7 +576,7 @@ machine decode_string_literal_into_arena(
                             |runtime|::TextArenaPushOutcome::Failed { arena: move arena }
                         },
                         true -> {
-                            let decoded_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@decoded.run);
+                            let decoded_slice: @[u8] = |pages|::as_slice::<u8>(@decoded.run);
                             let pushed: |runtime|::TextArenaPushOutcome = |runtime|::arena_push_bytes(
                                 move arena,
                                 @decoded_slice[0..|byte_buffers|::min_u64(decoded.length, decoded_slice.length)]
@@ -2683,7 +2683,7 @@ machine parse_catalog_table(
                                                                                                     equals_offset as u64,
                                                                                                     @mutable type_work
                                                                                                 );
-                                                                                                let type_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@type_work.run);
+                                                                                                let type_slice: @[u8] = |pages|::as_slice::<u8>(@type_work.run);
                                                                                                 let next_catalog: CatalogTable = match collected {
                                                                                                     true ->
                                                                                                         handle_const_value(
@@ -3447,7 +3447,7 @@ machine verify_rust_inventory(
                         match |runtime|::arena_copy_to_new_buffer(@rust_inventory.arena, span) {
                             |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as name_buffer } -> {
-                                let name_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@name_buffer.run);
+                                let name_slice: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
                                 let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined3(
                                     move violations,
                                     "source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs: unexpected Optimization variant `",
@@ -3524,7 +3524,7 @@ machine verify_rust_inventory(
                 match |runtime|::arena_copy_to_new_buffer(@rust_inventory.arena, psi_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as optimization_bytes } -> {
-                        let optimization_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@optimization_bytes.run);
+                        let optimization_slice: @[u8] = |pages|::as_slice::<u8>(@optimization_bytes.run);
                         let psi_optimization_name: @[u8] = @optimization_slice[0..|byte_buffers|::min_u64(optimization_bytes.length, optimization_slice.length)];
                         let optimization_tag: u64 = expected_variant_tag(psi_optimization_name);
                         let psi_tag: u64 = expected_psi_tag(optimization_tag);
@@ -3797,7 +3797,7 @@ machine verify_catalog(
                             |dependencies|::ViolationListOutcome::Failed { list: move violations }
                         },
                         true -> {
-                            let const_name_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@work_buffer.run);
+                            let const_name_slice: @[u8] = |pages|::as_slice::<u8>(@work_buffer.run);
                             let const_name: @[u8] = @const_name_slice[0..|byte_buffers|::min_u64(work_buffer.length, const_name_slice.length)];
                             mutable matched_work: |runtime|::RecordList = move matched_consts;
                             let const_index: i64 = claim_const(catalog, const_name, @mutable matched_work);
@@ -4219,7 +4219,7 @@ machine verify_catalog(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as pool_bytes } -> {
-                        let pool_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@pool_bytes.run);
+                        let pool_slice: @[u8] = |pages|::as_slice::<u8>(@pool_bytes.run);
                         let outcome: |dependencies|::ViolationListOutcome = check_name_entries(
                             catalog,
                             rust_inventory,
@@ -4342,7 +4342,7 @@ machine verify_catalog(
                                 |dependencies|::ViolationListOutcome::Failed { list: move violations }
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as name_buffer } -> {
-                                let name_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@name_buffer.run);
+                                let name_slice: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
                                 let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined3(
                                     move violations,
                                     "source/subsystems/compiler/foundation/optimization-selections/catalog.omg: unexpected or duplicate constant `",
@@ -4634,9 +4634,9 @@ public machine check(
                             )
                         },
                         RepoFileReadOutcome::Ok { contents as rust_buffer } -> {
-                            let catalog_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@catalog_buffer.run);
-                            let rules_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@rules_buffer.run);
-                            let rust_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@rust_buffer.run);
+                            let catalog_slice: @[u8] = |pages|::as_slice::<u8>(@catalog_buffer.run);
+                            let rules_slice: @[u8] = |pages|::as_slice::<u8>(@rules_buffer.run);
+                            let rust_slice: @[u8] = |pages|::as_slice::<u8>(@rust_buffer.run);
                             let outcome: |dependencies|::ViolationListOutcome = check_contents(
                                 @catalog_slice[0..|byte_buffers|::min_u64(catalog_buffer.length, catalog_slice.length)],
                                 @rules_slice[0..|byte_buffers|::min_u64(rules_buffer.length, rules_slice.length)],
@@ -4687,7 +4687,7 @@ public machine check(
                     RepoFileReadOutcome::Failed
                 },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as content_init } -> {
-                    let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_work.run);
+                    let path_slice: @[u8] = |pages|::as_slice::<u8>(@path_work.run);
                     let outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(
                         @path_slice[0..|byte_buffers|::min_u64(path_work.length, path_slice.length)],
                         move content_init

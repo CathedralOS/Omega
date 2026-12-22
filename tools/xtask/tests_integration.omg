@@ -14,7 +14,7 @@ use worktree.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fs_paths;
@@ -119,7 +119,7 @@ machine view_bytes(
     buffer: @|bytes|::DynamicBytes
 ) -> @[u8]
     reaches none {
-    let slice_backing: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@buffer.run);
+    let slice_backing: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
     @slice_backing[0..|bytes|::min_u64(buffer.length, slice_backing.length)]
 }
 
@@ -284,7 +284,7 @@ machine remove_scratch_tree(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            let text_backing: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.text.run);
+            let text_backing: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
             let full_text: @[u8] = @text_backing[0..|bytes|::min_u64(list.text.length, text_backing.length)];
             let item_span: |slist|::StringSpanRange = |slist|::list_span(list, index, full_text.length);
             let item_slice: @[u8] = @full_text[item_span.start..item_span.end];

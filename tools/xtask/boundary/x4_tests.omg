@@ -16,7 +16,7 @@ use subsystems_rules.omg;
 use x4_tests_helpers.omg;
 
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait Suite {
@@ -157,7 +157,7 @@ machine check_arena_roundtrip(
                                     let copied_matched: bool8 = match |runtime|::arena_copy_to_new_buffer(@arena_pushed, got_span) {
                                         |byte_buffers|::BufferCreateOutcome::Failed -> false,
                                         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                                            let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                                            let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                                             let matched: bool8 = buffer.length == 11u64 && |byte_buffers|::slice_equal(
                                                 @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)],
                                                 "hello world"
@@ -205,7 +205,7 @@ public machine run_arena_and_slab_spill_test()
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as template_chunk } -> {
                     mutable chunk_buffer: |byte_buffers|::DynamicBytes = move template_chunk;
                     |byte_buffers|::buffer_set_length(@mutable chunk_buffer, 65536u64);
-                    let chunk_backing_bytes: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@mutable chunk_buffer.run);
+                    let chunk_backing_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable chunk_buffer.run);
                     match chunk_backing_bytes.length >= 65536u64 {
                         true -> {
                             chunk_backing_bytes[0] = 65u8;
@@ -231,7 +231,7 @@ public machine run_arena_and_slab_spill_test()
                                     crash Trap;
                                 },
                                 |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                                    let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                                    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                                     let flatten_matched: bool8 = buffer.length == 40u64 *| 65536u64 && match backing_bytes.length >= 40u64 *| 65536u64 {
                                         false -> false,
                                         true ->
@@ -262,7 +262,7 @@ public machine run_arena_and_slab_spill_test()
         transition slab_index < total_slabs {
             false -> |byte_buffers|::PagedModifyOutcome::Ok { paged: move paged },
             true -> {
-                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@chunk_buffer.run);
+                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@chunk_buffer.run);
                 let chunk: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(chunk_buffer.length, backing_bytes.length)];
                 match |byte_buffers|::paged_append_bytes(move paged, chunk, 65536u64) {
                     |byte_buffers|::PagedModifyOutcome::Failed { paged as failed_paged } ->
@@ -271,6 +271,63 @@ public machine run_arena_and_slab_spill_test()
                         append_spill_slabs(move next_paged, chunk_buffer, slab_index +| 1u64, total_slabs)
                 }
             }
+        }
+    }
+}
+
+// Fill each head with one byte, then request more contiguous space than
+// remains. The ninth spill packs the prefix. Check a write across that seam.
+public machine run_slab_rollover_test()
+    satisfies Suite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    transition |byte_buffers|::paged_create(1u64) {
+        |byte_buffers|::PagedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffers|::PagedCreateOutcome::Ok { paged } -> spill(move paged, 9u64)
+    }
+
+    machine spill(
+        paged: |byte_buffers|::PagedBytes,
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory {
+        transition |byte_buffers|::paged_append_bytes(move paged, "x", 1u64) {
+            |byte_buffers|::PagedModifyOutcome::Failed { paged as failed } -> {
+                |byte_buffers|::paged_release(move failed);
+                crash Trap;
+            },
+            |byte_buffers|::PagedModifyOutcome::Ok { paged as filled } ->
+                match remaining == 0u64 {
+                    true -> {
+                        mutable packed: |byte_buffers|::PagedBytes = move filled;
+                        |byte_buffers|::paged_write_bytes_at(@mutable packed, 8u64, "yz");
+                        let correct: bool8 = packed.length == 10u64 && packed.head_base == 9u64 && |byte_buffers|::paged_equal_slice(
+                            @packed,
+                            0u64,
+                            10u64,
+                            "xxxxxxxxyz"
+                        );
+                        |byte_buffers|::paged_release(move packed);
+                        |x4_tests_helpers|::require_true(correct);
+                    },
+                    false -> {
+                        let capacity: u64 = filled.head.run.count;
+                        match |byte_buffers|::paged_reserve_head(move filled, capacity, 1u64) {
+                            |byte_buffers|::PagedModifyOutcome::Failed { paged as rejected } -> {
+                                |byte_buffers|::paged_release(move rejected);
+                                crash Trap;
+                            },
+                            |byte_buffers|::PagedModifyOutcome::Ok { paged as next } -> spill(move next, remaining - 1u64)
+                        }
+                    }
+                }
         }
     }
 }
@@ -301,8 +358,8 @@ public machine run_evaluated_options_tests()
             false
         },
         |evaluated|::OptionsParseOutcome::Ok { options } -> {
-            let target_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@options.target_name.run);
-            let profile_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@options.profile_name.run);
+            let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.target_name.run);
+            let profile_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.profile_name.run);
             let matched: bool8 = options.entries_spans.count == 1u64 && options.has_target && !options.has_all_hosted && |byte_buffers|::slice_equal(
                 @target_backing_bytes[0..|byte_buffers|::min_u64(options.target_name.length, target_backing_bytes.length)],
                 "linux_arm64"
@@ -389,7 +446,7 @@ public machine run_evaluated_options_tests()
                 match move message {
                     |byte_buffers|::BufferCreateOutcome::Failed -> false,
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                         let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
                         let matched: bool8 = |x4_tests_helpers|::bytes_contain(slice, expected_substring);
                         |byte_buffers|::buffer_release(move buffer);
@@ -1081,9 +1138,9 @@ machine run_generated_inventory_fixture(
                                     crash Trap;
                                 },
                                 true -> {
-                                    let catalog_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@catalog_buffer.run);
-                                    let rules_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@rules_buffer.run);
-                                    let rust_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@rust_buffer.run);
+                                    let catalog_backing: @[u8] = |pages|::as_slice::<u8>(@catalog_buffer.run);
+                                    let rules_backing: @[u8] = |pages|::as_slice::<u8>(@rules_buffer.run);
+                                    let rust_backing: @[u8] = |pages|::as_slice::<u8>(@rust_buffer.run);
                                     let violations: |dependencies|::ViolationList = run_check_contents(
                                         @catalog_backing[0..|byte_buffers|::min_u64(catalog_buffer.length, catalog_backing.length)],
                                         @rules_backing[0..|byte_buffers|::min_u64(rules_buffer.length, rules_backing.length)],

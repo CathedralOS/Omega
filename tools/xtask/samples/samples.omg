@@ -15,7 +15,7 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/concurrency/wait_wake.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/process/program_launch.omg;
@@ -298,7 +298,7 @@ machine arena_slice<'arena>(
     arena: @'arena |page_arena|::PageArena
 ) -> @'arena [u8]
     reaches none {
-    let full: @'arena [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @'arena [u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -308,7 +308,7 @@ machine text_item_slice<'list>(
     index: u64
 ) -> @'list [u8]
     reaches none {
-    let backing: @'list [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @'list [u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, index, backing.length);
     let safe_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
     let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
@@ -2421,7 +2421,7 @@ machine capture_source_identity(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@stack_arena.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@stack_arena.run);
             let used: u64 = |page_arena|::minimum_u64(stack_arena.used_bytes, full.length);
             transition used < 8u64 {
                 true -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -2506,7 +2506,7 @@ machine capture_source_identity(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@stack_arena.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@stack_arena.run);
             let used: u64 = |page_arena|::minimum_u64(stack_arena.used_bytes, full.length);
             transition used < 16u64 {
                 true -> DirtyHeaderPopOutcome::Failed,
@@ -2596,7 +2596,7 @@ machine capture_source_identity(
             crashes? Trap
             crashes? Abort {
             mutable current_stack: DirtyRepoStack = move stack;
-            let full_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@current_stack.frames.run);
+            let full_bytes: @[u8] = |pages|::as_slice::<u8>(@current_stack.frames.run);
             let total_used: u64 = |page_arena|::minimum_u64(current_stack.frames.used_bytes, full_bytes.length);
             transition current_stack.frame_count == 0u64 || total_used < 8u64 {
                 true -> DirtyStackPopOutcome::Failed { stack: move current_stack },
@@ -3140,7 +3140,7 @@ machine capture_source_identity(
                 crashes? Trap
                 crashes? Abort {
                 mutable target_arena: |page_arena|::PageArena = move link_arena;
-                let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable target_arena.run);
+                let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable target_arena.run);
                 let bound: u64 = |page_arena|::minimum_u64(capacity, mutable_slice.length);
                 let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_link(
                     absolute_slice as + |filesystem_host|::Path,
@@ -3749,7 +3749,7 @@ machine verify_and_retain_cargo_artifact(
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as parsed_name_arena } -> {
                 mutable name_arena: |page_arena|::PageArena = move parsed_name_arena;
-                let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable name_arena.run);
+                let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable name_arena.run);
                 let used: u64 = |page_arena|::minimum_u64(name_arena.used_bytes, mutable_slice.length);
                 replace_hyphens(mutable_slice, 0u64, used);
                 |page_arena|::ArenaOpenOutcome::Ready { arena: move name_arena }
@@ -10420,7 +10420,7 @@ public machine run_sample_gate_cli(
                                     match pushed {
                                         |page_arena|::TextListOutcome::Failed { list as kept } -> WaveResultsState { succeeded: false, row_texts: move kept },
                                         |page_arena|::TextListOutcome::Ready { list as next_row_texts } -> {
-                                            let mutable_slots: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable row_slots.run);
+                                            let mutable_slots: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable row_slots.run);
                                             let byte_offset: u64 = sample_index *| 8u64;
                                             match mutable_slots.length >= 8u64 && byte_offset <= mutable_slots.length - 8u64 {
                                                 false -> WaveResultsState { succeeded: false, row_texts: move next_row_texts },
@@ -10538,7 +10538,7 @@ public machine run_sample_gate_cli(
             slot: u64
         )
             reaches none {
-            let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+            let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
             transition slot < mutable_slice.length {
                 true -> {
                     mutable_slice[slot] = 1u8;

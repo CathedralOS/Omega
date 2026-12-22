@@ -7,8 +7,7 @@ use dependencies.omg;
 use host_platform.omg;
 use runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const DEPENDENCY_SITE_LINE: u64 = 0u64;
@@ -70,7 +69,7 @@ public data SourceGraphCreateOutcome {
 
 public data SourceGraphReadOutcome {
     case Ok(graph: SourceGraph, violations: |dependencies|::ViolationList);
-    case Failed(graph: SourceGraph, violations: |dependencies|::ViolationList);
+    case Failed(violations: |dependencies|::ViolationList);
 }
 
 public data SourceGraphPushOutcome {
@@ -2485,7 +2484,7 @@ machine parse_root_imports(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let path_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_scratch.run);
+        let path_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_scratch.run);
         let path_bytes: @[u8] = @path_backing_bytes[0..|byte_buffers|::min_u64(path_scratch.length, path_backing_bytes.length)];
         transition |runtime|::arena_push_bytes(move arena, alias_bytes) {
             |runtime|::TextArenaPushOutcome::Failed { arena as failed_alias } ->
@@ -3207,7 +3206,7 @@ machine resolve_lexical_relative_directory(
         transition out_buffer.length > 0u64 {
             false -> false,
             true -> {
-                let current_path_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@out_buffer.run);
+                let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@out_buffer.run);
                 let current_slice: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(out_buffer.length, current_path_bytes.length)];
                 match |byte_buffers|::rfind_byte(current_slice, 47u8) {
                     |byte_buffers|::FindOutcome::NotFound -> false,
@@ -3858,7 +3857,7 @@ machine extract_registrations(
                                 @mutable next_scratch
                             ) {
                             true -> {
-                                let resolved_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_scratch.run);
+                                let resolved_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@next_scratch.run);
                                 let resolved_directory: @[u8] = @resolved_backing_bytes[0..|byte_buffers|::min_u64(next_scratch.length, resolved_backing_bytes.length)];
                                 match source_graph_push_dependency(move graph, DEPENDENCY_SITE_LINE, line, resolved_directory) {
                                     SourceGraphPushOutcome::Failed { graph as failed_graph } ->
@@ -3959,52 +3958,16 @@ machine is_subsystem_build_manifest_path(
     |byte_buffers|::starts_with(repo_relative_path, "source/subsystems/") && is_build_manifest_path(repo_relative_path)
 }
 
-machine empty_dynamic_bytes(
-) -> |byte_buffers|::DynamicBytes
-    reaches none {
-    let zero_extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
-        base: 4096u64 as address,
-        length: 0u64
-    }) as + Granted + Vacant;
-    let empty_run: |run|::Run<u8 in |byte_buffers|::BufferStorage, u8> in |run|::Run::Live<u8 in |byte_buffers|::BufferStorage, u8> = |run|::empty::<u8 in |byte_buffers|::BufferStorage, u8>(move zero_extent);
-    |byte_buffers|::DynamicBytes { run: move empty_run, length: 0u64 }
-}
-
-machine empty_source_graph(
-) -> SourceGraph
-    reaches none {
-    let arena: |runtime|::TextArena = |runtime|::TextArena {
-        storage: |byte_buffers|::paged_from_buffer(empty_dynamic_bytes())
-    };
-    let modules: |runtime|::RecordList = |runtime|::RecordList {
-        storage: |byte_buffers|::paged_from_buffer(empty_dynamic_bytes()),
-        stride: MODULE_STRIDE,
-        count: 0u64
-    };
-    let imports: |runtime|::RecordList = |runtime|::RecordList {
-        storage: |byte_buffers|::paged_from_buffer(empty_dynamic_bytes()),
-        stride: IMPORT_STRIDE,
-        count: 0u64
-    };
-    let paths: |runtime|::RecordList = |runtime|::RecordList {
-        storage: |byte_buffers|::paged_from_buffer(empty_dynamic_bytes()),
-        stride: DEPENDENCY_STRIDE,
-        count: 0u64
-    };
-    SourceGraph {
-        arena: move arena,
-        modules: move modules,
-        imports: move imports,
-        paths: move paths
-    }
-}
-
-machine fail_with_empty_graph(
+machine fail_read(
+    graph: SourceGraph,
     violations: |dependencies|::ViolationList
 ) -> SourceGraphReadOutcome
     terminates?
-    reaches none {
-    SourceGraphReadOutcome::Failed { graph: empty_source_graph(), violations: move violations }
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    source_graph_release(move graph);
+    SourceGraphReadOutcome::Failed { violations: move violations }
 }
 
 public machine read(
@@ -4030,23 +3993,23 @@ public machine read_tree(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     transition |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(4096u64, root.length +| tree.length +| 64u64)) {
-        |byte_buffers|::BufferCreateOutcome::Failed -> fail_with_empty_graph(move violations),
+        |byte_buffers|::BufferCreateOutcome::Failed -> SourceGraphReadOutcome::Failed { violations: move violations },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as subsystems_directory_initial } -> {
             mutable subsystems_directory_work: |byte_buffers|::DynamicBytes = move subsystems_directory_initial;
             let joined_written: bool8 = join_repo_subpath(@mutable subsystems_directory_work, root, tree);
-            let subsystems_directory_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@subsystems_directory_work.run);
+            let subsystems_directory_backing: @[u8] = |pages|::as_slice::<u8>(@subsystems_directory_work.run);
             let subsystems_directory_slice: @[u8] = @subsystems_directory_backing[0..|byte_buffers|::min_u64(subsystems_directory_work.length, subsystems_directory_backing.length)];
             match joined_written {
                 false -> {
                     |byte_buffers|::buffer_release(move subsystems_directory_work);
-                    fail_with_empty_graph(move violations)
+                    SourceGraphReadOutcome::Failed { violations: move violations }
                 },
                 true ->
                     match blocks? |runtime|::path_is_directory(subsystems_directory_slice) {
                         false -> {
                             |byte_buffers|::buffer_release(move subsystems_directory_work);
                             match source_graph_create_sized(16u64, 32u64, 32u64) {
-                                SourceGraphCreateOutcome::Failed -> fail_with_empty_graph(move violations),
+                                SourceGraphCreateOutcome::Failed -> SourceGraphReadOutcome::Failed { violations: move violations },
                                 SourceGraphCreateOutcome::Ok { graph } -> SourceGraphReadOutcome::Ok { graph: move graph, violations: move violations }
                             }
                         },
@@ -4097,19 +4060,19 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let subsystems_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@subsystems_directory_work.run);
+        let subsystems_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@subsystems_directory_work.run);
         let subsystems_directory: @[u8] = @subsystems_backing_bytes[0..|byte_buffers|::min_u64(subsystems_directory_work.length, subsystems_backing_bytes.length)];
         transition |runtime|::arena_create(65536u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> {
                 |byte_buffers|::buffer_release(move subsystems_directory_work);
-                fail_with_empty_graph(move violations)
+                SourceGraphReadOutcome::Failed { violations: move violations }
             },
             |runtime|::TextArenaCreateOutcome::Ok { arena as path_arena_init } ->
                 match |runtime|::record_list_create(16u64, 128u64) {
                     |runtime|::RecordListCreateOutcome::Failed -> {
                         |byte_buffers|::buffer_release(move subsystems_directory_work);
                         |runtime|::arena_release(move path_arena_init);
-                        fail_with_empty_graph(move violations)
+                        SourceGraphReadOutcome::Failed { violations: move violations }
                     },
                     |runtime|::RecordListCreateOutcome::Ok { list as file_spans_init } ->
                         match |runtime|::record_list_create(16u64, 32u64) {
@@ -4117,7 +4080,7 @@ public machine read_tree(
                                 |byte_buffers|::buffer_release(move subsystems_directory_work);
                                 |runtime|::arena_release(move path_arena_init);
                                 |runtime|::record_list_release(move file_spans_init);
-                                fail_with_empty_graph(move violations)
+                                SourceGraphReadOutcome::Failed { violations: move violations }
                             },
                             |runtime|::RecordListCreateOutcome::Ok { list as walk_violations_initial } ->
                                 match blocks? |runtime|::collect_files_with_ext(
@@ -4132,7 +4095,7 @@ public machine read_tree(
                                         |runtime|::arena_release(move arena_on_error);
                                         |runtime|::record_list_release(move failed_files);
                                         |runtime|::record_list_release(move failed_walk_violations);
-                                        fail_with_empty_graph(move violations)
+                                        SourceGraphReadOutcome::Failed { violations: move violations }
                                     },
                                     |runtime|::CollectFilesOutcome::Ok { arena as path_arena, files as file_spans, violations as walk_violations } -> {
                                         |byte_buffers|::buffer_release(move subsystems_directory_work);
@@ -4162,7 +4125,7 @@ public machine read_tree(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as message_buffer } -> {
-                        let message_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@message_buffer.run);
+                        let message_bytes: @[u8] = |pages|::as_slice::<u8>(@message_buffer.run);
                         let message_slice: @[u8] = @message_bytes[0..|byte_buffers|::min_u64(message_buffer.length, message_bytes.length)];
                         let push_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(move violations, message_slice);
                         |byte_buffers|::buffer_release(move message_buffer);
@@ -4195,7 +4158,7 @@ public machine read_tree(
             |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
                 |runtime|::arena_release(move path_arena);
                 |runtime|::record_list_release(move file_spans);
-                fail_with_empty_graph(move failed_violations)
+                SourceGraphReadOutcome::Failed { violations: move failed_violations }
             },
             |dependencies|::ViolationListOutcome::Ok { list as next_violations } -> {
                 let file_count: u64 = file_spans.count;
@@ -4203,7 +4166,7 @@ public machine read_tree(
                     SourceGraphCreateOutcome::Failed -> {
                         |runtime|::arena_release(move path_arena);
                         |runtime|::record_list_release(move file_spans);
-                        fail_with_empty_graph(move next_violations)
+                        SourceGraphReadOutcome::Failed { violations: move next_violations }
                     },
                     SourceGraphCreateOutcome::Ok { graph as graph_init } ->
                         match scratch_create(65536u64) {
@@ -4211,7 +4174,7 @@ public machine read_tree(
                                 |runtime|::arena_release(move path_arena);
                                 |runtime|::record_list_release(move file_spans);
                                 source_graph_release(move graph_init);
-                                fail_with_empty_graph(move next_violations)
+                                SourceGraphReadOutcome::Failed { violations: move next_violations }
                             },
                             ParseScratchCreateOutcome::Ok { scratch as scratch_init } ->
                                 match |runtime|::arena_flatten_in_place(move path_arena) {
@@ -4219,7 +4182,7 @@ public machine read_tree(
                                         |runtime|::record_list_release(move file_spans);
                                         source_graph_release(move graph_init);
                                         scratch_release(move scratch_init);
-                                        fail_with_empty_graph(move next_violations)
+                                        SourceGraphReadOutcome::Failed { violations: move next_violations }
                                     },
                                     |runtime|::TextArenaCreateOutcome::Ok { arena as flat_path_arena } -> {
                                         let after_loop: SourceGraphReadOutcome = blocks? parse_each_file(
@@ -4234,8 +4197,8 @@ public machine read_tree(
                                         |runtime|::arena_release(move flat_path_arena);
                                         |runtime|::record_list_release(move file_spans);
                                         match after_loop {
-                                            SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } ->
-                                                SourceGraphReadOutcome::Failed { graph: move failed_graph, violations: move failed_violations },
+                                            SourceGraphReadOutcome::Failed { violations as failed_violations } ->
+                                                SourceGraphReadOutcome::Failed { violations: move failed_violations },
                                             SourceGraphReadOutcome::Ok { graph as unsorted_graph, violations as completed_violations } ->
                                                 flatten_and_sort_graph(move unsorted_graph, move completed_violations)
                                         }
@@ -4266,7 +4229,7 @@ public machine read_tree(
                 |runtime|::record_list_release(move graph_modules);
                 |runtime|::record_list_release(move graph_imports);
                 |runtime|::record_list_release(move graph_paths);
-                fail_with_empty_graph(move completed_violations)
+                SourceGraphReadOutcome::Failed { violations: move completed_violations }
             },
             |runtime|::TextArenaCreateOutcome::Ok { arena as flat_graph_arena } ->
                 match |runtime|::record_list_ensure_flat(move graph_modules) {
@@ -4274,7 +4237,7 @@ public machine read_tree(
                         |runtime|::arena_release(move flat_graph_arena);
                         |runtime|::record_list_release(move graph_imports);
                         |runtime|::record_list_release(move graph_paths);
-                        fail_with_empty_graph(move completed_violations)
+                        SourceGraphReadOutcome::Failed { violations: move completed_violations }
                     },
                     |runtime|::RecordListCreateOutcome::Ok { list as flat_modules } ->
                         match |runtime|::record_list_ensure_flat(move graph_imports) {
@@ -4282,7 +4245,7 @@ public machine read_tree(
                                 |runtime|::arena_release(move flat_graph_arena);
                                 |runtime|::record_list_release(move flat_modules);
                                 |runtime|::record_list_release(move graph_paths);
-                                fail_with_empty_graph(move completed_violations)
+                                SourceGraphReadOutcome::Failed { violations: move completed_violations }
                             },
                             |runtime|::RecordListCreateOutcome::Ok { list as flat_imports } ->
                                 match |runtime|::record_list_ensure_flat(move graph_paths) {
@@ -4290,7 +4253,7 @@ public machine read_tree(
                                         |runtime|::arena_release(move flat_graph_arena);
                                         |runtime|::record_list_release(move flat_modules);
                                         |runtime|::record_list_release(move flat_imports);
-                                        fail_with_empty_graph(move completed_violations)
+                                        SourceGraphReadOutcome::Failed { violations: move completed_violations }
                                     },
                                     |runtime|::RecordListCreateOutcome::Ok { list as flat_paths } -> {
                                         mutable sorted_graph: SourceGraph = SourceGraph {
@@ -4332,7 +4295,7 @@ public machine read_tree(
             },
             true -> {
                 let source_path_span: |runtime|::TextSpan = |runtime|::span_list_get(file_spans, file_index);
-                let path_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_arena.storage.head.run);
+                let path_base: @[u8] = |pages|::as_slice::<u8>(@path_arena.storage.head.run);
                 let source_path_end: u64 = source_path_span.offset +| source_path_span.length;
                 let source_file_path: @[u8] = match source_path_end <= path_base.length && source_path_span.offset <= source_path_end {
                     true -> @path_base[source_path_span.offset..source_path_end],
@@ -4394,7 +4357,7 @@ public machine read_tree(
                                     allocated_bytes: allocated_bytes
                                 };
                                 scratch_release(move empty_scratch);
-                                SourceGraphReadOutcome::Failed { graph: move graph, violations: move violations }
+                                fail_read(move graph, move violations)
                             },
                             |byte_buffers|::BufferReuseOutcome::Ok { buffer as prepared_path_buffer } ->
                                 blocks? continue_with_path_buffer(
@@ -4462,7 +4425,7 @@ public machine read_tree(
         transition wrote_norm {
             false -> {
                 scratch_release(move next_scratch_base);
-                SourceGraphReadOutcome::Failed { graph: move graph, violations: move violations }
+                fail_read(move graph, move violations)
             },
             true -> blocks? parse_single_file(root, source_file_path, path_arena, file_spans, file_index, move graph, move violations, move next_scratch_base)
         }
@@ -4530,7 +4493,7 @@ public machine read_tree(
         let read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(source_file_path, move file_buffer);
         transition read_outcome {
             |runtime|::FileReadOutcome::Failed { contents as failed_file_bytes } -> {
-                let repo_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+                let repo_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                 let repo_relative: @[u8] = @repo_backing_bytes[0..|byte_buffers|::min_u64(path_buffer.length, repo_backing_bytes.length)];
                 let next_violations: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
                     move violations,
@@ -4551,7 +4514,7 @@ public machine read_tree(
                 match next_violations {
                     |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
                         scratch_release(move restored);
-                        SourceGraphReadOutcome::Failed { graph: move graph, violations: move failed_violations }
+                        fail_read(move graph, move failed_violations)
                     },
                     |dependencies|::ViolationListOutcome::Ok { list as updated_violations } ->
                         blocks? parse_each_file(root, path_arena, file_spans, file_index +| 1u64, move graph, move updated_violations, move restored)
@@ -4572,7 +4535,7 @@ public machine read_tree(
                     allocated_bytes: allocated_bytes
                 };
                 match scratch_ensure_capacity(move restored, required_capacity) {
-                    ParseScratchEnsureOutcome::Failed -> SourceGraphReadOutcome::Failed { graph: move graph, violations: move violations },
+                    ParseScratchEnsureOutcome::Failed -> fail_read(move graph, move violations),
                     ParseScratchEnsureOutcome::Ok { scratch as sized_scratch } ->
                         blocks? lex_and_extract_single(root, path_arena, file_spans, file_index, move graph, move violations, move sized_scratch)
                 }
@@ -4605,9 +4568,9 @@ public machine read_tree(
             scratch_bytes,
             allocated_bytes
         } = move scratch;
-        let source_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@file_buffer.run);
+        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
         let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(file_buffer.length, source_backing_bytes.length)];
-        let repo_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+        let repo_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
         let repo_relative: @[u8] = @repo_backing_bytes[0..|byte_buffers|::min_u64(path_buffer.length, repo_backing_bytes.length)];
         mutable next_decoded: |byte_buffers|::DynamicBytes = move decoded_literals;
         mutable next_tokens: |runtime|::RecordList = move tokens;
@@ -4636,7 +4599,7 @@ public machine read_tree(
                 match next_violations {
                     |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
                         scratch_release(move restored);
-                        SourceGraphReadOutcome::Failed { graph: move graph, violations: move failed_violations }
+                        fail_read(move graph, move failed_violations)
                     },
                     |dependencies|::ViolationListOutcome::Ok { list as updated_violations } ->
                         blocks? parse_each_file(root, path_arena, file_spans, file_index +| 1u64, move graph, move updated_violations, move restored)
@@ -4659,7 +4622,7 @@ public machine read_tree(
                             allocated_bytes: allocated_bytes
                         };
                         scratch_release(move restored);
-                        SourceGraphReadOutcome::Failed { graph: move error_graph, violations: move violations }
+                        fail_read(move error_graph, move violations)
                     },
                     ParseImportsOutcome::SyntaxError { graph as syntax_error_graph, path_scratch as syntax_error_scratch } -> {
                         let next_violations: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
@@ -4681,10 +4644,7 @@ public machine read_tree(
                         match next_violations {
                             |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> {
                                 scratch_release(move restored);
-                                SourceGraphReadOutcome::Failed {
-                                    graph: move syntax_error_graph,
-                                    violations: move failed_violations
-                                }
+                                fail_read(move syntax_error_graph, move failed_violations)
                             },
                             |dependencies|::ViolationListOutcome::Ok { list as updated_violations } ->
                                 blocks? parse_each_file(
@@ -4747,9 +4707,9 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let current_path_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
         let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(path_buffer.length, current_path_bytes.length)];
-        let source_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@file_buffer.run);
+        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
         let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(file_buffer.length, source_backing_bytes.length)];
         let is_entry_manifest: bool8 = is_build_manifest_path(current_repo_relative) || is_product_manifest_path(current_repo_relative);
         let is_product_manifest: bool8 = is_subsystem_build_manifest_path(current_repo_relative);
@@ -4801,7 +4761,7 @@ public machine read_tree(
                                     allocated_bytes: allocated_bytes
                                 };
                                 scratch_release(move restored);
-                                SourceGraphReadOutcome::Failed { graph: move graph, violations: move violations }
+                                fail_read(move graph, move violations)
                             },
                             true ->
                                 blocks? finish_after_entry_calls(
@@ -4878,11 +4838,11 @@ public machine read_tree(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let current_path_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
         let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(path_buffer.length, current_path_bytes.length)];
-        let source_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@file_buffer.run);
+        let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
         let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(file_buffer.length, source_backing_bytes.length)];
-        let decoded_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@decoded_literals.run);
+        let decoded_bytes: @[u8] = |pages|::as_slice::<u8>(@decoded_literals.run);
         let decoded_slice: @[u8] = @decoded_bytes[0..|byte_buffers|::min_u64(decoded_literals.length, decoded_bytes.length)];
         match extract_registrations(
                 current_repo_relative,
@@ -4912,7 +4872,7 @@ public machine read_tree(
                     allocated_bytes: allocated_bytes
                 };
                 scratch_release(move restored);
-                SourceGraphReadOutcome::Failed { graph: move failed_graph, violations: move failed_violations }
+                fail_read(move failed_graph, move failed_violations)
             },
             RegistrationScanOutcome::Ok { graph as registered_graph, violations as registered_violations, scratch_bytes as next_scratch_bytes, has_product, product_span, path_start, path_count } ->
                 blocks? finish_after_registrations(
@@ -4980,7 +4940,7 @@ public machine read_tree(
             scratch_bytes: move scratch_bytes,
             allocated_bytes: allocated_bytes
         };
-        let current_path_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@restored.path_buffer.run);
+        let current_path_bytes: @[u8] = |pages|::as_slice::<u8>(@restored.path_buffer.run);
         let current_repo_relative: @[u8] = @current_path_bytes[0..|byte_buffers|::min_u64(restored.path_buffer.length, current_path_bytes.length)];
         let pushed: SourceGraphPushOutcome = push_parsed_module(
             move graph,
@@ -4995,7 +4955,7 @@ public machine read_tree(
         transition pushed {
             SourceGraphPushOutcome::Failed { graph as push_failed_graph } -> {
                 scratch_release(move restored);
-                SourceGraphReadOutcome::Failed { graph: move push_failed_graph, violations: move violations }
+                fail_read(move push_failed_graph, move violations)
             },
             SourceGraphPushOutcome::Ok { graph as next_graph, index as _ } ->
                 blocks? parse_each_file(root, path_arena, file_spans, file_index +| 1u64, move next_graph, move violations, move restored)
@@ -5116,7 +5076,7 @@ public machine source_graph_finalize_sorted(
             |runtime|::record_list_release(move graph_modules);
             |runtime|::record_list_release(move graph_imports);
             |runtime|::record_list_release(move graph_paths);
-            fail_with_empty_graph(move violations)
+            SourceGraphReadOutcome::Failed { violations: move violations }
         },
         |runtime|::TextArenaCreateOutcome::Ok { arena as flat_graph_arena } ->
             match |runtime|::record_list_ensure_flat(move graph_modules) {
@@ -5124,7 +5084,7 @@ public machine source_graph_finalize_sorted(
                     |runtime|::arena_release(move flat_graph_arena);
                     |runtime|::record_list_release(move graph_imports);
                     |runtime|::record_list_release(move graph_paths);
-                    fail_with_empty_graph(move violations)
+                    SourceGraphReadOutcome::Failed { violations: move violations }
                 },
                 |runtime|::RecordListCreateOutcome::Ok { list as flat_modules } ->
                     match |runtime|::record_list_ensure_flat(move graph_imports) {
@@ -5132,7 +5092,7 @@ public machine source_graph_finalize_sorted(
                             |runtime|::arena_release(move flat_graph_arena);
                             |runtime|::record_list_release(move flat_modules);
                             |runtime|::record_list_release(move graph_paths);
-                            fail_with_empty_graph(move violations)
+                            SourceGraphReadOutcome::Failed { violations: move violations }
                         },
                         |runtime|::RecordListCreateOutcome::Ok { list as flat_imports } ->
                             match |runtime|::record_list_ensure_flat(move graph_paths) {
@@ -5140,7 +5100,7 @@ public machine source_graph_finalize_sorted(
                                     |runtime|::arena_release(move flat_graph_arena);
                                     |runtime|::record_list_release(move flat_modules);
                                     |runtime|::record_list_release(move flat_imports);
-                                    fail_with_empty_graph(move violations)
+                                    SourceGraphReadOutcome::Failed { violations: move violations }
                                 },
                                 |runtime|::RecordListCreateOutcome::Ok { list as flat_paths } -> {
                                     mutable sorted_graph: SourceGraph = SourceGraph {
@@ -5169,10 +5129,10 @@ public machine source_graph_parse_module_text(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     transition scratch_create(|byte_buffers|::max_u64(source_bytes.length +| 64u64, 4096u64)) {
-        ParseScratchCreateOutcome::Failed -> SourceGraphReadOutcome::Failed { graph: move graph, violations: move violations },
+        ParseScratchCreateOutcome::Failed -> fail_read(move graph, move violations),
         ParseScratchCreateOutcome::Ok { scratch as initial_scratch } ->
             match scratch_ensure_capacity(move initial_scratch, |byte_buffers|::max_u64(source_bytes.length +| repo_relative_file.length +| 64u64, 4096u64)) {
-                ParseScratchEnsureOutcome::Failed -> SourceGraphReadOutcome::Failed { graph: move graph, violations: move violations },
+                ParseScratchEnsureOutcome::Failed -> fail_read(move graph, move violations),
                 ParseScratchEnsureOutcome::Ok { scratch as sized_scratch } ->
                     run_in_memory_parse(repo_relative_file, source_bytes, move graph, move violations, move sized_scratch)
             }
@@ -5217,8 +5177,7 @@ public machine source_graph_parse_module_text(
                 |runtime|::record_list_release(move entry_call_offsets);
                 |byte_buffers|::buffer_release(move scratch_bytes);
                 match |dependencies|::violations_push_joined2(move violations, repo_relative_file, ": cannot audit invalid Omega syntax: lexical error") {
-                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
-                        SourceGraphReadOutcome::Failed { graph: move graph, violations: move failed_violations },
+                    |dependencies|::ViolationListOutcome::Failed { list as failed_violations } -> fail_read(move graph, move failed_violations),
                     |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
                         SourceGraphReadOutcome::Ok { graph: move graph, violations: move next_violations }
                 }
@@ -5235,7 +5194,7 @@ public machine source_graph_parse_module_text(
                         |runtime|::record_list_release(move next_delimiters);
                         |runtime|::record_list_release(move entry_call_offsets);
                         |byte_buffers|::buffer_release(move error_scratch);
-                        SourceGraphReadOutcome::Failed { graph: move error_graph, violations: move violations }
+                        fail_read(move error_graph, move violations)
                     },
                     ParseImportsOutcome::SyntaxError { graph as syntax_error_graph, path_scratch as syntax_error_scratch } -> {
                         |byte_buffers|::buffer_release(move file_buffer);
@@ -5252,10 +5211,7 @@ public machine source_graph_parse_module_text(
                                 ": cannot audit invalid Omega syntax: invalid use statement"
                             ) {
                             |dependencies|::ViolationListOutcome::Failed { list as failed_violations } ->
-                                SourceGraphReadOutcome::Failed {
-                                    graph: move syntax_error_graph,
-                                    violations: move failed_violations
-                                },
+                                fail_read(move syntax_error_graph, move failed_violations),
                             |dependencies|::ViolationListOutcome::Ok { list as next_violations } ->
                                 SourceGraphReadOutcome::Ok {
                                     graph: move syntax_error_graph,
@@ -5323,7 +5279,7 @@ public machine source_graph_parse_module_text(
                         |runtime|::record_list_release(move delimiter_stack);
                         |runtime|::record_list_release(move next_calls);
                         |byte_buffers|::buffer_release(move scratch_bytes);
-                        SourceGraphReadOutcome::Failed { graph: move graph, violations: move violations }
+                        fail_read(move graph, move violations)
                     },
                     true ->
                         complete_in_memory_module(
@@ -5389,7 +5345,7 @@ public machine source_graph_parse_module_text(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let decoded_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@decoded_literals.run);
+        let decoded_bytes: @[u8] = |pages|::as_slice::<u8>(@decoded_literals.run);
         let decoded_slice: @[u8] = @decoded_bytes[0..|byte_buffers|::min_u64(decoded_literals.length, decoded_bytes.length)];
         let registration_outcome: RegistrationScanOutcome = extract_registrations(
             repo_relative_file,
@@ -5416,7 +5372,7 @@ public machine source_graph_parse_module_text(
         transition registration_outcome {
             RegistrationScanOutcome::Failed { graph as failed_graph, violations as failed_violations, scratch_bytes as failed_scratch } -> {
                 |byte_buffers|::buffer_release(move failed_scratch);
-                SourceGraphReadOutcome::Failed { graph: move failed_graph, violations: move failed_violations }
+                fail_read(move failed_graph, move failed_violations)
             },
             RegistrationScanOutcome::Ok { graph as registered_graph, violations as registered_violations, scratch_bytes as returned_scratch_bytes, has_product, product_span, path_start, path_count } -> {
                 |byte_buffers|::buffer_release(move returned_scratch_bytes);
@@ -5453,27 +5409,19 @@ public machine source_graph_parse_module_text(
         let SourceGraph { arena, modules, imports, paths } = move graph;
         transition |runtime|::arena_push_bytes(move arena, file) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
-                SourceGraphReadOutcome::Failed {
-                    graph: SourceGraph {
-                        arena: move arena_on_error,
-                        modules: move modules,
-                        imports: move imports,
-                        paths: move paths
-                    },
-                    violations: move violations
-                },
+                fail_read(SourceGraph { arena: move arena_on_error, modules: move modules, imports: move imports, paths: move paths }, move violations),
             |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as file_span } ->
                 match |runtime|::record_list_push_zeroed(move modules) {
                     |runtime|::RecordListPushOutcome::Failed { list as failed_modules } ->
-                        SourceGraphReadOutcome::Failed {
-                            graph: SourceGraph {
+                        fail_read(
+                            SourceGraph {
                                 arena: move next_arena,
                                 modules: move failed_modules,
                                 imports: move imports,
                                 paths: move paths
                             },
-                            violations: move violations
-                        },
+                            move violations
+                        ),
                     |runtime|::RecordListPushOutcome::Ok { list as pushed_modules, index } -> {
                         mutable updated_modules: |runtime|::RecordList = move pushed_modules;
                         let product_offset: u64 = match has_product {

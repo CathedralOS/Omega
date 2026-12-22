@@ -5,7 +5,7 @@ use byte_buffers.omg;
 use runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -167,7 +167,7 @@ public machine violations_push_joined4(
                     ViolationListOutcome::Failed { list: move list }
                 },
                 true -> {
-                    let scratch_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@scratch.run);
+                    let scratch_slice: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
                     let push_outcome: ViolationListOutcome = violations_push(
                         move list,
                         @scratch_slice[0..|byte_buffers|::min_u64(scratch.length, scratch_slice.length)]
@@ -462,8 +462,8 @@ public machine normalize_relative_to_arena(
                                     |runtime|::TextArenaPushOutcome::Failed { arena: move with_target }
                                 },
                                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as target_buffer } -> {
-                                    let root_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_root_buffer.run);
-                                    let target_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@target_buffer.run);
+                                    let root_slice_full: @[u8] = |pages|::as_slice::<u8>(@active_root_buffer.run);
+                                    let target_slice_full: @[u8] = |pages|::as_slice::<u8>(@target_buffer.run);
                                     let root_slice: @[u8] = @root_slice_full[0..|byte_buffers|::min_u64(active_root_buffer.length, root_slice_full.length)];
                                     let target_slice: @[u8] = @target_slice_full[0..|byte_buffers|::min_u64(target_buffer.length, target_slice_full.length)];
                                     let strip_outcome: |byte_buffers|::FindOutcome = match |runtime|::strip_relative_prefix(root_slice, target_slice) {
@@ -668,8 +668,8 @@ public machine metadata_add_package(
                         |runtime|::TextArenaPushOutcome::Failed { arena: move arena }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_manifest_buffer } -> {
-                        let root_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_root_buffer.run);
-                        let manifest_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_manifest_buffer.run);
+                        let root_slice_full: @[u8] = |pages|::as_slice::<u8>(@active_root_buffer.run);
+                        let manifest_slice_full: @[u8] = |pages|::as_slice::<u8>(@active_manifest_buffer.run);
                         let root_copy: @[u8] = @root_slice_full[0..|byte_buffers|::min_u64(active_root_buffer.length, root_slice_full.length)];
                         let normalized_manifest: @[u8] = @manifest_slice_full[0..|byte_buffers|::min_u64(active_manifest_buffer.length, manifest_slice_full.length)];
                         let parent_span: |runtime|::TextSpan = |runtime|::path_parent_slash_span(normalized_manifest);
@@ -850,7 +850,7 @@ public machine metadata_add_dependency(
         transition |runtime|::arena_copy_to_new_buffer(@arena, workspace_root) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |runtime|::TextArenaPushOutcome::Failed { arena: move arena },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_root_buffer } -> {
-                let root_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_root_buffer.run);
+                let root_slice_full: @[u8] = |pages|::as_slice::<u8>(@active_root_buffer.run);
                 let normalize_outcome: |runtime|::TextArenaPushOutcome = normalize_relative_to_arena(
                     @root_slice_full[0..|byte_buffers|::min_u64(active_root_buffer.length, root_slice_full.length)],
                     dependency_path,
@@ -979,7 +979,7 @@ public machine parse_cargo_metadata_json(
                     let package_hint: u64 = |byte_buffers|::max_u64(64u64, json_bytes.length / 32u64);
                     let dependency_hint: u64 = |byte_buffers|::max_u64(128u64, json_bytes.length / 16u64);
                     let arena_hint: u64 = |byte_buffers|::max_u64(8192u64, json_bytes.length *| 4u64);
-                    let root_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@root_scratch.run);
+                    let root_slice_full: @[u8] = |pages|::as_slice::<u8>(@root_scratch.run);
                     let meta_init: CargoMetadataCreateOutcome = metadata_create_sized(
                         @root_slice_full[0..|byte_buffers|::min_u64(root_scratch.length, root_slice_full.length)],
                         package_hint,
@@ -1454,7 +1454,7 @@ public machine parse_cargo_metadata_json(
                                     match decode_json_string(json, comma_skip, move scratch) {
                                         StringDecodeOutcome::Failed { buffer as failed } -> JsonRootScan::Failed { scratch: move failed },
                                         StringDecodeOutcome::Ok { buffer as key_buffer, next_cursor } -> {
-                                            let key_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@key_buffer.run);
+                                            let key_slice_full: @[u8] = |pages|::as_slice::<u8>(@key_buffer.run);
                                             let is_root_key: bool8 = |byte_buffers|::slice_equal(
                                                 @key_slice_full[0..|byte_buffers|::min_u64(key_buffer.length, key_slice_full.length)],
                                                 "workspace_root"
@@ -1558,7 +1558,7 @@ public machine parse_cargo_metadata_json(
                                     CargoMetadataUpdateOutcome::Failed { metadata: move metadata }
                                 },
                                 StringDecodeOutcome::Ok { buffer as key_buffer, next_cursor } -> {
-                                    let key_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@key_buffer.run);
+                                    let key_slice_full: @[u8] = |pages|::as_slice::<u8>(@key_buffer.run);
                                     let is_packages: bool8 = |byte_buffers|::slice_equal(
                                         @key_slice_full[0..|byte_buffers|::min_u64(key_buffer.length, key_slice_full.length)],
                                         "packages"
@@ -1700,8 +1700,8 @@ public machine parse_cargo_metadata_json(
                     match json[field_position] == 125u8 {
                         true -> {
                             |byte_buffers|::buffer_release(move key_buffer);
-                            let name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@name_buffer.run);
-                            let manifest_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@manifest_buffer.run);
+                            let name_slice_full: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
+                            let manifest_slice_full: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
                             let insert_outcome: PackageInsertOutcome = metadata_add_package(
                                 move metadata,
                                 @name_slice_full[0..|byte_buffers|::min_u64(name_buffer.length, name_slice_full.length)],
@@ -1755,7 +1755,7 @@ public machine parse_cargo_metadata_json(
                                                     CargoMetadataUpdateOutcome::Failed { metadata: move metadata }
                                                 },
                                                 true -> {
-                                                    let key_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_key_buffer.run);
+                                                    let key_slice_full: @[u8] = |pages|::as_slice::<u8>(@next_key_buffer.run);
                                                     let key_slice: @[u8] = @key_slice_full[0..|byte_buffers|::min_u64(next_key_buffer.length, key_slice_full.length)];
                                                     match |byte_buffers|::slice_equal(key_slice, "name") {
                                                         true ->
@@ -1998,8 +1998,8 @@ public machine parse_cargo_metadata_json(
                         true -> {
                             |byte_buffers|::buffer_release(move key_buffer);
                             |byte_buffers|::buffer_release(move scratch_buffer);
-                            let name_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@name_buffer.run);
-                            let path_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+                            let name_slice_full: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
+                            let path_slice_full: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                             let dependency_name_slice: @[u8] = @name_slice_full[0..|byte_buffers|::min_u64(name_buffer.length, name_slice_full.length)];
                             let dependency_path_slice: @[u8] = @path_slice_full[0..|byte_buffers|::min_u64(path_buffer.length, path_slice_full.length)];
                             let dependency_outcome: CargoMetadataUpdateOutcome = metadata_add_dependency(
@@ -2107,7 +2107,7 @@ public machine parse_cargo_metadata_json(
             crashes? Trap
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-            let key_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@key_buffer.run);
+            let key_slice_full: @[u8] = |pages|::as_slice::<u8>(@key_buffer.run);
             let key_slice: @[u8] = @key_slice_full[0..|byte_buffers|::min_u64(key_buffer.length, key_slice_full.length)];
             let val_position: u64 = skip_whitespace(json, after_colon);
             transition |byte_buffers|::slice_equal(key_slice, "name") {
@@ -2207,7 +2207,7 @@ public machine parse_cargo_metadata_json(
                                                         move metadata
                                                     ),
                                                 StringDecodeOutcome::Ok { buffer as next_scratch, next_cursor as next_list } -> {
-                                                    let kind_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_scratch.run);
+                                                    let kind_slice_full: @[u8] = |pages|::as_slice::<u8>(@next_scratch.run);
                                                     let kind_slice: @[u8] = @kind_slice_full[0..|byte_buffers|::min_u64(next_scratch.length, kind_slice_full.length)];
                                                     let next_dev: bool8 = |byte_buffers|::slice_equal(kind_slice, "dev");
                                                     let next_build: bool8 = |byte_buffers|::slice_equal(kind_slice, "build");
@@ -2402,7 +2402,7 @@ public machine parse_cargo_metadata_json(
                                         match decode_json_string(json, element_position, move buffer) {
                                             StringDecodeOutcome::Failed { buffer as failed } -> FeaturesCheckOutcome::Failed { buffer: move failed },
                                             StringDecodeOutcome::Ok { buffer as next_buffer, next_cursor } -> {
-                                                let feature_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_buffer.run);
+                                                let feature_slice_full: @[u8] = |pages|::as_slice::<u8>(@next_buffer.run);
                                                 let hit: bool8 = found || |byte_buffers|::slice_equal(
                                                     @feature_slice_full[0..|byte_buffers|::min_u64(next_buffer.length, feature_slice_full.length)],
                                                     "test-support"
@@ -2475,7 +2475,7 @@ public machine load_workspace_metadata(
                         },
                         true -> {
                             |byte_buffers|::buffer_release(move stderr);
-                            let stdout_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@stdout.run);
+                            let stdout_slice_full: @[u8] = |pages|::as_slice::<u8>(@stdout.run);
                             let stdout_slice: @[u8] = @stdout_slice_full[0..|byte_buffers|::min_u64(stdout.length, stdout_slice_full.length)];
                             let parsed: CargoMetadataCreateOutcome = parse_cargo_metadata_json(stdout_slice);
                             match parsed {

@@ -17,7 +17,7 @@ use {system}/console/stderr.omg;
 use {system}/process_list/process_list.omg as proc_list;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 public machine default_model(
 ) -> @[u8]
@@ -191,17 +191,17 @@ public machine run_cli(
                     false -> parse_status
                 },
             false -> {
-                let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@lane_buffer.run);
+                let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@lane_buffer.run);
                 let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(lane_buffer.length, slice_raw_bytes_1.length)];
-                let slice_raw_bytes_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prompt_inline_buffer.run);
+                let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@prompt_inline_buffer.run);
                 let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(prompt_inline_buffer.length, slice_raw_bytes_2.length)];
-                let slice_raw_bytes_3: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prompt_file_buffer.run);
+                let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@prompt_file_buffer.run);
                 let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(prompt_file_buffer.length, slice_raw_bytes_3.length)];
-                let slice_raw_bytes_4: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@model_buffer.run);
+                let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@model_buffer.run);
                 let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(model_buffer.length, slice_raw_bytes_4.length)];
-                let slice_raw_bytes_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@effort_buffer.run);
+                let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@effort_buffer.run);
                 let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(effort_buffer.length, slice_raw_bytes_5.length)];
-                let slice_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@out_file_storage.run);
+                let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@out_file_storage.run);
                 let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(out_file_storage.length, slice_raw_bytes_6.length)];
                 blocks? validate_and_run(
                     has_lane,
@@ -239,7 +239,7 @@ public machine run_cli(
         transition index >= arguments.count {
             true -> state,
             false -> {
-                let list_raw_text_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                let list_raw_text_7: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let list_full_text_7: @[u8] = @list_raw_text_7[0..|bytes|::min_u64(arguments.text.length, list_raw_text_7.length)];
                 let list_item_span_7: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_7.length);
                 let list_item_view_7: @[u8] = @list_full_text_7[list_item_span_7.start..list_item_span_7.end];
@@ -312,7 +312,7 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-            let list_raw_text_8: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+            let list_raw_text_8: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
             let list_full_text_8: @[u8] = @list_raw_text_8[0..|bytes|::min_u64(arguments.text.length, list_raw_text_8.length)];
             let list_item_span_8: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_8.length);
             let list_item_view_8: @[u8] = @list_full_text_8[list_item_span_8.start..list_item_span_8.end];
@@ -368,7 +368,7 @@ public machine run_cli(
                             match has_inline {
                                 true -> apply_flag_value(flag_name, inline_value, move state),
                                 false -> {
-                                    let list_raw_text_9: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                    let list_raw_text_9: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                     let list_full_text_9: @[u8] = @list_raw_text_9[0..|bytes|::min_u64(arguments.text.length, list_raw_text_9.length)];
                                     let list_item_span_9: |slist|::StringSpanRange = |slist|::list_span(arguments, index + 1u64, list_full_text_9.length);
                                     let list_item_view_9: @[u8] = @list_full_text_9[list_item_span_9.start..list_item_span_9.end];
@@ -696,7 +696,7 @@ public machine run_cli(
                     }
                 }
         };
-        let prompt_bytes_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prompt_buffer.run);
+        let prompt_bytes_view: @[u8] = |pages|::as_slice::<u8>(@prompt_buffer.run);
         let prompt_slice: @[u8] = @prompt_bytes_view[0..|bytes|::min_u64(prompt_buffer.length, prompt_bytes_view.length)];
         let code: i32 = match !prompt_loaded_ok {
             true -> 2i32,
@@ -720,7 +720,7 @@ public machine run_cli(
                                 1i32
                             },
                             |fs_helpers|::CanonicalPathOutcome::Ok { buffer as worktree_buffer } -> {
-                                let worktree_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@worktree_buffer.run);
+                                let worktree_bytes: @[u8] = |pages|::as_slice::<u8>(@worktree_buffer.run);
                                 let worktree_path: @[u8] = @worktree_bytes[0..|bytes|::min_u64(worktree_buffer.length, worktree_bytes.length)];
                                 let inner_code: i32 = blocks? fast_forward_and_launch(
                                     lane,
@@ -823,9 +823,9 @@ public machine run_cli(
                                 }
                         }
                 };
-                let slice_raw_bytes_12: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@temp_dir_buffer.run);
+                let slice_raw_bytes_12: @[u8] = |pages|::as_slice::<u8>(@temp_dir_buffer.run);
                 let slice_bytes_12: @[u8] = @slice_raw_bytes_12[0..|bytes|::min_u64(temp_dir_buffer.length, slice_raw_bytes_12.length)];
-                let slice_raw_bytes_13: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@fname.run);
+                let slice_raw_bytes_13: @[u8] = |pages|::as_slice::<u8>(@fname.run);
                 let slice_bytes_13: @[u8] = @slice_raw_bytes_13[0..|bytes|::min_u64(fname.length, slice_raw_bytes_13.length)];
                 let out: |bytes|::DynamicBytes = match |bytes|::path_join_to_buffer(alloc_buffer(512u64), slice_bytes_12, slice_bytes_13, is_win) {
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
@@ -853,7 +853,7 @@ public machine run_cli(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory {
         let out_file_buffer: |bytes|::DynamicBytes = resolve_out_file_buffer(lane, has_out_file, explicit_out_file);
-        let out_file_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@out_file_buffer.run);
+        let out_file_bytes: @[u8] = |pages|::as_slice::<u8>(@out_file_buffer.run);
         let out_file_slice: @[u8] = @out_file_bytes[0..|bytes|::min_u64(out_file_buffer.length, out_file_bytes.length)];
         let parent_dir_ok: bool8 = match blocks? |fs_helpers|::ensure_parent_directory(out_file_slice) {
             |fs_helpers|::WriteOutcome::Ok -> true,
@@ -881,7 +881,7 @@ public machine run_cli(
                                 }
                         }
                 };
-                let effort_cfg_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@effort_cfg_buffer.run);
+                let effort_cfg_bytes: @[u8] = |pages|::as_slice::<u8>(@effort_cfg_buffer.run);
                 let effort_cfg_slice: @[u8] = @effort_cfg_bytes[0..|bytes|::min_u64(effort_cfg_buffer.length, effort_cfg_bytes.length)];
                 let codex_args: [@[u8]; 11] = [
                     "exec",
@@ -948,7 +948,7 @@ public machine run_cli(
             |console|::Console::write_line(@code_digits[0..code_len]);
             match blocks? |fs_helpers|::read_entire_file_exact(out_file_path, alloc_buffer(4096u64)) {
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                    let loaded_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                    let loaded_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                     let content: @[u8] = @loaded_bytes[0..|bytes|::min_u64(loaded.length, loaded_bytes.length)];
                     match |byte_obs|::valid_utf8(content) {
                         false -> {

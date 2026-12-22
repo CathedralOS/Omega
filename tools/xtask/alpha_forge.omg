@@ -7,8 +7,7 @@ use platform.omg as host_platform;
 use string_list.omg as slist;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
@@ -41,10 +40,8 @@ data PeSection [copy] {
     raw_pointer: u32;
 }
 
-domain u8::ForgeTableStorage;
-
 data TableBytes [linear] {
-    run: |run_mod|::Run<u8 in ForgeTableStorage, u8> in |run_mod|::Run::Live<u8 in ForgeTableStorage, u8>;
+    run: |pages|::PageBuffer<u8>;
     length: u64;
 }
 
@@ -69,10 +66,9 @@ machine table_allocate(
     transition rounded == 0u64 || rounded < target {
         true -> TableCreateOutcome::Failed,
         false ->
-            match |virtual_memory|::VirtualMemoryHost::try_allocate(rounded) {
-                |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> TableCreateOutcome::Failed,
-                |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                    let run: |run_mod|::Run<u8 in ForgeTableStorage, u8> in |run_mod|::Run::Live<u8 in ForgeTableStorage, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in ForgeTableStorage>(move extent);
+            match |pages|::allocate_bytes(rounded) {
+                |pages|::ZeroedAllocation::<u8>::Failed -> TableCreateOutcome::Failed,
+                |pages|::ZeroedAllocation::<u8>::Ready { storage as run } -> {
                     TableCreateOutcome::Ok { buffer: TableBytes { run: move run, length: 0u64 } }
                 }
             }
@@ -86,8 +82,7 @@ machine table_release(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let TableBytes { run as live_run, length as _ } = move buffer;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in ForgeTableStorage>(move live_run);
-    |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move live_run);
 }
 
 machine table_reserve(
@@ -109,18 +104,17 @@ machine table_reserve(
             match rounded == 0u64 || rounded < next_target {
                 true -> TableAppendOutcome::Failed { buffer: move buffer },
                 false ->
-                    match |virtual_memory|::VirtualMemoryHost::try_allocate(rounded) {
-                        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> TableAppendOutcome::Failed { buffer: move buffer },
-                        |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                            mutable next_run: |run_mod|::Run<u8 in ForgeTableStorage, u8> in |run_mod|::Run::Live<u8 in ForgeTableStorage, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in ForgeTableStorage>(move extent);
+                    match |pages|::allocate_bytes(rounded) {
+                        |pages|::ZeroedAllocation::<u8>::Failed -> TableAppendOutcome::Failed { buffer: move buffer },
+                        |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+                            mutable next_run: |pages|::PageBuffer<u8> = move storage;
                             let TableBytes { run as old_run, length as old_len } = move buffer;
                             let used: u64 = |bytes|::min_u64(old_len, old_run.count);
                             let count: u64 = |bytes|::min_u64(used, next_run.count);
-                            let next_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in ForgeTableStorage, u8>(@mutable next_run);
+                            let next_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_run);
                             let safe_copy: u64 = |bytes|::min_u64(count, next_slice.length);
                             copy_table_run(@old_run, @mutable next_slice[0..safe_copy]);
-                            let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in ForgeTableStorage>(move old_run);
-                            |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+                            |pages|::release_plain::<u8>(move old_run);
                             TableAppendOutcome::Ok { buffer: TableBytes { run: move next_run, length: count } }
                         }
                     }
@@ -129,11 +123,11 @@ machine table_reserve(
     }
 
     machine copy_table_run<'old_life, 'new_life>(
-        source_run: @'old_life |run_mod|::Run<u8 in ForgeTableStorage, u8> in |run_mod|::Run::Live<u8 in ForgeTableStorage, u8>,
+        source_run: @'old_life |pages|::PageBuffer<u8>,
         destination: @'new_life mutable [u8]
     )
         reaches none {
-        let source_slice: @'old_life [u8] = |run_mod|::Run::as_slice::<u8 in ForgeTableStorage, u8>(source_run);
+        let source_slice: @'old_life [u8] = |pages|::as_slice::<u8>(source_run);
         let copy_count: u64 = |bytes|::min_u64(destination.length, source_slice.length);
         _ = |bytes|::copy_bytes(destination, @source_slice[0..copy_count]);
     }
@@ -159,7 +153,7 @@ machine table_append_bytes(
                     let safe_len: u64 = |bytes|::min_u64(write_buffer.length, table_capacity);
                     match bytes.length <= table_capacity && safe_len <= table_capacity - bytes.length {
                         true -> {
-                            let dest: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in ForgeTableStorage, u8>(@mutable write_buffer.run);
+                            let dest: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable write_buffer.run);
                             let dest_len: u64 = dest.length;
                             match bytes.length <= dest_len && safe_len <= dest_len - bytes.length {
                                 true -> {
@@ -667,7 +661,7 @@ public machine forge_listing_bytes(
             true -> {
                 mutable mutable_img: |bytes|::DynamicBytes = move parsed_img;
                 let safe_img_len: u64 = |bytes|::min_u64(mutable_img.length, mutable_img.run.count);
-                let full_mut_img: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_img.run);
+                let full_mut_img: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mutable_img.run);
                 let safe_slice_len: u64 = |bytes|::min_u64(safe_img_len, full_mut_img.length);
                 let ok: bool8 = apply_pe_fixups(listing, @parsed_labels, @parsed_fixups, @mutable full_mut_img[0..safe_slice_len], emit_diagnostics);
                 table_release(move parsed_labels);
@@ -890,9 +884,9 @@ public machine forge_listing_bytes(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-        let raw_labels: @'labels [u8] = |run_mod|::Run::as_slice::<u8 in ForgeTableStorage, u8>(@labels_table.run);
+        let raw_labels: @'labels [u8] = |pages|::as_slice::<u8>(@labels_table.run);
         let labels_bytes: @'labels [u8] = @raw_labels[0..|bytes|::min_u64(labels_table.length, raw_labels.length)];
-        let raw_fixups: @'fixups [u8] = |run_mod|::Run::as_slice::<u8 in ForgeTableStorage, u8>(@fixups_table.run);
+        let raw_fixups: @'fixups [u8] = |pages|::as_slice::<u8>(@fixups_table.run);
         let fixups_bytes: @'fixups [u8] = @raw_fixups[0..|bytes|::min_u64(fixups_table.length, raw_fixups.length)];
         transition image.length < 64 {
             true -> fail_err("alpha forge: PE header missing", emit_diagnostics),
@@ -920,7 +914,7 @@ public machine forge_listing_bytes(
                                                         fail_err("alpha forge: section table exceeds memory budget", emit_diagnostics)
                                                     },
                                                     TableAppendOutcome::Ok { buffer as ready_sections } -> {
-                                                        let raw_sections: @[u8] = |run_mod|::Run::as_slice::<u8 in ForgeTableStorage, u8>(@ready_sections.run);
+                                                        let raw_sections: @[u8] = |pages|::as_slice::<u8>(@ready_sections.run);
                                                         let sections_slice: @[u8] = @raw_sections[0..|bytes|::min_u64(ready_sections.length, raw_sections.length)];
                                                         let fixup_total: u64 = fixups_bytes.length / FIXUP_RECORD_BYTES;
                                                         let applied: bool8 = apply_loop(
@@ -1144,7 +1138,7 @@ public machine run_cli(
         true -> arguments.count - arg_start,
         false -> 0u64
     };
-    let raw_arg_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+    let raw_arg_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
     let full_arg_text: @[u8] = @raw_arg_text[0..|bytes|::min_u64(arguments.text.length, raw_arg_text.length)];
     let span0: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, full_arg_text.length);
     let span1: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 1u64, full_arg_text.length);
@@ -1185,7 +1179,7 @@ public machine run_cli(
                         fail_release("alpha forge: invalid listing path", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
-                        let raw_listing: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_listing.run);
+                        let raw_listing: @[u8] = |pages|::as_slice::<u8>(@loaded_listing.run);
                         let listing_slice: @[u8] = @raw_listing[0..|bytes|::min_u64(loaded_listing.length, raw_listing.length)];
                         let out_res: i32 = match |bytes|::buffer_allocate(65536) {
                             |bytes|::BufferCreateOutcome::Failed -> 1,
@@ -1196,7 +1190,7 @@ public machine run_cli(
                                         1
                                     },
                                     ForgeOutcome::Ok { image as forged } -> {
-                                        let raw_forged: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@forged.run);
+                                        let raw_forged: @[u8] = |pages|::as_slice::<u8>(@forged.run);
                                         let forged_bytes: @[u8] = @raw_forged[0..|bytes|::min_u64(forged.length, raw_forged.length)];
                                         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                                         let write_res: i32 = match |bytes|::buffer_allocate(4096) {
@@ -1245,7 +1239,7 @@ public machine run_cli(
                         fail_release("alpha forge: invalid listing path", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
-                        let raw_listing: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_listing.run);
+                        let raw_listing: @[u8] = |pages|::as_slice::<u8>(@loaded_listing.run);
                         let listing_slice: @[u8] = @raw_listing[0..|bytes|::min_u64(loaded_listing.length, raw_listing.length)];
                         let check_res: i32 = match |bytes|::buffer_allocate(65536) {
                             |bytes|::BufferCreateOutcome::Failed -> 1,
@@ -1267,9 +1261,9 @@ public machine run_cli(
                                                     |fs_helpers|::BytesReadOutcome::Failed { buffer as committed_buffer } ->
                                                         fail_release("alpha forge: failed to read committed binary", move committed_buffer),
                                                     |fs_helpers|::BytesReadOutcome::Ok { buffer as committed } -> {
-                                                        let raw_forged: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@forged.run);
+                                                        let raw_forged: @[u8] = |pages|::as_slice::<u8>(@forged.run);
                                                         let forged_slice: @[u8] = @raw_forged[0..|bytes|::min_u64(forged.length, raw_forged.length)];
-                                                        let raw_committed: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@committed.run);
+                                                        let raw_committed: @[u8] = |pages|::as_slice::<u8>(@committed.run);
                                                         let committed_slice: @[u8] = @raw_committed[0..|bytes|::min_u64(committed.length, raw_committed.length)];
                                                         let code: i32 = compare_images(committed_slice, forged_slice);
                                                         |bytes|::buffer_release(move committed);

@@ -15,7 +15,7 @@ use rejection.omg;
 use wasm.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console_process/console_process.omg;
@@ -96,7 +96,7 @@ machine arena_slice<'arena>(
     arena: @'arena |page_arena|::PageArena
 ) -> @'arena [u8]
     reaches none {
-    let full: @'arena [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @'arena [u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -106,7 +106,7 @@ machine text_item_slice<'list>(
     index: u64
 ) -> @'list [u8]
     reaches none {
-    let backing: @'list [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @'list [u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, index, backing.length);
     let safe_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
     let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
@@ -9624,7 +9624,7 @@ machine verify_saved_psi_inspection(
                                 format_pair_message("saved-psi file is empty", "")
                             },
                             false -> {
-                                let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable mutable_data.run);
+                                let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mutable_data.run);
                                 let target_index: u64 = match tamper_artifact {
                                     true -> used / 2u64,
                                     false -> used - 1u64

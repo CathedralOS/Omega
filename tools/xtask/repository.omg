@@ -8,7 +8,7 @@ use platform.omg as host_platform;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fs_paths;
@@ -110,7 +110,7 @@ machine join_and_check_file(
             PathProbeOutcome::Error
         },
         |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> {
-            let raw_joined: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@joined.run);
+            let raw_joined: @[u8] = |pages|::as_slice::<u8>(@joined.run);
             let outcome: PathProbeOutcome = blocks? probe_regular_file(@raw_joined[0..|bytes|::min_u64(joined.length, raw_joined.length)]);
             |bytes|::buffer_release(move joined);
             outcome
@@ -136,7 +136,7 @@ machine join_and_check_exists(
             PathProbeOutcome::Error
         },
         |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> {
-            let raw_joined: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@joined.run);
+            let raw_joined: @[u8] = |pages|::as_slice::<u8>(@joined.run);
             let outcome: PathProbeOutcome = blocks? probe_path_exists(@raw_joined[0..|bytes|::min_u64(joined.length, raw_joined.length)]);
             |bytes|::buffer_release(move joined);
             outcome
@@ -222,7 +222,7 @@ public machine enclosing_repository(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let raw_cand: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@candidate_buffer.run);
+        let raw_cand: @[u8] = |pages|::as_slice::<u8>(@candidate_buffer.run);
         let current_slice: @[u8] = @raw_cand[0..|bytes|::min_u64(candidate_buffer.length, raw_cand.length)];
         transition blocks? check_workspace_markers(current_slice, is_win) {
             PathProbeOutcome::Present -> RepoDiscoverOutcome::Found { root_buffer: move candidate_buffer },
@@ -285,7 +285,7 @@ public machine discover_repository_from(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let raw_cwd: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cwd_buffer.run);
+        let raw_cwd: @[u8] = |pages|::as_slice::<u8>(@cwd_buffer.run);
         let cwd_slice: @[u8] = @raw_cwd[0..|bytes|::min_u64(cwd_buffer.length, raw_cwd.length)];
         transition |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> RepoDiscoverOutcome::NotFound { root_buffer: move out_storage },
@@ -296,7 +296,7 @@ public machine discover_repository_from(
                         RepoDiscoverOutcome::NotFound { root_buffer: move out_storage }
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_cwd } -> {
-                        let raw_stripped: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_cwd.run);
+                        let raw_stripped: @[u8] = |pages|::as_slice::<u8>(@ready_cwd.run);
                         let stripped_slice: @[u8] = @raw_stripped[0..|bytes|::min_u64(ready_cwd.length, raw_stripped.length)];
                         let discover_result: RepoDiscoverOutcome = blocks? enclosing_repository(stripped_slice, move out_storage);
                         |bytes|::buffer_release(move ready_cwd);
@@ -344,7 +344,7 @@ public machine run_git(
                             fail_spawn(move stdout_buffer, move stderr_buffer)
                         },
                         |execution|::PathResolveOutcome::Found { path_buffer as git_exe } -> {
-                            let raw_exe: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@git_exe.run);
+                            let raw_exe: @[u8] = |pages|::as_slice::<u8>(@git_exe.run);
                             let git_path: @[u8] = @raw_exe[0..|bytes|::min_u64(git_exe.length, raw_exe.length)];
                             let env_overrides: [@[u8]; 1] = ["GIT_TERMINAL_PROMPT=0"];
                             let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
@@ -421,7 +421,7 @@ public machine common_git_directory(
                             |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer }
                         },
                         true -> {
-                            let raw_out: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@captured_out.run);
+                            let raw_out: @[u8] = |pages|::as_slice::<u8>(@captured_out.run);
                             let span_src_1: @[u8] = @raw_out[0..|bytes|::min_u64(captured_out.length, raw_out.length)];
                             let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
                             let raw_path: @[u8] = @span_src_1[span_bounds_1.start..span_bounds_1.end];
@@ -468,7 +468,7 @@ public machine acquire_git_fetch_lock(
                     FetchLockOutcome::Failed
                 },
                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as git_dir } -> {
-                    let raw_dir: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@git_dir.run);
+                    let raw_dir: @[u8] = |pages|::as_slice::<u8>(@git_dir.run);
                     let dir_slice: @[u8] = @raw_dir[0..|bytes|::min_u64(git_dir.length, raw_dir.length)];
                     match |bytes|::buffer_allocate(4096) {
                         |bytes|::BufferCreateOutcome::Failed -> {
@@ -484,7 +484,7 @@ public machine acquire_git_fetch_lock(
                                     FetchLockOutcome::Failed
                                 },
                                 |bytes|::BufferAppendOutcome::Ok { buffer as lock_path_buffer } -> {
-                                    let raw_lock: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@lock_path_buffer.run);
+                                    let raw_lock: @[u8] = |pages|::as_slice::<u8>(@lock_path_buffer.run);
                                     let lock_path: @[u8] = @raw_lock[0..|bytes|::min_u64(lock_path_buffer.length, raw_lock.length)];
                                     let opened: |filesystem|::OpenResult = blocks? try_open_fetch_lock_file(lock_path);
                                     |bytes|::buffer_release(move lock_path_buffer);

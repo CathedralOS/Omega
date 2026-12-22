@@ -4,7 +4,7 @@
 // `worktree`, and `provenance`.
 
 use bytes.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public data DynamicStringList [linear] {
@@ -162,7 +162,7 @@ public machine list_span(
 ) -> StringSpanRange
     reaches none
     ensures result.start <= result.end && result.end <= text_length {
-    let raw_spans: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.spans.run);
+    let raw_spans: @[u8] = |pages|::as_slice::<u8>(@list.spans.run);
     let safe_spans_len: u64 = |bytes|::min_u64(list.spans.length, raw_spans.length);
     let spans_slice: @[u8] = @raw_spans[0..safe_spans_len];
     let span_offset: u64 = index *| 16u64;
@@ -191,7 +191,7 @@ public machine list_get<'list>(
     index: u64
 ) -> @'list [u8]
     reaches none {
-    let raw_text: @'list [u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.text.run);
+    let raw_text: @'list [u8] = |pages|::as_slice::<u8>(@list.text.run);
     let safe_text_len: u64 = |bytes|::min_u64(list.text.length, raw_text.length);
     let span: StringSpanRange = list_span(list, index, safe_text_len);
     @raw_text[span.start..span.end]
@@ -216,7 +216,7 @@ public machine list_contains(
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let raw_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.text.run);
+                let raw_text: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
                 let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(list.text.length, raw_text.length)];
                 let item_span: StringSpanRange = list_span(list, index, full_text.length);
                 match |bytes|::slice_equal(@full_text[item_span.start..item_span.end], needle) {
@@ -320,7 +320,7 @@ public machine list_sort_lexicographical(
         transition index == 0u64 {
             true -> {},
             false -> {
-                let list_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.text.run);
+                let list_bytes: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
                 let full_text: @[u8] = @list_bytes[0..|bytes|::min_u64(list.text.length, list_bytes.length)];
                 let prev_span: StringSpanRange = list_span(list, index - 1u64, full_text.length);
                 let cur_span: StringSpanRange = list_span(list, index, full_text.length);
@@ -342,7 +342,7 @@ public machine list_sort_lexicographical(
         right_index: u64
     )
         reaches none {
-        let spans_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable list.spans.run);
+        let spans_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable list.spans.run);
         let left_pos: u64 = left_index *| 16u64;
         let right_pos: u64 = right_index *| 16u64;
         let left_len_pos: u64 = left_pos +| 8u64;
@@ -382,7 +382,7 @@ public machine spawn_arena_from_list(
     transition list.count <= 127u64 {
         false -> false,
         true -> {
-            let raw_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.text.run);
+            let raw_text: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
             let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(list.text.length, raw_text.length)];
             copy_items(list, full_text, out_arena, 0u64, list.count)
         }

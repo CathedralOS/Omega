@@ -7,7 +7,7 @@ use runtime.omg;
 
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -89,7 +89,7 @@ public machine violation_text_contains(
     transition |runtime|::arena_copy_to_new_buffer(@violations.arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> false,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-            let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+            let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
             let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
             let matched: bool8 = bytes_contain(slice, needle);
             |byte_buffers|::buffer_release(move buffer);
@@ -219,7 +219,7 @@ public machine add_package_checked(
                             crash Trap;
                         },
                         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                            let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                            let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                             let manifest_path: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
                             let inserted: |dependencies|::PackageInsertOutcome = |dependencies|::metadata_add_package(move metadata, name, manifest_path);
                             |byte_buffers|::buffer_release(move buffer);
@@ -264,7 +264,7 @@ public machine add_dependency_checked(
                             crash Trap;
                         },
                         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                            let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                            let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                             let full_dependency_path: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
                             let updated: |dependencies|::CargoMetadataUpdateOutcome = |dependencies|::metadata_add_dependency(
                                 move metadata,
@@ -373,7 +373,7 @@ public machine create_unique_temporary_directory(
     mutable directory_buffer: |byte_buffers|::DynamicBytes = move directory_initial;
     let wrote_directory: bool8 = |byte_buffers|::buffer_write_bytes(@mutable directory_buffer, prefix);
     require_true(wrote_directory);
-    let directory_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@directory_buffer.run);
+    let directory_backing: @[u8] = |pages|::as_slice::<u8>(@directory_buffer.run);
     let directory_slice: @[u8] = @directory_backing[0..|byte_buffers|::min_u64(directory_buffer.length, directory_backing.length)];
     let directory_created: bool8 = match |byte_observation|::no_nul(directory_slice) {
         false -> false,
@@ -412,7 +412,7 @@ public machine write_relative_file(
             crash Trap;
         }
     };
-    let full_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@full_path.run);
+    let full_backing: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
     let full_slice: @[u8] = @full_backing[0..|byte_buffers|::min_u64(full_path.length, full_backing.length)];
     let parent_span: |runtime|::TextSpan = |runtime|::path_parent_separator_span(full_slice);
     let safe_parent_offset: u64 = |byte_buffers|::min_u64(parent_span.offset, full_slice.length);
@@ -485,9 +485,9 @@ public machine rename_relative_path(
             crash Trap;
         }
     };
-    let from_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@from_buffer.run);
+    let from_backing: @[u8] = |pages|::as_slice::<u8>(@from_buffer.run);
     let from_slice: @[u8] = @from_backing[0..|byte_buffers|::min_u64(from_buffer.length, from_backing.length)];
-    let to_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@to_buffer.run);
+    let to_backing: @[u8] = |pages|::as_slice::<u8>(@to_buffer.run);
     let to_slice: @[u8] = @to_backing[0..|byte_buffers|::min_u64(to_buffer.length, to_backing.length)];
     let renamed: bool8 = match |byte_observation|::no_nul(from_slice) {
         false -> false,

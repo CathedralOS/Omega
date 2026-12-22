@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
@@ -68,7 +68,7 @@ public machine main()
             transition position >= total {
                 true -> |page_arena|::TextListOpenOutcome::Ready { list: move destination_list },
                 false -> {
-                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source_list.payload.run);
+                    let backing: @[u8] = |pages|::as_slice::<u8>(@source_list.payload.run);
                     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source_list, position, backing.length);
                     let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                     let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);

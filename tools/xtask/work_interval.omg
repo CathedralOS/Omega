@@ -13,7 +13,7 @@ use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fs_paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 machine interval_file_name(
 ) -> @[u8]
@@ -72,13 +72,13 @@ machine run_git_trimmed(
                 false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move captured_out },
                 true -> {
                     mutable trimmed_buffer: |bytes|::DynamicBytes = move captured_out;
-                    let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@trimmed_buffer.run);
+                    let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@trimmed_buffer.run);
                     let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(trimmed_buffer.length, slice_raw_bytes_1.length)];
                     let span_src_1: @[u8] = slice_bytes_1;
                     let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
                     let span_slice_1: @[u8] = @span_src_1[span_bounds_1.start..span_bounds_1.end];
                     let trimmed_len: u64 = span_slice_1.length;
-                    let slice_raw_bytes_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@trimmed_buffer.run);
+                    let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@trimmed_buffer.run);
                     let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(trimmed_buffer.length, slice_raw_bytes_2.length)];
                     let leading_trim: u64 = trim_leading_offset(slice_bytes_2);
                     match leading_trim > 0u64 && trimmed_len > 0u64 {
@@ -129,7 +129,7 @@ machine run_git_trimmed(
         transition |bytes|::buffer_allocate(trimmed_length +| 1u64) {
             |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move source },
             |bytes|::BufferCreateOutcome::Ok { buffer as clean_buffer } -> {
-                let slice_raw_bytes_3: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@source.run);
+                let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@source.run);
                 let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(source.length, slice_raw_bytes_3.length)];
                 let raw_slice: @[u8] = slice_bytes_3;
                 let end_offset: u64 = |bytes|::min_u64(offset +| trimmed_length, raw_slice.length);
@@ -158,7 +158,7 @@ machine resolve_interval_file_path(
     transition blocks? run_git_trimmed(repository_root, @args[..], move path_buffer) {
         |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as dir_buffer } -> {
-            let slice_raw_bytes_4: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@dir_buffer.run);
+            let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@dir_buffer.run);
             let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(dir_buffer.length, slice_raw_bytes_4.length)];
             let dir_slice: @[u8] = slice_bytes_4;
             let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
@@ -169,7 +169,7 @@ machine resolve_interval_file_path(
                     match |bytes|::buffer_allocate(4096u64) {
                         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move dir_buffer },
                         |bytes|::BufferCreateOutcome::Ok { buffer as out_buffer } -> {
-                            let slice_raw_bytes_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@dir_buffer.run);
+                            let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@dir_buffer.run);
                             let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(dir_buffer.length, slice_raw_bytes_5.length)];
                             let joined: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(
                                 move out_buffer,
@@ -295,7 +295,7 @@ machine validate_source_commit(
                                     false
                                 },
                                 |bytes|::BufferAppendOutcome::Ok { buffer as spec_ready } -> {
-                                    let slice_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@spec_ready.run);
+                                    let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@spec_ready.run);
                                     let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(spec_ready.length, slice_raw_bytes_6.length)];
                                     let spec_slice: @[u8] = slice_bytes_6;
                                     let args: [@[u8]; 3] = ["rev-parse", "--verify", spec_slice];
@@ -308,7 +308,7 @@ machine validate_source_commit(
                                                     false
                                                 },
                                                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as resolved_buffer } -> {
-                                                    let slice_raw_bytes_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@resolved_buffer.run);
+                                                    let slice_raw_bytes_7: @[u8] = |pages|::as_slice::<u8>(@resolved_buffer.run);
                                                     let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(resolved_buffer.length, slice_raw_bytes_7.length)];
                                                     let matches: bool8 = |bytes|::slice_equal(slice_bytes_7, source_commit);
                                                     |bytes|::buffer_release(move resolved_buffer);
@@ -347,7 +347,7 @@ public machine begin(
                             IntervalBoolOutcome::Failed
                         },
                         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as commit_buffer } -> {
-                            let slice_raw_bytes_8: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@commit_buffer.run);
+                            let slice_raw_bytes_8: @[u8] = |pages|::as_slice::<u8>(@commit_buffer.run);
                             let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(commit_buffer.length, slice_raw_bytes_8.length)];
                             let commit_slice: @[u8] = slice_bytes_8;
                             let valid: bool8 = (commit_slice.length == 40u64 || commit_slice.length == 64u64) && is_ascii_hex_string(commit_slice);
@@ -396,9 +396,9 @@ public machine begin(
                                             |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
                                             |bytes|::BufferCreateOutcome::Ok { buffer as scratch_buffer } -> {
                                                 let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-                                                let slice_raw_bytes_9: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@target_path_buffer.run);
+                                                let slice_raw_bytes_9: @[u8] = |pages|::as_slice::<u8>(@target_path_buffer.run);
                                                 let slice_bytes_9: @[u8] = @slice_raw_bytes_9[0..|bytes|::min_u64(target_path_buffer.length, slice_raw_bytes_9.length)];
-                                                let slice_raw_bytes_10: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
+                                                let slice_raw_bytes_10: @[u8] = |pages|::as_slice::<u8>(@ready_json.run);
                                                 let slice_bytes_10: @[u8] = @slice_raw_bytes_10[0..|bytes|::min_u64(ready_json.length, slice_raw_bytes_10.length)];
                                                 match blocks? |fs_helpers|::atomic_write_bytes(
                                                         slice_bytes_9,
@@ -475,7 +475,7 @@ public machine clear(
                     IntervalBoolOutcome::Failed
                 },
                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ready_path } -> {
-                    let slice_raw_bytes_11: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
+                    let slice_raw_bytes_11: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                     let slice_bytes_11: @[u8] = @slice_raw_bytes_11[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_11.length)];
                     let clear_outcome: IntervalBoolOutcome = blocks? remove_path_checked(slice_bytes_11);
                     |bytes|::buffer_release(move ready_path);
@@ -524,7 +524,7 @@ public machine since_epoch(
                     let read_outcome: IntervalEpochOutcome = match |bytes|::buffer_allocate(1024u64) {
                         |bytes|::BufferCreateOutcome::Failed -> IntervalEpochOutcome::Failed,
                         |bytes|::BufferCreateOutcome::Ok { buffer as content_buffer } -> {
-                            let slice_raw_bytes_12: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
+                            let slice_raw_bytes_12: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                             let slice_bytes_12: @[u8] = @slice_raw_bytes_12[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_12.length)];
                             match blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_12, move content_buffer) {
                                 |fs_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
@@ -540,7 +540,7 @@ public machine since_epoch(
                                     IntervalEpochOutcome::Failed
                                 },
                                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                                    let slice_raw_bytes_13: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                                    let slice_raw_bytes_13: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                                     let slice_bytes_13: @[u8] = @slice_raw_bytes_13[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_13.length)];
                                     let text: @[u8] = slice_bytes_13;
                                     let parsed: IntervalEpochOutcome = blocks? parse_and_validate(repository_root, text);
@@ -586,7 +586,7 @@ public machine since_epoch(
                                         IntervalEpochOutcome::Failed
                                     },
                                     |json|::JsonStringFieldOutcome::Found { buffer as loaded_source } -> {
-                                        let slice_raw_bytes_14: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_source.run);
+                                        let slice_raw_bytes_14: @[u8] = |pages|::as_slice::<u8>(@loaded_source.run);
                                         let slice_bytes_14: @[u8] = @slice_raw_bytes_14[0..|bytes|::min_u64(loaded_source.length, slice_raw_bytes_14.length)];
                                         let valid: bool8 = blocks? validate_source_commit(repository_root, slice_bytes_14, epoch_opt.value, version_opt.value);
                                         |bytes|::buffer_release(move loaded_source);

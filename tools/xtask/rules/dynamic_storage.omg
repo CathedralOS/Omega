@@ -6,7 +6,7 @@ use bytes_core.omg as byte_helpers;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_api;
 use {system}/console_process/console_process.omg as proc_api;
@@ -110,7 +110,7 @@ public machine append_buffer_to_buffer(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let src_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.run);
+    let src_view: @[u8] = |pages|::as_slice::<u8>(@source.run);
     let safe_src_length: u64 = |byte_helpers|::min_u64(source.length, src_view.length);
     |byte_helpers|::buffer_append_bytes(move destination, @src_view[0..safe_src_length])
 }
@@ -256,7 +256,7 @@ public machine u64_list_get(
     index: u64
 ) -> u64
     reaches none {
-    let storage_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@list.storage.run);
+    let storage_bytes: @[u8] = |pages|::as_slice::<u8>(@list.storage.run);
     let safe_length: u64 = |byte_helpers|::min_u64(list.storage.length, storage_bytes.length);
     let source_bytes: @[u8] = @storage_bytes[0..safe_length];
     let byte_offset: u64 = index *| 8;
@@ -274,7 +274,7 @@ public machine u64_list_set(
     reaches none {
     let stored_length: u64 = list.storage.length;
     let count_now: u64 = list.count;
-    let source_bytes: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable list.storage.run);
+    let source_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable list.storage.run);
     let used_length: u64 = |byte_helpers|::min_u64(stored_length, source_bytes.length);
     let byte_offset: u64 = index *| 8;
     transition index < count_now && used_length <= source_bytes.length && used_length >= 8 && byte_offset <= used_length - 8 && source_bytes.length >= 8
@@ -371,7 +371,7 @@ public machine string_list_push_buffer(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let item_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@item.run);
+    let item_view: @[u8] = |pages|::as_slice::<u8>(@item.run);
     let safe_item_length: u64 = |byte_helpers|::min_u64(item.length, item_view.length);
     string_list_push(move list, @item_view[0..safe_item_length])
 }
@@ -383,7 +383,7 @@ public machine string_list_span(
 ) -> |byte_helpers|::ByteSpan
     reaches none
     ensures result.start <= result.end_offset && result.end_offset <= max_text_length {
-    let spans_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@list.spans.run);
+    let spans_view: @[u8] = |pages|::as_slice::<u8>(@list.spans.run);
     let safe_spans_length: u64 = |byte_helpers|::min_u64(list.spans.length, spans_view.length);
     let span_slice: @[u8] = @spans_view[0..safe_spans_length];
     let safe_text_length: u64 = |byte_helpers|::min_u64(list.text.length, max_text_length);
@@ -409,7 +409,7 @@ public machine string_list_item_equal(
     target: @[u8]
 ) -> bool8
     reaches none {
-    let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@list.text.run);
+    let text_view: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
     let span: |byte_helpers|::ByteSpan = string_list_span(list, index, text_view.length);
     |byte_helpers|::slice_equal(@text_view[span.start..span.end_offset], target)
 }
@@ -475,7 +475,7 @@ public machine string_list_sort_lex(
     let sorted_spans: |byte_helpers|::DynamicBytes = match count <= 1 {
         true -> move spans,
         false -> {
-            let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@text.run);
+            let text_view: @[u8] = |pages|::as_slice::<u8>(@text.run);
             let safe_text_length: u64 = |byte_helpers|::min_u64(text.length, text_view.length);
             sort_spans_nonempty(@text_view[0..safe_text_length], move spans, count)
         }
@@ -491,7 +491,7 @@ public machine string_list_sort_lex(
         reaches none {
         mutable mut_spans: |byte_helpers|::DynamicBytes = move spans;
         let spans_length: u64 = mut_spans.length;
-        let spans_bytes: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable mut_spans.run);
+        let spans_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mut_spans.run);
         let spans_used: u64 = |byte_helpers|::min_u64(spans_length, spans_bytes.length);
         heapify(text_slice, spans_bytes, spans_used, count, count / 2);
         sort_down(text_slice, spans_bytes, spans_used, count);
@@ -623,7 +623,7 @@ machine write_zero_u64_buckets(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let needed_bytes: u64 = bucket_count *| 8;
-    let source_bytes: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable buckets_storage.run);
+    let source_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buckets_storage.run);
     transition needed_bytes <= source_bytes.length {
         false -> false,
         true -> {
@@ -733,7 +733,7 @@ public machine string_map_span(
 ) -> |byte_helpers|::ByteSpan
     reaches none
     ensures result.start <= result.end_offset && result.end_offset <= max_text_length {
-    let entries_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@map.entries.run);
+    let entries_view: @[u8] = |pages|::as_slice::<u8>(@map.entries.run);
     let safe_entries_length: u64 = |byte_helpers|::min_u64(map.entries.length, entries_view.length);
     let entries_slice: @[u8] = @entries_view[0..safe_entries_length];
     let safe_text_length: u64 = |byte_helpers|::min_u64(map.text.length, max_text_length);
@@ -758,7 +758,7 @@ public machine string_map_value(
     entry_index: u64
 ) -> u64
     reaches none {
-    let entries_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@map.entries.run);
+    let entries_view: @[u8] = |pages|::as_slice::<u8>(@map.entries.run);
     let safe_entries_length: u64 = |byte_helpers|::min_u64(map.entries.length, entries_view.length);
     let entries_slice: @[u8] = @entries_view[0..safe_entries_length];
     let byte_offset: u64 = entry_index *| 32;
@@ -847,9 +847,9 @@ public machine string_map_lookup(
         false -> {
             let key_hash: u64 = fnv1a_hash(key);
             let start_slot: u64 = key_hash % map.bucket_count;
-            let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@map.text.run);
-            let entries_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@map.entries.run);
-            let buckets_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@map.buckets.run);
+            let text_view: @[u8] = |pages|::as_slice::<u8>(@map.text.run);
+            let entries_view: @[u8] = |pages|::as_slice::<u8>(@map.entries.run);
+            let buckets_view: @[u8] = |pages|::as_slice::<u8>(@map.buckets.run);
             let safe_text_length: u64 = |byte_helpers|::min_u64(map.text.length, text_view.length);
             let safe_entries_length: u64 = |byte_helpers|::min_u64(map.entries.length, entries_view.length);
             let safe_buckets_length: u64 = |byte_helpers|::min_u64(map.buckets.length, buckets_view.length);
@@ -906,7 +906,7 @@ machine map_rehash(
                     StringMapOutcome::Failed
                 },
                 true -> {
-                    let entries_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@entries.run);
+                    let entries_view: @[u8] = |pages|::as_slice::<u8>(@entries.run);
                     let safe_entries_length: u64 = |byte_helpers|::min_u64(entries.length, entries_view.length);
                     let entries_ro: @[u8] = @entries_view[0..safe_entries_length];
                     let final_buckets: |byte_helpers|::DynamicBytes = reinsert_all(entries_ro, move mut_buckets, new_bucket_count, 0, count);
@@ -933,7 +933,7 @@ machine map_rehash(
         reaches none {
         mutable mutable_bytes_storage: |byte_helpers|::DynamicBytes = move buckets_storage;
         let length_now: u64 = mutable_bytes_storage.length;
-        let source_bytes: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable mutable_bytes_storage.run);
+        let source_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mutable_bytes_storage.run);
         let used: u64 = |byte_helpers|::min_u64(length_now, source_bytes.length);
         let bucket_offset: u64 = slot *| 8;
         match slot < bucket_count && used <= source_bytes.length && used >= 8 && bucket_offset <= used - 8 && source_bytes.length >= 8 && bucket_offset <= source_bytes.length - 8 {
@@ -963,7 +963,7 @@ machine map_rehash(
                     false -> move buckets_storage,
                     true -> {
                         let entry_hash: u64 = |byte_obs|::load_u64_le(entries_slice, hash_offset);
-                        let buckets_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@buckets_storage.run);
+                        let buckets_view: @[u8] = |pages|::as_slice::<u8>(@buckets_storage.run);
                         let safe_buckets_length: u64 = |byte_helpers|::min_u64(buckets_storage.length, buckets_view.length);
                         let slot: u64 = find_empty_slot(@buckets_view[0..safe_buckets_length], bucket_count, entry_hash % bucket_count, bucket_count);
                         store_bucket_u64(move buckets_storage, slot, bucket_count, entry_index +| 1)
@@ -1055,9 +1055,9 @@ public machine string_map_insert_or_set(
         };
         let slot: u64 = match mut_map.bucket_count > 0 {
             true -> {
-                let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mut_map.text.run);
-                let entries_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mut_map.entries.run);
-                let buckets_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mut_map.buckets.run);
+                let text_view: @[u8] = |pages|::as_slice::<u8>(@mut_map.text.run);
+                let entries_view: @[u8] = |pages|::as_slice::<u8>(@mut_map.entries.run);
+                let buckets_view: @[u8] = |pages|::as_slice::<u8>(@mut_map.buckets.run);
                 let safe_text_length: u64 = |byte_helpers|::min_u64(mut_map.text.length, text_view.length);
                 let safe_entries_length: u64 = |byte_helpers|::min_u64(mut_map.entries.length, entries_view.length);
                 let safe_buckets_length: u64 = |byte_helpers|::min_u64(mut_map.buckets.length, buckets_view.length);
@@ -1078,7 +1078,7 @@ public machine string_map_insert_or_set(
         transition slot < mut_map.bucket_count {
             false -> MapInsertOutcome::Failed { map: move mut_map },
             true -> {
-                let buckets_ro_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mut_map.buckets.run);
+                let buckets_ro_view: @[u8] = |pages|::as_slice::<u8>(@mut_map.buckets.run);
                 let safe_buckets_ro_length: u64 = |byte_helpers|::min_u64(mut_map.buckets.length, buckets_ro_view.length);
                 let buckets_ro: @[u8] = @buckets_ro_view[0..safe_buckets_ro_length];
                 let bucket_offset: u64 = slot *| 8;
@@ -1092,7 +1092,7 @@ public machine string_map_insert_or_set(
                         let entry_offset: u64 = entry_index *| 32;
                         let val_offset: u64 = entry_offset +| 24;
                         let entries_len_now: u64 = mut_map.entries.length;
-                        let entries_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable mut_map.entries.run);
+                        let entries_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mut_map.entries.run);
                         let entries_used: u64 = |byte_helpers|::min_u64(entries_len_now, entries_mut.length);
                         let previous: u64 = match entries_used <= entries_mut.length && entries_used >= 32 && entry_offset <= entries_used - 32
                                 && val_offset <= entries_used - 8 && entries_mut.length >= 8 && val_offset <= entries_mut.length - 8 {
@@ -1138,7 +1138,7 @@ public machine string_map_insert_or_set(
                                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as next_entries } -> {
                                         mutable next_buckets: |byte_helpers|::DynamicBytes = move buckets;
                                         let next_buckets_length: u64 = next_buckets.length;
-                                        let buckets_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable next_buckets.run);
+                                        let buckets_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_buckets.run);
                                         let buckets_used: u64 = |byte_helpers|::min_u64(next_buckets_length, buckets_mut.length);
                                         match buckets_used <= buckets_mut.length && buckets_used >= 8 && bucket_offset <= buckets_used - 8 && buckets_mut.length >= 8
                                                 && bucket_offset <= buckets_mut.length - 8 {
@@ -1279,8 +1279,8 @@ public machine string_map_sorted_indices(
         let sorted_storage: |byte_helpers|::DynamicBytes = match count <= 1 {
             true -> move storage,
             false -> {
-                let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@map.text.run);
-                let entries_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@map.entries.run);
+                let text_view: @[u8] = |pages|::as_slice::<u8>(@map.text.run);
+                let entries_view: @[u8] = |pages|::as_slice::<u8>(@map.entries.run);
                 let safe_text_length: u64 = |byte_helpers|::min_u64(map.text.length, text_view.length);
                 let safe_entries_length: u64 = |byte_helpers|::min_u64(map.entries.length, entries_view.length);
                 sort_indices_nonempty(@text_view[0..safe_text_length], @entries_view[0..safe_entries_length], move storage, count)
@@ -1299,7 +1299,7 @@ public machine string_map_sorted_indices(
         reaches none {
         mutable mut_storage: |byte_helpers|::DynamicBytes = move storage;
         let indices_length: u64 = mut_storage.length;
-        let source_bytes: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable mut_storage.run);
+        let source_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mut_storage.run);
         let used: u64 = |byte_helpers|::min_u64(indices_length, source_bytes.length);
         heapify(text_slice, entries_slice, source_bytes, used, count, count / 2);
         sort_down(text_slice, entries_slice, source_bytes, used, count);
@@ -1509,7 +1509,7 @@ public machine read_entire_file_exact(
                         match |byte_helpers|::build_win32_extended_path(path) {
                             |byte_helpers|::BufferCreateOutcome::Failed -> -1,
                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                                let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                                let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                                 let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
                                 let length_result: i64 = blocks? query_length(@ext_view[0..safe_ext_length]);
                                 |byte_helpers|::buffer_release(move extent_storage);
@@ -1551,7 +1551,7 @@ public machine read_entire_file_exact(
                         match |byte_helpers|::build_win32_extended_path(path) {
                             |byte_helpers|::BufferCreateOutcome::Failed -> |fs_api|::OpenResult::Error { kind: |fs_api|::ErrorKind::Other },
                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                                let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                                let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                                 let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
                                 let open_outcome: |fs_api|::OpenResult = blocks? open_direct(@ext_view[0..safe_ext_length]);
                                 |byte_helpers|::buffer_release(move extent_storage);
@@ -1590,7 +1590,7 @@ public machine read_entire_file_exact(
     ) -> ReadChunkOutcome
         blocks?
         reaches |fs_auth|::FilesystemContentRead {
-        let slice_view: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable buffer.run);
+        let slice_view: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let capacity_bytes: u64 = slice_view.length;
         transition used >= capacity_bytes {
             true -> ReadChunkOutcome { status: ReadChunkStatus::Failed, count: 0 },
@@ -1676,7 +1676,7 @@ public machine write_entire_file(
                     match |byte_helpers|::build_win32_extended_path(path) {
                         |byte_helpers|::BufferCreateOutcome::Failed -> false,
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                            let extent_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                            let extent_bytes: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                             let safe_extent_length: u64 = |byte_helpers|::min_u64(extent_storage.length, extent_bytes.length);
                             let wrote: bool8 = blocks? write_slice_path(@extent_bytes[0..safe_extent_length], content);
                             |byte_helpers|::buffer_release(move extent_storage);
@@ -1762,7 +1762,7 @@ public machine is_regular_file_checked(
                     match |byte_helpers|::build_win32_extended_path(path) {
                         |byte_helpers|::BufferCreateOutcome::Failed -> false,
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                            let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                            let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                             let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
                             let ok: bool8 = blocks? check_file(@ext_view[0..safe_ext_length]);
                             |byte_helpers|::buffer_release(move extent_storage);
@@ -1804,7 +1804,7 @@ public machine is_directory_checked(
                     match |byte_helpers|::build_win32_extended_path(path) {
                         |byte_helpers|::BufferCreateOutcome::Failed -> false,
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                            let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                            let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                             let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
                             let ok: bool8 = blocks? check_dir(@ext_view[0..safe_ext_length]);
                             |byte_helpers|::buffer_release(move extent_storage);
@@ -1846,7 +1846,7 @@ public machine open_dir_checked(
                     match |byte_helpers|::build_win32_extended_path(dir_path) {
                         |byte_helpers|::BufferCreateOutcome::Failed -> |fs_api|::OpenDirResult::Error { kind: |fs_api|::ErrorKind::Other },
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                            let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                            let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                             let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
                             let open_dir_outcome: |fs_api|::OpenDirResult = blocks? open_directory_direct(@ext_view[0..safe_ext_length]);
                             |byte_helpers|::buffer_release(move extent_storage);
@@ -1933,7 +1933,7 @@ public machine collect_all_cli_arguments(
         mutable mutable_bytes_storage: |byte_helpers|::DynamicBytes = move scratch;
         let result: |args_api|::ArgumentRead = |args_api|::ProcessArgumentReader::read_argument(
             index,
-            |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable mutable_bytes_storage.run)
+            |pages|::as_mut_slice::<u8>(@mutable mutable_bytes_storage.run)
         );
         transition result {
             |args_api|::ArgumentRead::End -> {
@@ -2044,7 +2044,7 @@ public machine run_command_unlimited(
     ) -> PipeChunkOutcome
         blocks?
         reaches none {
-        let source_bytes: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable buffer.run);
+        let source_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let capacity_bytes: u64 = source_bytes.length;
         transition used < capacity_bytes {
             false -> PipeChunkOutcome { status: 2, count: 0 },
@@ -2215,7 +2215,7 @@ public machine read_env_unlimited(
     mutable mut_storage: |byte_helpers|::DynamicBytes = move storage;
     let read_outcome: |args_api|::EnvironmentRead = |args_api|::ProcessEnvironmentReader::read_variable(
         name,
-        |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable mut_storage.run)
+        |pages|::as_mut_slice::<u8>(@mutable mut_storage.run)
     );
     transition read_outcome {
         |args_api|::EnvironmentRead::Ok { length } -> {
@@ -2265,7 +2265,7 @@ public machine resolve_program_in_path(
                             PathResolveOutcome::NotFound { path_buffer: move path_buffer }
                         },
                         FileReadOutcome::Ok { buffer as loaded_env } -> {
-                            let env_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@loaded_env.run);
+                            let env_view: @[u8] = |pages|::as_slice::<u8>(@loaded_env.run);
                             let safe_env_length: u64 = |byte_helpers|::min_u64(loaded_env.length, env_view.length);
                             let env_slice: @[u8] = @env_view[0..safe_env_length];
                             let has_semicolon: bool8 = match |byte_helpers|::find_byte_from(env_slice, 59, 0) {
@@ -2299,7 +2299,7 @@ public machine resolve_program_in_path(
             |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
         };
-        let direct_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@direct.run);
+        let direct_view: @[u8] = |pages|::as_slice::<u8>(@direct.run);
         let safe_direct_length: u64 = |byte_helpers|::min_u64(direct.length, direct_view.length);
         match blocks? is_regular_file_checked(@direct_view[0..safe_direct_length]) {
             true -> PathResolveOutcome::Found { path_buffer: move direct },
@@ -2384,7 +2384,7 @@ public machine resolve_program_in_path(
                     |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
                 }
         };
-        let full_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_joined.run);
+        let full_view: @[u8] = |pages|::as_slice::<u8>(@full_joined.run);
         let safe_full_length: u64 = |byte_helpers|::min_u64(full_joined.length, full_view.length);
         match blocks? is_regular_file_checked(@full_view[0..safe_full_length]) {
             true -> PathResolveOutcome::Found { path_buffer: move full_joined },
@@ -2419,7 +2419,7 @@ public machine run_git_unlimited(
                             fail_spawn(move stdout_buffer, move stderr_buffer)
                         },
                         PathResolveOutcome::Found { path_buffer as git_exe } -> {
-                            let git_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@git_exe.run);
+                            let git_view: @[u8] = |pages|::as_slice::<u8>(@git_exe.run);
                             let safe_git_length: u64 = |byte_helpers|::min_u64(git_exe.length, git_view.length);
                             let git_path: @[u8] = @git_view[0..safe_git_length];
                             let env_overrides: [@[u8]; 1] = ["GIT_TERMINAL_PROMPT=0"];
@@ -2515,7 +2515,7 @@ public machine collect_files_tree(
                 }
             },
             true -> {
-                let pending_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pending_dirs.text.run);
+                let pending_text: @[u8] = |pages|::as_slice::<u8>(@pending_dirs.text.run);
                 let current_span: |byte_helpers|::ByteSpan = string_list_span(@pending_dirs, dir_cursor, pending_text.length);
                 let current_dir: @[u8] = @pending_text[current_span.start..current_span.end_offset];
                 match |byte_obs|::no_nul(current_dir) {
@@ -2594,7 +2594,7 @@ public machine collect_files_tree(
                                                                 CollectFilesOutcome::Failed { files: move files, errors: move errors }
                                                             },
                                                             |byte_helpers|::BufferAppendOutcome::Ok { buffer as owned_dir_buffer } -> {
-                                                                let owned_dir_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@owned_dir_buffer.run);
+                                                                let owned_dir_view: @[u8] = |pages|::as_slice::<u8>(@owned_dir_buffer.run);
                                                                 let safe_owned_length: u64 = |byte_helpers|::min_u64(
                                                                     owned_dir_buffer.length,
                                                                     owned_dir_view.length
@@ -2737,7 +2737,7 @@ public machine collect_files_tree(
                     cargo_toml_count: cargo_count
                 },
             true -> {
-                let sorted_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@sorted_names.text.run);
+                let sorted_text: @[u8] = |pages|::as_slice::<u8>(@sorted_names.text.run);
                 let tagged_span: |byte_helpers|::ByteSpan = string_list_span(sorted_names, index, sorted_text.length);
                 let tagged: @[u8] = @sorted_text[tagged_span.start..tagged_span.end_offset];
                 match tagged.length <= 1 {
@@ -2779,7 +2779,7 @@ public machine collect_files_tree(
                                                 ClassifyEntriesOutcome::Failed { dirs: move dirs, files: move files }
                                             },
                                             |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                                                let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
+                                                let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                                                 let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                                                 let full_path: @[u8] = @joined_view[0..safe_joined_length];
                                                 let is_dir: bool8 = match tag == 68 {

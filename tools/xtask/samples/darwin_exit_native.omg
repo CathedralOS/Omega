@@ -2,8 +2,7 @@ use darwin_exit.omg;
 use foundation/host_io.omg;
 use foundation/page_arena.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/calling/calling.omg;
@@ -430,7 +429,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                                                 false
                                             },
                                             |page_arena|::ArenaGrowOutcome::Ready { arena as ready_json } -> {
-                                                let json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_json.run);
+                                                let json_full: @[u8] = |pages|::as_slice::<u8>(@ready_json.run);
                                                 let json_used: u64 = |page_arena|::minimum_u64(ready_json.used_bytes, json_full.length);
                                                 let wrote: bool8 = blocks? |host_io|::write_file_exact(record_path, @json_full[0..json_used]);
                                                 |page_arena|::arena_close(move ready_json);
@@ -465,17 +464,16 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                     },
                     false -> {
                         let stack_bytes: u64 = DARWIN_SIGSTKSZ + (write_fd as u64) + 4096u64;
-                        match |virtual_memory|::VirtualMemoryHost::try_allocate(stack_bytes) {
-                            |virtual_memory|::VirtualMemoryResult::Failed { code as _allocation_error } -> {
+                        match |pages|::allocate_bytes(stack_bytes) {
+                            |pages|::ZeroedAllocation::<u8>::Failed -> {
                                 _ = DarwinSignalLibc::close_fd(read_fd);
                                 _ = DarwinSignalLibc::close_fd(write_fd);
                                 |darwin_exit|::DarwinObserveOutcome::Failed
                             },
-                            |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                                mutable signal_stack_run: |run|::Run<u8 in |page_arena|::ArenaBacking, u8> in |run|::Run::Live<u8 in |page_arena|::ArenaBacking, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in |page_arena|::ArenaBacking>(move extent);
+                            |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+                                mutable signal_stack_run: |pages|::PageBuffer<u8> = move storage;
                                 let outcome: |darwin_exit|::DarwinObserveOutcome = setup_and_wait(cstr_arena, read_fd, write_fd, @mutable signal_stack_run);
-                                let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in |page_arena|::ArenaBacking>(move signal_stack_run);
-                                |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+                                |pages|::release_plain::<u8>(move signal_stack_run);
                                 _ = DarwinSignalLibc::close_fd(read_fd);
                                 _ = DarwinSignalLibc::close_fd(write_fd);
                                 outcome
@@ -491,7 +489,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         cstr_arena: @mutable |page_arena|::PageArena,
         read_fd: i32,
         write_fd: i32,
-        signal_stack_run: @mutable |run|::Run<u8 in |page_arena|::ArenaBacking, u8> in |run|::Run::Live<u8 in |page_arena|::ArenaBacking, u8>
+        signal_stack_run: @mutable |pages|::PageBuffer<u8>
     ) -> |darwin_exit|::DarwinObserveOutcome
         requires write_fd >= 0i32
         terminates?
@@ -506,7 +504,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         transition cloexec_read_status != 0i32 || cloexec_write_status != 0i32 || nonblock_status != 0i32 {
             true -> |darwin_exit|::DarwinObserveOutcome::Failed,
             false -> {
-                let signal_stack_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(signal_stack_run);
+                let signal_stack_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(signal_stack_run);
                 let signal_stack_addr: u64 = DarwinSliceAddressHost::address_of(signal_stack_slice);
                 mutable next_altstack: [u8; 24];
                 mutable previous_altstack: [u8; 24];
@@ -575,7 +573,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
     ) -> |darwin_exit|::DarwinObserveOutcome
         terminates?
         reaches |program_launch|::ProgramLaunch {
-        let path_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable cstr_arena.run);
+        let path_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable cstr_arena.run);
         let path_addr: u64 = DarwinSliceAddressHost::address_of(path_mut);
         let child_pid: i32 = DarwinSignalLibc::fork_child();
         transition child_pid < 0i32 {

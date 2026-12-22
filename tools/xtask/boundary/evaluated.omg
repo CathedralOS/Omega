@@ -20,7 +20,7 @@ use subsystems.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
@@ -219,7 +219,7 @@ public machine options_parse(
                         release_error_buffer("failed to read option entry")
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as argument_bytes } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@argument_bytes.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@argument_bytes.run);
                         let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(argument_bytes.length, backing_bytes.length)];
                         let is_flag: bool8 = slice.length > 0u64 && slice[0] == 45u8;
                         match is_flag {
@@ -333,7 +333,7 @@ public machine options_parse(
                         release_error_buffer("failed to read option flag")
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as flag_bytes } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@flag_bytes.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@flag_bytes.run);
                         let flag: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(flag_bytes.length, backing_bytes.length)];
                         match |byte_buffers|::slice_equal(flag, "--") {
                             true -> {
@@ -452,7 +452,7 @@ public machine options_parse(
                 release_error_buffer("failed to copy target option")
             },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as target_buffer } -> {
-                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@target_buffer.run);
+                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@target_buffer.run);
                 let target_slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(target_buffer.length, backing_bytes.length)];
                 match is_valid_target_profile(target_slice) {
                     false -> {
@@ -559,7 +559,7 @@ public machine options_parse(
                         release_error_buffer("failed to read trailing build argument")
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as argument_bytes } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@argument_bytes.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@argument_bytes.run);
                         let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(argument_bytes.length, backing_bytes.length)];
                         let EvaluatedOptions {
                             entries_arena,
@@ -737,7 +737,7 @@ machine normalize_canonical_forward_slashes(
         transition destination.length > 1u64 {
             false -> {},
             true -> {
-                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@destination.run);
+                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@destination.run);
                 let safe_length: u64 = |byte_buffers|::min_u64(destination.length, backing_bytes.length);
                 match safe_length > 1u64 && backing_bytes[safe_length - 1u64] == 47u8 {
                     true -> {
@@ -764,7 +764,7 @@ machine resolve_omega_executable(
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as environment_initial } ->
             match |runtime|::read_env_to_buffer("OMEGA_BIN", move environment_initial) {
                 |runtime|::EnvReadOutcome::Ok { buffer as environment_buffer } -> {
-                    let environment_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@environment_buffer.run);
+                    let environment_bytes: @[u8] = |pages|::as_slice::<u8>(@environment_buffer.run);
                     let environment_slice: @[u8] = @environment_bytes[0..|byte_buffers|::min_u64(environment_buffer.length, environment_bytes.length)];
                     match environment_slice.length > 0u64 && blocks? |runtime|::path_exists(environment_slice) {
                         true -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move environment_buffer },
@@ -831,7 +831,7 @@ machine resolve_omega_executable(
                         |byte_buffers|::BufferCreateOutcome::Failed
                     },
                     |byte_buffers|::BufferReuseOutcome::Ok { buffer as path_ready } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_ready.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_ready.run);
                         let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(path_ready.length, backing_bytes.length)];
                         match blocks? |runtime|::path_exists(slice) {
                             true -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move path_ready },
@@ -905,7 +905,7 @@ public machine resolve_temporary_directory(
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } ->
                 match |runtime|::read_env_to_buffer(variable_name, move buffer) {
                     |runtime|::EnvReadOutcome::Ok { buffer as value_buffer } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@value_buffer.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
                         match value_buffer.length > 0u64 && backing_bytes.length > 0u64 {
                             true -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move value_buffer },
                             false -> {
@@ -1113,7 +1113,7 @@ machine unescape_tsv_into_arena(
                     |runtime|::TextArenaPushOutcome::Failed { arena: move arena }
                 },
                 true -> {
-                    let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@decoded.run);
+                    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@decoded.run);
                     let pushed: |runtime|::TextArenaPushOutcome = |runtime|::arena_push_bytes(
                         move arena,
                         @backing_bytes[0..|byte_buffers|::min_u64(decoded.length, backing_bytes.length)]
@@ -1442,7 +1442,7 @@ public machine audit_closure(
                 let has_name: u64 = |runtime|::record_list_get_u64(@state.nodes, node_index, NODE_HAS_NAME);
                 let name_offset: u64 = |runtime|::record_list_get_u64(@state.nodes, node_index, NODE_NAME_OFFSET);
                 let name_length: u64 = |runtime|::record_list_get_u64(@state.nodes, node_index, NODE_NAME_LENGTH);
-                let base_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@state.arena.storage.head.run);
+                let base_slice: @[u8] = |pages|::as_slice::<u8>(@state.arena.storage.head.run);
                 let dir_end: u64 = dir_offset +| dir_length;
                 let dir_slice: @[u8] = match dir_end <= base_slice.length && dir_offset <= dir_end {
                     true -> @base_slice[dir_offset..dir_end],
@@ -1535,7 +1535,7 @@ public machine audit_closure(
                         let dir_length: u64 = |runtime|::record_list_get_u64(@state.nodes, node_index, NODE_DIR_LENGTH);
                         let name_offset: u64 = |runtime|::record_list_get_u64(@state.nodes, node_index, NODE_NAME_OFFSET);
                         let name_length: u64 = |runtime|::record_list_get_u64(@state.nodes, node_index, NODE_NAME_LENGTH);
-                        let base_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@state.arena.storage.head.run);
+                        let base_slice: @[u8] = |pages|::as_slice::<u8>(@state.arena.storage.head.run);
                         let dir_slice: @[u8] = safe_slice(base_slice, dir_offset, dir_length);
                         let name_slice: @[u8] = safe_slice(base_slice, name_offset, name_length);
                         match push_module_from_dir(move graph_after_edges, dir_slice, name_slice, path_start, path_count) {
@@ -1603,7 +1603,7 @@ public machine audit_closure(
                         };
                         let dir_offset: u64 = |runtime|::record_list_get_u64(@state.nodes, target, NODE_DIR_OFFSET);
                         let dir_length: u64 = |runtime|::record_list_get_u64(@state.nodes, target, NODE_DIR_LENGTH);
-                        let base_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@state.arena.storage.head.run);
+                        let base_slice: @[u8] = |pages|::as_slice::<u8>(@state.arena.storage.head.run);
                         let dir_slice: @[u8] = safe_slice(base_slice, dir_offset, dir_length);
                         let already_present: bool8 = has_duplicate_target_dir(state, caller_index, edge_index, dir_slice);
                         match already_present {
@@ -1665,7 +1665,7 @@ public machine audit_closure(
                             let prev_target: u64 = |runtime|::record_list_get_u64(@state.edges, scan_index, EDGE_TARGET);
                             let dir_offset: u64 = |runtime|::record_list_get_u64(@state.nodes, prev_target, NODE_DIR_OFFSET);
                             let dir_length: u64 = |runtime|::record_list_get_u64(@state.nodes, prev_target, NODE_DIR_LENGTH);
-                            let base_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@state.arena.storage.head.run);
+                            let base_slice: @[u8] = |pages|::as_slice::<u8>(@state.arena.storage.head.run);
                             let prev_dir: @[u8] = safe_slice(base_slice, dir_offset, dir_length);
                             match |byte_buffers|::slice_equal(prev_dir, candidate_dir) {
                                 true -> true,
@@ -1701,7 +1701,7 @@ public machine audit_closure(
                                 |source_graph|::SourceGraphPushOutcome::Failed { graph: move graph }
                             },
                             true -> {
-                                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@module_path_buffer.run);
+                                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@module_path_buffer.run);
                                 let pushed: |source_graph|::SourceGraphPushOutcome = |source_graph|::source_graph_push_empty_module_with_paths(
                                     move graph,
                                     @backing_bytes[0..|byte_buffers|::min_u64(module_path_buffer.length, backing_bytes.length)],
@@ -1721,7 +1721,7 @@ public machine audit_closure(
                                 |source_graph|::SourceGraphPushOutcome::Failed { graph: move graph }
                             },
                             true -> {
-                                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@module_path_buffer.run);
+                                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@module_path_buffer.run);
                                 let pushed: |source_graph|::SourceGraphPushOutcome = |source_graph|::source_graph_push_empty_module_with_paths(
                                     move graph,
                                     @backing_bytes[0..|byte_buffers|::min_u64(module_path_buffer.length, backing_bytes.length)],
@@ -1751,7 +1751,7 @@ public machine audit_closure(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let base_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@state.arena.storage.head.run);
+        let base_slice: @[u8] = |pages|::as_slice::<u8>(@state.arena.storage.head.run);
         let target_offset: u64 = |runtime|::record_list_get_u64(@state.nodes, state.validation_target_node, NODE_DIR_OFFSET);
         let target_length: u64 = |runtime|::record_list_get_u64(@state.nodes, state.validation_target_node, NODE_DIR_LENGTH);
         let target_dir: @[u8] = safe_slice(base_slice, target_offset, target_length);
@@ -1887,7 +1887,7 @@ public machine audit_closure(
             false -> saw_subsystem,
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
-                let base_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let base_slice: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
                 let file_end: u64 = file_span.offset +| file_span.length;
                 let file_slice: @[u8] = match file_end <= base_slice.length && file_span.offset <= file_end {
                     true -> @base_slice[file_span.offset..file_end],
@@ -1964,7 +1964,7 @@ machine push_prefixed_violation(
                     |dependencies|::ViolationListOutcome::Failed { list: move violations }
                 },
                 true -> {
-                    let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@line_buffer.run);
+                    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@line_buffer.run);
                     let outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                         move violations,
                         @backing_bytes[0..|byte_buffers|::min_u64(line_buffer.length, backing_bytes.length)]
@@ -2037,7 +2037,7 @@ machine transfer_target_violations(
                 match |runtime|::arena_copy_to_new_buffer(arena, item_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move all_violations },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                         let text: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
                         let next_outcome: |dependencies|::ViolationListOutcome = push_prefixed_violation(
                             move all_violations,
@@ -2341,7 +2341,7 @@ public machine validate_entry_paths(
                 match |runtime|::arena_copy_to_new_buffer(@options.entries_arena, |runtime|::span_list_get(@options.entries_spans, entry_index)) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> EntryValidationOutcome::Failed,
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as entry_bytes } -> {
-                        let entry_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@entry_bytes.run);
+                        let entry_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@entry_bytes.run);
                         let entry_slice: @[u8] = @entry_backing_bytes[0..|byte_buffers|::min_u64(entry_bytes.length, entry_backing_bytes.length)];
                         match resolve_entry_candidate_path(canonical_root_native, entry_slice, is_windows) {
                             |byte_buffers|::BufferCreateOutcome::Failed -> {
@@ -2349,7 +2349,7 @@ public machine validate_entry_paths(
                                 EntryValidationOutcome::Failed
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as joined_buffer } -> {
-                                let joined_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@joined_buffer.run);
+                                let joined_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@joined_buffer.run);
                                 let joined_slice: @[u8] = @joined_backing_bytes[0..|byte_buffers|::min_u64(joined_buffer.length, joined_backing_bytes.length)];
                                 match blocks? |runtime|::path_exists(joined_slice) {
                                     false -> {
@@ -2368,7 +2368,7 @@ public machine validate_entry_paths(
                                                 validation_error
                                             },
                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as canonical_buffer } -> {
-                                                let chunk_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_buffer.run);
+                                                let chunk_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@canonical_buffer.run);
                                                 let canonical_slice: @[u8] = @chunk_backing_bytes[0..|byte_buffers|::min_u64(canonical_buffer.length, chunk_backing_bytes.length)];
                                                 let normalized_ok: bool8 = normalize_entry_and_check(canonical_root_slash, canonical_slice);
                                                 |byte_buffers|::buffer_release(move canonical_buffer);
@@ -2451,7 +2451,7 @@ public machine validate_entry_paths(
         slash_buffer: @|byte_buffers|::DynamicBytes
     ) -> bool8
         reaches none {
-        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@slash_buffer.run);
+        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@slash_buffer.run);
         let entry_slash: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(slash_buffer.length, backing_bytes.length)];
         let subsystems_suffix: @[u8] = "/source/subsystems/";
         let suffix_slice: @[u8] = safe_slice(entry_slash, canonical_root_slash.length, subsystems_suffix.length);
@@ -2484,7 +2484,7 @@ public machine create_batch_file_with_tag_in_directory(
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as file_name_init } -> {
             mutable file_name_buffer: |byte_buffers|::DynamicBytes = move file_name_init;
             _ = |byte_buffers|::buffer_write_joined3(@mutable file_name_buffer, "omega-boundary-batch-", @tag_digits[0..tag_length], ".txt");
-            let name_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@file_name_buffer.run);
+            let name_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@file_name_buffer.run);
             let name_text_slice: @[u8] = @name_backing_bytes[0..|byte_buffers|::min_u64(file_name_buffer.length, name_backing_bytes.length)];
             match |byte_buffers|::buffer_allocate(temporary_directory_slice.length +| name_text_slice.length +| 8u64) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> {
@@ -2542,9 +2542,9 @@ public machine create_batch_file_with_tag_in_directory(
                                 |byte_buffers|::BufferCreateOutcome::Failed
                             },
                             |runtime|::TextArenaCreateOutcome::Ok { arena as flat_arena } -> {
-                                let contents_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@flat_arena.storage.head.run);
+                                let contents_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@flat_arena.storage.head.run);
                                 let contents_slice: @[u8] = @contents_backing_bytes[0..|byte_buffers|::min_u64(flat_arena.storage.length, contents_backing_bytes.length)];
-                                let path_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@batch_path.run);
+                                let path_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@batch_path.run);
                                 let batch_path_slice: @[u8] = @path_backing_bytes[0..|byte_buffers|::min_u64(batch_path.length, path_backing_bytes.length)];
                                 let write_succeeded: bool8 = blocks? write_all_checked(batch_path_slice, contents_slice);
                                 |runtime|::arena_release(move flat_arena);
@@ -2598,7 +2598,7 @@ public machine create_batch_file_with_tag_in_directory(
         transition options.has_target {
             false -> append_hosted_flag(options, move arena),
             true -> {
-                let target_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@options.target_name.run);
+                let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.target_name.run);
                 let target_slice: @[u8] = @target_backing_bytes[0..|byte_buffers|::min_u64(options.target_name.length, target_backing_bytes.length)];
                 match |runtime|::arena_push_bytes(move arena, "--target\n") {
                     |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
@@ -2644,7 +2644,7 @@ public machine create_batch_file_with_tag_in_directory(
         transition options.has_profile {
             false -> append_build_arguments_tail(options, move arena),
             true -> {
-                let profile_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@options.profile_name.run);
+                let profile_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.profile_name.run);
                 let profile_slice: @[u8] = @profile_backing_bytes[0..|byte_buffers|::min_u64(options.profile_name.length, profile_backing_bytes.length)];
                 match |runtime|::arena_push_bytes(move arena, "--profile\n") {
                     |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
@@ -2710,7 +2710,7 @@ public machine create_batch_file_with_tag_in_directory(
                 match |runtime|::arena_copy_to_new_buffer(source_arena, |runtime|::span_list_get(source_spans, cursor)) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> |runtime|::TextArenaPushOutcome::Failed { arena: move arena },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                         let pushed: |runtime|::TextArenaPushOutcome = append_escaped_batch_line(
                             move arena,
                             @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)]
@@ -2741,7 +2741,7 @@ public machine create_batch_file(
     transition blocks? resolve_temporary_directory() {
         |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as temporary_directory } -> {
-            let target_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+            let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
             let temporary_directory_slice: @[u8] = @target_backing_bytes[0..|byte_buffers|::min_u64(temporary_directory.length, target_backing_bytes.length)];
             let tick_value: u64 = |time_host|::TimeHost::monotonic_ticks();
             let outcome: |byte_buffers|::BufferCreateOutcome = blocks? create_batch_file_with_tag_in_directory(
@@ -3024,8 +3024,8 @@ public machine process_tsv_output(
                                                                         make_tsv_operational_error("failed to unescape entry error fields", move all_violations)
                                                                     },
                                                                     true -> {
-                                                                        let display_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@display_work_buffer.run);
-                                                                        let reason_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@reason_work_buffer.run);
+                                                                        let display_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@display_work_buffer.run);
+                                                                        let reason_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@reason_work_buffer.run);
                                                                         let display_slice: @[u8] = @display_backing_bytes[0..|byte_buffers|::min_u64(display_work_buffer.length, display_backing_bytes.length)];
                                                                         let reason_slice: @[u8] = @reason_backing_bytes[0..|byte_buffers|::min_u64(reason_work_buffer.length, reason_backing_bytes.length)];
                                                                         let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined3(
@@ -3205,8 +3205,8 @@ public machine process_tsv_output(
                                         make_tsv_operational_error("failed to unescape subject error", move all_violations)
                                     },
                                     true -> {
-                                        let subject_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@subject_buffer.run);
-                                        let error_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_work_buffer.run);
+                                        let subject_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
+                                        let error_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@error_work_buffer.run);
                                         let subject_slice: @[u8] = @subject_backing_bytes[0..|byte_buffers|::min_u64(subject_buffer.length, subject_backing_bytes.length)];
                                         let error_slice: @[u8] = @error_backing_bytes[0..|byte_buffers|::min_u64(error_work_buffer.length, error_backing_bytes.length)];
                                         let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined3(
@@ -3488,7 +3488,7 @@ public machine process_tsv_output(
                                                 make_tsv_operational_error("failed to unescape target error", move all_violations)
                                             },
                                             true -> {
-                                                let error_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_work_buffer.run);
+                                                let error_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@error_work_buffer.run);
                                                 let error_slice: @[u8] = @error_backing_bytes[0..|byte_buffers|::min_u64(error_work_buffer.length, error_backing_bytes.length)];
                                                 let next_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                                                     move target_violations,
@@ -3533,8 +3533,8 @@ public machine process_tsv_output(
                     false ->
                         match |byte_buffers|::slice_equal(tag, "TARGET_END") {
                             true -> {
-                                let subject_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@subject_buffer.run);
-                                let target_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@target_buffer.run);
+                                let subject_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
+                                let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@target_buffer.run);
                                 let subject_slice: @[u8] = @subject_backing_bytes[0..|byte_buffers|::min_u64(subject_buffer.length, subject_backing_bytes.length)];
                                 let target_slice_view: @[u8] = @target_backing_bytes[0..|byte_buffers|::min_u64(target_buffer.length, target_backing_bytes.length)];
                                 match has_target_error {
@@ -3714,7 +3714,7 @@ public machine process_tsv_output(
                                             |byte_buffers|::BufferCreateOutcome::Failed ->
                                                 |dependencies|::violations_push(move target_violations_after, "evaluated closure audit failed"),
                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as reason_buffer } -> {
-                                                let reason_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@reason_buffer.run);
+                                                let reason_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@reason_buffer.run);
                                                 let reason_slice: @[u8] = @reason_backing_bytes[0..|byte_buffers|::min_u64(reason_buffer.length, reason_backing_bytes.length)];
                                                 let pushed_inner: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                                                     move target_violations_after,
@@ -3947,7 +3947,7 @@ public machine process_tsv_output(
                                                                                 )
                                                                             },
                                                                             true -> {
-                                                                                let error_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_work_buffer.run);
+                                                                                let error_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@error_work_buffer.run);
                                                                                 let error_slice: @[u8] = @error_backing_bytes[0..|byte_buffers|::min_u64(error_work_buffer.length, error_backing_bytes.length)];
                                                                                 let next_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                                                                                     move target_violations,
@@ -4256,7 +4256,7 @@ public machine evaluate_options(
             1u64
         },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as canonical_native_root_buffer } -> {
-            let native_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_native_root_buffer.run);
+            let native_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@canonical_native_root_buffer.run);
             let native_slice: @[u8] = @native_backing_bytes[0..|byte_buffers|::min_u64(canonical_native_root_buffer.length, native_backing_bytes.length)];
             match |byte_buffers|::buffer_allocate(native_slice.length +| 4u64) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> {
@@ -4267,7 +4267,7 @@ public machine evaluate_options(
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as slash_init } -> {
                     mutable slash_work: |byte_buffers|::DynamicBytes = move slash_init;
                     let normalized_ok: bool8 = normalize_canonical_forward_slashes(native_slice, @mutable slash_work);
-                    let slash_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@slash_work.run);
+                    let slash_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@slash_work.run);
                     let slash_slice: @[u8] = @slash_backing_bytes[0..|byte_buffers|::min_u64(slash_work.length, slash_backing_bytes.length)];
                     match normalized_ok {
                         false -> {
@@ -4279,7 +4279,7 @@ public machine evaluate_options(
                         true -> {
                             match blocks? validate_entry_paths(native_slice, slash_slice, options) {
                                 EntryValidationOutcome::Invalid { message as entry_error_buffer } -> {
-                                    let error_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@entry_error_buffer.run);
+                                    let error_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@entry_error_buffer.run);
                                     emit_evaluated_failure_prefix(@error_backing_bytes[0..|byte_buffers|::min_u64(entry_error_buffer.length, error_backing_bytes.length)]);
                                     |byte_buffers|::buffer_release(move entry_error_buffer);
                                     |byte_buffers|::buffer_release(move slash_work);
@@ -4375,9 +4375,9 @@ public machine evaluate_options(
                                 1u64
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                                let executable_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@executable_buffer.run);
+                                let executable_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@executable_buffer.run);
                                 let executable_slice: @[u8] = @executable_backing_bytes[0..|byte_buffers|::min_u64(executable_buffer.length, executable_backing_bytes.length)];
-                                let batch_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@batch_path.run);
+                                let batch_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@batch_path.run);
                                 let batch_slice: @[u8] = @batch_backing_bytes[0..|byte_buffers|::min_u64(batch_path.length, batch_backing_bytes.length)];
                                 let command_arguments: [@[u8]; 4] = ["packages", "graph", "--batch-file", batch_slice];
                                 let command_output: |runtime|::UnboundedCommandOutput = blocks? |runtime|::run_command_unbounded(
@@ -4400,7 +4400,7 @@ public machine evaluate_options(
                                     },
                                     true -> {
                                         |byte_buffers|::buffer_release(move stderr);
-                                        let stdout_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@stdout.run);
+                                        let stdout_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@stdout.run);
                                         let stdout_slice: @[u8] = @stdout_backing_bytes[0..|byte_buffers|::min_u64(stdout.length, stdout_backing_bytes.length)];
                                         let parse_outcome: BatchParseResult = process_tsv_output(
                                             stdout_slice,
@@ -4451,7 +4451,7 @@ public machine evaluate_options(
                 1u64
             },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as message_buffer } -> {
-                let message_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@message_buffer.run);
+                let message_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@message_buffer.run);
                 emit_evaluated_failure_prefix(@message_backing_bytes[0..|byte_buffers|::min_u64(message_buffer.length, message_backing_bytes.length)]);
                 |byte_buffers|::buffer_release(move message_buffer);
                 1u64
@@ -4464,7 +4464,7 @@ public machine evaluate_options(
     )
         blocks?
         reaches |filesystem_authority|::FilesystemNamespaceMutation {
-        let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@batch_path.run);
+        let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@batch_path.run);
         let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(batch_path.length, backing_bytes.length)];
         blocks? remove_file_checked(slice);
     }
@@ -4483,7 +4483,7 @@ public machine evaluate_options(
                 1u64
             },
             false -> {
-                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@stderr.run);
+                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@stderr.run);
                 let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(stderr.length, backing_bytes.length)];
                 let line_end: u64 = parse_tsv_end_cursor(slice, 0u64);
                 let first_line: @[u8] = trim_cr(slice, 0u64, line_end);
@@ -4580,7 +4580,7 @@ public machine finish_evaluated_audit(
                         |byte_buffers|::BufferCreateOutcome::Failed ->
                             match arena.storage.slab_count == 0u64 {
                                 true -> {
-                                    let arena_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+                                    let arena_backing: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
                                     let bounded_end: u64 = |byte_buffers|::min_u64(span.offset +| span.length, arena_backing.length);
                                     match span.offset <= bounded_end {
                                         true -> emit_violation_line(entry_index, @arena_backing[span.offset..bounded_end]),
@@ -4590,7 +4590,7 @@ public machine finish_evaluated_audit(
                                 false -> emit_violation_line(entry_index, "unable to allocate violation line buffer")
                             },
                         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                            let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                            let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                             emit_violation_line(entry_index, @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)]);
                             |byte_buffers|::buffer_release(move buffer);
                         }
@@ -4630,7 +4630,7 @@ public machine check_evaluated_arguments(
             match move message {
                 |byte_buffers|::BufferCreateOutcome::Failed -> emit_option_failure_prefix("option parsing failed"),
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as message_buffer } -> {
-                    let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@message_buffer.run);
+                    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@message_buffer.run);
                     emit_option_failure_prefix(@backing_bytes[0..|byte_buffers|::min_u64(message_buffer.length, backing_bytes.length)]);
                     |byte_buffers|::buffer_release(move message_buffer);
                 }
@@ -4659,7 +4659,7 @@ public machine check_evaluated_slice(
             match move message {
                 |byte_buffers|::BufferCreateOutcome::Failed -> emit_option_failure_prefix("option parsing failed"),
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as message_buffer } -> {
-                    let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@message_buffer.run);
+                    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@message_buffer.run);
                     emit_option_failure_prefix(@backing_bytes[0..|byte_buffers|::min_u64(message_buffer.length, backing_bytes.length)]);
                     |byte_buffers|::buffer_release(move message_buffer);
                 }

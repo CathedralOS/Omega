@@ -3,7 +3,7 @@ use gate.omg;
 use pillars.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -145,7 +145,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -155,7 +155,7 @@ machine list_slice_at(
     slot_index: u64
 ) -> @[u8]
     reaches none {
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
     let bounded_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
     let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
@@ -262,7 +262,7 @@ machine find_extra_option(
 ) -> @[u8]
     reaches none {
     let pair_count: u64 = |page_arena|::text_list_count(extra_key_values) / 2u64;
-    let empty_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@extra_key_values.payload.run);
+    let empty_backing: @[u8] = |pages|::as_slice::<u8>(@extra_key_values.payload.run);
     step_reverse(extra_key_values, option_key, pair_count, @empty_backing[0..0])
 
     machine step_reverse(
@@ -2231,10 +2231,10 @@ public machine validate_host_json_bytes(
                 match kind == |json_codec|::JSON_OBJECT {
                     false -> false,
                     true -> {
-                        let nodes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+                        let nodes_full: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
                         let nodes_used: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, nodes_full.length);
                         let node_table: @[u8] = @nodes_full[0..nodes_used];
-                        let edges_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+                        let edges_full: @[u8] = |pages|::as_slice::<u8>(@document.edges.run);
                         let edges_used: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, edges_full.length);
                         let edge_table: @[u8] = @edges_full[0..edges_used];
                         let node_offset: u64 = stages_node *% 24u64;
@@ -7703,7 +7703,7 @@ public machine run_bench_cli(
                 target_id: @[u8]
             ) -> @[u8]
                 reaches none {
-                let empty_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@values.payload.run);
+                let empty_backing: @[u8] = |pages|::as_slice::<u8>(@values.payload.run);
                 search_backwards(
                     app_ids,
                     values,
@@ -7788,7 +7788,7 @@ public machine run_bench_cli(
                 override_slot: u64
             ) -> @[u8]
                 reaches none {
-                let empty_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@values.payload.run);
+                let empty_backing: @[u8] = |pages|::as_slice::<u8>(@values.payload.run);
                 let empty_slice: @[u8] = @empty_backing[0..0];
                 transition override_slot == 0u64 {
                     true -> empty_slice,

@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -154,7 +154,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -164,7 +164,7 @@ machine list_slice_at(
     slot_index: u64
 ) -> @[u8]
     reaches none {
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
     let bounded_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
     let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
@@ -2059,7 +2059,7 @@ public machine sort_u64_arena_and_summarize(
     count: u64
 ) -> SampleWallStats
     reaches none {
-    let full_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable samples_arena.run);
+    let full_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable samples_arena.run);
     let used: u64 = |page_arena|::minimum_u64(samples_arena.used_bytes, full_slice.length);
     sort_u64_words_range_and_summarize(full_slice, 0u64, used, count)
 }
@@ -2686,7 +2686,7 @@ public machine run_apps_benchmark(
     ) -> @[u8]
         reaches none {
         let count: u64 = |page_arena|::text_list_count(extra_key_values);
-        let empty_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@extra_key_values.payload.run);
+        let empty_backing: @[u8] = |pages|::as_slice::<u8>(@extra_key_values.payload.run);
         scan_pairs(extra_key_values, app_id, 0u64, count, @empty_backing[0..0])
 
         machine scan_pairs(
@@ -4374,7 +4374,7 @@ public machine run_apps_benchmark(
                 word: u64
             )
                 reaches none {
-                let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable matrix.run);
+                let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable matrix.run);
                 match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
                     true -> |page_arena|::write_u64_le_at(slice, byte_offset, word),
                     false -> {}
@@ -4461,7 +4461,7 @@ public machine run_apps_benchmark(
             sample_count: u64
         ) -> u64
             reaches none {
-            let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable matrix.run);
+            let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable matrix.run);
             let needed: u64 = safe_mul_u64(sample_count, 8u64);
             transition sample_count == 0u64 || row_byte_offset > slice.length || needed > slice.length - row_byte_offset {
                 true -> 0u64,

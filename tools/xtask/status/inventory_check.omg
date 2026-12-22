@@ -1,5 +1,5 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/discovery.omg;
 use {xtask_samples}/foundation/byte_text.omg;
@@ -428,7 +428,7 @@ public machine validate_features_catalog(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let document_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+        let document_bytes: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
         let area_bytes: @[u8] = slice_json_node(document, area_node, document_bytes);
         let name_bytes: @[u8] = slice_json_node(document, name_node, document_bytes);
         let rust_bytes: @[u8] = slice_json_node(document, rust_node, document_bytes);
@@ -502,7 +502,7 @@ public machine validate_features_catalog(
                                 SpecCheckOutcome::OutOfMemory
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
-                                let joined_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                                let joined_bytes: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                                 let joined_length: u64 = |page_arena|::minimum_u64(joined.used_bytes, joined_bytes.length);
                                 let is_file: bool8 = blocks? |host_io|::path_is_file(@joined_bytes[0..joined_length]);
                                 |page_arena|::arena_close(move joined);
@@ -595,7 +595,7 @@ public machine emit_inventory_json(
     ) -> @'list [u8]
         reaches none {
         let total: u64 = |page_arena|::text_list_count(list);
-        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+        let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
         transition position < total {
             false -> @backing[0..0],
             true -> {
@@ -631,7 +631,7 @@ public machine emit_inventory_json(
         slot_index: u64
     ) -> u64
         reaches none {
-        let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+        let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
         let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
         let byte_offset: u64 = safe_slot * 8u64;
         transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -646,7 +646,7 @@ public machine emit_inventory_json(
         number_value: u64
     )
         reaches none {
-        let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+        let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
         let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
         let byte_offset: u64 = safe_slot * 8u64;
         match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -957,7 +957,7 @@ public machine report_covers_inventory(
         transition position >= total_count {
             true -> true,
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@canonical.rel_paths.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@canonical.rel_paths.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(@canonical.rel_paths, position, backing.length);
                 let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);

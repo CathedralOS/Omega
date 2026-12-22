@@ -12,7 +12,7 @@ use ratchets.omg as ratchet;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_api;
 use {system}/filesystem/filesystem.omg as fs_api;
@@ -151,7 +151,7 @@ machine list_any_contains(
     transition position < list.count {
         false -> false,
         true -> {
-            let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@list.text.run);
+            let text_view: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
             let item_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(list, position, text_view.length);
             let item: @[u8] = @text_view[item_span.start..item_span.end_offset];
             match |byte_helpers|::find_subslice_from(item, needle, 0) {
@@ -173,7 +173,7 @@ machine list_any_contains_both(
     transition position < list.count {
         false -> false,
         true -> {
-            let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@list.text.run);
+            let text_view: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
             let item_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(list, position, text_view.length);
             let item: @[u8] = @text_view[item_span.start..item_span.end_offset];
             let has1: bool8 = match |byte_helpers|::find_subslice_from(item, needle1, 0) {
@@ -463,7 +463,7 @@ public machine test_anticheat_and_masking_edge_cases()
         "fn borrows<'a>(value: &'a str) -> &'a str { let r\xC3\xA9sum\xC3\xA9 = '\xF0\x9F\xA6\x80'; value }",
         make_bytes("")
     );
-    let masked_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@masked.run);
+    let masked_view: @[u8] = |pages|::as_slice::<u8>(@masked.run);
     let masked_slice: @[u8] = @masked_view[0..|byte_helpers|::min_u64(masked.length, masked_view.length)];
     require_true(contains_subslice(masked_slice, "fn borrows<'a>(value: &'a str) -> &'a str"));
     require_true(contains_subslice(masked_slice, "r\xC3\xA9sum\xC3\xA9"));
@@ -527,7 +527,7 @@ machine read_temp_root(
         mutable mut_storage: |byte_helpers|::DynamicBytes = move storage;
         let outcome: |args_api|::EnvironmentRead = |args_api|::ProcessEnvironmentReader::read_variable(
             name,
-            |run_mod|::Run::as_mut_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mutable mut_storage.run)
+            |pages|::as_mut_slice::<u8>(@mutable mut_storage.run)
         );
         transition outcome {
             |args_api|::EnvironmentRead::Ok { length } -> {
@@ -560,7 +560,7 @@ machine create_scratch_dir(
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let temp_root: |byte_helpers|::DynamicBytes = read_temp_root();
     let ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
-    let temp_root_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@temp_root.run);
+    let temp_root_view: @[u8] = |pages|::as_slice::<u8>(@temp_root.run);
     let path0: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(
             make_bytes(""),
             @temp_root_view[0..|byte_helpers|::min_u64(temp_root.length, temp_root_view.length)],
@@ -574,7 +574,7 @@ machine create_scratch_dir(
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
     };
-    let dir_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@path.run);
+    let dir_path_view: @[u8] = |pages|::as_slice::<u8>(@path.run);
     let dir_slice: @[u8] = @dir_path_view[0..|byte_helpers|::min_u64(path.length, dir_path_view.length)];
     blocks? create_dir_all_checked(dir_slice);
     move path
@@ -607,7 +607,7 @@ machine write_rel_file(
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
     };
-    let full_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+    let full_path_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
     let path_slice: @[u8] = @full_path_view[0..|byte_helpers|::min_u64(full_path.length, full_path_view.length)];
     let dir_ok: bool8 = match blocks? |byte_helpers|::ensure_parent_directory(path_slice) {
         |byte_helpers|::WriteOutcome::Ok -> true,
@@ -661,7 +661,7 @@ machine remove_tree(
                         match |byte_helpers|::build_win32_extended_path(path) {
                             |byte_helpers|::BufferCreateOutcome::Failed -> {},
                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                                let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                                let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                                 let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
                                 blocks? remove_file_direct(@ext_view[0..safe_ext_length]);
                                 |byte_helpers|::buffer_release(move extent_storage);
@@ -702,7 +702,7 @@ machine remove_tree(
                         match |byte_helpers|::build_win32_extended_path(path) {
                             |byte_helpers|::BufferCreateOutcome::Failed -> {},
                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                                let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
+                                let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                                 let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
                                 blocks? remove_directory_direct(@ext_view[0..safe_ext_length]);
                                 |byte_helpers|::buffer_release(move extent_storage);
@@ -739,10 +739,10 @@ machine remove_tree(
         transition cursor < dir_queue.count {
             false -> move dir_queue,
             true -> {
-                let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@dir_queue.text.run);
+                let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
                 let cur_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@dir_queue, cursor, text_view.length);
                 let current_buffer: |byte_helpers|::DynamicBytes = make_bytes(@text_view[cur_span.start..cur_span.end_offset]);
-                let current_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@current_buffer.run);
+                let current_view: @[u8] = |pages|::as_slice::<u8>(@current_buffer.run);
                 let current_slice: @[u8] = @current_view[0..|byte_helpers|::min_u64(current_buffer.length, current_view.length)];
                 let next_queue: |dyn|::StringList = match blocks? open_dir_checked(current_slice) {
                     |fs_api|::OpenDirResult::Error { kind as _ } -> move dir_queue,
@@ -783,7 +783,7 @@ machine remove_tree(
                             |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
                             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
                         };
-                        let child_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@child_path.run);
+                        let child_view: @[u8] = |pages|::as_slice::<u8>(@child_path.run);
                         let child_slice: @[u8] = @child_view[0..|byte_helpers|::min_u64(child_path.length, child_view.length)];
                         let pushed_queue: |dyn|::StringList = match entry.is_dir {
                             true -> push_string_item(move dir_queue, child_slice),
@@ -814,7 +814,7 @@ machine remove_tree(
             false -> {},
             true -> {
                 let target_index: u64 = remaining - 1;
-                let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@dir_queue.text.run);
+                let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
                 let target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(dir_queue, target_index, text_view.length);
                 let target_slice: @[u8] = @text_view[target_span.start..target_span.end_offset];
                 blocks? remove_dir_checked(target_slice);
@@ -840,7 +840,7 @@ machine run_git_checked(
             crash Trap;
         },
         true -> {
-            let stdout_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@git_result.stdout.run);
+            let stdout_view: @[u8] = |pages|::as_slice::<u8>(@git_result.stdout.run);
             let stdout_slice: @[u8] = @stdout_view[0..|byte_helpers|::min_u64(git_result.stdout.length, stdout_view.length)];
             let trimmed_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(stdout_slice);
             let trimmed: |byte_helpers|::DynamicBytes = make_bytes(@stdout_slice[trimmed_span.start..trimmed_span.end_offset]);
@@ -859,7 +859,7 @@ machine init_scratch_git_repo(
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let scratch: |byte_helpers|::DynamicBytes = blocks? create_scratch_dir(prefix);
-    let scratch_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@scratch.run);
+    let scratch_view: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
     let root: @[u8] = @scratch_view[0..|byte_helpers|::min_u64(scratch.length, scratch_view.length)];
     let init_args: [@[u8]; 4] = ["init", "--quiet", "-b", "main"];
     |byte_helpers|::buffer_release(blocks? run_git_checked(root, @init_args[..]));
@@ -921,7 +921,7 @@ public machine test_interior_state_scan_reports_an_unreadable_configured_root()
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let scratch: |byte_helpers|::DynamicBytes = blocks? create_scratch_dir("omega-interior-state-");
-    let scratch_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@scratch.run);
+    let scratch_view: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
     let root: @[u8] = @scratch_view[0..|byte_helpers|::min_u64(scratch.length, scratch_view.length)];
     let missing: |dyn|::StringList = blocks? |ratchet|::checking_interior_state_violations(root, new_list());
     require_eq_u64(missing.count, 3);
@@ -967,7 +967,7 @@ public machine test_workspace_crate_count_ratchet_allows_shrinking_and_refuses_g
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let scratch: |byte_helpers|::DynamicBytes = blocks? create_scratch_dir("omega-crate-count-");
-    let scratch_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@scratch.run);
+    let scratch_view: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
     let root: @[u8] = @scratch_view[0..|byte_helpers|::min_u64(scratch.length, scratch_view.length)];
     require_true(blocks? write_rel_file(root, "source-rust/crate-a/Cargo.toml", "[package]\nname = \"a\"\n"));
     require_true(blocks? write_rel_file(root, "source-rust/crate-b/Cargo.toml", "[package]\nname = \"b\"\n"));
@@ -1022,7 +1022,7 @@ public machine test_ratchets_and_live_checks_match_repo_baselines()
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let root_bytes: |byte_helpers|::DynamicBytes = blocks? discover_live_root();
-    let root_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@root_bytes.run);
+    let root_view: @[u8] = |pages|::as_slice::<u8>(@root_bytes.run);
     let root: @[u8] = @root_view[0..|byte_helpers|::min_u64(root_bytes.length, root_view.length)];
 
     let ids: |dyn|::StringMap = match blocks? |ratchet|::semantic_id_names(root) {
@@ -1059,7 +1059,7 @@ public machine test_ratchets_and_live_checks_match_repo_baselines()
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
     };
-    let agents_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@agents_path.run);
+    let agents_path_view: @[u8] = |pages|::as_slice::<u8>(@agents_path.run);
     let agents_text: |byte_helpers|::DynamicBytes = match blocks? |dyn|::read_entire_file_exact(
             @agents_path_view[0..|byte_helpers|::min_u64(agents_path.length, agents_path_view.length)],
             make_bytes("")
@@ -1068,7 +1068,7 @@ public machine test_ratchets_and_live_checks_match_repo_baselines()
         |dyn|::FileReadOutcome::Failed { buffer as failed } -> move failed
     };
     |byte_helpers|::buffer_release(move agents_path);
-    let agents_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@agents_text.run);
+    let agents_text_view: @[u8] = |pages|::as_slice::<u8>(@agents_text.run);
     let allowed: |dyn|::StringMap = |meta|::parse_lanes(@agents_text_view[0..|byte_helpers|::min_u64(agents_text.length, agents_text_view.length)], new_map());
     |byte_helpers|::buffer_release(move agents_text);
     let ok_subj: |dyn|::StringList = |meta|::subject_violations("tools: port repository checks to rust", @allowed, new_list());
@@ -1097,7 +1097,7 @@ public machine test_pr_scope_and_audit_diff_in_scratch_git_repo()
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let scratch: |byte_helpers|::DynamicBytes = blocks? init_scratch_git_repo("omega-audit-diff-");
-    let scratch_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@scratch.run);
+    let scratch_view: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
     let root: @[u8] = @scratch_view[0..|byte_helpers|::min_u64(scratch.length, scratch_view.length)];
 
     let base_rev: |byte_helpers|::DynamicBytes = blocks? scratch_commit_one(root, "source-rust/shared.rs", "fn a() {}\n");
@@ -1126,7 +1126,7 @@ public machine test_pr_scope_and_audit_diff_in_scratch_git_repo()
             crash Trap;
         }
     };
-    let packet_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@packet_bytes.run);
+    let packet_view: @[u8] = |pages|::as_slice::<u8>(@packet_bytes.run);
     let packet_slice: @[u8] = @packet_view[0..|byte_helpers|::min_u64(packet_bytes.length, packet_view.length)];
     require_true(contains_subslice(packet_slice, "STALE / COLLISION RISK"));
     require_true(contains_subslice(packet_slice, "- `source-rust/shared.rs`"));
@@ -1178,7 +1178,7 @@ machine string_maps_equal(
         transition entry_slot < left.count {
             false -> true,
             true -> {
-                let left_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@left.text.run);
+                let left_view: @[u8] = |pages|::as_slice::<u8>(@left.text.run);
                 let span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(left, entry_slot, left_view.length);
                 let key: @[u8] = @left_view[span.start..span.end_offset];
                 let left_value: u64 = |dyn|::string_map_value(left, entry_slot);
@@ -1223,7 +1223,7 @@ machine verify_all_ratchet_baselines(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
             };
-            let base_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_path.run);
+            let base_path_view: @[u8] = |pages|::as_slice::<u8>(@base_path.run);
             let base_text: |byte_helpers|::DynamicBytes = match blocks? |dyn|::read_entire_file_exact(
                     @base_path_view[0..|byte_helpers|::min_u64(base_path.length, base_path_view.length)],
                     make_bytes("")
@@ -1232,7 +1232,7 @@ machine verify_all_ratchet_baselines(
                 |dyn|::FileReadOutcome::Failed { buffer as failed } -> move failed
             };
             |byte_helpers|::buffer_release(move base_path);
-            let base_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_text.run);
+            let base_text_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
             let baseline_map: |dyn|::StringMap = |ratchet|::read_baseline(
                 @base_text_view[0..|byte_helpers|::min_u64(base_text.length, base_text_view.length)],
                 new_map()
@@ -1279,7 +1279,7 @@ machine verify_live_dangling_baseline(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
             };
-            let base_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_path.run);
+            let base_path_view: @[u8] = |pages|::as_slice::<u8>(@base_path.run);
             let base_text: |byte_helpers|::DynamicBytes = match blocks? |dyn|::read_entire_file_exact(
                     @base_path_view[0..|byte_helpers|::min_u64(base_path.length, base_path_view.length)],
                     make_bytes("")
@@ -1288,7 +1288,7 @@ machine verify_live_dangling_baseline(
                 |dyn|::FileReadOutcome::Failed { buffer as failed } -> move failed
             };
             |byte_helpers|::buffer_release(move base_path);
-            let base_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_text.run);
+            let base_text_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
             let dangling_base: |dyn|::StringMap = |board|::read_dangling_baseline(
                 @base_text_view[0..|byte_helpers|::min_u64(base_text.length, base_text_view.length)],
                 new_map()
@@ -1316,7 +1316,7 @@ machine verify_live_dangling_baseline(
             |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
         };
-        let bp_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@board_path.run);
+        let bp_view: @[u8] = |pages|::as_slice::<u8>(@board_path.run);
         let text: |byte_helpers|::DynamicBytes = match blocks? |dyn|::read_entire_file_exact(
                 @bp_view[0..|byte_helpers|::min_u64(board_path.length, bp_view.length)],
                 make_bytes("")
@@ -1366,14 +1366,14 @@ public machine test_long_win32_workspace_root_246_chars_succeeds()
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let scratch: |byte_helpers|::DynamicBytes = blocks? create_scratch_dir("omega-long-root-");
-    let scratch_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@scratch.run);
+    let scratch_view: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
     let scratch_root: @[u8] = @scratch_view[0..|byte_helpers|::min_u64(scratch.length, scratch_view.length)];
     let deep_rel: @[u8] = "a123456789012345678901234567890/b123456789012345678901234567890/c123456789012345678901234567890/d123456789012345678901234567890/e123456789012345678901234567890/f123456789012345678901234567890/g123456789012345678901234567890/workspace";
     let deep_root_bytes: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(make_bytes(""), scratch_root, deep_rel) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
     };
-    let deep_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@deep_root_bytes.run);
+    let deep_view: @[u8] = |pages|::as_slice::<u8>(@deep_root_bytes.run);
     let deep_root: @[u8] = @deep_view[0..|byte_helpers|::min_u64(deep_root_bytes.length, deep_view.length)];
     require_true(deep_root.length >= 246);
     require_true(blocks? write_rel_file(deep_root, "source-rust/crate-a/Cargo.toml", "[package]\nname = \"a\"\n"));
