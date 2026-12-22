@@ -19,23 +19,31 @@
     (if (lt sum -2147483648) (+ sum 4294967296)
       (epsilon_evaluator_signed_i32 sum))))
 
-; Both inputs are unsigned. Consume two bits at a time and add only
-; the weights present on both sides. The last place is at most 2^30,
-; so advancing it to 2^32 fits Delta Int even for two full words.
-(def epsilon_evaluator_intersection ((left Int) (right Int)
-  (place Int) (result Int)) Int
-  (if (eq left 0) result
-    (if (eq right 0) result
-      (let low Int (if (% left 2) (if (% right 2) (+ result place) result) result)
-        (epsilon_evaluator_intersection (/ left 4) (/ right 4) (* place 4)
-          (if (lt (% left 4) 2) low
-            (if (lt (% right 4) 2) low (+ low (+ place place)))))))))
+; Each octal digit selects a subset of the other word's low three bits.
+; Digits 0..3 ignore the high bit, 4..7 include it. Stop when either
+; quotient is zero. Two unsigned i32 words need at most eleven digits,
+; and each reconstructed suffix fits an unsigned word.
+(def epsilon_evaluator_intersection ((left Int) (right Int)) Int
+  (let mask Int (% left 8)
+    (let shared Int
+      (if (lt mask 4)
+        (if (lt mask 2)
+          (if mask (% right 2) 0)
+          (if (eq mask 3) (% right 4) (if (lt (% right 4) 2) 0 2)))
+        (let digit Int (% right 8)
+          (if (lt mask 6)
+            (if (eq mask 4) (if (lt digit 4) 0 4)
+              (if (lt digit 4) (% digit 2) (+ 4 (% digit 2))))
+            (if (eq mask 7) digit (- digit (% digit 2))))))
+      (if (lt left 8) shared
+        (if (lt right 8) shared
+          (+ (* 8 (epsilon_evaluator_intersection (/ left 8) (/ right 8))) shared))))))
 
 ; On nonnegative words the sum counts every shared bit twice.
 (def epsilon_evaluator_bitwise ((left Int) (right Int) (kind Int)) Int
   (let a Int (epsilon_evaluator_unsigned_i32 left)
     (let b Int (epsilon_evaluator_unsigned_i32 right)
-      (let shared Int (epsilon_evaluator_intersection a b 1 0)
+      (let shared Int (epsilon_evaluator_intersection a b)
         (epsilon_evaluator_signed_i32
           (if (eq kind 1) shared
             (if (eq kind 2) (- (+ a b) shared)
