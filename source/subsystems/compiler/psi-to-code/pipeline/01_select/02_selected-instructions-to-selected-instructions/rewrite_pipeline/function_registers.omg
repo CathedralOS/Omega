@@ -1,0 +1,133 @@
+// Virtual registers are local to a selected function. Parameters occupy
+// the initial run even when unused. The program count is the maximum
+// requirement across functions and cannot allocate a local register.
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+const LIMIT: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+
+public data Registers {
+    highest: u64;
+}
+
+public data Reservation [copy] {
+    first: u64;
+    last: u64;
+}
+
+public machine plan(
+    registers: @Registers,
+    count: u64
+) -> Reservation {
+    let high: u64 = registers.highest;
+    match high < LIMIT && count > 0 && count < LIMIT - high {
+        true -> Reservation { first: high + 1, last: high + count },
+        false -> Reservation { .. }
+    }
+}
+
+public machine publish(
+    registers: @mutable Registers,
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    reservation: Reservation
+) {
+    match reservation.last > registers.highest && reservation.last < LIMIT {
+        true -> {
+            registers.highest = reservation.last;
+            match program.vreg_count <= reservation.last {
+                true -> {
+                    program.vreg_count = reservation.last + 1;
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+public machine for_function(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    block_start: u64,
+    block_end: u64,
+    parameters: u64
+) -> Registers
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    Registers {
+        highest: scan_blocks(program, block_start, block_end, parameters)
+    }
+
+    machine max_u64(
+        left: u64,
+        right: u64
+    ) -> u64 {
+        match left >= right {
+            true -> left,
+            false -> right
+        }
+    }
+
+    machine arguments(
+        regs: @[u64],
+        cursor: u64,
+        highest: u64
+    ) -> u64
+        requires cursor <= regs.length
+        terminates by regs.length - cursor {
+        transition cursor < regs.length {
+            false -> highest,
+            true -> arguments(regs, cursor + 1, max_u64(highest, regs[cursor]))
+        }
+    }
+
+    machine scan_insts(
+        prog: @|selected_ir|::SelectedInstructionProgram,
+        cursor: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by limit - cursor {
+        transition cursor < limit {
+            false -> acc,
+            true -> {
+                let inst: |selected_ir|::SelectedInstructionEntry = prog.instructions[cursor];
+                let next_acc: u64 = max_u64(
+                    max_u64(acc, max_u64(inst.destination_vreg, inst.high_result_vreg)),
+                    max_u64(inst.source_left_vreg, inst.source_right_vreg)
+                );
+                let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+                transition {
+                    span.count == 0 -> scan_insts(prog, cursor + 1, limit, next_acc),
+                    !|selected_ir|::contains_arguments(@prog.arguments, span) -> LIMIT,
+                    _ -> {
+                        let high: u64 = arguments(@prog.arguments.vregs[span.start..span.start + span.count], 0, next_acc);
+                        scan_insts(prog, cursor + 1, limit, high)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        prog: @|selected_ir|::SelectedInstructionProgram,
+        cursor: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by limit - cursor {
+        transition cursor < limit {
+            false -> acc,
+            true -> {
+                let blk: |selected_ir|::SelectedBlockEntry = prog.blocks[cursor];
+                let term: |selected_ir|::SelectedTerminatorEntry = prog.terminators[cursor];
+                let with_term: u64 = max_u64(acc, max_u64(term.condition_vreg, term.high_result_vreg));
+                let istart: u64 = blk.instructions_start;
+                let ilen: u64 = blk.instructions_len;
+                transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
+                    true -> scan_blocks(prog, cursor + 1u64, limit, scan_insts(prog, istart, istart + ilen, with_term)),
+                    false -> LIMIT
+                }
+            }
+        }
+    }
+}
