@@ -50,8 +50,11 @@ where
                 .place_types
                 .get(&actual.place)
                 .is_none_or(|root_type| {
-                    self.slot_kind
-                        .may_write_indirect_contents(self.types, *root_type, actual)
+                    self.slot_kind.may_write_indirect_contents_indexed(
+                        self.type_index,
+                        *root_type,
+                        actual,
+                    )
                 })
         }) {
             self.graph.unresolved_contents_writes.insert(position);
@@ -60,8 +63,8 @@ where
             .iter()
             .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
         {
-            step.definitions.extend(writable_descriptor_slots(
-                self.types,
+            step.definitions.extend(writable_descriptor_slots_indexed(
+                self.type_index,
                 &self.graph.place_types,
                 actual,
                 self.slot_kind,
@@ -84,9 +87,9 @@ where
             self.callables.contract(contract)?,
         )
         .ok()?;
-        let call = kernel::public_invocation(
+        let call = kernel::public_invocation_indexed(
             node.operation.psi_operation()?,
-            self.types,
+            self.type_index,
             self.slot_kind,
             &declared,
             Vec::new(),
@@ -98,8 +101,8 @@ where
             .iter()
             .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
         {
-            step.definitions.extend(writable_descriptor_slots(
-                self.types,
+            step.definitions.extend(writable_descriptor_slots_indexed(
+                self.type_index,
                 &self.graph.place_types,
                 actual,
                 self.slot_kind,
@@ -129,19 +132,13 @@ where
         let invocation = operation.module_invocation()?;
         let scalar_actuals = invocation.arguments;
         let structural_arguments = invocation.structural_arguments;
-        let mut matching = self
-            .functions
-            .iter()
-            .filter(|function| function.machine == invocation.callee);
-        if let Some(callee) = matching.next().copied() {
-            if matching.next().is_some()
-                || callee.structural_parameters.len() != structural_arguments.len()
-            {
+        if let Some(callee) = self.find_function(invocation.callee) {
+            if callee.structural_parameters.len() != structural_arguments.len() {
                 return None;
             }
-            let mut call = machine_invocation_for_signature(
+            let mut call = machine_invocation_for_signature_indexed(
                 DescriptorInvocationOwner::Operation(node.operation.psi_operation()?),
-                self.types,
+                self.type_index,
                 self.slot_kind,
                 DescriptorMachineSignature {
                     machine: callee.machine,
@@ -247,7 +244,9 @@ where
             && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
             && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
             && let [source] = structural_arguments
-            && self.slot_kind.is_slot(self.types, result.structural_type)
+            && self
+                .slot_kind
+                .is_slot_indexed(self.type_index, result.structural_type)
         {
             let destination = DescriptorLocation::whole(result.place);
             let mut projection = Projection::new(&[]);
@@ -334,9 +333,8 @@ where
                 referent: carrier,
                 ..
             }) = self
-                .types
-                .iter()
-                .find(|row| row.id == result.structural_type)
+                .type_index
+                .find(result.structural_type)
                 .map(|row| &row.shape)
             {
                 self.graph.originations.entry_or_default(position).push((
@@ -365,9 +363,8 @@ where
                     )
                 )
             }) && matches!(
-                self.types
-                    .iter()
-                    .find(|row| row.id == result.structural_type)
+                self.type_index
+                    .find(result.structural_type)
                     .map(|row| &row.shape),
                 Some(terminal_psi::StructuralTypeShape::Reference { .. })
             ) {
@@ -384,12 +381,9 @@ where
                 )?;
             }
         }
-        let mut declarations = self
-            .boundaries
-            .iter()
-            .filter(|declaration| declaration.id == boundary);
-        let preserved = match (declarations.next(), declarations.next()) {
-            (Some(declaration), None) => kernel::boundary_completion_preserves_descriptor_storage(
+        let unique_declaration = self.find_unique_boundary(boundary);
+        let preserved = match unique_declaration {
+            Some(declaration) => kernel::boundary_completion_preserves_descriptor_storage(
                 self.types.iter(),
                 declaration,
                 match result {
@@ -407,12 +401,9 @@ where
                 structural_arguments,
                 |place| self.graph.place_types.get(&place).copied(),
             ),
-            _ => false,
+            None => false,
         };
-        let is_lease_get = self
-            .boundaries
-            .iter()
-            .find(|row| row.id == boundary)
+        let is_lease_get = declaration
             .and_then(|decl| decl.declaration.as_ref())
             .is_some_and(|head| {
                 matches!(
@@ -423,10 +414,7 @@ where
                     )
                 )
             });
-        let is_core_resident_borrow = self
-            .boundaries
-            .iter()
-            .find(|row| row.id == boundary)
+        let is_core_resident_borrow = declaration
             .and_then(|decl| decl.declaration.as_ref())
             .is_some_and(|head| {
                 matches!(
@@ -457,11 +445,7 @@ where
             step.may_escape = true;
             self.record_escaped_invocation(step, structural_arguments, position)?;
         }
-        let mut declarations = self
-            .boundaries
-            .iter()
-            .filter(|declaration| declaration.id == boundary);
-        if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
+        if let Some(declaration) = unique_declaration {
             if let Some(invocation) = kernel::owned_activation_prepare_invocation(
                 self.function.machine,
                 node.operation.psi_operation()?,

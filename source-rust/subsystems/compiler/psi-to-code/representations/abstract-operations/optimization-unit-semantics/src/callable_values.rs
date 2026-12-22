@@ -17,8 +17,8 @@ use optimization_unit::{PsiOptimizationFunction, PsiOptimizationUnit};
 use terminal_semantics::callable_values::{
     CallableDefinition, CallableInvocationSite, CallableInvocationTarget, CallableValueBody,
     CallableValueProgram, CallableValueResult, PackageReferenceInitializer,
-    opened_stored_callable_definition, project_callable_invocation,
-    project_owned_cleanup_invocation, stored_callable_definition,
+    opened_stored_callable_definition, project_callable_invocation_indexed,
+    project_owned_cleanup_invocation_indexed, stored_callable_definition,
 };
 
 pub fn optimized_callable_values(
@@ -46,6 +46,8 @@ fn project<'a, 'f>(
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )
     .ok_or("callable provenance cannot reconstruct current Abstract storage flow")?;
+    let type_index =
+        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
     let project_one = |(function, flow): (
         &'f PsiOptimizationFunction,
         &terminal_semantics::descriptor_results::DescriptorMachine,
@@ -109,18 +111,16 @@ fn project<'a, 'f>(
                     } => {
                         for (field, actual) in instantiated.fields() {
                             if let Some(reference) = actual.as_structural()
-                                && terminal_psi::find_structural_type(structural_types, reference)
-                                    .is_some_and(|ty| {
-                                        matches!(
-                                            ty.shape,
-                                            terminal_psi::StructuralTypeShape::Reference {
-                                                access:
-                                                    terminal_psi::StructuralAccess::MutableBorrow
-                                                    | terminal_psi::StructuralAccess::SharedBorrow,
-                                                ..
-                                            }
-                                        )
-                                    })
+                                && type_index.find(reference).is_some_and(|ty| {
+                                    matches!(
+                                        ty.shape,
+                                        terminal_psi::StructuralTypeShape::Reference {
+                                            access: terminal_psi::StructuralAccess::MutableBorrow
+                                                | terminal_psi::StructuralAccess::SharedBorrow,
+                                            ..
+                                        }
+                                    )
+                                })
                                 && let Some(input) = fields
                                     .iter()
                                     .find(|init| init.field == *field)
@@ -404,8 +404,9 @@ fn project<'a, 'f>(
                         }
                     };
                     let site = CallableInvocationSite::Invocation(site);
-                    match project_callable_invocation(
+                    match project_callable_invocation_indexed(
                         structural_types,
+                        &type_index,
                         flow,
                         site,
                         match node.operation {
@@ -819,8 +820,9 @@ fn project<'a, 'f>(
                 edge,
                 action_ordinal: ordinal,
             };
-            let call = project_owned_cleanup_invocation(
+            let call = project_owned_cleanup_invocation_indexed(
                 structural_types,
+                &type_index,
                 flow,
                 position,
                 edge,

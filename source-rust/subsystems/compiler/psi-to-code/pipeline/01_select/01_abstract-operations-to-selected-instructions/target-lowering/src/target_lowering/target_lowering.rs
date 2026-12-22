@@ -268,9 +268,19 @@ pub(crate) mod optimized {
             // alongside the abstract unit as soon as their last readers finish.
             if parallel {
                 use worker_budget::prelude::*;
+                let optimization_unit::OptimizedAbstractProgram { plan, unit, .. } = optimized;
                 worker_budget::join(
                     || program.functions.into_par_iter().for_each(drop),
-                    || drop(optimized),
+                    || {
+                        worker_budget::join(
+                            || unit.functions.into_par_iter().for_each(drop),
+                            || {
+                                if let Ok(plan) = Arc::try_unwrap(plan) {
+                                    plan.functions.into_par_iter().for_each(drop);
+                                }
+                            },
+                        )
+                    },
                 );
             }
             None

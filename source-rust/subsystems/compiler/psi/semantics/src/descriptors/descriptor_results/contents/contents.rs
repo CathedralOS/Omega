@@ -115,7 +115,7 @@ pub fn descriptor_contents_transfers(
     )
 }
 
-pub(crate) fn descriptor_contents_transfers_indexed(
+pub fn descriptor_contents_transfers_indexed(
     index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     slot_kind: DescriptorSlotKind,
     source: DescriptorContentsOperand<'_>,
@@ -1577,7 +1577,7 @@ fn descriptor_contents_query_for_origin_path(
     Some(query)
 }
 
-pub(crate) fn descriptor_contents_query_indexed(
+pub fn descriptor_contents_query_indexed(
     index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: PlaceId,
     root_type: StructuralTypeId,
@@ -1587,7 +1587,7 @@ pub(crate) fn descriptor_contents_query_indexed(
     descriptor_contents_query_with_indexed(index, root, root_type, path, final_field, |_| None)
 }
 
-pub(crate) fn descriptor_contents_query_with_indexed(
+pub fn descriptor_contents_query_with_indexed(
     index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: PlaceId,
     root_type: StructuralTypeId,
@@ -1792,7 +1792,7 @@ pub fn descriptor_leaf_store(
     Some(())
 }
 
-pub(crate) fn descriptor_leaf_store_indexed(
+pub fn descriptor_leaf_store_indexed(
     DescriptorStoreFlow {
         position,
         transfers,

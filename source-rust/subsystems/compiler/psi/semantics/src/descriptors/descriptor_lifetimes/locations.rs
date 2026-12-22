@@ -424,7 +424,7 @@ impl<'a> StructuralTypeIndex<'a> {
         self.canonical_descriptor_location_with_field(root, root_type, path, None)
     }
 
-    pub(crate) fn canonical_descriptor_location_with_field(
+    pub fn canonical_descriptor_location_with_field(
         &self,
         root: PlaceId,
         root_type: StructuralTypeId,

@@ -22,7 +22,7 @@ use target_operations::{
 use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralTypeShape,
 };
-use terminal_semantics::descriptor_results::{is_descriptor, result_access};
+use terminal_semantics::descriptor_results::result_access;
 use terminal_semantics::{descriptor_parameter_access, fixed_byte_extent};
 
 pub(crate) fn block_source(
@@ -737,7 +737,9 @@ fn completed_descriptor_operation<'function>(
             result.structural_type,
             &result.projected_qualifications,
         )
-        && is_descriptor(types.values().copied(), result.structural_type))
+        && types
+            .get(result.structural_type)
+            .is_some_and(|declaration| declaration.shape.is_view_descriptor()))
     .then_some((operation, operation_id, result))
 }
 

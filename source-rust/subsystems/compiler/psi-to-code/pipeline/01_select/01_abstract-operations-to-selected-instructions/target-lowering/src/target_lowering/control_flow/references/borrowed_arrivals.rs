@@ -27,10 +27,9 @@ pub(crate) fn borrowed_source_catalog(
                 .block_structural_parameters()
                 .filter(|parameter| {
                     parameter.access != StructuralAccess::Owned
-                        && !terminal_semantics::descriptor_results::is_descriptor(
-                            types.values().copied(),
-                            parameter.structural_type,
-                        )
+                        && !types
+                            .get(parameter.structural_type)
+                            .is_some_and(|declaration| declaration.shape.is_view_descriptor())
                 })
                 .map(|parameter| (parameter.place, None))
                 .collect();

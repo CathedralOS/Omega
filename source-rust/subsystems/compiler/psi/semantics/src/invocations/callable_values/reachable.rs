@@ -557,91 +557,7 @@ impl ReachedSolver<'_, '_> {
     }
 
     fn call_sites(&self, machine: MachineId) -> CallableValueResult<Vec<CallableInvocation>> {
-        let body_idx = self.machine_index(machine)?;
-        let body = &self.program.bodies[body_idx].1;
-        let flow = self.program.flow(machine)?;
-        let compute_indices = || -> CallableValueResult<Vec<usize>> {
-            let mut indices = Vec::new();
-            let mut incoming = None;
-            for (occ_idx, occurrence) in body.invocations.iter().enumerate() {
-                let position = occurrence.position;
-                if !flow.flow.contains_key(&position) {
-                    return Err("reached callable invocation has a stale control-flow position");
-                }
-                let (incoming_flow, known_reaches_entry) = match &mut incoming {
-                    Some(built) => built,
-                    None => {
-                        let built =
-                            crate::descriptors::descriptor_results::payload_reachability::incoming_flow(
-                                &flow.flow,
-                            )
-                            .ok_or("reached callable invocation has unresolved incoming control flow")?;
-                        let known = vec![false; built.len()];
-                        incoming.insert((built, known))
-                    }
-                };
-                let reaches = crate::descriptors::descriptor_results::payload_reachability::reaches_entry_with_incoming(
-                    flow,
-                    incoming_flow,
-                    position,
-                    known_reaches_entry,
-                )
-                .ok_or("reached callable invocation has unresolved incoming control flow")?;
-                if !reaches {
-                    continue;
-                }
-                if let Ok(invocation) = &occurrence.value
-                    && let Some(ordinal) = invocation.successor
-                {
-                    let successor = flow
-                        .flow
-                        .get(&position)
-                        .and_then(|step| step.successors.get(ordinal))
-                        .ok_or("callable cleanup lost its exact successor edge")?;
-                    let feasible =
-                        crate::descriptors::descriptor_results::payload_reachability::edge_is_feasible(
-                            flow,
-                            position,
-                            ordinal,
-                            successor.target,
-                        )
-                        .ok_or("callable cleanup edge has unresolved control flow")?;
-                    if !feasible {
-                        continue;
-                    }
-                }
-                indices.push(occ_idx);
-            }
-            Ok(indices)
-        };
-        let owned_indices;
-        let indices: &[usize] = match self.program.reachable_sites {
-            Some(cache) => cache[body_idx]
-                .get_or_init(compute_indices)
-                .as_ref()
-                .map_err(|e| *e)?,
-            None => {
-                owned_indices = compute_indices()?;
-                &owned_indices
-            }
-        };
-        let mut sites = Vec::with_capacity(indices.len());
-        let mut operations = Vec::new();
-        for &occurrence_index in indices {
-            let stored = body.invocations[occurrence_index]
-                .value
-                .as_ref()
-                .map_err(|reason| *reason)?;
-            let invocation = self.program.bound(stored)?.into_owned();
-            if let Some(operation) = invocation.operation
-                && !insert_ordered(&mut operations, operation)
-            {
-                return Err("reached callable invocations have ambiguous operation identities");
-            }
-            self.program.validate_occurrence(machine, &invocation)?;
-            sites.push(invocation);
-        }
-        Ok(sites)
+        machine_call_sites(self.program, self.dense_bodies, machine)
     }
 
     fn evaluate_site(
@@ -848,6 +764,122 @@ impl ReachedSolver<'_, '_> {
     }
 }
 
+fn machine_body_index(
+    program: CallableValueView<'_>,
+    dense_bodies: bool,
+    machine: MachineId,
+) -> CallableValueResult<usize> {
+    if dense_bodies {
+        let index = usize::try_from(machine.get().wrapping_sub(1))
+            .map_err(|_| "callable provenance has no exact machine body")?;
+        if program
+            .bodies
+            .get(index)
+            .is_some_and(|(id, _)| *id == machine)
+        {
+            return Ok(index);
+        }
+        return Err("callable provenance has no exact machine body");
+    }
+    program
+        .bodies
+        .binary_search_by_key(&machine, |(id, _)| *id)
+        .map_err(|_| "callable provenance has no exact machine body")
+}
+
+fn machine_call_sites(
+    program: CallableValueView<'_>,
+    dense_bodies: bool,
+    machine: MachineId,
+) -> CallableValueResult<Vec<CallableInvocation>> {
+    let body_idx = machine_body_index(program, dense_bodies, machine)?;
+    let body = &program.bodies[body_idx].1;
+    let flow = program.flow(machine)?;
+    let compute_indices = || -> CallableValueResult<Vec<usize>> {
+        let mut indices = Vec::new();
+        let mut incoming = None;
+        for (occ_idx, occurrence) in body.invocations.iter().enumerate() {
+            let position = occurrence.position;
+            if !flow.flow.contains_key(&position) {
+                return Err("reached callable invocation has a stale control-flow position");
+            }
+            let (incoming_flow, known_reaches_entry) = match &mut incoming {
+                Some(built) => built,
+                None => {
+                    let built =
+                        crate::descriptors::descriptor_results::payload_reachability::incoming_flow(
+                            &flow.flow,
+                        )
+                        .ok_or("reached callable invocation has unresolved incoming control flow")?;
+                    let known = vec![false; built.len()];
+                    incoming.insert((built, known))
+                }
+            };
+            let reaches =
+                crate::descriptors::descriptor_results::payload_reachability::reaches_entry_with_incoming(
+                    flow,
+                    incoming_flow,
+                    position,
+                    known_reaches_entry,
+                )
+                .ok_or("reached callable invocation has unresolved incoming control flow")?;
+            if !reaches {
+                continue;
+            }
+            if let Ok(invocation) = &occurrence.value
+                && let Some(ordinal) = invocation.successor
+            {
+                let successor = flow
+                    .flow
+                    .get(&position)
+                    .and_then(|step| step.successors.get(ordinal))
+                    .ok_or("callable cleanup lost its exact successor edge")?;
+                let feasible =
+                    crate::descriptors::descriptor_results::payload_reachability::edge_is_feasible(
+                        flow,
+                        position,
+                        ordinal,
+                        successor.target,
+                    )
+                    .ok_or("callable cleanup edge has unresolved control flow")?;
+                if !feasible {
+                    continue;
+                }
+            }
+            indices.push(occ_idx);
+        }
+        Ok(indices)
+    };
+    let owned_indices;
+    let indices: &[usize] = match program.reachable_sites {
+        Some(cache) => cache[body_idx]
+            .get_or_init(compute_indices)
+            .as_ref()
+            .map_err(|e| *e)?,
+        None => {
+            owned_indices = compute_indices()?;
+            &owned_indices
+        }
+    };
+    let mut sites = Vec::with_capacity(indices.len());
+    let mut operations = Vec::new();
+    for &occurrence_index in indices {
+        let stored = body.invocations[occurrence_index]
+            .value
+            .as_ref()
+            .map_err(|reason| *reason)?;
+        let invocation = program.bound(stored)?.into_owned();
+        if let Some(operation) = invocation.operation
+            && !insert_ordered(&mut operations, operation)
+        {
+            return Err("reached callable invocations have ambiguous operation identities");
+        }
+        program.validate_occurrence(machine, &invocation)?;
+        sites.push(invocation);
+    }
+    Ok(sites)
+}
+
 /// Summarize calls executable from the supplied authoritative entry roots.
 /// Constructed descriptors retain code but never add invocation roots.
 pub fn reachable_callable_invocations<'p>(
@@ -939,19 +971,36 @@ pub fn reachable_callable_invocations_with_roots<'p>(
     }
     let mut dependency_scratch = Vec::new();
     loop {
-        while let Some(machine) = solver.machine_queue.pop_front() {
-            solver.current_caller_sites.clear();
-            for invocation in solver.call_sites(machine)? {
-                let is_dynamic = matches!(invocation.target, CallableInvocationTarget::Value(_, _));
-                dependency_scratch.clear();
-                let (target, saw_fresh_non_bottom) =
-                    solver.evaluate_site(machine, &invocation, &mut dependency_scratch)?;
-                let (invocation_index, _) =
-                    solver.retain_site(machine, None, invocation, target)?;
-                if is_dynamic {
-                    solver.register_site_dependencies(invocation_index, &dependency_scratch);
-                    if saw_fresh_non_bottom {
-                        solver.enqueue_dirty_site(invocation_index);
+        while !solver.machine_queue.is_empty() {
+            let wave: Vec<MachineId> = solver.machine_queue.drain(..).collect();
+            let program_view = solver.program;
+            let dense_bodies = solver.dense_bodies;
+            let wave_sites: Vec<Vec<CallableInvocation>> =
+                if worker_budget::current_workers() > 1 && wave.len() >= 2 {
+                    use worker_budget::prelude::*;
+                    wave.par_iter()
+                        .map(|&machine| machine_call_sites(program_view, dense_bodies, machine))
+                        .collect::<CallableValueResult<Vec<_>>>()?
+                } else {
+                    wave.iter()
+                        .map(|&machine| solver.call_sites(machine))
+                        .collect::<CallableValueResult<Vec<_>>>()?
+                };
+            for (machine, sites) in wave.into_iter().zip(wave_sites) {
+                solver.current_caller_sites.clear();
+                for invocation in sites {
+                    let is_dynamic =
+                        matches!(invocation.target, CallableInvocationTarget::Value(_, _));
+                    dependency_scratch.clear();
+                    let (target, saw_fresh_non_bottom) =
+                        solver.evaluate_site(machine, &invocation, &mut dependency_scratch)?;
+                    let (invocation_index, _) =
+                        solver.retain_site(machine, None, invocation, target)?;
+                    if is_dynamic {
+                        solver.register_site_dependencies(invocation_index, &dependency_scratch);
+                        if saw_fresh_non_bottom {
+                            solver.enqueue_dirty_site(invocation_index);
+                        }
                     }
                 }
             }

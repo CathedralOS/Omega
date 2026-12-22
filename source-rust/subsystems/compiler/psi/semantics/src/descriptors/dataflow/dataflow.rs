@@ -1625,7 +1625,7 @@ impl DescriptorSlotKind {
         Some(overwritten)
     }
 
-    pub(crate) fn may_write_indirect_contents_indexed(
+    pub fn may_write_indirect_contents_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,

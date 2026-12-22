@@ -70,7 +70,9 @@ fn disposable_view_carrier(
         }
         (parameter.structural_type, parameter.multiplicity)
     };
-    terminal_semantics::descriptor_results::is_descriptor(types.values().copied(), structural_type)
+    types
+        .get(structural_type)
+        .is_some_and(|declaration| declaration.shape.is_view_descriptor())
         .then_some(multiplicity)
 }
 
