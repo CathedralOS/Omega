@@ -3,6 +3,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
 use publication/contract_checks.omg;
 use publication/machine_signatures.omg;
+use publication/recursive_calls.omg;
 
 public trait PublicationScratchReuseTests {
     machine run(
@@ -90,4 +91,38 @@ public machine test_reference_origin_cache_prefix_reset(
     require_condition(buffers.scratch.ref_origin_cache[1].count == 0u64 && buffers.scratch.ref_origin_cache[1].cursor == 0u64 && buffers.scratch.ref_origin_cache[1].parent == 0u64
         && !buffers.scratch.ref_origin_cache[1].active);
     require_condition(buffers.scratch.ref_origin_cache[2].count == 5u64);
+}
+
+public machine test_recursive_calls_scope_prefix_reset(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PublicationScratchReuseTests::run
+    crashes? Trap {
+    |recursive_calls|::reset(@mutable buffers.input.recursion);
+    require_condition(|recursive_calls|::record(@mutable buffers.input.recursion, 2u64, 3u64, 0u64, 3u64));
+    require_condition(|recursive_calls|::record(@mutable buffers.input.recursion, 2u64, 3u64, 1u64, 2u64));
+    require_condition(buffers.input.recursion.dirty_component_limit == 2u64 && buffers.input.recursion.dirty_member_limit == 3u64);
+    require_condition(buffers.input.recursion.components[1].calls == 2u32 && buffers.input.recursion.members[2].count == 2u32);
+
+    // Sentinels beyond the dirty prefix confirm reset clears only the touched prefixes.
+    buffers.input.recursion.components[5] = |recursive_calls|::Component { members: 9u32, calls: 11u32 };
+    buffers.input.recursion.members[5] = |recursive_calls|::Member { component: 4u32, first: 7u32, count: 1u32 };
+
+    |recursive_calls|::reset(@mutable buffers.input.recursion);
+
+    require_condition(buffers.input.recursion.component_count == 0u64 && buffers.input.recursion.call_count == 0u64);
+    require_condition(buffers.input.recursion.dirty_component_limit == 0u64 && buffers.input.recursion.dirty_member_limit == 0u64);
+    require_condition(buffers.input.recursion.components[1].members == 0u32 && buffers.input.recursion.components[1].calls == 0u32);
+    require_condition(buffers.input.recursion.members[2].component == 0u32 && buffers.input.recursion.members[2].first == 0u32 && buffers.input.recursion.members[2].count == 0u32);
+    require_condition(buffers.input.recursion.components[5].members == 9u32 && buffers.input.recursion.components[5].calls == 11u32);
+    require_condition(buffers.input.recursion.members[5].component == 4u32 && buffers.input.recursion.members[5].count == 1u32);
+
+    // Clean up sentinels so shared test fixture buffers stay clean for later tests.
+    buffers.input.recursion.components[5] = |recursive_calls|::Component { members: 0u32, calls: 0u32 };
+    buffers.input.recursion.members[5] = |recursive_calls|::Member { component: 0u32, first: 0u32, count: 0u32 };
+
+    // Reuse after reset must accept a fresh component assignment for caller 3.
+    require_condition(|recursive_calls|::record(@mutable buffers.input.recursion, 1u64, 3u64, 0u64, 1u64));
+    require_condition(buffers.input.recursion.dirty_component_limit == 1u64 && buffers.input.recursion.dirty_member_limit == 3u64);
+    |recursive_calls|::reset(@mutable buffers.input.recursion);
 }

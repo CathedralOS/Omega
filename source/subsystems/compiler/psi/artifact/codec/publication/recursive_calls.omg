@@ -26,18 +26,72 @@ public data Site [copy] {
 public data Scope {
     component_count: u64;
     call_count: u64;
+    dirty_component_limit: u64;
+    dirty_member_limit: u64;
     components: [Component; MACHINE_LIMIT];
     members: [Member; MACHINE_LIMIT];
     calls: [Site; CALL_LIMIT];
 }
 
+machine clear_component_prefix(
+    components: @mutable [Component],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit
+    requires limit <= components.length
+    terminates by limit - index {
+    match index == limit {
+        true -> {},
+        false -> {
+            components[index] = Component { members: 0u32, calls: 0u32 };
+            clear_component_prefix(components, index + 1u64, limit)
+        }
+    }
+}
+
+machine clear_member_prefix(
+    members: @mutable [Member],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit
+    requires limit <= members.length
+    terminates by limit - index {
+    match index == limit {
+        true -> {},
+        false -> {
+            members[index] = Member { component: 0u32, first: 0u32, count: 0u32 };
+            clear_member_prefix(members, index + 1u64, limit)
+        }
+    }
+}
+
 public machine reset(
     scope: @mutable Scope
 ) {
+    match (scope.component_count != 0 || scope.call_count != 0) && scope.dirty_component_limit == 0 && scope.dirty_member_limit == 0 {
+        true -> {
+            scope.components = zero_value::<[Component; MACHINE_LIMIT]>();
+            scope.members = zero_value::<[Member; MACHINE_LIMIT]>();
+        },
+        false -> {
+            let comp_limit: u64 = match scope.dirty_component_limit <= scope.components.length {
+                true -> scope.dirty_component_limit,
+                false -> scope.components.length
+            };
+            clear_component_prefix(@mutable scope.components[..], 0u64, comp_limit);
+            let member_limit: u64 = match scope.dirty_member_limit <= scope.members.length {
+                true -> scope.dirty_member_limit,
+                false -> scope.members.length
+            };
+            clear_member_prefix(@mutable scope.members[..], 0u64, member_limit);
+        }
+    };
     scope.component_count = 0;
     scope.call_count = 0;
-    scope.components = zero_value::<[Component; MACHINE_LIMIT]>();
-    scope.members = zero_value::<[Member; MACHINE_LIMIT]>();
+    scope.dirty_component_limit = 0;
+    scope.dirty_member_limit = 0;
 }
 
 public machine record(
@@ -75,6 +129,18 @@ public machine record(
                     };
                     scope.components[component - 1].calls = group.calls +| 1;
                     scope.members[caller - 1].count = member.count +| 1;
+                    match component > scope.dirty_component_limit {
+                        true -> {
+                            scope.dirty_component_limit = component;
+                        },
+                        false -> {}
+                    };
+                    match caller > scope.dirty_member_limit {
+                        true -> {
+                            scope.dirty_member_limit = caller;
+                        },
+                        false -> {}
+                    };
                     scope.calls[index] = Site { ordinal: ordinal as u32, callee: callee as u32 };
                     scope.call_count = index + 1;
                     true
