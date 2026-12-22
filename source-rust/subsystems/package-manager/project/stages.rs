@@ -33,7 +33,7 @@ impl SourceHost<'_, '_> {
         };
         let mut path = entry.to_path_buf();
         let mut preparations = Vec::new();
-        // The store key is independent of the caller's source catalogue.
+        // The store key is independent of the caller's source IDs and checked float catalog.
         // Start every eligible Build in its own catalogue, including live
         // review and lazy materialization, so prior imports cannot change
         // its Psi fingerprint. Successor stages share that same catalogue.

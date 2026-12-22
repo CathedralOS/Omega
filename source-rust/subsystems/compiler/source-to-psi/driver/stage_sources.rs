@@ -172,6 +172,10 @@ mod tests {
 #[derive(Clone, Default)]
 pub struct SourcePreparation {
     catalogue: std::sync::Arc<std::sync::Mutex<crate::CompilationSources>>, // Shared across forks only via explicit `fork_catalogue()` clones.
+    /// Reusing a judged float catalog changes the declarations lowered into Psi.
+    /// Keep it with the source IDs so a private bundled Build starts with the
+    /// same declarations during initial planning and lazy materialization.
+    pub build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     pub frontends: SourceFrontends,
 }
 
@@ -202,6 +206,7 @@ impl SourcePreparation {
         let forked = self.catalogue()?.fork();
         Ok(Self {
             catalogue: std::sync::Arc::new(std::sync::Mutex::new(forked)),
+            build_catalog: Arc::clone(&self.build_catalog),
             frontends: self.frontends.clone(),
         })
     }
