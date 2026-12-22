@@ -108,6 +108,9 @@ machine with_publication(
     mutable prepared_pages: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
     mutable inputs: |build_sources|::Workspace;
     mutable publication: |frontend|::ApplicationPublicationWorkspace;
+    // Keep the interpreter with the reusable publication buffers.
+    // The live checker and retained owner selections share the next frame.
+    mutable execution: |activation|::InterpreterWorkspace;
     mutable scratch: [|page_slabs|::Scratch; 1];
     mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
         additional: additional,
@@ -116,7 +119,7 @@ machine with_publication(
         prepared_pages: @mutable prepared_pages[..],
         scratch: @mutable scratch[..]
     };
-    evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, output, application)
+    evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, @mutable execution, output, application)
 }
 
 machine evaluate(
@@ -127,13 +130,13 @@ machine evaluate(
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    execution: @mutable |activation|::InterpreterWorkspace,
     output: @mutable [u8],
     application: @mutable |bound|::Workspace
 ) -> Result
     crashes? Trap
     terminates? {
     mutable checked: |frontend|::Stage06Workspace;
-    mutable execution: |activation|::InterpreterWorkspace;
     mutable artifact: [u8; 8388608];
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
     mutable returns: |staged|::Returns;
@@ -158,7 +161,7 @@ machine evaluate(
         @mutable checked,
         publication,
         @mutable artifact[..],
-        @mutable execution,
+        execution,
         application
     );
     transition selected {
