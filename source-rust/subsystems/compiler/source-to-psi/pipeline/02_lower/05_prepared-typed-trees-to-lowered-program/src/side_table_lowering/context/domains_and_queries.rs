@@ -1768,113 +1768,97 @@ impl<'a> SideTableContext<'a> {
         // Inside an instantiated trait default or conformance member, a bare sibling
         // requirement call (e.g. `base()` inside `Metric::doubled`) resolves against the
         // enclosing conformance's member selection or sibling member.
-        let enclosing_method =
-            active_spec.and_then(|spec| self.prepared.specialization(spec)?.enclosing_method);
-        let enclosing_conformance = match current_source {
-            MachineSource::ConformanceMember {
-                conformance_item, ..
-            }
-            | MachineSource::TraitDefault {
-                conformance_item, ..
-            } => Some(conformance_item),
-            MachineSource::Item(_) => enclosing_method.and_then(|method| {
-                let enclosing = self.prepared.specialization(method)?;
-                self.machine_source_for_symbol(enclosing.declaration_symbol_id)?
-                    .conformance()
-            }),
+        let owner = self.enclosing_conformance(current_source, active_spec)?;
+        let target = self.sibling_call_source(owner, call_expression)?;
+        self.machine_plans
+            .iter()
+            .find(|plan| plan.state_index == 0 && plan.source == target)
+            .map(|plan| plan.machine_id)
+    }
+
+    pub(in super::super) fn enclosing_conformance(
+        &self,
+        source: MachineSource,
+        active_spec: Option<SpecId>,
+    ) -> Option<ItemHandle> {
+        source.conformance().or_else(|| {
+            let method = self
+                .prepared
+                .specialization(active_spec?)?
+                .enclosing_method?;
+            let owner = self.prepared.specialization(method)?.declaration_symbol_id;
+            self.machine_source_for_symbol(owner)?.conformance()
+        })
+    }
+
+    // Reachability runs before machine IDs exist. Resolve the same lexical
+    // target there and when lowering the call, including inherited defaults.
+    pub(in super::super) fn sibling_call_source(
+        &self,
+        owner: ItemHandle,
+        expression: ExpressionHandle,
+    ) -> Option<MachineSource> {
+        use syntax_trees::expression::ExpressionNode;
+        let ExpressionNode::Call(call) = self.syntax.expressions.expression(expression) else {
+            return None;
         };
-        if let Some(conformance_item) = enclosing_conformance
-            && let syntax_trees::expression::ExpressionNode::Call(call) =
-                self.syntax.expressions.expression(call_expression)
-            && !call.receiver.is_valid()
-            && let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
-            && let Some(conf_sym) = self
-                .resolved
-                .item_symbol(self.dense_index, conformance_item)
+        if call.target_is_static || call.receiver.is_valid() {
+            return None;
+        }
+        let Item::Conformance(definition) = self.syntax.items.item(owner) else {
+            return None;
+        };
+        let name = if !call.target.as_str(self.syntax).is_empty() {
+            call.target.as_str(self.syntax)
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name { members, .. } =
+                self.syntax.expressions.expression(call.callee)
+            && let [single] = self.syntax.expressions.identifier_path_members(*members)
         {
-            let target_name = if !call.target.as_str(self.syntax).is_empty() {
-                Some(call.target.as_str(self.syntax))
-            } else if callee_expression.is_valid()
-                && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
-                    self.syntax.expressions.expression(callee_expression)
-                && let [single] = self.syntax.expressions.identifier_path_members(*members)
-            {
-                Some(single.as_str(self.syntax))
-            } else {
-                None
-            };
-            if let Some(target_name) = target_name {
-                for (member_index, member) in self
-                    .syntax
-                    .items
-                    .conformance_members(conformance.members)
-                    .iter()
-                    .enumerate()
+            single.as_str(self.syntax)
+        } else {
+            return None;
+        };
+        let symbol = self.resolved.item_symbol(self.dense_index, owner)?.raw();
+        for (index, member) in self
+            .syntax
+            .items
+            .conformance_members(definition.members)
+            .iter()
+            .enumerate()
+        {
+            match member {
+                ConformanceMember::Selection { requirement, .. }
+                    if requirement.as_str(self.syntax) == name =>
                 {
-                    match member {
-                        syntax_trees::item::ConformanceMember::Selection {
-                            requirement, ..
-                        } if requirement.as_str(self.syntax) == target_name => {
-                            if let Some(selected) = self
-                                .resolved
-                                .conformance_member_symbol(conf_sym.raw(), member_index)
-                                .and_then(|ms| self.resolved.selected_machine(ms))
-                                && let Some(machine_id) = self.machine_for_symbol(selected.raw())
-                            {
-                                return Some(machine_id);
-                            }
-                        }
-                        syntax_trees::item::ConformanceMember::Machine(m)
-                        | syntax_trees::item::ConformanceMember::TraitDefault {
-                            machine: m, ..
-                        }
-                        | syntax_trees::item::ConformanceMember::Synthesized(m)
-                            if m.name.as_str(self.syntax) == target_name =>
-                        {
-                            if let Some(plan) = self.machine_plans.iter().find(|plan| {
-                                plan.state_index == 0
-                                    && match plan.source {
-                                        MachineSource::ConformanceMember {
-                                            conformance_item: ci,
-                                            member_index: mi,
-                                        } => ci == conformance_item && mi == member_index,
-                                        MachineSource::TraitDefault {
-                                            conformance_item: ci,
-                                            index,
-                                        } => {
-                                            ci == conformance_item
-                                                && self.defaults.get(index).is_some_and(|entry| {
-                                                    entry.machine.name.as_str(self.syntax)
-                                                        == target_name
-                                                })
-                                        }
-                                        MachineSource::Item(_) => false,
-                                    }
-                            }) {
-                                return Some(plan.machine_id);
-                            }
-                        }
-                        _ => {}
-                    }
+                    let selected = self
+                        .resolved
+                        .conformance_member_symbol(symbol, index)
+                        .and_then(|member| self.resolved.selected_machine(member))?;
+                    return self.machine_source_for_symbol(selected.raw());
                 }
-                if let Some(plan) = self.machine_plans.iter().find(|plan| {
-                    plan.state_index == 0
-                        && matches!(
-                            plan.source,
-                            MachineSource::TraitDefault {
-                                conformance_item: ci,
-                                index,
-                            } if ci == conformance_item
-                                && self.defaults.get(index).is_some_and(|entry| {
-                                    entry.machine.name.as_str(self.syntax) == target_name
-                                })
-                        )
-                }) {
-                    return Some(plan.machine_id);
+                ConformanceMember::Machine(machine)
+                | ConformanceMember::TraitDefault { machine, .. }
+                | ConformanceMember::Synthesized(machine)
+                    if machine.name.as_str(self.syntax) == name =>
+                {
+                    return Some(MachineSource::ConformanceMember {
+                        conformance_item: owner,
+                        member_index: index,
+                    });
                 }
+                _ => {}
             }
         }
-        None
+        let index = self.defaults.iter().position(|entry| {
+            prepared_source::side_table::decode_conformance_method_symbol(entry.symbol)
+                .is_some_and(|(item, _)| item == symbol)
+                && entry.machine.name.as_str(self.syntax) == name
+        })?;
+        Some(MachineSource::TraitDefault {
+            conformance_item: owner,
+            index,
+        })
     }
 
     /// Looks up a local declaration statement's type from `TypedSideTable::local_types`

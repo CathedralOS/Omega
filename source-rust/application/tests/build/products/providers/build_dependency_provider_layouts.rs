@@ -137,6 +137,18 @@ machine build(builder: @mutable BuildPlan) {{
             &["--check", "--target", "linux_x86_64", "build.omg"],
         ));
         assert!(accepted, "{product}: {report}");
+
+        // close shares the dependency provider with metadata. Its body
+        // never decodes stat, so the deferred view must stay out of Psi.
+        if product == "Package" {
+            let close = main.replace("Filesystem::metadata", "Filesystem::close");
+            std::fs::write(root.path().join("main.omg"), close).unwrap();
+            let (accepted, report) = project::status(&project::omega(
+                root.path(),
+                &["--check", "--target", "linux_x86_64", "build.omg"],
+            ));
+            assert!(accepted, "{report}");
+        }
     }
 }
 
