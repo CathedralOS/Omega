@@ -453,6 +453,31 @@ fn is_trivially_satisfiable_branch(
             semantic_vocabulary::ScalarTerm::Boolean(_),
             semantic_vocabulary::ScalarTerm::Value { id, .. },
         ) => *id,
+        Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Value {
+                id,
+                scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+            },
+            semantic_vocabulary::ScalarTerm::Integer {
+                scalar_type: literal_type,
+                ..
+            },
+        )
+        | Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Integer {
+                scalar_type: literal_type,
+                ..
+            },
+            semantic_vocabulary::ScalarTerm::Value {
+                id,
+                scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+            },
+        ) if value_type == literal_type => {
+            return !other_assumptions_mention(*id)
+                && !axioms
+                    .iter()
+                    .any(|axiom| axiom.any_value_id(|other| other == *id));
+        }
         Proposition::StructuralCaseMembership { .. } => {
             let mut mentioned = false;
             seed_proposition.visit_value_ids(|value| {
@@ -597,9 +622,21 @@ fn is_trivially_satisfiable_branch(
         | ScalarTerm::IntegerField { .. }
         | ScalarTerm::IeeeFloatField { .. }
         | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::Boolean(_) => false,
+        ScalarTerm::BooleanEqual { left, right } => match (left.as_ref(), right.as_ref()) {
+            (ScalarTerm::Value { id: left_id, .. }, ScalarTerm::Value { id: right_id, .. }) => {
+                *left_id != *right_id
+                    && *left_id != condition_value
+                    && *right_id != condition_value
+                    && (is_unconstrained(*left_id) || is_unconstrained(*right_id))
+            }
+            (ScalarTerm::Value { id: operand_id, .. }, ScalarTerm::Boolean(_))
+            | (ScalarTerm::Boolean(_), ScalarTerm::Value { id: operand_id, .. }) => {
+                *operand_id != condition_value && is_unconstrained(*operand_id)
+            }
+            _ => false,
+        },
+        ScalarTerm::IntegerBitwiseAnd { .. }
         | ScalarTerm::IntegerBitwiseNot { .. }
         | ScalarTerm::IntegerWiden { .. }
         | ScalarTerm::IntegerExactCast { .. }

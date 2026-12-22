@@ -90,6 +90,14 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         closed_only: bool,
     ) -> Option<ProofNode> {
+        if !closed_only
+            && (self.in_landed_transport
+                || self.in_transport_at.is_some_and(|(depth, mask)| {
+                    depth == self.active_goals.len() && (mask & 4u8) != 0
+                }))
+        {
+            return None;
+        }
         if !matches!(
             goal,
             Proposition::LessOrEqual(..) | Proposition::LessThan(..) | Proposition::Equal(..)
@@ -97,22 +105,44 @@ impl<'a> Prover<'a> {
         {
             return None;
         }
-        let (target, equalities) = self.landed_denotation(goal, closed_only)?;
-        let premise = if target == Proposition::Truth {
-            Arc::new(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
-        } else if let Some(index) = self.exact_fact(&target) {
-            self.facts[index].proof_arc(&self.facts)
-        } else {
-            Arc::new(
-                self.reflexive_ref(&target)
-                    .or_else(|| self.closed_ref(&target))
-                    .or_else(|| {
-                        (!closed_only)
-                            .then(|| self.prove_direct_subgoal(&target).ok())
-                            .flatten()
-                    })?,
-            )
+        let prev_in_landed = self.in_landed_transport;
+        if !closed_only {
+            self.in_landed_transport = true;
+        }
+        let Some((target, equalities)) = self.landed_denotation(goal, closed_only) else {
+            self.in_landed_transport = prev_in_landed;
+            return None;
         };
+        let premise = if target == Proposition::Truth {
+            Some(Arc::new(primitive(
+                Proposition::Truth,
+                PrimitiveJudgment::Truth,
+            )))
+        } else if let Some(index) = self.exact_fact(&target) {
+            Some(self.facts[index].proof_arc(&self.facts))
+        } else {
+            self.reflexive_ref(&target)
+                .or_else(|| self.closed_ref(&target))
+                .or_else(|| {
+                    if closed_only
+                        || target == Proposition::Falsehood
+                        || matches!(
+                            target,
+                            Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                        )
+                    {
+                        return None;
+                    }
+                    let saved = self.in_transport_at;
+                    self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
+                    let res = self.prove_direct_subgoal(&target).ok();
+                    self.in_transport_at = saved;
+                    res
+                })
+                .map(Arc::new)
+        };
+        self.in_landed_transport = prev_in_landed;
+        let premise = premise?;
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {
@@ -126,6 +156,20 @@ impl<'a> Prover<'a> {
     /// when no local definition exists. Keep the bound and equality proofs
     /// that justify the resulting denotation.
     pub(in crate::proofs::prove) fn landed_denotation(
+        &mut self,
+        goal: &Proposition,
+        closed_only: bool,
+    ) -> Option<(Proposition, Vec<Arc<ProofNode>>)> {
+        if self.in_landed_denotation {
+            return None;
+        }
+        self.in_landed_denotation = true;
+        let result = self.landed_denotation_inner(goal, closed_only);
+        self.in_landed_denotation = false;
+        result
+    }
+
+    fn landed_denotation_inner(
         &mut self,
         goal: &Proposition,
         closed_only: bool,
@@ -349,6 +393,7 @@ impl<'a> Prover<'a> {
                 // tried transport individually in `prove_structural`.
                 .or_else(|| {
                     if target == *goal
+                        || target == Proposition::Falsehood
                         || matches!(
                             target,
                             Proposition::Conjunction(_) | Proposition::Disjunction(_)
@@ -357,7 +402,7 @@ impl<'a> Prover<'a> {
                         return None;
                     }
                     let saved = self.in_transport_at;
-                    self.in_transport_at = Some((self.active_goals.len() + 1, mode_bit));
+                    self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
                     let res = self.prove_direct_subgoal(&target).ok();
                     self.in_transport_at = saved;
                     res

@@ -880,6 +880,13 @@ pub(crate) struct Prover<'a> {
     /// Bitmask of `transport_through` modes already applied at `transported_depth`
     /// so `prove_direct_subgoal(&target)` does not redundantly re-denote `target`.
     in_transport_at: Option<(usize, u8)>,
+    /// True while inside `landed_transport(..., false)` so nested subgoals
+    /// (such as bound searches or compound target parts) do not cascade into
+    /// recursive `landed_transport` calls.
+    in_landed_transport: bool,
+    /// True while inside `landed_denotation` so settling literal bounds for one
+    /// candidate value does not re-enter `landed_denotation` recursively.
+    in_landed_denotation: bool,
     /// True when an earlier conjunct in a `Conjunction` spent case combinations
     /// before a later conjunct exhausted the remaining budget.
     conjunction_spent_combinations: bool,
@@ -1680,6 +1687,8 @@ fn ex_falso(absurd: ProofNode, goal: &Proposition) -> ProofNode {
 /// exhausting the enclosing machine's obligation step allowance.
 const SPECULATIVE_BOUND_STEP_BUDGET: usize = 4_096;
 const SPECULATIVE_BOUND_CASE_COMBINATIONS: usize = 16;
+const COMPACT_ARRIVAL_STEP_BUDGET: usize = 512;
+const COMPACT_ARRIVAL_CASE_COMBINATIONS: usize = 2;
 
 impl<'a> Prover<'a> {
     pub(crate) fn new(
@@ -1825,6 +1834,8 @@ impl<'a> Prover<'a> {
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
             in_transport_at: None,
+            in_landed_transport: false,
+            in_landed_denotation: false,
             conjunction_spent_combinations: false,
             found_scalar_counterexample: false,
             child_counterexample_for_goal: false,
@@ -1879,6 +1890,14 @@ impl<'a> Prover<'a> {
         self.remaining_case_combinations = self
             .remaining_case_combinations
             .min(SPECULATIVE_BOUND_CASE_COMBINATIONS);
+        self
+    }
+
+    pub(crate) fn with_compact_arrival_budget(mut self) -> Self {
+        self.speculative_step_limit = Some(COMPACT_ARRIVAL_STEP_BUDGET);
+        self.remaining_case_combinations = self
+            .remaining_case_combinations
+            .min(COMPACT_ARRIVAL_CASE_COMBINATIONS);
         self
     }
 
@@ -2201,7 +2220,7 @@ impl<'a> Prover<'a> {
         seed_assumption_indices: &[usize],
     ) -> Result<ProofNode, Unproven> {
         const ADVISORY_STEP_BUDGET: usize = 512;
-        const ADVISORY_CASE_COMBINATIONS: usize = 10;
+        const ADVISORY_CASE_COMBINATIONS: usize = 5;
         self.speculative_step_limit = Some(ADVISORY_STEP_BUDGET);
         self.remaining_case_combinations = self
             .remaining_case_combinations
@@ -2244,10 +2263,6 @@ impl<'a> Prover<'a> {
             return Ok(proof);
         }
         let has_disjunctions = !self.bound_facts().all_disjunctions().is_empty();
-        // Run scalar counterexample search (with guided arm-repair only when
-        // disjunctions are present) before splitting/contradiction search. A
-        // concrete model proves the branch is reachable and skips all remaining
-        // work.
         if has_disjunctions || self.facts.len() >= 6 {
             let has_ce = if has_disjunctions {
                 self.has_scalar_counterexample(goal)
@@ -2552,9 +2567,18 @@ impl<'a> Prover<'a> {
             self.case_combinations_exhausted = false;
         }
         if !self.case_split {
+            if let Some(proof) = self.unreachable_with_scope(goal, true) {
+                return Ok(proof);
+            }
+            if (!self.branch || self.remaining_case_combinations > 0)
+                && !self.bound_facts().all_disjunctions().is_empty()
+                && self.has_scalar_counterexample(goal)
+            {
+                self.found_scalar_counterexample = true;
+                return direct;
+            }
             return self
-                .unreachable_with_scope(goal, true)
-                .or_else(|| self.split_with_scope(goal, true))
+                .split_with_scope(goal, true)
                 .ok_or(if self.case_combinations_exhausted {
                     "the bounded disjunction search was exhausted"
                 } else if self.steps_exhausted {

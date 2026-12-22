@@ -378,6 +378,7 @@ fn infer<'a>(
                         snapshot_bindings,
                         &entry_read_values,
                         bounds,
+                        allow_nested_parallel,
                     )?;
                     disjuncts.push(d);
                 }
@@ -421,6 +422,7 @@ fn infer<'a>(
                             snapshot_bindings,
                             &entry_read_values,
                             bounds,
+                            false,
                         );
                         (predicate, local_activity)
                     })

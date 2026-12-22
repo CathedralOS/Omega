@@ -1014,3 +1014,119 @@ fn branch_preparation_shares_derived_disjunction_and_requeues_slab_users() {
         &[],
     );
 }
+
+#[test]
+fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling_is_overridden() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    let integer = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let int_ty = ScalarType::Integer(integer);
+    let kept_id = ValueId::new(1).unwrap();
+    let alias_id = ValueId::new(2).unwrap();
+    let flag_id = ValueId::new(3).unwrap();
+    let flag_copy_id = ValueId::new(4).unwrap();
+    let values = IdTable::from_rows([
+        (
+            kept_id,
+            ValueRow {
+                scalar_type: int_ty,
+                origin: ValueOrigin::MachineParameter { position: 0 },
+                rigid: None,
+            },
+        ),
+        (
+            alias_id,
+            ValueRow {
+                scalar_type: int_ty,
+                origin: ValueOrigin::MachineParameter { position: 1 },
+                rigid: None,
+            },
+        ),
+        (
+            flag_id,
+            ValueRow {
+                scalar_type: ScalarType::Boolean,
+                origin: ValueOrigin::MachineParameter { position: 2 },
+                rigid: None,
+            },
+        ),
+        (
+            flag_copy_id,
+            ValueRow {
+                scalar_type: ScalarType::Boolean,
+                origin: ValueOrigin::MachineParameter { position: 3 },
+                rigid: None,
+            },
+        ),
+    ])
+    .unwrap();
+    let context = PropositionContext::from_value_types([
+        (kept_id, int_ty),
+        (alias_id, int_ty),
+        (flag_id, ScalarType::Boolean),
+        (flag_copy_id, ScalarType::Boolean),
+    ])
+    .unwrap();
+    let kept = ScalarTerm::value(kept_id, int_ty);
+    let alias = ScalarTerm::value(alias_id, int_ty);
+    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let flag_copy = ScalarTerm::value(flag_copy_id, ScalarType::Boolean);
+    let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let axioms = [
+        Proposition::Equal(alias.clone(), kept.clone()),
+        Proposition::Equal(flag_copy.clone(), flag.clone()),
+    ];
+    let parent_assumptions = [
+        Proposition::LessOrEqual(alias.clone(), lit(10)),
+        Proposition::Implication {
+            premise: Box::new(Proposition::Equal(
+                ScalarTerm::BooleanNot {
+                    operand: Box::new(flag_copy.clone()),
+                },
+                ScalarTerm::Boolean(false),
+            )),
+            conclusion: Box::new(Proposition::LessOrEqual(kept.clone(), lit(5))),
+        },
+    ];
+    let mut root = BranchPreparation::new(None);
+    let mut parent = Known::prepare(
+        &context,
+        parent_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut root),
+    );
+    Fact::share_proof_cells(&mut parent.facts);
+
+    let child_local = Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true));
+    let mut child_assumptions = parent_assumptions.to_vec();
+    child_assumptions.push(child_local);
+    let mut scope = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
+    let child = Known::prepare(
+        &context,
+        child_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut scope),
+    );
+    // Untouched `alias <= 10` -> `kept <= 10` is inherited without re-checking denotation,
+    // while `flag_copy == flag` re-normalizes with the newly-defined `flag == true`.
+    assert!(
+        child
+            .facts
+            .iter()
+            .any(|fact| { fact.proposition() == &Proposition::LessOrEqual(kept.clone(), lit(10)) })
+    );
+    assert!(
+        child
+            .facts
+            .iter()
+            .any(|fact| { fact.proposition() == &Proposition::LessOrEqual(kept.clone(), lit(5)) })
+    );
+    // And verify untouched `alias <= 10` -> `kept <= 10` was inherited without re-checking.
+    assert!(child.normalization_checks < parent.normalization_checks);
+    check_all(&child, &context, &child_assumptions, &axioms);
+}

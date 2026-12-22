@@ -289,6 +289,8 @@ fn judge_publication_inner<Input: CompilationForPublication>(
                     pass1_facts,
                     change_report.changed_machines,
                     change_report.changed_cfg_or_non_scalar,
+                    change_report.changed_structure,
+                    change_report.has_runtime_index,
                 ))
             } else {
                 drop_discharge_parallel(pass1_discharge);

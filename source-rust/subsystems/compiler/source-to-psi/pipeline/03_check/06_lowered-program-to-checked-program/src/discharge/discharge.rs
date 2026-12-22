@@ -339,6 +339,7 @@ pub(crate) struct PassOneSnapshots {
     pub(crate) machines: Vec<Option<PassOneMachineSnapshot>>,
     pub(crate) hints: Vec<Option<PassOneMachineHints>>,
     pub(crate) affine: Vec<Option<PassOneAffineEntry>>,
+    pub(crate) structures: Vec<Option<std::sync::Arc<MachineStructure>>>,
 }
 
 /// Per-machine Pass 1 accepted outputs held for fail-closed reuse in Pass 2.
@@ -355,10 +356,13 @@ pub(crate) struct PassOneMachineEntry {
 pub(crate) struct PassOneMachineReuse {
     pub(crate) changed_machines: Vec<bool>,
     pub(crate) changed_cfg_or_non_scalar: Vec<bool>,
+    pub(crate) changed_structure: Vec<bool>,
+    pub(crate) has_runtime_index: Vec<bool>,
     pub(crate) entries: Vec<std::sync::Mutex<Option<PassOneMachineEntry>>>,
     pub(crate) machine_hints: Vec<Option<PassOneMachineHints>>,
     pub(crate) machine_seals: Vec<Vec<ObligationEvidenceSeal>>,
     pub(crate) affine_entries: Vec<std::sync::Mutex<Option<PassOneAffineEntry>>>,
+    pub(crate) structures: Vec<Option<std::sync::Arc<MachineStructure>>>,
 }
 
 impl PassOneMachineReuse {
@@ -366,20 +370,30 @@ impl PassOneMachineReuse {
         let Self {
             changed_machines,
             changed_cfg_or_non_scalar,
+            changed_structure,
+            has_runtime_index,
             entries,
             machine_hints,
             machine_seals,
             affine_entries,
+            structures,
         } = self;
         drop(changed_machines);
         drop(changed_cfg_or_non_scalar);
+        drop(changed_structure);
+        drop(has_runtime_index);
         if worker_budget::current_workers() > 1 && entries.len() >= 64 {
             use worker_budget::prelude::*;
             worker_budget::join(
                 || {
                     worker_budget::join(
                         || entries.into_par_iter().for_each(drop),
-                        || affine_entries.into_par_iter().for_each(drop),
+                        || {
+                            worker_budget::join(
+                                || affine_entries.into_par_iter().for_each(drop),
+                                || structures.into_par_iter().for_each(drop),
+                            );
+                        },
                     );
                 },
                 || {
@@ -392,6 +406,7 @@ impl PassOneMachineReuse {
         } else {
             drop(entries);
             drop(affine_entries);
+            drop(structures);
             drop(machine_hints);
             drop(machine_seals);
         }
@@ -404,15 +419,32 @@ impl PassOneMachineReuse {
         semantic_facts: Option<checked_program::CheckedSemanticFacts>,
         changed_machines: Vec<bool>,
         changed_cfg_or_non_scalar: Vec<bool>,
+        changed_structure: Vec<bool>,
+        has_runtime_index: Vec<bool>,
     ) -> Self {
         let count = snapshots.machines.len();
         let machine_hints = snapshots.hints;
+        let structures: Vec<Option<std::sync::Arc<MachineStructure>>> = snapshots
+            .structures
+            .into_iter()
+            .enumerate()
+            .map(|(slot, structure)| {
+                if changed_structure.get(slot).copied() == Some(false) {
+                    structure
+                } else {
+                    None
+                }
+            })
+            .collect();
         let affine_entries: Vec<std::sync::Mutex<Option<PassOneAffineEntry>>> = snapshots
             .affine
             .into_iter()
             .enumerate()
             .map(|(slot, entry)| {
-                let kept = if changed_machines.get(slot).copied() == Some(false) {
+                let kept = if changed_machines.get(slot).copied() == Some(false)
+                    || (changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
+                        && has_runtime_index.get(slot).copied() == Some(false))
+                {
                     entry
                 } else {
                     None
@@ -551,10 +583,13 @@ impl PassOneMachineReuse {
         Self {
             changed_machines,
             changed_cfg_or_non_scalar,
+            changed_structure,
+            has_runtime_index,
             entries,
             machine_hints,
             machine_seals,
             affine_entries,
+            structures,
         }
     }
 }
@@ -1699,6 +1734,7 @@ pub(crate) fn prepare_discharge<'l>(
         elaboration,
         laws,
         identities,
+        None,
         activity,
         &mut Vec::new(),
         &crate::reports::slow_check::SlowCheckMonitor::disabled(),
@@ -1711,6 +1747,7 @@ pub(crate) fn prepare_discharge_collecting<'l>(
     elaboration: &mut Elaboration,
     laws: &'l [laws::LawJudgment],
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
+    pass_one_reuse: Option<&PassOneMachineReuse>,
     activity: &mut ProofSearchActivity,
     further: &mut Vec<Refusal>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
@@ -1763,7 +1800,13 @@ pub(crate) fn prepare_discharge_collecting<'l>(
                 detail,
             )
         })?;
-    let mut scope = prepare_contract_checking_collecting(elaboration, activity, further, monitor)?;
+    let mut scope = prepare_contract_checking_collecting(
+        elaboration,
+        pass_one_reuse,
+        activity,
+        further,
+        monitor,
+    )?;
     let elaboration = scope.source();
     minted::width_questions_are_minted(elaboration)?;
     {
@@ -1986,6 +2029,13 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 .map(|_| std::sync::Mutex::new(None))
                 .collect()
         });
+    let captured_structures: Option<
+        Vec<std::sync::Mutex<Option<std::sync::Arc<MachineStructure>>>>,
+    > = capture_snapshots.then(|| {
+        (0..module.machines.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect()
+    });
     let reuse_ref = match &pass_one_reuse {
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
@@ -2121,6 +2171,13 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 if let Ok(mut slot) = snapshots[machine_slot].lock() {
                     *slot = Some(snapshot);
                 }
+            }
+            if let Some(structures_out) = &captured_structures
+                && machine_slot < structures_out.len()
+                && let Some(Ok(formed)) = &owned_formed
+                && let Ok(mut slot) = structures_out[machine_slot].lock()
+            {
+                *slot = Some(std::sync::Arc::clone(&formed.structure));
             }
             let local_hint_sink = captured_hints
                 .as_ref()
@@ -2333,9 +2390,17 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     if let Some(collected) = &mut collected_facts {
         collected.sort_by_machine();
     }
-    if let (PassOneDischargeReuse::Capture(out), Some(captured), Some(captured_hints)) =
-        (&mut pass_one_reuse, captured_snapshots, captured_hints)
-    {
+    if let (
+        PassOneDischargeReuse::Capture(out),
+        Some(captured),
+        Some(captured_hints),
+        Some(captured_structures),
+    ) = (
+        &mut pass_one_reuse,
+        captured_snapshots,
+        captured_hints,
+        captured_structures,
+    ) {
         let machines = captured
             .into_iter()
             .map(|cell| cell.into_inner().ok().flatten())
@@ -2344,10 +2409,21 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             .into_iter()
             .map(|cell| cell.into_inner().ok().flatten())
             .collect();
+        let structures: Vec<Option<std::sync::Arc<MachineStructure>>> = captured_structures
+            .into_iter()
+            .map(|cell| {
+                let structure = cell.into_inner().ok().flatten();
+                if let Some(reusable) = &structure {
+                    reusable.join_plan.release_caches();
+                }
+                structure
+            })
+            .collect();
         **out = Some(PassOneSnapshots {
             machines,
             hints,
             affine: Vec::new(),
+            structures,
         });
     }
     Ok(Discharge {

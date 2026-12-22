@@ -346,18 +346,14 @@ impl Prover<'_> {
         // and `Falsehood` reachability probes run the arm-repair loop to prune
         // false splits.
         let mut budget = if is_falsehood {
-            12usize
+            6usize
         } else if is_speculative_scalar {
-            10usize
+            8usize
         } else {
             2usize
         };
         let mut first_fail: Option<GuidedFail> = None;
-        let base_passes: &[(bool, bool)] = if is_falsehood {
-            &[(false, false), (false, true), (true, false)]
-        } else {
-            &[(false, false), (true, false)]
-        };
+        let base_passes: &[(bool, bool)] = &[(false, false), (true, false)];
         for &(upper, stagger) in base_passes {
             if budget == 0 {
                 return false;
@@ -420,14 +416,12 @@ impl Prover<'_> {
             return false;
         };
         let is_boolean_choice = distinct_positive_boolean_choice(seed_arms).is_some();
-        let max_arms = if is_falsehood && is_boolean_choice {
-            8usize
-        } else if is_speculative_scalar {
+        let max_arms = if (is_falsehood && is_boolean_choice) || is_speculative_scalar {
             4usize
         } else {
             3usize
         };
-        let max_repairs = 8usize;
+        let max_repairs = if is_falsehood { 4usize } else { 8usize };
         let mut tried_arms = 0usize;
         for arm in seed_arms {
             if budget == 0 || tried_arms >= max_arms {

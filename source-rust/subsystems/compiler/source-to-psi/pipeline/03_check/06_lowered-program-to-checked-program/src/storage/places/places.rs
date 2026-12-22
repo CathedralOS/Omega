@@ -563,6 +563,124 @@ pub(crate) struct StoragePlan {
         OperationId,
         Vec<terminal_semantics::structural_qualifications::DefaultRequirement>,
     >,
+    /// True when any structural parameter/result carries domain qualifications or
+    /// any structural type reachable from this machine's places has `requires`
+    /// clauses (or fails type lookup, fail-closed).
+    pub(crate) has_type_clauses_or_domains: bool,
+}
+
+fn machine_has_type_clauses_or_domains(
+    lowered: &TerminalMachine,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+) -> bool {
+    if lowered.structural_parameters.iter().any(|formal| {
+        !formal.qualifications.is_empty() || !formal.projected_qualifications.is_empty()
+    }) {
+        return true;
+    }
+    for block in &lowered.blocks {
+        if block.structural_parameters.iter().any(|formal| {
+            !formal.qualifications.is_empty() || !formal.projected_qualifications.is_empty()
+        }) {
+            return true;
+        }
+        for operation in &block.operations {
+            if let Some(result) = operation.result.as_structural()
+                && (!result.qualifications.is_empty()
+                    || !result.projected_qualifications.is_empty())
+            {
+                return true;
+            }
+        }
+    }
+    let mut worklist: Vec<StructuralTypeId> = Vec::new();
+    for formal in &lowered.structural_parameters {
+        worklist.push(formal.structural_type);
+    }
+    if let TerminalMachineResult::Structural(result) = &lowered.result {
+        worklist.push(result.structural_type);
+    }
+    for block in &lowered.blocks {
+        for formal in &block.structural_parameters {
+            worklist.push(formal.structural_type);
+        }
+        for operation in &block.operations {
+            if let Some(result) = operation.result.as_structural() {
+                worklist.push(result.structural_type);
+            }
+        }
+    }
+    for place in &lowered.structural_places {
+        match place.kind {
+            StructuralPlaceKind::OperationResult {
+                structural_type, ..
+            }
+            | StructuralPlaceKind::ByteSequenceLiteral {
+                structural_type, ..
+            }
+            | StructuralPlaceKind::TrivialAffineLocal {
+                structural_type, ..
+            } => worklist.push(structural_type),
+            StructuralPlaceKind::ProviderAttachment { .. } => return true,
+            StructuralPlaceKind::Parameter { .. }
+            | StructuralPlaceKind::BlockParameter { .. }
+            | StructuralPlaceKind::Result => {}
+        }
+    }
+    let mut visited: Vec<StructuralTypeId> = Vec::with_capacity(worklist.len());
+    while let Some(type_id) = worklist.pop() {
+        if visited.contains(&type_id) {
+            continue;
+        }
+        visited.push(type_id);
+        let Some(declaration) = type_index.find(type_id) else {
+            return true;
+        };
+        if !declaration.requires.is_empty() {
+            return true;
+        }
+        let mut enqueue_fields = |fields: &[StructuralFieldDeclaration]| {
+            for field in fields {
+                match field.field_type {
+                    StructuralFieldType::Structural(child) => worklist.push(child),
+                    StructuralFieldType::Scalar(_)
+                    | StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::IeeeFloat(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+                    | StructuralFieldType::Erased { .. } => {}
+                }
+            }
+        };
+        match &declaration.shape {
+            StructuralTypeShape::Reference { referent, .. } => worklist.push(*referent),
+            StructuralTypeShape::ElementView { element, .. }
+            | StructuralTypeShape::FixedArray { element, .. } => worklist.push(*element),
+            StructuralTypeShape::Record { fields, .. } => enqueue_fields(fields),
+            StructuralTypeShape::Sum { cases } => {
+                for case in cases {
+                    enqueue_fields(&case.fields);
+                }
+            }
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                enqueue_fields(fields);
+                for case in cases {
+                    enqueue_fields(&case.fields);
+                }
+            }
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
+        }
+    }
+    false
 }
 
 impl std::ops::Deref for Storage<'_> {
@@ -791,6 +909,7 @@ impl<'a> Storage<'a> {
                 .map(|_| BlockObservations::default())
                 .collect(),
             default_operations,
+            has_type_clauses_or_domains: machine_has_type_clauses_or_domains(lowered, type_index),
         };
         let mut storage = Self::for_plan(
             machine,

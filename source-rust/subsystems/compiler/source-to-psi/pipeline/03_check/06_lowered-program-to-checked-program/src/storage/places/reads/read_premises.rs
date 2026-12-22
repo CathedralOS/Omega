@@ -1126,6 +1126,9 @@ impl<'a> Storage<'a> {
     ) -> Checked<Vec<Proposition>> {
         let (block, before) = at;
         let (observed, scalar_type, selected_case) = observed;
+        if !self.plan.has_type_clauses_or_domains && selected_case.is_none() {
+            return Ok(Vec::new());
+        }
         let Some((arrived, start, shared)) =
             self.established_arrival(references, tables, leaf, at, selected_case, concerns)?
         else {

@@ -48,6 +48,13 @@ pub(super) struct OptimizationChangeReport {
     /// Indexed by dense `machine_id.get() - 1`; true when any control-flow edge,
     /// non-pure-scalar operation, block/parameter shape, or suspension plan changed.
     pub(super) changed_cfg_or_non_scalar: Vec<bool>,
+    /// Indexed by dense `machine_id.get() - 1`; true when CFG/non-scalar shape
+    /// or obligations changed so `MachineStructure` must be rebuilt.
+    pub(super) changed_structure: Vec<bool>,
+    /// Indexed by dense `machine_id.get() - 1`; true when a scalar-only changed
+    /// machine contains any `RuntimeIndex` segment so `plain_affine` index relations
+    /// must be recomputed.
+    pub(super) has_runtime_index: Vec<bool>,
 }
 
 fn obligations_equal(
@@ -156,6 +163,72 @@ fn same_terminator_structure(before: &Terminator, after: &Terminator) -> bool {
     }
 }
 
+fn path_has_runtime_index(path: &[terminal_psi::StructuralPathSegment]) -> bool {
+    path.iter().any(|segment| {
+        matches!(
+            segment,
+            terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+        )
+    })
+}
+
+fn machine_has_runtime_index(machine: &mut TerminalMachine, tables: &MachineTables) -> bool {
+    if tables.places.iter().any(|(_, row)| {
+        matches!(
+            row.origin,
+            terminal_check_tables::bindings::PlaceOrigin::Projection {
+                segment: terminal_check_tables::bindings::Segment::RuntimeIndex { .. },
+                ..
+            }
+        )
+    }) {
+        return true;
+    }
+    for block in &mut machine.blocks {
+        for operation in &mut block.operations {
+            for path in operation.kind.structural_projection_paths_mut() {
+                if path_has_runtime_index(path) {
+                    return true;
+                }
+            }
+        }
+        let terminator_has = match &block.terminator {
+            Terminator::Jump {
+                structural_arguments,
+                ..
+            } => structural_arguments
+                .iter()
+                .any(|argument| path_has_runtime_index(&argument.path)),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => when_true
+                .structural_arguments
+                .iter()
+                .chain(&when_false.structural_arguments)
+                .any(|argument| path_has_runtime_index(&argument.path)),
+            Terminator::StructuralCase { path, .. } => path_has_runtime_index(path),
+            Terminator::ReturnStructural {
+                returned_claims, ..
+            } => returned_claims
+                .iter()
+                .any(|claim| path_has_runtime_index(&claim.path)),
+            Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::Crash { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::PrivilegeExit { .. } => false,
+        };
+        if terminator_has {
+            return true;
+        }
+    }
+    false
+}
+
 fn same_cfg_and_non_scalar(before: &TerminalMachine, after: &TerminalMachine) -> bool {
     if before.blocks.len() != after.blocks.len()
         || before.ranked_scc != after.ranked_scc
@@ -217,6 +290,8 @@ pub(super) fn apply_closure(
     let aligned_dense = workers > 1 && machine_count >= 16 && dense_ids;
     let mut changed_machines = vec![true; machine_count];
     let mut changed_cfg_or_non_scalar = vec![true; machine_count];
+    let mut changed_structure = vec![true; machine_count];
+    let mut has_runtime_index = vec![true; machine_count];
 
     if aligned_dense {
         use worker_budget::prelude::*;
@@ -226,6 +301,8 @@ pub(super) fn apply_closure(
             &mut MachineTables,
             &mut bool,
             &mut bool,
+            &mut bool,
+            &mut bool,
         )> = closure
             .module
             .machines
@@ -233,23 +310,41 @@ pub(super) fn apply_closure(
             .zip(closure.tables.machines.iter_mut().map(|(_, tables)| tables))
             .zip(changed_machines.iter_mut())
             .zip(changed_cfg_or_non_scalar.iter_mut())
-            .map(|(((machine, tables), changed), cfg_changed)| {
-                (machine, tables, changed, cfg_changed)
-            })
+            .zip(changed_structure.iter_mut())
+            .zip(has_runtime_index.iter_mut())
+            .map(
+                |(((((machine, tables), changed), cfg_changed), struct_changed), runtime_idx)| {
+                    (
+                        machine,
+                        tables,
+                        changed,
+                        cfg_changed,
+                        struct_changed,
+                        runtime_idx,
+                    )
+                },
+            )
             .collect();
-        paired
-            .par_iter_mut()
-            .for_each(|(machine, tables, changed, cfg_changed)| {
+        paired.par_iter_mut().for_each(
+            |(machine, tables, changed, cfg_changed, struct_changed, runtime_idx)| {
                 let before_machine = (*machine).clone();
                 let before_obligations = tables.obligations.clone();
                 for &pass in passes {
                     apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
                 }
-                let is_changed = **machine != before_machine
-                    || !obligations_equal(&tables.obligations, &before_obligations);
+                let obligations_same = obligations_equal(&tables.obligations, &before_obligations);
+                let is_changed = **machine != before_machine || !obligations_same;
+                let same_cfg = !is_changed || same_cfg_and_non_scalar(&before_machine, machine);
                 **changed = is_changed;
-                **cfg_changed = is_changed && !same_cfg_and_non_scalar(&before_machine, machine);
-            });
+                **cfg_changed = !same_cfg;
+                **struct_changed = !same_cfg || !obligations_same;
+                **runtime_idx = if is_changed && same_cfg {
+                    machine_has_runtime_index(machine, tables)
+                } else {
+                    false
+                };
+            },
+        );
     } else if dense_ids {
         let before_machines: Vec<TerminalMachine> = closure.module.machines.clone();
         let before_obligations: Vec<_> = closure
@@ -270,17 +365,24 @@ pub(super) fn apply_closure(
                 apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
             }
         }
-        for (slot, machine) in closure.module.machines.iter().enumerate() {
+        for (slot, machine) in closure.module.machines.iter_mut().enumerate() {
             let tables = closure
                 .tables
                 .machines
                 .get(machine.id)
                 .expect("dense table id checked above");
-            let is_changed = *machine != before_machines[slot]
-                || !obligations_equal(&tables.obligations, &before_obligations[slot]);
+            let obligations_same =
+                obligations_equal(&tables.obligations, &before_obligations[slot]);
+            let is_changed = *machine != before_machines[slot] || !obligations_same;
+            let same_cfg = !is_changed || same_cfg_and_non_scalar(&before_machines[slot], machine);
             changed_machines[slot] = is_changed;
-            changed_cfg_or_non_scalar[slot] =
-                is_changed && !same_cfg_and_non_scalar(&before_machines[slot], machine);
+            changed_cfg_or_non_scalar[slot] = !same_cfg;
+            changed_structure[slot] = !same_cfg || !obligations_same;
+            has_runtime_index[slot] = if is_changed && same_cfg {
+                machine_has_runtime_index(machine, tables)
+            } else {
+                false
+            };
         }
     } else {
         for &pass in passes {
@@ -313,6 +415,9 @@ pub(super) fn apply_closure(
                 if let Some(flag) = changed_cfg_or_non_scalar.get_mut(slot) {
                     *flag = true;
                 }
+                if let Some(flag) = changed_structure.get_mut(slot) {
+                    *flag = true;
+                }
             }
         }
     }
@@ -321,6 +426,8 @@ pub(super) fn apply_closure(
         OptimizationChangeReport {
             changed_machines,
             changed_cfg_or_non_scalar,
+            changed_structure,
+            has_runtime_index,
         },
     ))
 }

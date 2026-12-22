@@ -2186,6 +2186,42 @@ pub(crate) fn search_proof_evidence(
 /// classification (`diagnose = false`). Used for required obligations on
 /// narrowed hypothesis sets so complex proofs do not artificially exhaust the
 /// speculative join budget and fall back to full knowledge.
+#[derive(Clone, Copy)]
+enum SearchBudget {
+    Full,
+    Speculative,
+    CompactFastPath,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_proof_evidence_compact_fast_path(
+    context: &PropositionContext,
+    values: &dyn known::ProofValues,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    assumptions: PropositionSlice<'_>,
+    axioms: &[Proposition],
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+) -> Checked<ProofEvidenceEnvelope> {
+    search_proof_evidence_inner(
+        context,
+        values,
+        id,
+        obligation,
+        goal,
+        assumptions,
+        axioms,
+        unreached,
+        &[],
+        activity,
+        None,
+        false,
+        SearchBudget::CompactFastPath,
+    )
+}
+
 pub(crate) fn search_proof_evidence_full_budget(
     context: &PropositionContext,
     values: &dyn known::ProofValues,
@@ -2210,7 +2246,7 @@ pub(crate) fn search_proof_evidence_full_budget(
         activity,
         None,
         false,
-        false,
+        SearchBudget::Full,
     )
 }
 
@@ -2241,7 +2277,11 @@ pub(crate) fn search_proof_evidence_with_witnesses(
         activity,
         counterexamples,
         diagnose,
-        !diagnose,
+        if diagnose {
+            SearchBudget::Full
+        } else {
+            SearchBudget::Speculative
+        },
     )
 }
 
@@ -2259,7 +2299,7 @@ fn search_proof_evidence_inner(
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
-    speculative_budget: bool,
+    budget: SearchBudget,
 ) -> Checked<ProofEvidenceEnvelope> {
     #[cfg(feature = "publication-profile")]
     crate::reports::profile::search_inputs((
@@ -2277,8 +2317,10 @@ fn search_proof_evidence_inner(
         direct
     } else {
         let mut prover = prove::Prover::from_slice(context, assumptions, axioms, values, activity);
-        if speculative_budget {
-            prover = prover.with_speculative_join_budget();
+        match budget {
+            SearchBudget::Full => {}
+            SearchBudget::Speculative => prover = prover.with_speculative_join_budget(),
+            SearchBudget::CompactFastPath => prover = prover.with_compact_arrival_budget(),
         }
         prover.prove(goal).map_err(|reason| {
             if !diagnose {
