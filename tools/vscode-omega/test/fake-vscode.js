@@ -202,9 +202,9 @@ function loadExtension(workspaceRoots) {
     if (!result) return [];
     return (Array.isArray(result) ? result : [result]).map(describe);
   };
-  definitionAt.format = (text, options = { tabSize: 4, insertSpaces: true }) => {
+  definitionAt.format = async (text, options = { tabSize: 4, insertSpaces: true }) => {
     const document = new TextDocument(Uri.file(path.join(workspaceRoots[0], 'sample.omg')), text);
-    const edits = vscode.languages.formattingProvider.provideDocumentFormattingEdits(document, options);
+    const edits = await vscode.languages.formattingProvider.provideDocumentFormattingEdits(document, options);
     return applyEdits(document, edits);
   };
   definitionAt.formatRange = (text, startLine, endLine, options = { tabSize: 4, insertSpaces: true }) => {
