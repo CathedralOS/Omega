@@ -94,6 +94,61 @@ struct ParsedFile {
 }
 
 impl SourceSyntax {
+    /// Tear down deferred parse units and uniquely-owned syntax tables concurrently.
+    pub fn parallel_drop(self) {
+        let Self {
+            trees,
+            files,
+            deferred,
+        } = self;
+        if worker_budget::current_workers() <= 1 {
+            drop(deferred);
+            drop(trees);
+            drop(files);
+            return;
+        }
+        use worker_budget::prelude::*;
+        worker_budget::join(
+            || deferred.into_par_iter().for_each(drop),
+            || {
+                worker_budget::join(
+                    || {
+                        if let Ok(syntax_trees) = Arc::try_unwrap(trees) {
+                            let syntax_trees::SyntaxTrees {
+                                source_id: _,
+                                roots,
+                                tables,
+                            } = syntax_trees;
+                            let syntax_trees::SyntaxTreeTables {
+                                text,
+                                items,
+                                expressions,
+                                statements,
+                                type_references,
+                            } = tables;
+                            worker_budget::join(
+                                || {
+                                    worker_budget::join(|| drop(expressions), || drop(items));
+                                },
+                                || {
+                                    worker_budget::join(
+                                        || drop(statements),
+                                        || {
+                                            drop(type_references);
+                                            drop(text);
+                                            drop(roots);
+                                        },
+                                    );
+                                },
+                            );
+                        }
+                    },
+                    || drop(files),
+                );
+            },
+        );
+    }
+
     #[cfg(feature = "test-support")]
     pub fn record_bytes(&self) -> Result<Vec<u8>, record_storage::RecordError> {
         if self.deferred.is_empty() {

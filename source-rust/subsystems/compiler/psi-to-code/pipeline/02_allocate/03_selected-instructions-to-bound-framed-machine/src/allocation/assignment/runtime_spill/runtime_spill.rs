@@ -68,29 +68,57 @@ impl RuntimeSpillAllocation {
             homes,
             manifest,
         } = self;
-        drop(manifest);
-        homes.parallel_drop();
-        facts.legality.parallel_drop();
-        facts.ranges.parallel_drop();
-        facts.liveness.parallel_drop();
-        match last.rewrite {
-            RuntimeSpillStepRewrite::Merged(program) => {
-                if worker_budget::current_workers() > 1
-                    && let Ok(mut plan) = std::sync::Arc::try_unwrap(program.plan)
-                {
-                    use worker_budget::prelude::*;
-                    plan.functions
-                        .take_owned_entries()
-                        .into_par_iter()
-                        .for_each(drop);
-                }
-            }
-            RuntimeSpillStepRewrite::FixedOccurrences(_)
-            | RuntimeSpillStepRewrite::Split(_)
-            | RuntimeSpillStepRewrite::Spill(_)
-            | RuntimeSpillStepRewrite::Rematerialization(_) => {}
+        if worker_budget::current_workers() <= 1 {
+            drop(manifest);
+            drop(homes);
+            drop(facts);
+            drop(last);
+            drop(source);
+            return;
         }
-        source.parallel_drop();
+        use worker_budget::prelude::*;
+        worker_budget::join(
+            || {
+                worker_budget::join(
+                    || source.parallel_drop(),
+                    || match last.rewrite {
+                        RuntimeSpillStepRewrite::Merged(program) => {
+                            if let Ok(mut plan) = std::sync::Arc::try_unwrap(program.plan) {
+                                plan.functions
+                                    .take_owned_entries()
+                                    .into_par_iter()
+                                    .for_each(drop);
+                            }
+                        }
+                        RuntimeSpillStepRewrite::FixedOccurrences(_)
+                        | RuntimeSpillStepRewrite::Split(_)
+                        | RuntimeSpillStepRewrite::Spill(_)
+                        | RuntimeSpillStepRewrite::Rematerialization(_) => {}
+                    },
+                );
+            },
+            || {
+                worker_budget::join(
+                    || {
+                        worker_budget::join(
+                            || homes.parallel_drop(),
+                            || facts.legality.parallel_drop(),
+                        );
+                    },
+                    || {
+                        worker_budget::join(
+                            || {
+                                worker_budget::join(
+                                    || facts.ranges.parallel_drop(),
+                                    || facts.liveness.parallel_drop(),
+                                );
+                            },
+                            || drop(manifest),
+                        );
+                    },
+                );
+            },
+        );
     }
 }
 

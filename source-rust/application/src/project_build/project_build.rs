@@ -800,6 +800,10 @@ fn compile_subject(
         }
     }
 
+    if let Some(Ok(products)) = plans.as_ref() {
+        products.release_catalogues();
+    }
+
     let mut failures = Vec::new();
     let mut failed_targets = Vec::new();
     let mut portable = Vec::new();
@@ -872,7 +876,11 @@ fn compile_subject(
     }
     observer.record_timeline("teardown", || {
         drop(portable);
-        drop(plans);
+        if let Some(Ok(products)) = plans {
+            products.parallel_drop();
+        } else {
+            drop(plans);
+        }
     });
     Ok(failures)
 }

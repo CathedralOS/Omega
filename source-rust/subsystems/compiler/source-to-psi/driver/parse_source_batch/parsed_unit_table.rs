@@ -65,7 +65,14 @@ fn entry_handle(index: usize) -> NonZeroU32 {
 
 impl ParsedUnitTable {
     pub(super) fn clear(&mut self) {
-        *self = Self::default();
+        let entries = std::mem::take(&mut self.entries);
+        self.buckets = Box::new([]);
+        if worker_budget::current_workers() > 1 && entries.len() >= 2 {
+            use worker_budget::prelude::*;
+            entries.into_par_iter().for_each(drop);
+        } else {
+            drop(entries);
+        }
     }
 
     pub(super) fn cached_parse(&self, file: &LoadedSource) -> Option<Arc<RetainedSourceParse>> {
