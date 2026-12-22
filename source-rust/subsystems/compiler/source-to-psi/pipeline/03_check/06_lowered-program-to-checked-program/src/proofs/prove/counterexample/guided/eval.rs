@@ -442,6 +442,156 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 .admits(res)
                 .then_some(AtomicScalar::Int(*scalar_type, res))
         }
+        ScalarTerm::IntegerBitwiseNot {
+            scalar_type,
+            operand,
+        } => {
+            let width = u32::from(scalar_type.bits()?);
+            if width == 0 || width > 128 {
+                return None;
+            }
+            let AtomicScalar::Int(op_ty, op_val) = eval_atomic_fast(operand, values, depth - 1)?
+            else {
+                return None;
+            };
+            if op_ty != *scalar_type {
+                return None;
+            }
+            let res = match op_val {
+                IntegerValue::Unsigned(value) => {
+                    IntegerValue::Unsigned((!value) & width_mask_u128(width))
+                }
+                IntegerValue::Signed(value) => IntegerValue::Signed(!value),
+            };
+            scalar_type
+                .admits(res)
+                .then_some(AtomicScalar::Int(*scalar_type, res))
+        }
+        ScalarTerm::IntegerWiden {
+            target_type,
+            operand,
+            ..
+        }
+        | ScalarTerm::IntegerExactCast {
+            target_type,
+            operand,
+            ..
+        } => {
+            target_type.bits()?;
+            let AtomicScalar::Int(_, op_val) = eval_atomic_fast(operand, values, depth - 1)? else {
+                return None;
+            };
+            let converted = match (is_signed_integer(*target_type), op_val) {
+                (false, IntegerValue::Unsigned(v)) => IntegerValue::Unsigned(v),
+                (false, IntegerValue::Signed(v)) => IntegerValue::Unsigned(u128::try_from(v).ok()?),
+                (true, IntegerValue::Signed(v)) => IntegerValue::Signed(v),
+                (true, IntegerValue::Unsigned(v)) => IntegerValue::Signed(i128::try_from(v).ok()?),
+            };
+            target_type
+                .admits(converted)
+                .then_some(AtomicScalar::Int(*target_type, converted))
+        }
+        ScalarTerm::ExactIntegerShiftRight {
+            value_type,
+            count_type,
+            value,
+            count,
+        } => {
+            let width = u32::from(value_type.bits()?);
+            if width == 0 || width > 128 || is_signed_integer(*value_type) {
+                return None;
+            }
+            let (AtomicScalar::Int(vt, vv), AtomicScalar::Int(ct, cv)) = (
+                eval_atomic_fast(value, values, depth - 1)?,
+                eval_atomic_fast(count, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            if vt != *value_type || ct != *count_type {
+                return None;
+            }
+            let shift = match cv {
+                IntegerValue::Unsigned(c) => u32::try_from(c).ok()?,
+                IntegerValue::Signed(c) => u32::try_from(c).ok()?,
+            };
+            if shift >= width {
+                return None;
+            }
+            let IntegerValue::Unsigned(raw) = vv else {
+                return None;
+            };
+            let res = IntegerValue::Unsigned(raw >> shift);
+            value_type
+                .admits(res)
+                .then_some(AtomicScalar::Int(*value_type, res))
+        }
+        ScalarTerm::ExactIntegerShiftLeft {
+            value_type,
+            count_type,
+            value,
+            count,
+        } => {
+            let width = u32::from(value_type.bits()?);
+            if width == 0 || width > 128 || is_signed_integer(*value_type) {
+                return None;
+            }
+            let (AtomicScalar::Int(vt, vv), AtomicScalar::Int(ct, cv)) = (
+                eval_atomic_fast(value, values, depth - 1)?,
+                eval_atomic_fast(count, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            if vt != *value_type || ct != *count_type {
+                return None;
+            }
+            let shift = match cv {
+                IntegerValue::Unsigned(c) => u32::try_from(c).ok()?,
+                IntegerValue::Signed(c) => u32::try_from(c).ok()?,
+            };
+            if shift >= width {
+                return None;
+            }
+            let IntegerValue::Unsigned(raw) = vv else {
+                return None;
+            };
+            let shifted = raw.checked_shl(shift)?;
+            // Exact shift left must not lose high bits.
+            if (shifted >> shift) != raw {
+                return None;
+            }
+            let res = IntegerValue::Unsigned(shifted);
+            value_type
+                .admits(res)
+                .then_some(AtomicScalar::Int(*value_type, res))
+        }
+        ScalarTerm::ExactIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        } => {
+            scalar_type.bits()?;
+            let (AtomicScalar::Int(tl, vl), AtomicScalar::Int(tr, vr)) = (
+                eval_atomic_fast(left, values, depth - 1)?,
+                eval_atomic_fast(right, values, depth - 1)?,
+            ) else {
+                return None;
+            };
+            if tl != *scalar_type || tr != *scalar_type {
+                return None;
+            }
+            let prod = match (vl, vr) {
+                (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
+                    IntegerValue::Unsigned(a.checked_mul(b)?)
+                }
+                (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
+                    IntegerValue::Signed(a.checked_mul(b)?)
+                }
+                _ => return None,
+            };
+            scalar_type
+                .admits(prod)
+                .then_some(AtomicScalar::Int(*scalar_type, prod))
+        }
         ScalarTerm::DeclarationApplication { .. }
         | ScalarTerm::Application { .. }
         | ScalarTerm::StructuralRead { .. }
@@ -452,14 +602,8 @@ fn eval_atomic_fast<V: ScalarLookup>(
         | ScalarTerm::IeeeFloatField { .. }
         | ScalarTerm::ViewExtent { .. }
         | ScalarTerm::Boolean(_)
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
         | ScalarTerm::WrappingIntegerShiftLeft { .. }
         | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
         | ScalarTerm::ExactIntegerDivide { .. }
         | ScalarTerm::ExactIntegerRemainder { .. }
         | ScalarTerm::WrappingIntegerDivide { .. }

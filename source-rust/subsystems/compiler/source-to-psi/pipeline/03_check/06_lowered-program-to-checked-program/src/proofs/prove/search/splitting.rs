@@ -289,47 +289,59 @@ impl<'a> Prover<'a> {
         };
         let untaken = Proposition::Equal(condition.clone(), ScalarTerm::Boolean(!*value));
         let absurd = Proposition::Equal(ScalarTerm::Boolean(*value), ScalarTerm::Boolean(!*value));
-        self.select_transport_inputs(&untaken);
-        let denotation = check_value_equality_denotation(
-            self.context,
-            &untaken,
-            self.transport
-                .selected
-                .iter()
-                .map(|&index| self.facts[self.equations[index]].proposition()),
-        )
-        .ok();
-        let transported =
-            if let Some(denotation) = denotation.filter(|denotation| *denotation != untaken) {
-                let selected: Vec<usize> = self
-                    .transport
-                    .selected
-                    .iter()
-                    .map(|&index| self.equations[index])
-                    .collect();
-                let premise = self.prove_direct_subgoal(&denotation);
-                premise.ok().map(|premise| {
-                    node(
-                        untaken.clone(),
-                        ProofRule::ValueEqualityTransport {
-                            premise: Arc::new(premise),
-                            equalities: selected
-                                .iter()
-                                .map(|&index| self.facts[index].proof_arc(&self.facts))
-                                .collect(),
-                        },
-                    )
-                })
+        let untaken = if let Some(index) = self.exact_fact(&untaken) {
+            self.facts[index].proof(&self.facts)
+        } else if let Some(index) = self.exact_fact(&Proposition::Equal(
+            ScalarTerm::Boolean(!*value),
+            condition.clone(),
+        )) {
+            flip(self.facts[index].proof(&self.facts)).ok()?
+        } else {
+            self.select_transport_inputs(&untaken);
+            let transported = if !self.transport.selected.is_empty() {
+                let denotation = check_value_equality_denotation(
+                    self.context,
+                    &untaken,
+                    self.transport
+                        .selected
+                        .iter()
+                        .map(|&index| self.facts[self.equations[index]].proposition()),
+                )
+                .ok();
+                if let Some(denotation) = denotation.filter(|denotation| *denotation != untaken) {
+                    let selected: Vec<usize> = self
+                        .transport
+                        .selected
+                        .iter()
+                        .map(|&index| self.equations[index])
+                        .collect();
+                    let premise = self.prove_direct_subgoal(&denotation);
+                    premise.ok().map(|premise| {
+                        node(
+                            untaken.clone(),
+                            ProofRule::ValueEqualityTransport {
+                                premise: Arc::new(premise),
+                                equalities: selected
+                                    .iter()
+                                    .map(|&index| self.facts[index].proof_arc(&self.facts))
+                                    .collect(),
+                            },
+                        )
+                    })
+                } else {
+                    None
+                }
             } else {
                 None
             };
-        let untaken = match transported {
-            Some(untaken) => untaken,
-            None => {
-                // When `condition` has no definition (as at a Boolean join) or
-                // its unfolded form does not close alone, check direct
-                // hypotheses on `condition` itself.
-                self.prove_direct_subgoal(&untaken).ok()?
+            match transported {
+                Some(untaken) => untaken,
+                None => {
+                    // When `condition` has no definition (as at a Boolean join) or
+                    // its unfolded form does not close alone, check direct
+                    // hypotheses on `condition` itself.
+                    self.prove_direct_subgoal(&untaken).ok()?
+                }
             }
         };
         let taken = evidence(&self.facts, self.activity)?;
@@ -713,6 +725,7 @@ impl<'a> Prover<'a> {
                 // sharing a subject with the goal).
                 if !self.floor_only()
                     && self.advisory_seed_subjects.is_none()
+                    && self.unit_disjunction_state.get(index) != Some(&2)
                     && parts.len() >= 2
                     && parts
                         .iter()
@@ -725,7 +738,8 @@ impl<'a> Prover<'a> {
                 }
                 continue;
             };
-            if parts.len() >= 2
+            if self.unit_disjunction_state.get(index) != Some(&2)
+                && parts.len() >= 2
                 && parts
                     .iter()
                     .filter(|part| can_refute_assumption(part))
@@ -1202,12 +1216,43 @@ impl<'a> Prover<'a> {
             } else {
                 return None;
             };
-            let (strict, endpoint) = if let Ok(proof) =
-                self.prove_direct_subgoal(&Proposition::LessThan(term.clone(), literal.clone()))
+            let (mut try_less, mut try_greater) = (true, true);
+            if let Some((integer, literal_value)) = literal.integer_value() {
+                if self.refuting {
+                    if integer.minimum_value() == Some(literal_value) {
+                        try_less = false;
+                    }
+                    if integer.maximum_value() == Some(literal_value) {
+                        try_greater = false;
+                    }
+                }
+                if let ScalarTerm::Value { id, .. } = term
+                    && let Some(&Some(definition)) = self.definitions.get(*id)
+                    && let Proposition::Equal(_, rhs) =
+                        self.facts[self.equations[definition]].proposition()
+                    && let Some((rhs_integer, rhs_value)) = rhs.integer_value()
+                    && rhs_integer == integer
+                {
+                    match integer.compare(rhs_value, literal_value) {
+                        Some(std::cmp::Ordering::Equal) => {
+                            if self.refuting {
+                                return None;
+                            }
+                        }
+                        Some(std::cmp::Ordering::Less) => try_greater = false,
+                        Some(std::cmp::Ordering::Greater) => try_less = false,
+                        None => {}
+                    }
+                }
+            }
+            let (strict, endpoint) = if try_less
+                && let Ok(proof) =
+                    self.prove_direct_subgoal(&Proposition::LessThan(term.clone(), literal.clone()))
             {
                 (proof, 0)
-            } else if let Ok(proof) =
-                self.prove_direct_subgoal(&Proposition::LessThan(literal.clone(), term.clone()))
+            } else if try_greater
+                && let Ok(proof) =
+                    self.prove_direct_subgoal(&Proposition::LessThan(literal.clone(), term.clone()))
             {
                 (proof, 1)
             } else {

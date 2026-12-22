@@ -145,6 +145,166 @@ impl<'a> Prover<'a> {
         }
     }
 
+    fn is_trivially_contradicted_atom(&self, proposition: &Proposition) -> bool {
+        match proposition {
+            Proposition::Falsehood => true,
+            Proposition::Equal(
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Boolean,
+                },
+                ScalarTerm::Boolean(expected),
+            )
+            | Proposition::Equal(
+                ScalarTerm::Boolean(expected),
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Boolean,
+                },
+            ) => matches!(
+                self.definition_rhs(*id),
+                Some(ScalarTerm::Boolean(actual)) if *actual != *expected
+            ),
+            Proposition::Equal(
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(expected_type),
+                },
+                literal @ semantic_vocabulary::scalar_integer_literal!(),
+            )
+            | Proposition::Equal(
+                literal @ semantic_vocabulary::scalar_integer_literal!(),
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(expected_type),
+                },
+            ) => {
+                let Some(rhs) = self.definition_rhs(*id) else {
+                    return false;
+                };
+                match (literal.integer_value(), rhs.integer_value()) {
+                    (Some((lit_ty, lit_val)), Some((def_ty, def_val)))
+                        if lit_ty == *expected_type && def_ty == *expected_type =>
+                    {
+                        expected_type.compare(lit_val, def_val) != Some(Ordering::Equal)
+                    }
+                    _ => false,
+                }
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } if matches!(conclusion.as_ref(), Proposition::Falsehood) => match premise.as_ref() {
+                Proposition::Equal(
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Boolean,
+                    },
+                    ScalarTerm::Boolean(expected),
+                )
+                | Proposition::Equal(
+                    ScalarTerm::Boolean(expected),
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Boolean,
+                    },
+                ) => matches!(
+                    self.definition_rhs(*id),
+                    Some(ScalarTerm::Boolean(actual)) if *actual == *expected
+                ),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => false,
+            },
+            Proposition::Truth
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => false,
+        }
+    }
+
+    fn is_trivially_contradicted_arm(&self, arm: &Proposition) -> bool {
+        match arm {
+            Proposition::Conjunction(conjuncts) => conjuncts
+                .iter()
+                .any(|conjunct| self.is_trivially_contradicted_atom(conjunct)),
+            other @ Proposition::Truth
+            | other @ Proposition::Falsehood
+            | other @ Proposition::Atom(_)
+            | other @ Proposition::CpuSupports(_)
+            | other @ Proposition::Equal(..)
+            | other @ Proposition::LessThan(..)
+            | other @ Proposition::LessOrEqual(..)
+            | other @ Proposition::IntegerMathEqual(..)
+            | other @ Proposition::IntegerMathLessThan(..)
+            | other @ Proposition::IntegerMathLessOrEqual(..)
+            | other @ Proposition::IeeeFloatComparison { .. }
+            | other @ Proposition::ScalarIeeeFloatComparison { .. }
+            | other @ Proposition::StructuralCaseMembership { .. }
+            | other @ Proposition::Disjunction(_)
+            | other @ Proposition::Implication { .. }
+            | other @ Proposition::ContentConservation(_)
+            | other @ Proposition::FloatIntegerConversion(_)
+            | other @ Proposition::IeeeFloatIntegerExact { .. }
+            | other @ Proposition::IntegerIeeeFloatExact { .. }
+            | other @ Proposition::DeclarationIdentity(_)
+            | other @ Proposition::IsMere(_)
+            | other @ Proposition::Squash(_)
+            | other @ Proposition::Boxed(_)
+            | other @ Proposition::Universal { .. }
+            | other @ Proposition::PortWritten { .. }
+            | other @ Proposition::ModelSpecificWritten { .. } => {
+                self.is_trivially_contradicted_atom(other)
+            }
+        }
+    }
+
     fn scalar_carrier_bound(&self, goal: &Proposition) -> Option<ProofNode> {
         if !may_be_integer_carrier_bound(goal) {
             return None;
@@ -687,11 +847,27 @@ impl<'a> Prover<'a> {
                         }
                     }
                 }
+                // If a premise already states a disjunction of this arity, try
+                // exact equality transport before proving each arm individually
+                // (avoids burning search on renamed carried disjunctions).
+                if parts.len() >= 2
+                    && self.exact_facts.has_disjunction_of_len(parts.len())
+                    && let Some(proof) = self.fast_transport_exact(goal)
+                {
+                    return Ok(proof);
+                }
                 // Try direct introduction for every alternative before
-                // splitting the premises for the whole disjunction.
+                // splitting the premises for the whole disjunction, attempting
+                // live arms ahead of arms directly contradicted by a literal
+                // definition so a winning arm does not starve behind dead ones.
                 let case_split = std::mem::replace(&mut self.case_split, false);
                 let mut last = "no disjunct is provable";
+                let mut deferred_indices: Vec<usize> = Vec::new();
                 for (index, part) in parts.iter().enumerate() {
+                    if parts.len() >= 2 && self.is_trivially_contradicted_arm(part) {
+                        deferred_indices.push(index);
+                        continue;
+                    }
                     match self.prove(part) {
                         Ok(disjunct) => {
                             self.case_split = case_split;
@@ -707,6 +883,28 @@ impl<'a> Prover<'a> {
                             last = reason;
                             if self.steps_exhausted {
                                 break;
+                            }
+                        }
+                    }
+                }
+                if !self.steps_exhausted {
+                    for index in deferred_indices {
+                        match self.prove(&parts[index]) {
+                            Ok(disjunct) => {
+                                self.case_split = case_split;
+                                return Ok(node(
+                                    goal.clone(),
+                                    ProofRule::DisjunctionIntroduction {
+                                        disjunct: Arc::new(disjunct),
+                                        index,
+                                    },
+                                ));
+                            }
+                            Err(reason) => {
+                                last = reason;
+                                if self.steps_exhausted {
+                                    break;
+                                }
                             }
                         }
                     }

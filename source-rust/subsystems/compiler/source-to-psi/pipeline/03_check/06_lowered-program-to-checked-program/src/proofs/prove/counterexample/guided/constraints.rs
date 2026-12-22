@@ -850,26 +850,46 @@ pub(super) fn relax_var_orders(
     }
 }
 
-pub(super) fn mark_arm_join_outputs(prop: &Proposition, outputs: &mut ValueRows<bool>, depth: u8) {
+fn collect_arm_equality_targets(
+    prop: &Proposition,
+    any_eq_targets: &mut Vec<ValueId>,
+    non_value_eq_targets: &mut Vec<ValueId>,
+    depth: u8,
+) {
     if depth == 0 {
         return;
     }
     match prop {
         Proposition::Conjunction(parts) => {
             for part in parts {
-                mark_arm_join_outputs(part, outputs, depth - 1);
+                collect_arm_equality_targets(part, any_eq_targets, non_value_eq_targets, depth - 1);
             }
         }
         Proposition::Equal(left, right) => {
-            if let ScalarTerm::Value { id, .. } = left
-                && let Some(slot) = outputs.get_mut(*id)
-            {
-                *slot = true;
-            }
-            if let ScalarTerm::Value { id, .. } = right
-                && let Some(slot) = outputs.get_mut(*id)
-            {
-                *slot = true;
+            let left_val = if let ScalarTerm::Value { id, .. } = left {
+                Some(*id)
+            } else {
+                None
+            };
+            let right_val = if let ScalarTerm::Value { id, .. } = right {
+                Some(*id)
+            } else {
+                None
+            };
+            match (left_val, right_val) {
+                (Some(a), Some(b)) => {
+                    any_eq_targets.push(a);
+                    any_eq_targets.push(b);
+                }
+                (Some(a), None) => {
+                    any_eq_targets.push(a);
+                    non_value_eq_targets.push(a);
+                }
+                (None, Some(b)) => {
+                    any_eq_targets.push(b);
+                    non_value_eq_targets.push(b);
+                }
+                (None, None) => {}
             }
         }
         Proposition::Truth
@@ -897,5 +917,68 @@ pub(super) fn mark_arm_join_outputs(prop: &Proposition, outputs: &mut ValueRows<
         | Proposition::Universal { .. }
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => {}
+    }
+}
+
+pub(super) fn mark_disjunction_join_outputs(
+    prover: &Prover<'_>,
+    arms: &[Proposition],
+    outputs: &mut ValueRows<bool>,
+    depth: u8,
+) {
+    if arms.len() < 2 {
+        let mut any_targets = Vec::new();
+        let mut non_value_targets = Vec::new();
+        for arm in arms {
+            collect_arm_equality_targets(arm, &mut any_targets, &mut non_value_targets, depth);
+        }
+        for id in any_targets {
+            if !prover.has_computed_definition(id)
+                && let Some(slot) = outputs.get_mut(id)
+            {
+                *slot = true;
+            }
+        }
+        return;
+    }
+    // In a multi-arm join disjunction (`param == arg` in one arm, `param == expr`
+    // in another), an incoming argument `arg` appears in `Equal(Value, Value)`
+    // only on its passthrough arm. Marking `arg` as a join output suppresses its
+    // input assignment/extremal fallback and prevents downstream arms from
+    // evaluating expressions mentioning `arg`. Mark a value as a join output only
+    // when it is equated in >= 2 arms OR equated to a non-Value term (and has no
+    // SSA computed definition).
+    let mut all_arm_targets: Vec<ValueId> = Vec::new();
+    let mut arm_targets: Vec<ValueId> = Vec::new();
+    let mut non_value_targets: Vec<ValueId> = Vec::new();
+    for arm in arms {
+        arm_targets.clear();
+        collect_arm_equality_targets(arm, &mut arm_targets, &mut non_value_targets, depth);
+        arm_targets.sort_unstable();
+        arm_targets.dedup();
+        all_arm_targets.extend_from_slice(&arm_targets);
+    }
+    for id in non_value_targets {
+        if !prover.has_computed_definition(id)
+            && let Some(slot) = outputs.get_mut(id)
+        {
+            *slot = true;
+        }
+    }
+    all_arm_targets.sort_unstable();
+    let mut cursor = 0usize;
+    while cursor < all_arm_targets.len() {
+        let id = all_arm_targets[cursor];
+        let mut end = cursor + 1;
+        while end < all_arm_targets.len() && all_arm_targets[end] == id {
+            end += 1;
+        }
+        if end - cursor >= 2
+            && !prover.has_computed_definition(id)
+            && let Some(slot) = outputs.get_mut(id)
+        {
+            *slot = true;
+        }
+        cursor = end;
     }
 }

@@ -899,7 +899,7 @@ impl Prover<'_> {
                     semantic_vocabulary::IntegerValue::Signed(-1),
                 )
                 .ok()?;
-                self.prove(&Proposition::LessThan(divisor.clone(), minus_one))
+                self.prove_direct_subgoal(&Proposition::LessThan(divisor.clone(), minus_one))
                     .ok()?
             }
             None => return None,
@@ -1242,7 +1242,7 @@ impl Prover<'_> {
             return None;
         };
         let strict = self
-            .prove(&Proposition::LessThan(
+            .prove_direct_subgoal(&Proposition::LessThan(
                 lower.as_ref().clone(),
                 upper.as_ref().clone(),
             ))
@@ -1441,7 +1441,7 @@ impl Prover<'_> {
         let (numerator, denominator) = if strict {
             let one = ScalarTerm::integer(*scalar_type, scalar_type.one()).ok()?;
             let denominator = self
-                .prove(&Proposition::LessThan(one, divisor.clone()))
+                .prove_direct_subgoal(&Proposition::LessThan(one, divisor.clone()))
                 .ok()?;
             (self.positive(*scalar_type, dividend)?, denominator)
         } else {
@@ -1559,7 +1559,9 @@ impl Prover<'_> {
             } else if count_type.sign() == IntegerSign::Signed {
                 let zero = ScalarTerm::integer(count_type, count_type.zero())
                     .map_err(|_| "shift count zero")?;
-                parts.push(self.prove(&Proposition::LessOrEqual(zero, count.clone()))?);
+                parts.push(
+                    self.prove_direct_subgoal(&Proposition::LessOrEqual(zero, count.clone()))?,
+                );
             }
         }
         let witness = IntegerAffineWitness {

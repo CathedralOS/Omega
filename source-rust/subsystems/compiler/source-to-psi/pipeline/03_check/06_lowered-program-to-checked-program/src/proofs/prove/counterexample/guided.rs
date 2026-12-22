@@ -37,7 +37,7 @@ mod tests;
 use assignment::GuidedFail;
 use constraints::{
     GuidedHints, JoinArithmeticHint, JoinArithmeticKind, TightRange, is_signed_integer,
-    mark_arm_join_outputs, narrow_bound_raw, relax_var_orders, scalar_from_raw,
+    mark_disjunction_join_outputs, narrow_bound_raw, relax_var_orders, scalar_from_raw,
     solve_join_arithmetic, width_mask_u128,
 };
 use eval::{RowsAnyFallbackLookup, eval_prop_fast};

@@ -427,9 +427,11 @@ impl<'a> Prover<'a> {
 
     fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<BoundLiteral> {
         self.set_bound_slot(value, direction, Slot::InProgress(None))?;
+        let saved_case_split = std::mem::replace(&mut self.case_split, false);
         self.bound_search_depth = self.bound_search_depth.saturating_add(1);
         let best = self.with_search_stack(|prover| prover.search(value, direction));
         self.bound_search_depth = self.bound_search_depth.saturating_sub(1);
+        self.case_split = saved_case_split;
         let literal = best.as_ref().map(|bound| bound.literal.clone());
         self.set_bound_slot(value, direction, Slot::Done(best))?;
         literal

@@ -301,6 +301,14 @@ impl<S: BuildHasher> ExactFacts<S> {
         self.first_falsehood
     }
 
+    pub(in crate::proofs::prove) fn has_disjunction_of_len(&self, arity: usize) -> bool {
+        let key = ExactKey::Fallback(9, arity as u64);
+        let start = self.positions.partition_point(|&(stored, _)| stored < key);
+        self.positions
+            .get(start)
+            .is_some_and(|&(stored, _)| stored == key)
+    }
+
     pub(in crate::proofs::prove) fn key(&self, proposition: &Proposition) -> ExactKey {
         if exact_fact_hash_eligible(proposition) {
             let hash = match proposition {

@@ -1933,10 +1933,39 @@ impl<'a> Prover<'a> {
         if candidates.len() > 1 {
             candidates.sort_by(|a, b| integer.compare(*a, *b).unwrap_or(Ordering::Equal));
         }
-        let models = if candidates.is_empty() || !self.assumptions.local.is_empty() {
+        let effective_low = lower.unwrap_or(minimum);
+        let effective_high = upper.unwrap_or(maximum);
+        let weakest_lower = try_lower
+            .then(|| {
+                candidates.iter().copied().find(|&candidate| {
+                    integer.compare(candidate, effective_low) == Some(Ordering::Greater)
+                        && integer.compare(candidate, effective_high) != Some(Ordering::Greater)
+                })
+            })
+            .flatten();
+        let weakest_upper = try_upper
+            .then(|| {
+                candidates.iter().rev().copied().find(|&candidate| {
+                    integer.compare(candidate, effective_high) == Some(Ordering::Less)
+                        && integer.compare(candidate, effective_low) != Some(Ordering::Less)
+                })
+            })
+            .flatten();
+        let models = if (weakest_lower.is_none() && weakest_upper.is_none())
+            || !self.assumptions.local.is_empty()
+        {
             [None, None]
         } else {
-            self.validated_endpoint_values(value, &subject, integer, minimum, maximum, &candidates)
+            self.validated_endpoint_values_for_targets(
+                value,
+                &subject,
+                integer,
+                minimum,
+                maximum,
+                &candidates,
+                weakest_lower,
+                weakest_upper,
+            )
         };
 
         // `c <= subject` is monotone in `c`: if the weakest (smallest) candidate

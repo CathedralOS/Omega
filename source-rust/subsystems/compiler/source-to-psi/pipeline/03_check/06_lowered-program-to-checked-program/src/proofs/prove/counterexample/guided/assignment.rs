@@ -83,6 +83,7 @@ impl Prover<'_> {
                 continue;
             }
             if let Some(Some(bits)) = hints.bitfields.get(id)
+                && !hints.is_join_output(id)
                 && let Some(slot) = values.get_mut(id)
                 && slot.is_none()
             {
@@ -309,19 +310,8 @@ impl Prover<'_> {
                 }
             }
         }
-        for fact in &self.facts {
-            let Proposition::Disjunction(parts) = fact.proposition() else {
-                continue;
-            };
-            let Some(names) = distinct_positive_boolean_choice(parts) else {
-                continue;
-            };
-            if names
-                .iter()
-                .any(|id| self.definitions.get(*id).is_some_and(Option::is_some))
-            {
-                continue;
-            }
+        for span in prep.boolean_choice_offsets.windows(2) {
+            let names = &prep.boolean_choice_values[span[0] as usize..span[1] as usize];
             let set = |id: &ValueId| values.get(*id).and_then(Option::as_ref);
             let chosen = names
                 .iter()

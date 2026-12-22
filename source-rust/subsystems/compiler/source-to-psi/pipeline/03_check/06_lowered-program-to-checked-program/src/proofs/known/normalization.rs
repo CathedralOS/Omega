@@ -3,6 +3,7 @@
 
 use super::{Fact, Proposition, ValueFamily};
 use std::ops::Range;
+use std::sync::Arc;
 
 struct ResultRow {
     equations: Range<usize>, // Slice into `NormalizedPremises::equation_facts` for the equations that derived `result`.
@@ -19,7 +20,7 @@ pub(crate) struct NormalizedPremises {
 pub(super) enum Inherited<'parent> {
     Unchanged,
     Derived {
-        proposition: &'parent Proposition,
+        proposition: Arc<Proposition>,
         shared_parent: Option<(&'parent [Fact<'parent>], usize)>,
     },
 }
@@ -49,6 +50,10 @@ impl<'parent> BranchPreparation<'parent> {
 
     pub(super) fn parent_family(&self) -> Option<&'parent ValueFamily> {
         self.parent.map(|(_, _, family)| family)
+    }
+
+    pub(super) fn parent_fact_count(&self) -> usize {
+        self.parent.map_or(0, |(facts, _, _)| facts.len())
     }
 
     pub(super) fn begin(&mut self, assumptions: usize, declared: usize) {
@@ -110,7 +115,7 @@ impl<'parent> BranchPreparation<'parent> {
             Some(Inherited::Unchanged)
         } else {
             Some(Inherited::Derived {
-                proposition: parent[row.result].proposition(),
+                proposition: parent[row.result].shared_proposition(),
                 shared_parent: all_shared.then_some((parent, row.result)),
             })
         }
