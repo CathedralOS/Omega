@@ -1,13 +1,7 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/handles.omg;
 use {psi_mathematical_term_arena}/remap_memo.omg as remap;
-use term_syntax_table.omg as syntax;
-
-public data RemapInternTestBufs {
-    intern: |syntax|::TermSyntaxTable;
-    nodes: [|tw|::TermNode; 64];
-}
-
 public trait RemapMemoInternTests {
     machine run()
         crashes? Trap;
@@ -55,69 +49,6 @@ public machine test_remap_memo_reuses_dirty_storage()
     assert_check(|remap|::rm_get(used, @slots[..], fresh, outer).found);
     assert_check(!|remap|::rm_get(used, @slots[..], term, inner).found);
     assert_check(!|remap|::rm_get(used, @slots[..], term, lift).found);
-}
-
-public machine test_term_syntax_table_deduplicates_and_rejects_dummy()
-    satisfies RemapMemoInternTests::run
-    crashes? Trap {
-    mutable storage: RemapInternTestBufs;
-    let bufs: @mutable RemapInternTestBufs = @mutable storage;
-    |syntax|::tst_init(@mutable bufs.intern);
-
-    let n_two: |tw|::TermNode = |tw|::TermNode {
-        tag: |tw|::TERM_TWO,
-        payload: 0u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
-    let n_v0: |tw|::TermNode = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
-        payload: 0u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
-
-    let r1: |syntax|::InternResult = |syntax|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], 0u32, n_two);
-    assert_check(r1.status == |syntax|::TST_OK && r1.inserted_new && r1.handle == 0u32 && r1.next_len == 1u32);
-
-    // Re-interning identical syntax returns the exact existing handle with `inserted_new == false`.
-    let r1_dup: |syntax|::InternResult = |syntax|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r1.next_len, n_two);
-    assert_check(r1_dup.status == |syntax|::TST_OK && !r1_dup.inserted_new && r1_dup.handle == r1.handle && r1_dup.next_len == r1.next_len);
-
-    let r2: |syntax|::InternResult = |syntax|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r1_dup.next_len, n_v0);
-    assert_check(r2.status == |syntax|::TST_OK && r2.inserted_new && r2.handle == 1u32);
-
-    let n_lam: |tw|::TermNode = |tw|::TermNode {
-        tag: |tw|::TERM_LAMBDA,
-        payload: 0u32,
-        c0: r1.handle,
-        c1: r2.handle,
-        c2: 0u32,
-        c3: 0u32
-    };
-    let r3: |syntax|::InternResult = |syntax|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r2.next_len, n_lam);
-    let r3_dup: |syntax|::InternResult = |syntax|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r3.next_len, n_lam);
-    assert_check(r3.status == |syntax|::TST_OK && r3.inserted_new);
-    assert_check(r3_dup.status == |syntax|::TST_OK && !r3_dup.inserted_new && r3_dup.handle == r3.handle);
-    assert_check(bufs.intern.entry_len == 3u64);
-
-    // Negative twin: `TERM_DUMMY` and unknown tags (> TERM_CONSTANT) are refused with TST_ERR_DUMMY without mutating the arena.
-    let r_dummy: |syntax|::InternResult = |syntax|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r3_dup.next_len, |tw|::term_node_dummy());
-    assert_check(r_dummy.status == |syntax|::TST_ERR_DUMMY && r_dummy.next_len == r3_dup.next_len);
-    let n_bad_tag: |tw|::TermNode = |tw|::TermNode {
-        tag: |tw|::TERM_CONSTANT + 1u8,
-        payload: 0u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
-    let r_bad_tag: |syntax|::InternResult = |syntax|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r3_dup.next_len, n_bad_tag);
-    assert_check(r_bad_tag.status == |syntax|::TST_ERR_DUMMY && r_bad_tag.next_len == r3_dup.next_len);
 }
 
 public machine test_remap_memo_uses_every_slot_for_shared_scopes()
@@ -173,105 +104,75 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
     }
 }
 
-machine intern_vars_range(
-    header: @mutable |syntax|::TermSyntaxHeader,
-    entries: @mutable [|syntax|::SyntaxEntry],
-    buckets: @mutable [u32],
-    nodes: @mutable [|tw|::TermNode],
-    term_len: u32,
-    count: u32,
-    idx: u32,
-    expect_new: bool8
-) -> u32
-    requires idx <= count && count <= 100000u32
-    terminates by count - idx
-    crashes? Trap {
-    transition idx < count {
-        true -> {
-            let node: |tw|::TermNode = |tw|::TermNode {
-                tag: |tw|::TERM_VARIABLE,
-                payload: idx,
-                c0: 0u32,
-                c1: 0u32,
-                c2: 0u32,
-                c3: 0u32
-            };
-            let res: |syntax|::InternResult = |syntax|::tst_intern_slice(header, entries, buckets, nodes, term_len, node);
-            assert_check(res.status == |syntax|::TST_OK && res.inserted_new == expect_new && res.handle == idx);
-            intern_vars_range(header, entries, buckets, nodes, res.next_len, count, idx + 1u32, expect_new)
-        },
-        _ -> term_len
-    }
-}
-
-// Positive & fail-closed negative twins for `term_syntax_table` slice interning
-// with prime-sized buckets (191) scaling past `TST_ENTRY_CAP = 64` and `TST_BUCKET_CAP = 128`.
-public machine test_term_syntax_table_prime_slices_beyond_legacy_caps()
+public machine test_syntax_collision_and_storage_reuse()
     satisfies RemapMemoInternTests::run
     crashes? Trap {
-    mutable storage: RemapInternTestBufs;
-    let bufs: @mutable RemapInternTestBufs = @mutable storage;
-    mutable header: |syntax|::TermSyntaxHeader;
-    mutable entries: [|syntax|::SyntaxEntry; 96];
-    mutable buckets: [u32; 191];
-    mutable nodes: [|tw|::TermNode; 128];
+    mutable slots: [|syntax|::Slot; 2];
+    mutable nodes: [|tw|::TermNode; 3];
+    mutable live: u64 = 0;
+    let x: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    let y: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1, .. };
+    let z: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 2, .. };
+    // Both variables land in the same bucket. Revisit the older one
+    // after the slot array is full and the term arena still has room.
+    let a: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 0, x);
+    let b: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], a.next_len, y);
+    let c: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], b.next_len, x);
+    assert_check(a.handle == 0 && b.handle == 1 && c.handle == 0 && live == 2 && c.next_len == 2);
+    let overflow: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 2, z);
+    assert_check(overflow.status == |tw|::KERNEL_OK && overflow.handle == 2 && live == 2);
+    let full: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 3, z);
+    assert_check(full.status == |tw|::KERNEL_ERR_ARENA_FULL && full.next_len == 3);
+    let hit: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 3, y);
+    assert_check(hit.status == |tw|::KERNEL_OK && hit.handle == 1 && hit.next_len == 3);
 
-    |syntax|::tst_init_slice(@mutable header, @mutable buckets[..]);
+    live = 0;
+    let fresh: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 1, x);
+    assert_check(fresh.handle == 1 && fresh.next_len == 2 && live == 1);
+    let stale: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 1, y);
+    assert_check(stale.handle == 1 && stale.next_len == 2 && live == 2);
+    let dummy: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 2, |tw|::term_node_dummy());
+    let unknown: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 2, |tw|::TermNode { tag: 255,.. });
+    assert_check(dummy.status == |tw|::KERNEL_ERR_INVALID_HANDLE && unknown.status == |tw|::KERNEL_ERR_INVALID_HANDLE && live == 2);
+}
 
-    // Intern 80 distinct terms (> TST_ENTRY_CAP = 64) into a prime-191 bucket table.
-    let len_after_insert: u32 = intern_vars_range(@mutable header, @mutable entries[..], @mutable buckets[..], @mutable nodes[..], 0u32, 80u32, 0u32, true);
-    assert_check(len_after_insert == 80u32 && header.entry_len == 80u64);
-
-    // Re-interning all 80 terms deduplicates every handle without growing `nodes` or `entries`.
-    let len_after_dedup: u32 = intern_vars_range(
-        @mutable header,
-        @mutable entries[..],
-        @mutable buckets[..],
+public machine test_syntax_prime_capacity_and_empty_index()
+    satisfies RemapMemoInternTests::run
+    crashes? Trap {
+    mutable slots: [|syntax|::Slot; 131];
+    mutable nodes: [|tw|::TermNode; 132];
+    mutable live: u64 = 0;
+    walk(@mutable slots[..], @mutable live, @mutable nodes[..], 0, 0);
+    assert_check(live == 131);
+    walk(@mutable slots[..], @mutable live, @mutable nodes[..], 0, 131);
+    live = 0;
+    let uncached: |tw|::TermOpResult = |syntax|::intern(
+        @mutable slots[..0],
+        @mutable live,
         @mutable nodes[..],
-        len_after_insert,
-        80u32,
-        0u32,
-        false
+        131,
+        |tw|::TermNode { tag: |tw|::TERM_VARIABLE, .. }
     );
-    assert_check(len_after_dedup == 80u32 && header.entry_len == 80u64);
+    assert_check(uncached.handle == 131 && uncached.next_len == 132 && live == 0);
 
-    // Fail-closed negative twins: empty bucket slice, full entries slice, and `TERM_DUMMY`.
-    let extra_node: |tw|::TermNode = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
-        payload: 999u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
-    let r_empty_buckets: |syntax|::InternResult = |syntax|::tst_intern_slice(
-        @mutable header,
-        @mutable entries[..],
-        @mutable buckets[0u64..0u64],
-        @mutable nodes[..],
-        len_after_dedup,
-        extra_node
-    );
-    assert_check(r_empty_buckets.status == |syntax|::TST_ERR_FULL && r_empty_buckets.next_len == len_after_dedup);
-
-    let r_full_entries: |syntax|::InternResult = |syntax|::tst_intern_slice(
-        @mutable header,
-        @mutable entries[0u64..80u64],
-        @mutable buckets[..],
-        @mutable nodes[..],
-        len_after_dedup,
-        extra_node
-    );
-    assert_check(r_full_entries.status == |syntax|::TST_ERR_FULL && r_full_entries.next_len == len_after_dedup);
-
-    let r_dummy: |syntax|::InternResult = |syntax|::tst_intern_slice(
-        @mutable header,
-        @mutable entries[..],
-        @mutable buckets[..],
-        @mutable nodes[..],
-        len_after_dedup,
-        |tw|::term_node_dummy()
-    );
-    assert_check(r_dummy.status == |syntax|::TST_ERR_DUMMY && r_dummy.next_len == len_after_dedup);
-    assert_check(bufs.nodes.length == 64u64);
+    machine walk(
+        slots: @mutable [|syntax|::Slot],
+        live: @mutable u64,
+        nodes: @mutable [|tw|::TermNode],
+        i: u32,
+        len: u32
+    )
+        crashes? Trap
+        requires i <= 131
+        terminates by 131u32 - i {
+        transition i == 131 {
+            true -> {},
+            false -> {
+                let node: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: i, .. };
+                let r: |tw|::TermOpResult = |syntax|::intern(slots, live, nodes, len, node);
+                assert_check(r.status == |tw|::KERNEL_OK && r.handle == i);
+                walk(slots, live, nodes, i + 1, r.next_len)
+            }
+        }
+    }
 }

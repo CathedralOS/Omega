@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/builder.omg as build;
 use typing/recursor_types.omg as rec;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
@@ -34,6 +35,7 @@ data Telescope [copy] {
 }
 
 public machine check(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -59,6 +61,7 @@ public machine check(
     normal: @mutable [|lv|::NormalParameter]
 ) -> u8 {
     let status: u8 = analyze(
+        intern_slots,
         state,
         terms,
         levels,
@@ -110,6 +113,7 @@ public machine check(
 // Do not inspect raw Pi tags. The next binder can be behind a definition,
 // projection or application. A cyclic spine cannot consume unbounded storage.
 machine telescope(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -125,7 +129,10 @@ machine telescope(
 ) -> Telescope
     requires state.used <= storage.length
     terminates by storage.length - state.used {
+    mutable intern_count: u64 = 0;
     let reduced: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        intern_slots,
+        @mutable intern_count,
         terms,
         state.term_len,
         levels,
@@ -156,12 +163,13 @@ machine telescope(
             let binder: |tw|::TermNode = terms[h];
             storage[cursor] = binder.c0;
             state.used = cursor + 1;
-            telescope(state, terms, levels, signature, storage, binder.c1, first, slots, work, reduction_args, steps, level_visits)
+            telescope(intern_slots, state, terms, levels, signature, storage, binder.c1, first, slots, work, reduction_args, steps, level_visits)
         }
     }
 }
 
 machine uniform_parameters(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -187,6 +195,7 @@ machine uniform_parameters(
         i == expected.length -> |tc|::TYPE_OK,
         _ -> {
             let sort: |tc|::SortCheckResult = |tc|::infer_sort(
+                intern_slots,
                 terms,
                 state.term_len,
                 levels,
@@ -226,6 +235,7 @@ machine uniform_parameters(
                         false -> |tc|::map_kernel_error(ty.status),
                         true -> {
                             let equal: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                intern_slots,
                                 terms,
                                 ty.next_len,
                                 levels,
@@ -254,6 +264,7 @@ machine uniform_parameters(
                                 !equal.converted -> PARAMETER_MISMATCH,
                                 _ ->
                                     uniform_parameters(
+                                        intern_slots,
                                         state,
                                         terms,
                                         levels,
@@ -283,6 +294,7 @@ machine uniform_parameters(
 }
 
 machine check_members(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -311,6 +323,7 @@ machine check_members(
             match first.kind {
                 |tw|::DeclarationKind::Inductive { block } ->
                     walk(
+                        intern_slots,
                         state,
                         terms,
                         levels,
@@ -339,6 +352,7 @@ machine check_members(
     }
 
     machine walk(
+        intern_slots: @mutable [|syntax|::Slot],
         state: @mutable State,
         terms: @mutable [|tw|::TermNode],
         levels: @mutable [|lv|::LevelNode],
@@ -373,6 +387,7 @@ machine check_members(
                 let row: |tw|::Declaration = decls[i];
                 let empty: [u32; 0] = [];
                 let sort: |tc|::SortCheckResult = |tc|::infer_sort(
+                    intern_slots,
                     terms,
                     state.term_len,
                     levels,
@@ -400,6 +415,7 @@ machine check_members(
                     _ -> {
                         let first: u64 = state.used;
                         let spine: Telescope = telescope(
+                            intern_slots,
                             state,
                             terms,
                             levels,
@@ -430,6 +446,7 @@ machine check_members(
                                     true -> |tc|::TYPE_OK,
                                     false ->
                                         uniform_parameters(
+                                            intern_slots,
                                             state,
                                             terms,
                                             levels,
@@ -455,6 +472,7 @@ machine check_members(
                                     true -> {
                                         members[m] = member;
                                         walk(
+                                            intern_slots,
                                             state,
                                             terms,
                                             levels,
@@ -518,6 +536,7 @@ machine at_most(
 // The outputs and recursive occurrences use exactly the same parameter
 // and index check. Only the output is constrained to a specific member.
 machine occurrence(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -552,6 +571,7 @@ machine occurrence(
                 target: target
             };
             let found: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+                intern_slots,
                 terms,
                 @mutable state.term_len,
                 levels,
@@ -611,6 +631,7 @@ machine positive_domains(
 }
 
 machine recursive_field(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -641,7 +662,21 @@ machine recursive_field(
     transition {
         first > storage.length || r >= recursive.length || index >(|lv|::U32_MAX as u64) -> |tc|::TYPE_ERR_STACK_OVERFLOW,
         _ -> {
-            let field: Telescope = telescope(state, terms, levels, signature, storage, domain, first, slots, work, reduction_args, steps, level_visits);
+            let field: Telescope = telescope(
+                intern_slots,
+                state,
+                terms,
+                levels,
+                signature,
+                storage,
+                domain,
+                first,
+                slots,
+                work,
+                reduction_args,
+                steps,
+                level_visits
+            );
             let end: u64 = field.domains.end;
             transition {
                 field.status != |tc|::TYPE_OK -> field.status,
@@ -650,6 +685,7 @@ machine recursive_field(
                 _ -> {
                     mutable member: u32 = 0;
                     let status: u8 = occurrence(
+                        intern_slots,
                         state,
                         terms,
                         levels,
@@ -699,6 +735,7 @@ machine recursive_field(
 }
 
 machine fields(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -734,6 +771,7 @@ machine fields(
         _ -> {
             let domain: u32 = storage[i];
             let sort: |tc|::SortCheckResult = |tc|::infer_sort(
+                intern_slots,
                 terms,
                 state.term_len,
                 levels,
@@ -774,6 +812,7 @@ machine fields(
                                 ) {
                                 true ->
                                     recursive_field(
+                                        intern_slots,
                                         state,
                                         terms,
                                         levels,
@@ -805,6 +844,7 @@ machine fields(
                                 false -> status,
                                 true ->
                                     fields(
+                                        intern_slots,
                                         state,
                                         terms,
                                         levels,
@@ -842,6 +882,7 @@ machine fields(
 }
 
 machine constructor(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -879,6 +920,7 @@ machine constructor(
                     let m: u64 = owner - base;
                     let empty: [u32; 0] = [];
                     let sort: |tc|::SortCheckResult = |tc|::infer_sort(
+                        intern_slots,
                         terms,
                         state.term_len,
                         levels,
@@ -905,6 +947,7 @@ machine constructor(
                         sort.status != |tc|::TYPE_OK -> sort.status,
                         _ -> {
                             let spine: Telescope = telescope(
+                                intern_slots,
                                 state,
                                 terms,
                                 levels,
@@ -926,6 +969,7 @@ machine constructor(
                                 _ -> {
                                     let first: u64 = start + np;
                                     let same: u8 = uniform_parameters(
+                                        intern_slots,
                                         state,
                                         terms,
                                         levels,
@@ -951,6 +995,7 @@ machine constructor(
                                         _ -> {
                                             let target: u32 = members[m].level;
                                             let checked: u8 = fields(
+                                                intern_slots,
                                                 state,
                                                 terms,
                                                 levels,
@@ -984,6 +1029,7 @@ machine constructor(
                                                     let indices: u64 = state.used;
                                                     mutable matched: u32 = 0;
                                                     let status: u8 = occurrence(
+                                                        intern_slots,
                                                         state,
                                                         terms,
                                                         levels,
@@ -1033,6 +1079,7 @@ machine constructor(
 }
 
 public machine analyze(
+    intern_slots: @mutable [|syntax|::Slot],
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
@@ -1080,6 +1127,7 @@ public machine analyze(
                         params: block.num_params
                     };
                     let checked: u8 = check_members(
+                        intern_slots,
                         state,
                         terms,
                         levels,
@@ -1103,6 +1151,7 @@ public machine analyze(
                         false -> checked,
                         true ->
                             walk(
+                                intern_slots,
                                 state,
                                 terms,
                                 levels,
@@ -1137,6 +1186,7 @@ public machine analyze(
     }
 
     machine walk(
+        intern_slots: @mutable [|syntax|::Slot],
         state: @mutable State,
         terms: @mutable [|tw|::TermNode],
         levels: @mutable [|lv|::LevelNode],
@@ -1177,6 +1227,7 @@ public machine analyze(
                     true -> {
                         mutable parsed: |rules|::Constructor = |rules|::Constructor { .. };
                         let status: u8 = constructor(
+                            intern_slots,
                             state,
                             terms,
                             levels,
@@ -1206,6 +1257,7 @@ public machine analyze(
                             true -> {
                                 constructors[i] = parsed;
                                 walk(
+                                    intern_slots,
                                     state,
                                     terms,
                                     levels,

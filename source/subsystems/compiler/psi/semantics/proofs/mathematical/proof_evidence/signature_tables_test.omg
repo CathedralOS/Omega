@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
@@ -554,6 +555,7 @@ machine fill_fst_chain_300(
 public machine test_evidence_context_and_signature_prefix_storage()
     satisfies SignatureTablesTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     mutable normal_params: [|lv|::NormalParameter; 256];
@@ -611,6 +613,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
     let ok_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms_v[..],
         3u32,
         @mutable levels_v[..],
@@ -646,6 +649,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
 
     // Negative twin: undersized 32-slot scratch_ctx fails closed at context binding 33.
     let small_ctx_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms_v[..],
         3u32,
         @mutable levels_v[..],
@@ -681,6 +685,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
 
     // Negative twin: out-of-scope variable (index 40 in 40-binding context) fails closed at STAGE_TERM.
     let bad_var_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms_v[..],
         3u32,
         @mutable levels_v[..],

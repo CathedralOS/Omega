@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 // Dependent elimination has a motive telescope and branch judgments.
 // The driver checks each premise before returning the instantiated result.
 use {psi_mathematical_term_arena}/levels.omg as lv;
@@ -30,6 +31,8 @@ public data Derivation [copy] {
 }
 
 public machine derive(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|tw|::TermNode],
     len: u32,
     levels: @mutable [|lv|::LevelNode],
@@ -51,9 +54,11 @@ public machine derive(
         node.tag == |tw|::TERM_SQUASH_ELIM -> 0,
         _ -> 1
     };
-    inspect(terms, len, levels, level_len, visits, decls, node, domain, fixed, ty, binders, budget, slots, work, args, steps)
+    inspect(intern_slots, intern_count, terms, len, levels, level_len, visits, decls, node, domain, fixed, ty, binders, budget, slots, work, args, steps)
 
     machine inspect(
+        intern_slots: @mutable [|syntax|::Slot],
+        intern_count: @mutable u64,
         terms: @mutable [|tw|::TermNode],
         len: u32,
         levels: @mutable [|lv|::LevelNode],
@@ -72,7 +77,22 @@ public machine derive(
         steps: u64
     ) -> Derivation
         terminates by binders {
-        let head: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, len, levels, level_len, visits, decls, ty, budget, slots, work, args, steps);
+        let head: |tw|::TermOpResult = |tw|::weak_head_normalize(
+            intern_slots,
+            intern_count,
+            terms,
+            len,
+            levels,
+            level_len,
+            visits,
+            decls,
+            ty,
+            budget,
+            slots,
+            work,
+            args,
+            steps
+        );
         let at: u64 = head.handle as u64;
         let failed: Derivation = Derivation {
             status: head.status,
@@ -95,6 +115,8 @@ public machine derive(
                     true -> {
                         let body: u32 = terms[at].c1;
                         inspect(
+                            intern_slots,
+                            intern_count,
                             terms,
                             head.next_len,
                             levels,

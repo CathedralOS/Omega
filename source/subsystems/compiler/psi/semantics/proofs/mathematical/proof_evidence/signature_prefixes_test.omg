@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
@@ -29,6 +30,7 @@ machine require_true(
 public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     satisfies SignaturePrefixTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     mutable normal_params: [|lv|::NormalParameter; 128];
@@ -140,6 +142,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
     let r1: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         4u32,
         @mutable levels[..],
@@ -176,6 +179,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
 
     // Record 2: skips decl0, checks only decl1 (cumulative: 2 checked, 1 skipped).
     let r2: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         r1.next_term_len,
         @mutable levels[..],
@@ -212,6 +216,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
 
     // Record 3: skips [decl0, decl1], checks only decl2 (cumulative: 3 checked, 3 skipped).
     let r3: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         r2.next_term_len,
         @mutable levels[..],
@@ -249,6 +254,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     // Revisit a shorter signature, then the original longer one.
     // A batch remembers checked branches across intervening records.
     let shorter: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         r3.next_term_len,
         @mutable levels[..],
@@ -282,6 +288,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     );
     require_true(shorter.status == |spe|::PROOF_EVIDENCE_OK);
     let again: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         shorter.next_term_len,
         @mutable levels[..],
@@ -318,6 +325,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
 
     // Reject the divergent declaration without publishing its suffix.
     let r4: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         again.next_term_len,
         @mutable levels[..],
@@ -356,6 +364,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     mutable tiny: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable one_node: [|prefixes|::PrefixTrieNode; 1];
     let uncached: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         again.next_term_len,
         @mutable levels[..],

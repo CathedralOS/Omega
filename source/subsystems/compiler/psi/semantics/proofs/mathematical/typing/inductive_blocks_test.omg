@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/builder.omg as b;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
@@ -101,6 +102,7 @@ public machine test_mutual_family_parameters()
         members: @mutable [|rules|::Member],
         storage: @mutable [u32]
     ) -> u8 {
+        mutable intern_slots: [|syntax|::Slot; 128];
         mutable reduction_args: [u32; 32];
 
         mutable state: |blocks|::State = |blocks|::State { term_len: 7, level_len: 2, budget: |tw|::budget_default(), .. };
@@ -120,6 +122,7 @@ public machine test_mutual_family_parameters()
         mutable checked_entries: [|tw|::SignatureEntry; 5];
         _ = |tw|::introduce(@rows[..], @mutable checked_entries[..], 0);
         |blocks|::analyze(
+            @mutable intern_slots[..],
             @mutable state,
             terms,
             levels,
@@ -181,6 +184,7 @@ public machine test_constructor_positivity_and_universe_bounds()
         terms: @mutable [|tw|::TermNode],
         recursive: @mutable [|rules|::RecursiveField]
     ) -> u8 {
+        mutable intern_slots: [|syntax|::Slot; 128];
         mutable reduction_args: [u32; 32];
 
         mutable levels: [|lv|::LevelNode; 96];
@@ -225,6 +229,7 @@ public machine test_constructor_positivity_and_universe_bounds()
         mutable checked_entries: [|tw|::SignatureEntry; 5];
         _ = |tw|::introduce(@rows[..], @mutable checked_entries[..], 0);
         |blocks|::analyze(
+            @mutable intern_slots[..],
             @mutable state,
             terms,
             @mutable levels[..],
@@ -255,6 +260,8 @@ public machine test_constructor_positivity_and_universe_bounds()
 public machine test_integer_recursor_types()
     satisfies InductiveBlockTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable terms: [|tw|::TermNode; 16384];
     mutable decls: [|tw|::Declaration; 64];
     mutable slots: [|rm|::RemapSlot; 512];
@@ -326,6 +333,8 @@ public machine test_integer_recursor_types()
             mutable args: [u32; 4];
             mutable count: u32 = admitted.level_len;
             let value: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                @mutable intern_slots[..],
+                @mutable intern_count,
                 @mutable terms[..],
                 admitted.term_len,
                 @mutable levels[..],
@@ -343,6 +352,8 @@ public machine test_integer_recursor_types()
             count = admitted.level_len;
             budget.remaining_steps = 0;
             let stuck: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                @mutable intern_slots[..],
+                @mutable intern_count,
                 @mutable terms[..],
                 admitted.term_len,
                 @mutable levels[..],
@@ -358,6 +369,8 @@ public machine test_integer_recursor_types()
             );
             require_true(stuck.status == |tw|::KERNEL_OK && stuck.handle == neutral);
             let exhausted: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                @mutable intern_slots[..],
+                @mutable intern_count,
                 @mutable terms[..],
                 admitted.term_len,
                 @mutable levels[..],
@@ -373,6 +386,8 @@ public machine test_integer_recursor_types()
             );
             require_true(exhausted.status == |tw|::KERNEL_ERR_STEP_CEILING);
             let small: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                @mutable intern_slots[..],
+                @mutable intern_count,
                 @mutable terms[..],
                 admitted.term_len,
                 @mutable levels[..],
@@ -429,6 +444,7 @@ public machine verify_signature(
     checked_entries: @mutable [|tw|::SignatureEntry]
 ) -> |spe|::SignatureCheckResult
     requires base <= decls.length {
+    mutable intern_slots: [|syntax|::Slot; 32768];
     mutable reduction_args: [u32; 32];
 
     mutable members: [|rules|::Member; 2];
@@ -447,6 +463,7 @@ public machine verify_signature(
     mutable seen: [bool8; 131072];
     mutable pending: [u32; 128];
     |spe|::check_signature(
+        @mutable intern_slots[..],
         terms,
         len,
         levels,

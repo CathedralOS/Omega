@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 // Mathematical-kernel predicative dependent typing, sort inference,
 // strict-proposition proof irrelevance, and iterative typed conversion
 // over the flat `TermNode` and `LevelNode` arenas.
@@ -285,6 +286,8 @@ machine push_sort_node(
 // Weak-head normalizes `inferred` and extracts its universe sort (`Type` or `Strict`).
 // Mirrors `typing.rs::inferred_sort` / `inferred_sort_is_strict` 1:1.
 public machine check_inferred_sort(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -299,6 +302,8 @@ public machine check_inferred_sort(
     remap_steps: u64
 ) -> SortCheckResult {
     let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+        intern_slots,
+        intern_count,
         terms,
         term_len,
         levels,
@@ -375,6 +380,8 @@ public machine check_inferred_sort(
 // Leaf type inference (`Dummy`, `Variable`, `Sort`, `Two`, `TwoZero`, `TwoOne`,
 // `Empty`, `Constant`). Mirrors `typing.rs::infer_leaf_type` 1:1.
 public machine infer_leaf_type(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -580,6 +587,8 @@ public machine infer_leaf_type(
                                         _ -> {
                                             mutable next: u32 = level_len;
                                             let instance: |terms_mod|::TermOpResult = |terms_mod|::instantiate_levels(
+                                                intern_slots,
+                                                intern_count,
                                                 @|terms_mod|::NO_SUMMARIES[..],
                                                 terms,
                                                 term_len,
@@ -688,6 +697,8 @@ machine compare_cases(
 // Non-recursive head-comparison step (structural + Lambda/Pair eta).
 // Mirrors `comparison.rs::enter_heads` 1:1.
 machine enter_heads_once(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -866,6 +877,8 @@ machine enter_heads_once(
                                     ),
                                 4u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         term_len,
                                         levels,
@@ -928,6 +941,8 @@ machine enter_heads_once(
                                 },
                                 7u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         term_len,
                                         levels,
@@ -1069,6 +1084,8 @@ machine enter_heads_once(
                                     ),
                                 15u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         term_len,
                                         levels,
@@ -1144,6 +1161,8 @@ machine enter_heads_once(
                                     ),
                                 23u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         term_len,
                                         levels,
@@ -1197,6 +1216,8 @@ machine enter_heads_once(
                             match left_node.tag == |terms_mod|::TERM_LAMBDA || right_node.tag == |terms_mod|::TERM_LAMBDA {
                                 true -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         term_len,
                                         levels,
@@ -1343,6 +1364,8 @@ machine enter_heads_once(
                                     match left_node.tag == |terms_mod|::TERM_PAIR || right_node.tag == |terms_mod|::TERM_PAIR {
                                         true -> {
                                             let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                                intern_slots,
+                                                intern_count,
                                                 terms,
                                                 term_len,
                                                 levels,
@@ -1488,6 +1511,8 @@ machine enter_heads_once(
 }
 
 machine start_non_strict_once(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -1535,6 +1560,8 @@ machine start_non_strict_once(
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, delta_result.budget),
                 _ -> {
                     let whnf_left: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                        intern_slots,
+                        intern_count,
                         terms,
                         term_len,
                         levels,
@@ -1552,6 +1579,8 @@ machine start_non_strict_once(
                         true -> step_error(map_kernel_error(whnf_left.status), whnf_left.next_len, level_len, ctx_len, frame_top, whnf_left.budget),
                         _ -> {
                             let whnf_right: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                intern_slots,
+                                intern_count,
                                 terms,
                                 whnf_left.next_len,
                                 levels,
@@ -1569,6 +1598,8 @@ machine start_non_strict_once(
                                 true -> step_error(map_kernel_error(whnf_right.status), whnf_right.next_len, level_len, ctx_len, frame_top, whnf_right.budget),
                                 _ ->
                                     enter_heads_once(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         whnf_right.next_len,
                                         levels,
@@ -1632,6 +1663,8 @@ machine check_body(
 
 // Dispatch one judgment and schedule its next continuation.
 machine step_op_once(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -1997,6 +2030,8 @@ machine step_op_once(
                             ),
                         _ -> {
                             let leaf: JudgmentResult = infer_leaf_type(
+                                intern_slots,
+                                intern_count,
                                 terms,
                                 term_len,
                                 levels,
@@ -2041,6 +2076,8 @@ machine step_op_once(
                         false -> push_frame_and_next(frames, frame_top, infer, op, term_len, level_len, ctx_len, budget),
                         true -> {
                             let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                intern_slots,
+                                intern_count,
                                 terms,
                                 term_len,
                                 levels,
@@ -2144,6 +2181,8 @@ machine step_op_once(
                             && terms[shared_type_index].payload <= 1u32 {
                         true ->
                             start_non_strict_once(
+                                intern_slots,
+                                intern_count,
                                 terms,
                                 term_len,
                                 levels,
@@ -2251,6 +2290,8 @@ machine check_elimination(
 
 // Resume inference, annotation checks, and dependent eliminations.
 machine resume_inferred_once(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -2275,6 +2316,8 @@ machine resume_inferred_once(
     match frame.kind {
         1u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2319,6 +2362,8 @@ machine resume_inferred_once(
         },
         2u8 -> {
             let codomain_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2371,6 +2416,8 @@ machine resume_inferred_once(
         },
         3u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2441,6 +2488,8 @@ machine resume_inferred_once(
         },
         4u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2576,6 +2625,8 @@ machine resume_inferred_once(
         },
         8u8 -> {
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2623,6 +2674,8 @@ machine resume_inferred_once(
         },
         9u8 -> {
             let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
+                intern_slots,
+                intern_count,
                 @|terms_mod|::NO_SUMMARIES[..],
                 terms,
                 term_len,
@@ -2651,6 +2704,8 @@ machine resume_inferred_once(
         },
         10u8 -> {
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2699,6 +2754,8 @@ machine resume_inferred_once(
                                         true -> step_error(TYPE_ERR_ARENA_FULL, fst_node.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
                                         _ -> {
                                             let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
+                                                intern_slots,
+                                                intern_count,
                                                 @|terms_mod|::NO_SUMMARIES[..],
                                                 terms,
                                                 fst_node.next_len,
@@ -2744,6 +2801,8 @@ machine resume_inferred_once(
         },
         11u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2868,6 +2927,8 @@ machine resume_inferred_once(
         },
         15u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -2944,6 +3005,8 @@ machine resume_inferred_once(
         },
         17u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -3001,6 +3064,8 @@ machine resume_inferred_once(
         // endpoint has to inhabit the carrier and agree with the proof.
         31u8 -> {
             let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -3089,6 +3154,8 @@ machine resume_inferred_once(
                 true -> {
                     let node: |terms_mod|::TermNode = terms[index];
                     let built: |elim|::Derivation = |elim|::derive(
+                        intern_slots,
+                        intern_count,
                         terms,
                         term_len,
                         levels,
@@ -3119,6 +3186,8 @@ machine resume_inferred_once(
         // erase an ill-typed argument. Keep the expected body type throughout.
         37u8 -> {
             let sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -3239,6 +3308,8 @@ machine resume_inferred_once(
 // Non-recursive continuation step for checking/conversion frames 20..30.
 // Mirrors `compared.rs::resume_compared` & `comparison.rs::Work::resume` 1:1.
 machine resume_conv_once(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -3278,6 +3349,8 @@ machine resume_conv_once(
         },
         22u8 -> {
             let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
+                intern_slots,
+                intern_count,
                 @|terms_mod|::NO_SUMMARIES[..],
                 terms,
                 term_len,
@@ -3302,6 +3375,8 @@ machine resume_conv_once(
         },
         23u8 -> {
             let shared_sort: SortCheckResult = check_inferred_sort(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -3330,6 +3405,8 @@ machine resume_conv_once(
                             ),
                         _ ->
                             start_non_strict_once(
+                                intern_slots,
+                                intern_count,
                                 terms,
                                 shared_sort.next_term_len,
                                 levels,
@@ -3409,6 +3486,8 @@ machine resume_conv_once(
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
                     let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
+                        intern_slots,
+                        intern_count,
                         @|terms_mod|::NO_SUMMARIES[..],
                         terms,
                         term_len,
@@ -3439,6 +3518,8 @@ machine resume_conv_once(
         28u8 -> {
             let fn_type: u32 = value_state.term;
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -3493,6 +3574,8 @@ machine resume_conv_once(
         },
         29u8 -> {
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 levels,
@@ -3569,6 +3652,7 @@ machine resume_conv_once(
 // Infer a type in the supplied context and expose its sort with the
 // remaining reduction budget. Both phases share the same growing arenas.
 public machine infer_sort(
+    intern_slots: @mutable [|syntax|::Slot],
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -3589,7 +3673,9 @@ public machine infer_sort(
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> SortCheckResult {
+    mutable intern_count: u64 = 0;
     let inferred: JudgmentResult = drive_judgment(
+        intern_slots,
         terms,
         term_len,
         levels,
@@ -3614,6 +3700,8 @@ public machine infer_sort(
     transition inferred.status == TYPE_OK {
         true ->
             check_inferred_sort(
+                intern_slots,
+                @mutable intern_count,
                 terms,
                 inferred.next_term_len,
                 levels,
@@ -3637,6 +3725,7 @@ public machine infer_sort(
 }
 
 public machine drive_judgment(
+    intern_slots: @mutable [|syntax|::Slot],
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
@@ -3657,11 +3746,14 @@ public machine drive_judgment(
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> JudgmentResult {
+    mutable intern_count: u64 = 0;
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
         _ -> {
             copy_context_entries(init_ctx, ctx, 0u64);
             run_judgment_loop(
+                intern_slots,
+                @mutable intern_count,
                 terms,
                 term_len,
                 levels,
@@ -3704,6 +3796,8 @@ public machine drive_judgment(
     }
 
     machine run_judgment_loop(
+        intern_slots: @mutable [|syntax|::Slot],
+        intern_count: @mutable u64,
         terms: @mutable [|terms_mod|::TermNode],
         term_len: u32,
         levels: @mutable [|levels_mod|::LevelNode],
@@ -3742,6 +3836,8 @@ public machine drive_judgment(
                 let step: DriverStep = match pending {
                     Pending::Run { judgment } ->
                         step_op_once(
+                            intern_slots,
+                            intern_count,
                             terms,
                             term_len,
                             levels,
@@ -3772,6 +3868,8 @@ public machine drive_judgment(
                                 match frame.kind <= FRAME_CHECK_ACTUAL || frame.kind >= FRAME_SCRUTINEE {
                                     true ->
                                         resume_inferred_once(
+                                            intern_slots,
+                                            intern_count,
                                             terms,
                                             term_len,
                                             levels,
@@ -3792,6 +3890,8 @@ public machine drive_judgment(
                                         ),
                                     false ->
                                         resume_conv_once(
+                                            intern_slots,
+                                            intern_count,
                                             terms,
                                             term_len,
                                             levels,
@@ -3844,6 +3944,8 @@ public machine drive_judgment(
                             false -> error_judgment(TYPE_ERR_STEP_CEILING, step.next_term_len, step.next_level_len, step.budget),
                             true ->
                                 run_judgment_loop(
+                                    intern_slots,
+                                    intern_count,
                                     terms,
                                     step.next_term_len,
                                     levels,

@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use typing/delta_congruence.omg as delta;
 use proof_evidence/signature_prefixes.omg as prefixes;
@@ -19,7 +20,6 @@ use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core
 use term/quotient_and_levels/quotient_family_laws.omg as quot_laws;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
-use term_syntax_table.omg as tst;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -269,6 +269,8 @@ machine zero_terms(
 public machine test_term_substitution_and_whnf_reductions()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable reduction_args: [u32; 0];
 
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -407,6 +409,8 @@ public machine test_term_substitution_and_whnf_reductions()
     mutable whnf_len: u32 = 0;
     let sig_empty_decls: [|tw|::SignatureEntry; 0] = [];
     let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable arena[..],
         len,
         @mutable whnf_levels[..],
@@ -425,6 +429,8 @@ public machine test_term_substitution_and_whnf_reductions()
 
     // Budget ceiling of 2 steps refuses the 3-step reduction.
     let exhausted: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable arena[..],
         len,
         @mutable whnf_levels[..],
@@ -444,6 +450,8 @@ public machine test_term_substitution_and_whnf_reductions()
 public machine test_assumption_closure_and_binding_position()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable reduction_args: [u32; 0];
 
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -562,6 +570,8 @@ public machine test_assumption_closure_and_binding_position()
         |tw|::entry(decls[2])
     ];
     let whnf_c1: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable arena[..],
         len,
         @mutable whnf_levels[..],
@@ -632,6 +642,7 @@ public machine test_assumption_closure_and_binding_position()
 public machine test_inductive_head_and_index_positivity()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     mutable arena: [|tw|::TermNode; 64];
@@ -694,6 +705,7 @@ public machine test_inductive_head_and_index_positivity()
     mutable head_budget: |tw|::Budget = |tw|::budget_default();
     let sig_head_decls: [|tw|::SignatureEntry; 0] = [];
     let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
@@ -739,6 +751,7 @@ public machine test_inductive_head_and_index_positivity()
     len = bad_indexed.next_len;
     let idx_counts_1: [|rules|::Member; 1] = [|rules|::Member { indices: |rules|::Span { start: 0, end: 1 },.. }];
     let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
@@ -1130,6 +1143,7 @@ public machine test_batch_sharing_import_and_abstraction()
 public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     mutable normal_params: [|lv|::NormalParameter; 128];
@@ -1552,6 +1566,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tw|::entry(decls[3])
     ];
     let empty_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1574,6 +1589,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     );
     require_true(empty_budget.status == |tc|::TYPE_ERR_STEP_CEILING);
     let exact_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1598,6 +1614,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true((exact_budget.term as u64) < terms.length && terms[exact_budget.term as u64].tag == |tw|::TERM_TWO);
 
     let dummy_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1621,6 +1638,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(dummy_res.status == |tc|::TYPE_ERR_DUMMY);
 
     let unbound_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1644,6 +1662,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(unbound_res.status == |tc|::TYPE_ERR_UNBOUND_VAR);
 
     let pi_te_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1682,6 +1701,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let sg_ee_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1720,6 +1740,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let sg_te_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1759,6 +1780,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // Layer polarity & strict identity refusal.
     let sq_ok: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1797,6 +1819,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let sq_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1820,6 +1843,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(sq_bad.status == |tc|::TYPE_ERR_STRICT_SQUASH_DOMAIN);
 
     let bx_ok: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1858,6 +1882,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let bx_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1881,6 +1906,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(bx_bad.status == |tc|::TYPE_ERR_NON_STRICT_BOX_DOMAIN);
 
     let id_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1905,6 +1931,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // 2. Lambda / Apply inference & non-function refusal.
     let lam_ty: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1943,6 +1970,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let bad_app_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1967,6 +1995,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // 3. Beta conversion & non-conversion at `Two`.
     let beta_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -1996,6 +2025,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     llen = beta_eq.next_level_len;
 
     let z_neq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2026,6 +2056,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // 4. Strict proof irrelevance: `squash_intro(Two, z0) == squash_intro(Two, z1)` at `Squash(Two)`.
     let strict_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2125,6 +2156,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     );
     tlen = r_eta_lam.next_len;
     let eta_lam_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2194,6 +2226,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     );
     tlen = r_eta_pair.next_len;
     let eta_pair_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2224,6 +2257,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     mutable normal_params: [|lv|::NormalParameter; 128];
@@ -2399,6 +2433,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
     let sig_ok: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2445,6 +2480,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         }
     ];
     let sig_bad: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2476,6 +2512,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     // Stray constructor outside an inductive block fails with PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE.
     let stray_decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Constructor { slot: |tw|::Constructor { inductive: 0, constructor_index: 0 } } }];
     let sig_stray: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2507,6 +2544,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     // 2. Full mathematical proof evidence verification with context `[Two]`: `Var(0) : Two` passes; `z0 : Pi(Two, Two)` fails at STAGE_TERM; non-sort context `[z0]` fails at STAGE_CONTEXT.
     let good_ctx: [u32; 1] = [r_two.handle];
     let cv_ok: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2543,6 +2581,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     llen = cv_ok.next_level_len;
 
     let cv_bad_term: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2579,6 +2618,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     llen = cv_bad_term.next_level_len;
 
     let cv_bad_expected: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2616,6 +2656,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
 
     let bad_ctx: [u32; 1] = [r_z0.handle];
     let cv_bad_ctx: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2697,6 +2738,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
 public machine test_levels_structural_eq_and_conversion_fail_closed()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable reduction_args: [u32; 0];
 
     mutable normal_params: [|lv|::NormalParameter; 32];
@@ -2928,6 +2971,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     mutable whnf_len: u32 = 0;
     let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
     let sc_bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         tlen,
         @mutable whnf_levels[..],
@@ -2943,6 +2988,8 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     );
     require_true(sc_bad.status == |tc|::TYPE_ERR_INVALID_HANDLE);
     let inf_bad: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2964,6 +3011,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     mutable judgment_ctx: [u32; 24];
 
     let conv_dummy: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -2991,6 +3039,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_dummy.status != |tc|::TYPE_OK || !conv_dummy.converted);
 
     let conv_oob: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -3014,6 +3063,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_oob.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 
     let conv_const_diff: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -3041,6 +3091,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_const_diff.status == |tc|::TYPE_OK && !conv_const_diff.converted);
 
     let conv_const_same: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -3068,6 +3119,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_const_same.status == |tc|::TYPE_OK && conv_const_same.converted);
 
     let conv_bad_sort: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
         @mutable levels[..],
@@ -3383,7 +3435,7 @@ public machine test_arithmetic_and_term_operations()
     let ic: |plain_idx|::PlainIndexResult = |plain_idx|::indexed_constructor_decl(10u32, 1u32, 2u32);
     require_true(ic.ok && ic.index == 12u32);
 
-    // term_syntax_table and strict_and_conversion
+    // Syntax identity and strict conversion
     require_true(|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 2u32,.. }, 3u32));
     require_true(!|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 4u32,.. }, 3u32));
     let n_two: |tw|::TermNode = |tw|::TermNode {
@@ -3402,8 +3454,8 @@ public machine test_arithmetic_and_term_operations()
         c2: 0u32,
         c3: 0u32
     };
-    require_true(|tst|::tst_nodes_eq(n_two, n_two));
-    require_true(!|tst|::tst_nodes_eq(n_two, n_zero));
+    require_true(|syntax|::equal(n_two, n_two));
+    require_true(!|syntax|::equal(n_two, n_zero));
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 1u64) == 1u32);
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 0u64) == 0u32);
 
@@ -4347,6 +4399,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
 public machine test_levels_unbounded_slices()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     // Build two 72-parameter universe level maxima:
@@ -4442,6 +4495,7 @@ public machine test_levels_unbounded_slices()
     let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: 0, right: 1, shared_type: 2 };
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let refused: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         3,
         @mutable nodes[..],
@@ -4464,6 +4518,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(refused.status == |tc|::TYPE_ERR_STACK_OVERFLOW && !refused.converted);
     let accepted: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         3,
         @mutable nodes[..],
@@ -4624,6 +4679,8 @@ public machine test_levels_unbounded_slices()
 public machine test_sort_check_through_deep_projections()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable reduction_args: [u32; 0];
 
     mutable remap_slots: [|rm|::RemapSlot; 80];
@@ -4637,6 +4694,8 @@ public machine test_sort_check_through_deep_projections()
     mutable whnf_len: u32 = 0;
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let sort: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable arena[..],
         161,
         @mutable whnf_levels[..],
@@ -4652,6 +4711,8 @@ public machine test_sort_check_through_deep_projections()
     );
     require_true(sort.status == |tc|::TYPE_OK && sort.sort_kind == |lv|::SORT_TYPE);
     let short: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable arena[..],
         161,
         @mutable whnf_levels[..],
@@ -4690,6 +4751,7 @@ public machine test_sort_check_through_deep_projections()
 public machine test_unbounded_typing_and_conversion_slices()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     mutable normal_params: [|lv|::NormalParameter; 1024];
@@ -4927,6 +4989,7 @@ public machine test_unbounded_typing_and_conversion_slices()
 
     let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: rdelta.handle, right: ra.handle, shared_type: 3 };
     let deep: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable arena[..],
         term_len,
         @mutable levels[..],
@@ -4949,6 +5012,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(deep.status == |tc|::TYPE_OK && deep.converted && deep.budget.remaining_steps == 0);
     let deep_short: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable arena[..],
         term_len,
         @mutable levels[..],
@@ -4971,6 +5035,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(deep_short.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let deep_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4997,6 +5062,7 @@ public machine test_unbounded_typing_and_conversion_slices()
 
     // Fail-closed twins for undersized ctx, undersized frames, and init_ctx > ctx.length.
     let short_ctx_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -5019,6 +5085,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -5042,6 +5109,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let two_init_ctx: [u32; 2] = [0u32, 0u32];
     let init_overflow_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -5156,6 +5224,8 @@ public machine test_unbounded_typing_and_conversion_slices()
 public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable reduction_args: [u32; 72];
 
     mutable arena: [|tw|::TermNode; 352] = zero_value::<[|tw|::TermNode; 352]>();
@@ -5278,6 +5348,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     mutable head_budget: |tw|::Budget = |tw|::budget_default();
     let sig_head_decls: [|tw|::SignatureEntry; 0] = [];
     let ok_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
@@ -5328,6 +5399,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     len = r_bad_head.next_len;
 
     let bad_pos_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
@@ -5360,6 +5432,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     // Negative twin 2: undersized `scratch_args` fails closed (`IND_ERR_WRONG_HEAD`),
     // and undersized `scratch_seen` fails closed (`IND_ERR_NON_STRICTLY_POSITIVE`).
     let short_args_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
@@ -5390,6 +5463,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(short_args_res.status == |ind|::IND_ERR_WRONG_HEAD);
 
     let short_seen_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
         @mutable head_levels[..],
@@ -5501,6 +5575,8 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     mutable lv_n: u32 = 1;
     mutable level_work: [|lv|::LevelVisit; 8];
     let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable arena[..],
         full.next_len,
         @mutable lv_nodes[..],
@@ -5516,6 +5592,8 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     );
     require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
     let reduced: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable arena[..],
         full.next_len,
         @mutable lv_nodes[..],
@@ -5546,6 +5624,8 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         true -> {
             arena[bad].c1 = full.next_len;
             let refused: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                @mutable intern_slots[..],
+                @mutable intern_count,
                 @mutable arena[..],
                 full.next_len,
                 @mutable lv_nodes[..],
@@ -5695,6 +5775,8 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
 public machine test_shared_universe_arity_in_sort_inference()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable levels: [|lv|::LevelNode; 82];
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 4, .. };
     build(@mutable levels[..], 1);
@@ -5711,6 +5793,8 @@ public machine test_shared_universe_arity_in_sort_inference()
     let ctx: [u32; 0] = [];
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let short: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         1,
         @mutable levels[..],
@@ -5728,6 +5812,8 @@ public machine test_shared_universe_arity_in_sort_inference()
     );
     require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && short.next_level_len == 81);
     let inferred: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         1,
         @mutable levels[..],
@@ -5745,6 +5831,8 @@ public machine test_shared_universe_arity_in_sort_inference()
     );
     require_true(inferred.status == |tc|::TYPE_OK && inferred.next_level_len == 82);
     let unbound: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         1,
         @mutable levels[..],
@@ -5773,6 +5861,8 @@ public machine test_shared_universe_arity_in_sort_inference()
     build(@mutable levels[..], 1);
     levels[80].right = 80;
     let cycle: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         1,
         @mutable levels[..],
@@ -5875,6 +5965,8 @@ public machine test_weak_head_focus_and_rebuild()
         root: u32,
         steps: u32
     ) -> |tw|::TermOpResult {
+        mutable intern_slots: [|syntax|::Slot; 128];
+        mutable intern_count: u64 = 0;
         mutable reduction_args: [u32; 0];
 
         mutable slots: [|rm|::RemapSlot; 3];
@@ -5884,6 +5976,8 @@ public machine test_weak_head_focus_and_rebuild()
         mutable whnf_len: u32 = 0;
         let sig_decls: [|tw|::SignatureEntry; 0] = [];
         |tw|::weak_head_normalize(
+            @mutable intern_slots[..],
+            @mutable intern_count,
             nodes,
             11,
             @mutable whnf_levels[..],
@@ -5903,6 +5997,8 @@ public machine test_weak_head_focus_and_rebuild()
 public machine test_infer_instantiated_constant()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable levels: [|lv|::LevelNode; 8];
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
     levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_SUCCESSOR, left: 0, .. };
@@ -5934,6 +6030,8 @@ public machine test_infer_instantiated_constant()
     mutable work: [|tw|::RemapFrame; 8];
     let sig_decls: [|tw|::SignatureEntry; 2] = [|tw|::entry(decls[0]), |tw|::entry(decls[1])];
     let r2: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         6,
         @mutable levels[..],
@@ -5951,6 +6049,8 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r2.status == |tc|::TYPE_ERR_ARITY_MISMATCH);
     let r3: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         6,
         @mutable levels[..],
@@ -5968,6 +6068,8 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r3.status == |tc|::TYPE_ERR_UNBOUND_LEVEL);
     let r4: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         6,
         @mutable levels[..],
@@ -5985,6 +6087,8 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r4.status == |tc|::TYPE_ERR_ARITY_MISMATCH);
     let r5: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         6,
         @mutable levels[..],
@@ -6002,6 +6106,8 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r5.status == |tc|::TYPE_ERR_INVALID_HANDLE);
     let r1: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         6,
         @mutable levels[..],
@@ -6026,6 +6132,7 @@ public machine test_infer_instantiated_constant()
 public machine test_neutral_constant_universes()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     mutable levels: [|lv|::LevelNode; 16];
@@ -6064,6 +6171,7 @@ public machine test_neutral_constant_universes()
     mutable params: [|lv|::NormalParameter; 32];
     let sig_decls: [|tw|::SignatureEntry; 2] = [|tw|::entry(decls[0]), |tw|::entry(decls[1])];
     let r3: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         5,
         @mutable levels[..],
@@ -6086,6 +6194,7 @@ public machine test_neutral_constant_universes()
     );
     require_true(r3.status == |tc|::TYPE_OK && r3.converted);
     let r4: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         @mutable terms[..],
         5,
         @mutable levels[..],
@@ -6118,6 +6227,8 @@ public machine test_neutral_constant_universes()
 public machine test_unfold_instantiates_before_projection()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable intern_count: u64 = 0;
     mutable reduction_args: [u32; 0];
 
     mutable levels: [|lv|::LevelNode; 12];
@@ -6137,6 +6248,8 @@ public machine test_unfold_instantiates_before_projection()
     mutable len: u32 = 3;
     let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
     let bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         5,
         @mutable levels[..],
@@ -6152,6 +6265,8 @@ public machine test_unfold_instantiates_before_projection()
     );
     require_true(bad.status == |tc|::TYPE_ERR_ARITY_MISMATCH && len == 3);
     let short: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         5,
         @mutable levels[..],
@@ -6167,6 +6282,8 @@ public machine test_unfold_instantiates_before_projection()
     );
     require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && len == 3);
     let result: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable intern_slots[..],
+        @mutable intern_count,
         @mutable terms[..],
         5,
         @mutable levels[..],
@@ -6187,6 +6304,7 @@ public machine test_unfold_instantiates_before_projection()
 public machine test_check_signature_through_universe_alias()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
     // A.{u} : Type u, T.{u} : Type (u+1) := Type u, a : T.{6} := A.{6}.
@@ -6240,6 +6358,7 @@ public machine test_check_signature_through_universe_alias()
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
     let good: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable intern_slots[..],
         @mutable terms[..],
         4,
         @mutable levels[..],
@@ -6269,6 +6388,7 @@ public machine test_check_signature_through_universe_alias()
     require_true(good.status == |evidence|::PROOF_EVIDENCE_OK);
     terms[3].c0 = 3;
     let bad: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable intern_slots[..],
         @mutable terms[..],
         4,
         @mutable levels[..],
@@ -6337,6 +6457,7 @@ public machine test_head_instantiation_and_uniform_parameters()
         levels: @mutable [|lv|::LevelNode],
         budget: @mutable |tw|::Budget
     ) -> |ind|::HeadCheckResult {
+        mutable intern_slots: [|syntax|::Slot; 128];
         mutable reduction_args: [u32; 0];
 
         mutable len: u32 = 7;
@@ -6352,6 +6473,7 @@ public machine test_head_instantiation_and_uniform_parameters()
         mutable work: [|tw|::RemapFrame; 12];
         let sig_decls: [|tw|::SignatureEntry; 0] = [];
         |ind|::check_inductive_head(
+            @mutable intern_slots[..],
             arena,
             @mutable len,
             levels,
@@ -6389,6 +6511,7 @@ machine check_with_budget(
     expected: u32,
     budget: |tw|::Budget
 ) -> |tc|::JudgmentResult {
+    mutable intern_slots: [|syntax|::Slot; 128];
     mutable levels: [|lv|::LevelNode; 128];
     let decls: [|tw|::SignatureEntry; 0] = [];
     let empty: [u32; 0] = [];
@@ -6402,6 +6525,7 @@ machine check_with_budget(
     mutable levels_work: [|lv|::LevelVisit; 32];
     mutable params: [|lv|::NormalParameter; 32];
     let outcome: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable intern_slots[..],
         terms,
         length,
         @mutable levels[..],
