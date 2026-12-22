@@ -707,9 +707,18 @@ public data CallableBound [copy] {
     case Output(maximum: u64);
 }
 
+// Tracks the upper bound of dense symbol or machine rows exposed to the
+// previous lowering pass. `Unknown` fails closed to a full-capacity clear.
+public data ProgramExtent [copy] {
+    case Unknown;
+    case Rows(count: u64);
+}
+
 public data LoweredProgram {
     types: |lowered_types|::LoweredTypes;
     initialized: bool8;
+    exposed_record_symbols: ProgramExtent;
+    exposed_machines: ProgramExtent;
     callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
     domain_bounds: DomainBoundsTable;
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
@@ -1560,11 +1569,218 @@ machine clear_machine_spec_buckets(
     program.machine_spec_buckets = zero_value::<[u64; MACHINE_SPEC_BUCKETS]>();
 }
 
-public machine init_lowered_program(
+machine clear_all_record_symbol_columns(
     program: @mutable LoweredProgram
 ) {
+    clear_empty_records(program);
+    clear_zeroable_applications(program);
+    clear_zeroable_records(program);
+    clear_callable_bounds(program);
+    clear_affine_records(program);
+    clear_records(program);
+}
+
+machine clear_record_symbol_prefix(
+    program: @mutable LoweredProgram,
+    symbol_index: u64,
+    symbol_limit: u64
+)
+    requires symbol_limit <= MAX_RECORD_SYMBOLS && symbol_index <= symbol_limit
+    terminates by symbol_limit - symbol_index {
+    transition symbol_index < symbol_limit {
+        false -> {},
+        true -> {
+            program.empty_records[symbol_index] = false;
+            program.zeroable_applications[symbol_index] = 0u32;
+            program.zeroable_records[symbol_index] = false;
+            program.callable_bounds[symbol_index] = CallableBound::Absent;
+            program.affine_records[symbol_index] = false;
+            program.records[symbol_index] = SourceRecord::Absent;
+            clear_record_symbol_prefix(program, symbol_index + 1u64, symbol_limit)
+        }
+    }
+}
+
+machine clear_all_machine_columns(
+    program: @mutable LoweredProgram
+) {
+    clear_reach_authored(program);
+    clear_reach_counts(program);
+    clear_entries_authored(program);
+    clear_entries_counts(program);
+    clear_result_binary(program);
+    clear_result_embeddings(program);
+    clear_guarantees(program);
+    clear_result_ranges(program);
+    clear_result_upper_param(program);
+    clear_deref_ensures(program);
+    clear_callback_symbols(program);
+    clear_impossible_return(program);
+    clear_residual_ensures(program);
+    clear_residual_requires(program);
+    clear_progress(program);
+    clear_machine_requirement(program);
+    clear_machine_result_lifetime_binder(program);
+    clear_machine_result_lifetime_params(program);
+}
+
+machine clear_machine_prefix(
+    program: @mutable LoweredProgram,
+    machine_index: u64,
+    machine_limit: u64
+)
+    requires machine_limit <= MAX_LOWERED_MACHINES && machine_index <= machine_limit
+    terminates by machine_limit - machine_index {
+    transition machine_index < machine_limit {
+        false -> {},
+        true -> {
+            program.reach.authored[machine_index] = false;
+            program.reach.counts[machine_index] = 0u64;
+            program.entries.authored[machine_index] = false;
+            program.entries.counts[machine_index] = 0u64;
+            program.result_binary[machine_index] = ResultBinary { left: 0u32, right: 0u32, op: 0u8, suffix: 0u64 };
+            program.result_embeddings[machine_index] = 0u32;
+            program.guarantees[machine_index] = ScalarGuarantee::Absent;
+            program.result_ranges[machine_index] = EntryRange::Unrestricted;
+            program.result_upper_param[machine_index] = 0u32;
+            program.deref_ensures[machine_index] = DerefPostcondition { param_local: 0u32, range: EntryRange::Unrestricted };
+            program.callback_symbols[machine_index] = 0u32;
+            program.impossible_return[machine_index] = false;
+            program.residual_ensures[machine_index] = false;
+            program.residual_requires[machine_index] = false;
+            program.progress[machine_index] = MachineProgress {
+                may_diverge: false,
+                derive_termination: false,
+                rank_start: 0u32,
+                rank_count: 0u32
+            };
+            program.machine_requirement[machine_index] = 0u32;
+            program.machine_result_lifetime_binder[machine_index] = false;
+            program.machine_result_lifetime_params[machine_index] = 0u64;
+            clear_machine_prefix(program, machine_index + 1u64, machine_limit)
+        }
+    }
+}
+
+machine clear_result_field_identity_prefix(
+    program: @mutable LoweredProgram,
+    row_index: u64,
+    row_limit: u64
+)
+    requires row_limit <= MAX_RESULT_FIELD_IDENTITIES && row_index <= row_limit
+    terminates by row_limit - row_index {
+    transition row_index < row_limit {
+        false -> {},
+        true -> {
+            program.result_field_identities[row_index] = ResultFieldIdentity {
+                owner: 0u64,
+                parameter: 0u32,
+                position: 0u32,
+                source_has_field: false,
+                source_position: 0u32
+            };
+            clear_result_field_identity_prefix(program, row_index + 1u64, row_limit)
+        }
+    }
+}
+
+machine clear_result_lower_bound_prefix(
+    program: @mutable LoweredProgram,
+    row_index: u64,
+    row_limit: u64
+)
+    requires row_limit <= MAX_RESULT_LOWER_BOUNDS && row_index <= row_limit
+    terminates by row_limit - row_index {
+    transition row_index < row_limit {
+        false -> {},
+        true -> {
+            program.result_lower_bounds[row_index] = ResultLowerBound {
+                owner: 0u64,
+                param_local: 0u32,
+                allow_zero_param: false,
+                has_zero_or_const: false,
+                zero_or_const_min: 0u64
+            };
+            clear_result_lower_bound_prefix(program, row_index + 1u64, row_limit)
+        }
+    }
+}
+
+machine clamp_u64(
+    value: u64,
+    ceiling: u64
+) -> u64
+    ensures result <= ceiling {
+    match value <= ceiling {
+        true -> value,
+        false -> ceiling
+    }
+}
+
+machine program_extent_is_known(
+    extent: ProgramExtent
+) -> bool8 {
+    match extent {
+        ProgramExtent::Unknown -> false,
+        ProgramExtent::Rows { .. } -> true
+    }
+}
+
+public machine expose_record_symbol_count(
+    program: @mutable LoweredProgram,
+    symbol_count: u64
+) {
+    let clamped_count: u64 = clamp_u64(symbol_count, MAX_RECORD_SYMBOLS);
+    match program.exposed_record_symbols {
+        ProgramExtent::Unknown -> {},
+        ProgramExtent::Rows { count } ->
+            match clamped_count > count {
+                true -> {
+                    program.exposed_record_symbols = ProgramExtent::Rows { count: clamped_count };
+                },
+                false -> {}
+            }
+    };
+}
+
+public machine expose_machine_count(
+    program: @mutable LoweredProgram,
+    machine_count: u64
+) {
+    let clamped_count: u64 = clamp_u64(machine_count, MAX_LOWERED_MACHINES);
+    match program.exposed_machines {
+        ProgramExtent::Unknown -> {},
+        ProgramExtent::Rows { count } ->
+            match clamped_count > count {
+                true -> {
+                    program.exposed_machines = ProgramExtent::Rows { count: clamped_count };
+                },
+                false -> {}
+            }
+    };
+}
+
+machine init_lowered_program_with_extents(
+    program: @mutable LoweredProgram,
+    next_symbol_extent: ProgramExtent,
+    next_machine_extent: ProgramExtent
+) {
     let was_initialized: bool8 = program.initialized;
+    let previous_symbols: ProgramExtent = program.exposed_record_symbols;
+    let previous_machines: ProgramExtent = program.exposed_machines;
+    let previous_field_identities: u64 = program.result_field_identity_count;
+    let previous_lower_bounds: u64 = program.result_lower_bound_count;
+    let reused: bool8 = was_initialized || program_extent_is_known(previous_symbols) || program_extent_is_known(previous_machines) || program.machine_count != 0u32
+        || program.inst_count != 0u32 || program.field_count != 0u64 || program.case_count != 0u64;
     program.initialized = true;
+    program.exposed_record_symbols = match next_symbol_extent {
+        ProgramExtent::Unknown -> ProgramExtent::Unknown,
+        ProgramExtent::Rows { count } -> ProgramExtent::Rows { count: clamp_u64(count, MAX_RECORD_SYMBOLS) }
+    };
+    program.exposed_machines = match next_machine_extent {
+        ProgramExtent::Unknown -> ProgramExtent::Unknown,
+        ProgramExtent::Rows { count } -> ProgramExtent::Rows { count: clamp_u64(count, MAX_LOWERED_MACHINES) }
+    };
     program.domain_bounds.count = 0;
     program.record_candidate_count = 0;
     |record_layouts|::reset(@mutable program.record_plans);
@@ -1630,36 +1846,55 @@ public machine init_lowered_program(
     bump_boundary_requires_epoch(program);
     bump_boundary_crash_epoch(program);
     bump_crash_route_epoch(program);
-    match was_initialized {
+    match reused {
         false -> {},
         true -> {
-            clear_empty_records(program);
-            clear_zeroable_applications(program);
-            clear_zeroable_records(program);
-            clear_reach_authored(program);
-            clear_reach_counts(program);
-            clear_entries_authored(program);
-            clear_entries_counts(program);
-            clear_result_binary(program);
-            clear_result_tables(program);
-            clear_result_embeddings(program);
-            clear_callable_bounds(program);
-            clear_guarantees(program);
-            clear_result_ranges(program);
-            clear_result_upper_param(program);
-            clear_deref_ensures(program);
-            clear_callback_symbols(program);
-            clear_impossible_return(program);
-            clear_residual_ensures(program);
-            clear_affine_records(program);
-            clear_records(program);
-            clear_residual_requires(program);
-            clear_progress(program);
-            clear_machine_requirement(program);
-            clear_machine_result_lifetime_binder(program);
-            clear_machine_result_lifetime_params(program);
+            match was_initialized {
+                false -> {
+                    clear_all_record_symbol_columns(program);
+                    clear_all_machine_columns(program);
+                    clear_result_tables(program);
+                },
+                true -> {
+                    match previous_symbols {
+                        ProgramExtent::Unknown -> clear_all_record_symbol_columns(program),
+                        ProgramExtent::Rows { count } ->
+                            match count < MAX_RECORD_SYMBOLS {
+                                true -> clear_record_symbol_prefix(program, 0u64, count),
+                                false -> clear_all_record_symbol_columns(program)
+                            }
+                    };
+                    match previous_machines {
+                        ProgramExtent::Unknown -> {
+                            clear_all_machine_columns(program);
+                            clear_result_tables(program);
+                        },
+                        ProgramExtent::Rows { count } -> {
+                            match count < MAX_LOWERED_MACHINES {
+                                true -> clear_machine_prefix(program, 0u64, count),
+                                false -> clear_all_machine_columns(program)
+                            };
+                            clear_result_field_identity_prefix(program, 0u64, clamp_u64(previous_field_identities, MAX_RESULT_FIELD_IDENTITIES));
+                            clear_result_lower_bound_prefix(program, 0u64, clamp_u64(previous_lower_bounds, MAX_RESULT_LOWER_BOUNDS));
+                        }
+                    };
+                }
+            };
         }
     };
+}
+
+public machine init_lowered_program_for_symbols(
+    program: @mutable LoweredProgram,
+    symbol_count: u64
+) {
+    init_lowered_program_with_extents(program, ProgramExtent::Rows { count: symbol_count }, ProgramExtent::Rows { count: 0u64 });
+}
+
+public machine init_lowered_program(
+    program: @mutable LoweredProgram
+) {
+    init_lowered_program_with_extents(program, ProgramExtent::Unknown, ProgramExtent::Unknown);
 }
 
 machine chain_slot_entry(
@@ -3129,6 +3364,7 @@ public machine append_machine(
             let machine_id: u32 = (slot + 1u64) as u32;
             program.machines[slot] = row;
             program.machine_count = machine_id;
+            expose_machine_count(program, machine_id as u64);
             index_appended_machine(program, slot, machine_id, row.spec_id);
             machine_id
         }

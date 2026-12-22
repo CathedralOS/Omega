@@ -713,7 +713,7 @@ public data PolicyProgram {
 public machine clear_policy(
     body: @mutable PolicyProgram
 ) {
-    |stage05|::init_lowered_program(@mutable body.program);
+    |stage05|::init_lowered_program_for_symbols(@mutable body.program, 0u64);
 }
 
 // The provider and shared helper files contain machines over records
@@ -1190,7 +1190,7 @@ public machine lower_with_scratch(
                 false -> {
                     // Never expose the successfully lowered prefix as a module.
                     let reason: |lpir|::LowerRefusal = program.refusal;
-                    |stage05|::init_lowered_program(program);
+                    |stage05|::init_lowered_program_for_symbols(program, 0u64);
                     match reason.kind == |lpir|::LOWER_REFUSAL_NONE {
                         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                         false -> {

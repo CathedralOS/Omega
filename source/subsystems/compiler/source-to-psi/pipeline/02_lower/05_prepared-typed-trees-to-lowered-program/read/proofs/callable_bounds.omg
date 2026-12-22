@@ -44,6 +44,7 @@ public machine retain(
                             && typed.callable_contracts[scope_slot].signature as u64 == scope && signature.generation == generation && index > 0
                             && index <= (signatures.used as u64) && signature_slot < signatures.items.length {
                         true -> {
+                            |ir|::expose_record_symbol_count(program, scope);
                             program.callable_bounds[scope_slot] = contract(
                                 source,
                                 tables,

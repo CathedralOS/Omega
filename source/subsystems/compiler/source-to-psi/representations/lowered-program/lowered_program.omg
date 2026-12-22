@@ -47,6 +47,13 @@ public machine init_lowered_program(
     |ir|::init_lowered_program(program);
 }
 
+public machine init_lowered_program_for_symbols(
+    program: @mutable |ir|::LoweredProgram,
+    symbol_count: u64
+) {
+    |ir|::init_lowered_program_for_symbols(program, symbol_count);
+}
+
 public machine comparison_index_ready(
     program: @|ir|::LoweredProgram
 ) -> bool8 {

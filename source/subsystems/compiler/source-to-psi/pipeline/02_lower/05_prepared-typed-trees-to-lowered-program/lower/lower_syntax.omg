@@ -284,7 +284,7 @@ public machine begin_lowered_program(
     typed: @|tside|::TypedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    init_lowered_program(program);
+    init_lowered_program_for_symbols(program, resolved.symbol_count as u64);
     |positivity|::check(resolved, typed, program);
 }
 
@@ -332,6 +332,13 @@ public machine init_lowered_program(
     program: @mutable |lpir|::LoweredProgram
 ) {
     |lpir|::init_lowered_program(program);
+}
+
+public machine init_lowered_program_for_symbols(
+    program: @mutable |lpir|::LoweredProgram,
+    symbol_count: u64
+) {
+    |lpir|::init_lowered_program_for_symbols(program, symbol_count);
 }
 
 // Direct call targets are complete only after all declaration pages

@@ -858,3 +858,112 @@ public machine test_sealed_primitives_and_intrinsic_decls(
     require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 0u32) == |pub_facts|::INTRINSIC_DECL_NONE);
     require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 999u32) == |pub_facts|::INTRINSIC_DECL_NONE);
 }
+
+public trait LoweredProgramResetTests {
+    machine run(
+        bufs: @mutable TablesTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies LoweredProgramResetTests::run
+    crashes? Trap {
+    // 1. Bounded prefix reuse: expose 6 symbols and append 2 machines, populate
+    // all 6 symbol columns at slot 5, all 18 machine columns at slot 1, and
+    // result tables at slot 0, plus untouched sentinels beyond each prefix.
+    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 6u64);
+    let first_machine: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
+    let second_machine: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
+    require_true(first_machine == 1u32 && second_machine == 2u32);
+
+    bufs.program.empty_records[5u64] = true;
+    bufs.program.zeroable_applications[5u64] = 42u32;
+    bufs.program.zeroable_records[5u64] = true;
+    bufs.program.callable_bounds[5u64] = |lpir|::CallableBound::Input { maximum: 19u64 };
+    bufs.program.affine_records[5u64] = true;
+    bufs.program.records[5u64] = |lpir|::SourceRecord::Fields { first: 1u32, count: 2u32 };
+    bufs.program.zeroable_applications[6u64] = 77u32;
+
+    bufs.program.reach.authored[1u64] = true;
+    bufs.program.reach.counts[1u64] = 3u64;
+    bufs.program.entries.authored[1u64] = true;
+    bufs.program.entries.counts[1u64] = 4u64;
+    bufs.program.result_binary[1u64] = |lpir|::ResultBinary { left: 1u32, right: 2u32, op: 3u8, suffix: 4u64 };
+    bufs.program.result_embeddings[1u64] = 5u32;
+    bufs.program.guarantees[1u64] = |lpir|::ScalarGuarantee::Precondition;
+    bufs.program.result_ranges[1u64] = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 9i128 };
+    bufs.program.result_upper_param[1u64] = 6u32;
+    bufs.program.deref_ensures[1u64] = |lpir|::DerefPostcondition {
+        param_local: 2u32,
+        range: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
+    };
+    bufs.program.callback_symbols[1u64] = 7u32;
+    bufs.program.impossible_return[1u64] = true;
+    bufs.program.residual_ensures[1u64] = true;
+    bufs.program.residual_requires[1u64] = true;
+    bufs.program.progress[1u64] = |lpir|::MachineProgress {
+        may_diverge: true,
+        derive_termination: true,
+        rank_start: 1u32,
+        rank_count: 2u32
+    };
+    bufs.program.machine_requirement[1u64] = 8u32;
+    bufs.program.machine_result_lifetime_binder[1u64] = true;
+    bufs.program.machine_result_lifetime_params[1u64] = 9u64;
+    bufs.program.machine_requirement[2u64] = 88u32;
+
+    bufs.program.result_field_identities[0u64] = |lpir|::ResultFieldIdentity {
+        owner: 1u64,
+        parameter: 2u32,
+        position: 3u32,
+        source_has_field: true,
+        source_position: 4u32
+    };
+    bufs.program.result_field_identity_count = 1u64;
+    bufs.program.result_lower_bounds[0u64] = |lpir|::ResultLowerBound {
+        owner: 1u64,
+        param_local: 2u32,
+        allow_zero_param: true,
+        has_zero_or_const: true,
+        zero_or_const_min: 5u64
+    };
+    bufs.program.result_lower_bound_count = 1u64;
+
+    // Shrinking to 2 symbols clears slots 0..6 (symbols), 0..2 (machines), and 0..1 (result tables)
+    // without touching sentinels past the previous exposed prefixes.
+    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 2u64);
+    require_true(!bufs.program.empty_records[5u64] && bufs.program.zeroable_applications[5u64] == 0u32 && !bufs.program.zeroable_records[5u64]);
+    require_true(bufs.program.callable_bounds[5u64] in |lpir|::CallableBound::Absent);
+    require_true(!bufs.program.affine_records[5u64] && (bufs.program.records[5u64] in |lpir|::SourceRecord::Absent));
+    require_true(bufs.program.zeroable_applications[6u64] == 77u32);
+
+    require_true(!bufs.program.reach.authored[1u64] && bufs.program.reach.counts[1u64] == 0u64);
+    require_true(!bufs.program.entries.authored[1u64] && bufs.program.entries.counts[1u64] == 0u64);
+    require_true(bufs.program.result_binary[1u64].left == 0u32 && bufs.program.result_embeddings[1u64] == 0u32);
+    require_true(bufs.program.guarantees[1u64] in |lpir|::ScalarGuarantee::Absent);
+    require_true(bufs.program.result_ranges[1u64] in |lpir|::EntryRange::Unrestricted);
+    require_true(bufs.program.result_upper_param[1u64] == 0u32 && bufs.program.deref_ensures[1u64].param_local == 0u32);
+    require_true(bufs.program.callback_symbols[1u64] == 0u32 && !bufs.program.impossible_return[1u64]);
+    require_true(!bufs.program.residual_ensures[1u64] && !bufs.program.residual_requires[1u64]);
+    require_true(!bufs.program.progress[1u64].may_diverge && bufs.program.machine_requirement[1u64] == 0u32);
+    require_true(!bufs.program.machine_result_lifetime_binder[1u64] && bufs.program.machine_result_lifetime_params[1u64] == 0u64);
+    require_true(bufs.program.machine_requirement[2u64] == 88u32);
+    require_true(bufs.program.result_field_identities[0u64].owner == 0u64 && bufs.program.result_lower_bounds[0u64].owner == 0u64);
+
+    // 2. Widening via expose_record_symbol_count and expose_machine_count clears the widened slots.
+    |lpir|::expose_record_symbol_count(@mutable bufs.program, 7u64);
+    |lpir|::expose_machine_count(@mutable bufs.program, 3u64);
+    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 0u64);
+    require_true(bufs.program.zeroable_applications[6u64] == 0u32 && bufs.program.machine_requirement[2u64] == 0u32);
+
+    // 3. Fail-closed Unknown extent: init_lowered_program marks extents Unknown so arbitrary
+    // direct writes are cleared in full on the next init.
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    bufs.program.records[200u64] = |lpir|::SourceRecord::Opaque;
+    bufs.program.machine_requirement[200u64] = 99u32;
+    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 1u64);
+    require_true((bufs.program.records[200u64] in |lpir|::SourceRecord::Absent) && bufs.program.machine_requirement[200u64] == 0u32);
+}
