@@ -88,6 +88,19 @@ public machine test_projected_record_arguments_keep_the_callers_indices()
     };
 }
 
+public machine test_applied_record_fields_require_the_selected_index()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let same: @[u8] = "data R<size: u64> {} data Pair<size: u64> { item: R<size>; } machine f<n: u64>(x: R<n>) -> Pair<n> { Pair::<n> { item: x } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(same, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let other: @[u8] = "data R<size: u64> {} data Pair<size: u64> { item: R<size>; } machine f<n: u64, m: u64>(x: R<m>) -> Pair<n> { Pair::<n> { item: x } }";
+    match |envelope|::parse_resolve_and_type_text(other, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_computed_local_indices_survive_aliases_until_written()
     satisfies ResolvePipelineTests::run
     crashes? Trap {

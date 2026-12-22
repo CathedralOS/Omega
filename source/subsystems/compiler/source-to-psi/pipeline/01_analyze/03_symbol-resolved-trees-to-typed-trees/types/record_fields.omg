@@ -331,10 +331,21 @@ machine check_struct_literal_fields(
                 };
                 let actual_ty: u32 = |destinations|::destination_type(tables, resolved, field_init.value, expected_ty, typed);
                 let resolved_expected_ty: u32 = |members|::resolve_callable_type(resolved, typed, expected_ty);
-                match (declared == expected_ty || expected_ty == actual_ty) && (|tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(
-                        typed,
-                        resolved_expected_ty
-                    ) || |compatibility|::types_compatible_with_generic(resolved, @typed.pool, resolved_expected_ty, actual_ty)) {
+                // The receiver has already been instantiated. Its arguments
+                // name caller binders, even when those binders are generic.
+                let accepts: bool8 = match {
+                    declared != expected_ty && expected_ty != actual_ty -> false,
+                    |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, resolved_expected_ty) -> true,
+                    |tside|::type_kind(@typed.pool, resolved_expected_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_kind(@typed.pool, actual_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, resolved_expected_ty) == |tside|::type_data_a(@typed.pool, actual_ty) ->
+                        |compatibility|::compatible_application(
+                            @typed.pool,
+                            unspecialized_generic_data(resolved, typed, receiver),
+                            resolved_expected_ty,
+                            actual_ty
+                        ),
+                    _ -> |compatibility|::types_compatible_with_generic(resolved, @typed.pool, resolved_expected_ty, actual_ty)
+                };
+                match accepts {
                     true -> {},
                     false ->
                         |destinations|::reject_destination(
