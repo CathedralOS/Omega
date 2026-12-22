@@ -9,10 +9,28 @@ public data Binding [copy] {
     primitive: u32;
 }
 
+public const SEALED_RUN_NONE: u8 = 0u8;
+public const SEALED_RUN_AS_SLICE: u8 = 1u8;
+public const SEALED_RUN_AS_MUT_SLICE: u8 = 2u8;
+public const SEALED_RUN_INIT_ZEROED_BYTES: u8 = 3u8;
+public const SEALED_RUN_RETIRE_BYTE_RUN: u8 = 4u8;
+public const SEALED_RUN_RETIRE_PLAIN: u8 = 5u8;
+public const SEALED_RUN_INIT_ZEROED: u8 = 6u8;
+
+public data RunBindings [copy] {
+    as_slice: u32;
+    as_mut_slice: u32;
+    initialize_zeroed_bytes: u32;
+    retire_byte_run: u32;
+    retire_plain: u32;
+    initialize_zeroed: u32;
+}
+
 public data Bindings [copy] {
     process_exit: Binding;
     read_byte: Binding;
     write_byte: Binding;
+    run: RunBindings;
 }
 
 // Called only for an authenticated bundled page. The service declaration
@@ -54,6 +72,77 @@ public machine index(
         _ -> {}
     };
     classified
+}
+
+public machine index_run(
+    bindings: @mutable Bindings,
+    file: u8,
+    name: @[u8],
+    symbol: u32
+) {
+    transition file == |files|::BF_CORE_RUN && symbol != 0u32 {
+        false -> {},
+        true -> {
+            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+            match op.found && op.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE {
+                false -> {},
+                true -> {
+                    match op.intrinsic.sub == |sealed|::CP_RUN_SLICE && op.intrinsic.aux == |sealed|::RUN_SLICE_SHARED {
+                        true -> {
+                            bindings.run.as_slice = symbol;
+                        },
+                        false -> {}
+                    };
+                    match op.intrinsic.sub == |sealed|::CP_RUN_SLICE && op.intrinsic.aux == |sealed|::RUN_SLICE_MUTABLE {
+                        true -> {
+                            bindings.run.as_mut_slice = symbol;
+                        },
+                        false -> {}
+                    };
+                    match op.intrinsic.sub == |sealed|::CP_BYTE_RUN && op.intrinsic.aux == |sealed|::BYTE_RUN_INIT_ZEROED {
+                        true -> {
+                            bindings.run.initialize_zeroed_bytes = symbol;
+                        },
+                        false -> {}
+                    };
+                    match op.intrinsic.sub == |sealed|::CP_BYTE_RUN && op.intrinsic.aux == |sealed|::BYTE_RUN_RETIRE_BYTE {
+                        true -> {
+                            bindings.run.retire_byte_run = symbol;
+                        },
+                        false -> {}
+                    };
+                    match op.intrinsic.sub == |sealed|::CP_BYTE_RUN && op.intrinsic.aux == |sealed|::BYTE_RUN_RETIRE_PLAIN {
+                        true -> {
+                            bindings.run.retire_plain = symbol;
+                        },
+                        false -> {}
+                    };
+                    match op.intrinsic.sub == |sealed|::CP_ZEROED_RUN {
+                        true -> {
+                            bindings.run.initialize_zeroed = symbol;
+                        },
+                        false -> {}
+                    };
+                }
+            }
+        }
+    }
+}
+
+public machine run_kind(
+    bindings: @Bindings,
+    symbol: u32
+) -> u8 {
+    transition {
+        symbol == 0u32 -> SEALED_RUN_NONE,
+        symbol == bindings.run.as_slice -> SEALED_RUN_AS_SLICE,
+        symbol == bindings.run.as_mut_slice -> SEALED_RUN_AS_MUT_SLICE,
+        symbol == bindings.run.initialize_zeroed_bytes -> SEALED_RUN_INIT_ZEROED_BYTES,
+        symbol == bindings.run.retire_byte_run -> SEALED_RUN_RETIRE_BYTE_RUN,
+        symbol == bindings.run.retire_plain -> SEALED_RUN_RETIRE_PLAIN,
+        symbol == bindings.run.initialize_zeroed -> SEALED_RUN_INIT_ZEROED,
+        _ -> SEALED_RUN_NONE
+    }
 }
 
 public machine owner(

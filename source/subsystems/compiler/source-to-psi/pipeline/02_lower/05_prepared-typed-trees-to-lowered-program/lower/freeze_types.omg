@@ -471,6 +471,14 @@ machine freeze_publication(
         service: resolved.primitives.write_byte.service,
         primitive: resolved.primitives.write_byte.primitive
     };
+    output.publication.primitives.run = |publication|::RunPrimitives {
+        as_slice: resolved.primitives.run.as_slice,
+        as_mut_slice: resolved.primitives.run.as_mut_slice,
+        initialize_zeroed_bytes: resolved.primitives.run.initialize_zeroed_bytes,
+        retire_byte_run: resolved.primitives.run.retire_byte_run,
+        retire_plain: resolved.primitives.run.retire_plain,
+        initialize_zeroed: resolved.primitives.run.initialize_zeroed
+    };
     output.boundary_types.count = input.boundary_types.count;
     output.boundary_types.used = input.boundary_types.used;
     freeze_names(@resolved.names, @mutable output.publication.names) && freeze_names(@input.selection_names, @mutable output.selection_names)

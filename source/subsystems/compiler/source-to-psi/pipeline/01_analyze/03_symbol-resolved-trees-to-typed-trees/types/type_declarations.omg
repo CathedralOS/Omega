@@ -203,6 +203,14 @@ public machine init_typed_side_table(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     |tside|::init_typed_side_table(typed);
+    typed.sealed_run = |tside|::SealedRunBindings {
+        as_slice: resolved.primitives.run.as_slice,
+        as_mut_slice: resolved.primitives.run.as_mut_slice,
+        initialize_zeroed_bytes: resolved.primitives.run.initialize_zeroed_bytes,
+        retire_byte_run: resolved.primitives.run.retire_byte_run,
+        retire_plain: resolved.primitives.run.retire_plain,
+        initialize_zeroed: resolved.primitives.run.initialize_zeroed
+    };
     extend_typed_side_table(resolved, typed, 0);
     match resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE {
         true -> |build_prelude|::seed_build_prelude_types(resolved, typed),
