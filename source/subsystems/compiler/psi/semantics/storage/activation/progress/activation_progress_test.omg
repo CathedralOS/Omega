@@ -1,4 +1,5 @@
 use activation_progress.omg as ap;
+use step_graph.omg as graph;
 
 public trait ActivationProgressTests {
     machine run()
@@ -27,7 +28,6 @@ public machine test_fixed_point_and_cfg_cycle_progress()
     satisfies ActivationProgressTests::run
     crashes? Trap {
     let empty_dyn: [u64; 0] = [];
-    let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
 
     // Case 1: Unranked machine with a loop that crosses a park boundary -> STATUS_OK.
     // Block 0 (entry) -> Block 1 (parks) -> Block 0; Block 0 also -> Block 2 (returns).
@@ -61,47 +61,14 @@ public machine test_fixed_point_and_cfg_cycle_progress()
     let ops_park: [|ap|::OpRow; 1] = [|ap|::OpRow { kind: |ap|::OP_PARK_BOUNDARY, target_or_start: 0u64, target_len: 0u64 }];
     let succs_park: [u64; 3] = [1u64, 2u64, 0u64];
 
-    mutable may_ret: [bool8; 4] = [false, false, false, false];
-    mutable stops: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    mutable vis: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
-    mutable mat: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
+    mutable may_ret: [bool8; 4];
+    mutable vertices: [|graph|::StepVertex; 8];
+    mutable vis: [bool8; 8];
+    mutable disc: [u64; 8];
+    mutable stack: [u64; 16];
+    mutable cstack: [|graph|::DfsCursor; 8];
+    mutable low: [u64; 8];
+    mutable targets: [u64; 16];
 
     require_true(|ap|::verify_per_step_progress(
         @m_park_loop[..],
@@ -110,13 +77,13 @@ public machine test_fixed_point_and_cfg_cycle_progress()
         @empty_dyn[..],
         @succs_park[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..0u64]
     ) == |ap|::STATUS_OK);
     require_true(may_ret[0u64]);
 
@@ -129,13 +96,13 @@ public machine test_fixed_point_and_cfg_cycle_progress()
         @empty_dyn[..],
         @succs_park[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_CFG_CYCLE);
 
     // Case 3: Unranked machine M0 loops calling helper M1 that ALWAYS parks -> STATUS_OK.
@@ -191,13 +158,13 @@ public machine test_fixed_point_and_cfg_cycle_progress()
         @empty_dyn[..],
         @succs_self[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_OK);
     require_true(!may_ret[0u64]);
     require_true(!may_ret[1u64]);
@@ -211,13 +178,13 @@ public machine test_fixed_point_and_cfg_cycle_progress()
         @empty_dyn[..],
         @succs_park[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_NON_TERM_BOUNDARY);
 }
 
@@ -226,49 +193,15 @@ public machine test_inter_machine_unranked_call_cycle()
     crashes? Trap {
     let empty_dyn: [u64; 0] = [];
     let empty_succs: [u64; 0] = [];
-    let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
 
-    mutable may_ret: [bool8; 4] = [false, false, false, false];
-    mutable stops: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    mutable vis: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
-    mutable mat: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
+    mutable may_ret: [bool8; 4];
+    mutable vertices: [|graph|::StepVertex; 8];
+    mutable vis: [bool8; 8];
+    mutable disc: [u64; 8];
+    mutable stack: [u64; 16];
+    mutable cstack: [|graph|::DfsCursor; 8];
+    mutable low: [u64; 8];
+    mutable targets: [u64; 16];
 
     // Mutual recursion M0 <-> M1 (unranked) without parking -> STATUS_ERR_CALL_CYCLE.
     let m_rec: [|ap|::MachineRow; 2] = [
@@ -322,13 +255,13 @@ public machine test_inter_machine_unranked_call_cycle()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_CALL_CYCLE);
 
     // M0 parks BEFORE calling M1 -> edge M0 -> M1 is cut -> STATUS_OK.
@@ -374,13 +307,13 @@ public machine test_inter_machine_unranked_call_cycle()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_OK);
 
     // Both M0 and M1 proved whole-machine termination -> fast path STATUS_OK.
@@ -405,36 +338,92 @@ public machine test_inter_machine_unranked_call_cycle()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_OK);
 }
 
 public machine test_tarjan_unranked_call_cycle_scc()
     satisfies ActivationProgressTests::run
     crashes? Trap {
+    mutable scratch: DeepTarjanScratch = DeepTarjanScratch { .. };
     // 0 (ranked) <-> 1 (ranked) -> 2 (unranked) -> 3 (ranked) -> 4 (unranked)
-    let offsets: [u64; 6] = [0u64, 1u64, 3u64, 4u64, 5u64, 5u64];
     let targets: [u64; 5] = [1u64, 0u64, 2u64, 3u64, 4u64];
-    let unranked_ok: [bool8; 5] = [false, false, true, false, true];
-    require_true(!|ap|::has_unranked_call_cycle_scc(@unranked_ok[..], @offsets[..], @targets[..]));
+    mutable chain: [|graph|::StepVertex; 5] = [
+        vertex(0, 1, false),
+        vertex(1, 3, false),
+        vertex(3, 4, true),
+        vertex(4, 5, false),
+        vertex(5, 5, true)
+    ];
+    require_true(!|graph|::has_unranked_cycle(
+        @chain[..],
+        @targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs[..]
+    ));
+
+    // Four blocks share three successor slots. The traversal must count
+    // all six edges even when their underlying storage overlaps.
+    let shared: [|graph|::StepVertex; 4] = [
+        vertex(0, 3, true),
+        vertex(1, 3, true),
+        vertex(2, 3, true),
+        vertex(3, 3, true)
+    ];
+    let succs: [u64; 3] = [1u64, 2u64, 3u64];
+    require_true(!|graph|::has_unranked_cycle(
+        @shared[..],
+        @succs[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs[..]
+    ));
 
     // Making node 1 unranked turns 0 <-> 1 into an unranked call cycle.
-    let unranked_bad: [bool8; 5] = [false, true, true, false, true];
-    require_true(|ap|::has_unranked_call_cycle_scc(@unranked_bad[..], @offsets[..], @targets[..]));
+    chain[1].unranked = true;
+    require_true(|graph|::has_unranked_cycle(
+        @chain[..],
+        @targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs[..]
+    ));
 
     // Self-loop on unranked node 2 is detected; self-loop on ranked node 2 is allowed.
-    let self_offsets: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let self_targets: [u64; 3] = [1u64, 2u64, 2u64];
-    let self_unranked: [bool8; 3] = [false, false, true];
-    let self_ranked: [bool8; 3] = [false, false, false];
-    require_true(|ap|::has_unranked_call_cycle_scc(@self_unranked[..], @self_offsets[..], @self_targets[..]));
-    require_true(!|ap|::has_unranked_call_cycle_scc(@self_ranked[..], @self_offsets[..], @self_targets[..]));
+    mutable loop_nodes: [|graph|::StepVertex; 3] = [vertex(0, 1, false), vertex(1, 2, false), vertex(2, 3, true)];
+    require_true(|graph|::has_unranked_cycle(
+        @loop_nodes[..],
+        @self_targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs[..]
+    ));
+    loop_nodes[2].unranked = false;
+    require_true(!|graph|::has_unranked_cycle(
+        @loop_nodes[..],
+        @self_targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs[..]
+    ));
 }
 
 public machine test_scc_unranked_call_cycle_semantics()
@@ -442,49 +431,15 @@ public machine test_scc_unranked_call_cycle_semantics()
     crashes? Trap {
     let empty_dyn: [u64; 0] = [];
     let empty_succs: [u64; 0] = [];
-    let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
 
-    mutable may_ret: [bool8; 4] = [false, false, false, false];
-    mutable stops: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    mutable vis: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
-    mutable mat: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
+    mutable may_ret: [bool8; 4];
+    mutable vertices: [|graph|::StepVertex; 8];
+    mutable vis: [bool8; 8];
+    mutable disc: [u64; 8];
+    mutable stack: [u64; 16];
+    mutable cstack: [|graph|::DfsCursor; 8];
+    mutable low: [u64; 8];
+    mutable targets: [u64; 16];
 
     // 1. Direct self-loop on an unranked machine M0 -> M0 => STATUS_ERR_CALL_CYCLE.
     let m_self: [|ap|::MachineRow; 1] = [|ap|::MachineRow { terminates: false, entry_block: 0u64, block_start: 0u64, block_len: 1u64 }];
@@ -497,13 +452,13 @@ public machine test_scc_unranked_call_cycle_semantics()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_CALL_CYCLE);
 
     // 2. Mixed cycle: M0 (terminating) <-> M1 (unranked) => STATUS_ERR_CALL_CYCLE.
@@ -558,13 +513,13 @@ public machine test_scc_unranked_call_cycle_semantics()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_CALL_CYCLE);
 
     // 3. Unranked M0 calls a terminating cycle M1 <-> M2 (no path back to M0) => STATUS_OK.
@@ -638,16 +593,16 @@ public machine test_scc_unranked_call_cycle_semantics()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_OK);
 
-    // Negative twin 1: undersized call_matrix for an unranked call cycle must fail closed with STATUS_ERR_CAPACITY (never STATUS_OK).
+    // Negative twin 1: undersized call edge storage for an unranked call cycle must fail closed with STATUS_ERR_CAPACITY (never STATUS_OK).
     require_true(|ap|::verify_per_step_progress(
         @m_mixed[..],
         @b_two[..],
@@ -655,13 +610,13 @@ public machine test_scc_unranked_call_cycle_semantics()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[0..3],
-        64u64
+        @mutable low[..],
+        @mutable targets[..1]
     ) == |ap|::STATUS_ERR_CAPACITY);
 
     // Negative twin 2: undersized cursor_stack / visited buffer on an unranked call cycle must fail closed with STATUS_ERR_CAPACITY.
@@ -672,13 +627,13 @@ public machine test_scc_unranked_call_cycle_semantics()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[0..1],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_CAPACITY);
     require_true(|ap|::verify_per_step_progress(
         @m_mixed[..],
@@ -687,13 +642,13 @@ public machine test_scc_unranked_call_cycle_semantics()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[0..1],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_CAPACITY);
 
     // Negative twin 3: wrapping near-u64::MAX block_start must fail closed with STATUS_ERR_CAPACITY rather than wrapping to index 0.
@@ -705,36 +660,50 @@ public machine test_scc_unranked_call_cycle_semantics()
         @empty_dyn[..],
         @empty_succs[..],
         @mutable may_ret[..],
-        @mutable stops[..],
+        @mutable vertices[..],
         @mutable vis[..],
-        @mutable color[..],
+        @mutable disc[..],
         @mutable stack[..],
         @mutable cstack[..],
-        @mutable mat[..],
-        64u64
+        @mutable low[..],
+        @mutable targets[..]
     ) == |ap|::STATUS_ERR_CAPACITY);
 
-    // Negative twin 4: OOB CSR edge_offsets in has_unranked_call_cycle_scc fail closed (return true).
-    let bad_offsets: [u64; 2] = [0u64, 99u64];
+    mutable scratch: DeepTarjanScratch = DeepTarjanScratch { .. };
+    // A row ending past the supplied targets fails closed.
     let bad_targets: [u64; 1] = [0u64];
-    let bad_unranked: [bool8; 1] = [true];
-    require_true(|ap|::has_unranked_call_cycle_scc(@bad_unranked[..], @bad_offsets[..], @bad_targets[..]));
+    let bad: [|graph|::StepVertex; 1] = [vertex(0, 99, true)];
+    require_true(|graph|::has_unranked_cycle(
+        @bad[..],
+        @bad_targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs[..]
+    ));
+}
+
+machine vertex(
+    first: u64,
+    end: u64,
+    unranked: bool8
+) -> |graph|::StepVertex {
+    |graph|::StepVertex { first: first, end: end, unranked: unranked }
 }
 
 data DeepTarjanScratch {
-    unranked: [bool8; 80];
-    edge_offsets: [u64; 81];
+    vertices: [|graph|::StepVertex; 80];
     edge_targets: [u64; 80];
     disc: [u64; 80];
     low: [u64; 80];
     on_stack: [bool8; 80];
     tarjan_stack: [u64; 80];
-    dfs_node: [u64; 80];
-    dfs_edge_cursor: [u64; 80];
+    dfs: [|graph|::DfsCursor; 80];
 }
 
 machine fill_deep_tarjan_chain(
-    offsets: @mutable [u64],
+    vertices: @mutable [|graph|::StepVertex],
     targets: @mutable [u64],
     disc: @mutable [u64],
     low: @mutable [u64],
@@ -743,19 +712,16 @@ machine fill_deep_tarjan_chain(
     node_count: u64
 )
     requires node_cursor <= node_count
-    requires node_count + 1u64 <= offsets.length
+    requires node_count <= vertices.length
     requires node_count <= targets.length
     requires node_count <= disc.length
     requires node_count <= low.length
     requires node_count <= on_stack.length
-    requires node_count <= 1000u64
     terminates by node_count - node_cursor {
     transition node_cursor == node_count {
-        true -> {
-            offsets[node_count] = node_count;
-        },
+        true -> {},
         false -> {
-            offsets[node_cursor] = node_cursor;
+            vertices[node_cursor] = vertex(node_cursor, node_cursor + 1u64, false);
             targets[node_cursor] = match node_cursor + 1u64 < node_count {
                 true -> node_cursor + 1u64,
                 false -> 0u64
@@ -763,17 +729,17 @@ machine fill_deep_tarjan_chain(
             disc[node_cursor] = 99u64;
             low[node_cursor] = 77u64;
             on_stack[node_cursor] = true;
-            fill_deep_tarjan_chain(offsets, targets, disc, low, on_stack, node_cursor + 1u64, node_count)
+            fill_deep_tarjan_chain(vertices, targets, disc, low, on_stack, node_cursor + 1u64, node_count)
         }
     }
 }
 
-public machine test_tarjan_unranked_call_cycle_scc_unbounded_scratch_past_64_cap()
+public machine test_tarjan_reuses_dirty_storage_for_deep_components()
     satisfies ActivationProgressTests::run
     crashes? Trap {
     mutable scratch: DeepTarjanScratch = DeepTarjanScratch { .. };
     fill_deep_tarjan_chain(
-        @mutable scratch.edge_offsets[..],
+        @mutable scratch.vertices[..],
         @mutable scratch.edge_targets[..],
         @mutable scratch.disc[..],
         @mutable scratch.low[..],
@@ -782,57 +748,141 @@ public machine test_tarjan_unranked_call_cycle_scc_unbounded_scratch_past_64_cap
         80u64
     );
 
-    // 1. 80-node cycle (past 64-node cap) where every node is ranked, with dirty scratch -> false.
-    require_true(!|ap|::has_unranked_call_cycle_scc_with_scratch(
-        @scratch.unranked[..],
-        @scratch.edge_offsets[..],
+    // 1. 80-node cycle where every node is ranked, with dirty scratch -> false.
+    require_true(!|graph|::has_unranked_cycle(
+        @scratch.vertices[..],
         @scratch.edge_targets[..],
         @mutable scratch.disc[..],
         @mutable scratch.low[..],
         @mutable scratch.on_stack[..],
         @mutable scratch.tarjan_stack[..],
-        @mutable scratch.dfs_node[..],
-        @mutable scratch.dfs_edge_cursor[..]
+        @mutable scratch.dfs[..]
     ));
 
-    // 2. Marking node 79 (past index 63!) unranked turns the 80-node SCC into an unranked call cycle -> true.
-    scratch.unranked[79u64] = true;
-    require_true(|ap|::has_unranked_call_cycle_scc_with_scratch(
-        @scratch.unranked[..],
-        @scratch.edge_offsets[..],
+    // 2. Marking node 79 unranked turns the 80-node SCC into an unranked call cycle -> true.
+    scratch.vertices[79u64].unranked = true;
+    require_true(|graph|::has_unranked_cycle(
+        @scratch.vertices[..],
         @scratch.edge_targets[..],
         @mutable scratch.disc[..],
         @mutable scratch.low[..],
         @mutable scratch.on_stack[..],
         @mutable scratch.tarjan_stack[..],
-        @mutable scratch.dfs_node[..],
-        @mutable scratch.dfs_edge_cursor[..]
+        @mutable scratch.dfs[..]
     ));
 
-    // 3. Removing the back-edge 79 -> 0 yields an 80-node acyclic DAG containing unranked node 79 -> false.
-    scratch.edge_offsets[80u64] = 79u64;
-    require_true(!|ap|::has_unranked_call_cycle_scc_with_scratch(
-        @scratch.unranked[..],
-        @scratch.edge_offsets[..],
+    // 3. Removing the back-edge 79 -> 0 yields an 80-node chain containing unranked node 79 -> false.
+    scratch.vertices[79u64].end = 79u64;
+    require_true(!|graph|::has_unranked_cycle(
+        @scratch.vertices[..],
         @scratch.edge_targets[..79u64],
         @mutable scratch.disc[..],
         @mutable scratch.low[..],
         @mutable scratch.on_stack[..],
         @mutable scratch.tarjan_stack[..],
-        @mutable scratch.dfs_node[..],
-        @mutable scratch.dfs_edge_cursor[..]
+        @mutable scratch.dfs[..]
     ));
 
     // 4. Undersized scratch slice fails closed (`true`) even on an acyclic DAG.
-    require_true(|ap|::has_unranked_call_cycle_scc_with_scratch(
-        @scratch.unranked[..],
-        @scratch.edge_offsets[..],
+    require_true(|graph|::has_unranked_cycle(
+        @scratch.vertices[..],
         @scratch.edge_targets[..79u64],
         @mutable scratch.disc[..64u64],
         @mutable scratch.low[..],
         @mutable scratch.on_stack[..],
         @mutable scratch.tarjan_stack[..],
-        @mutable scratch.dfs_node[..],
-        @mutable scratch.dfs_edge_cursor[..]
+        @mutable scratch.dfs[..]
     ));
+}
+
+public machine test_sparse_step_graph_reuses_vertex_storage()
+    satisfies ActivationProgressTests::run
+    crashes? Trap {
+    mutable machines: [|ap|::MachineRow; 80];
+    mutable blocks: [|ap|::BlockRow; 80];
+    mutable ops: [|ap|::OpRow; 80];
+    mutable state: DeepTarjanScratch = DeepTarjanScratch { .. };
+    seed(@mutable machines[..], @mutable blocks[..], @mutable ops[..], 0u64);
+
+    // The last dynamic call lists the same target twice. One edge per
+    // caller is enough for this ring, including its unranked last caller.
+    require_true(verify(@machines[..], @blocks[..], @ops[..], @mutable state, 79u64) == |ap|::STATUS_ERR_CAPACITY);
+    require_true(verify(@machines[..], @blocks[..], @ops[..], @mutable state, 80u64) == |ap|::STATUS_ERR_CALL_CYCLE);
+    require_true(state.edge_targets[79u64] == 0u64);
+    // A park cuts the last call and the invoke on its terminator.
+    ops[79u64].kind = |ap|::OP_PARK_BOUNDARY;
+    require_true(verify(@machines[..], @blocks[..], @ops[..], @mutable state, 79u64) == |ap|::STATUS_OK);
+    require_true(state.vertices[79u64].first == 79u64 && state.vertices[79u64].end == 79u64);
+    ops[79u64].kind = |ap|::OP_OTHER;
+    require_true(verify(@machines[..], @blocks[..], @ops[..], @mutable state, 80u64) == |ap|::STATUS_ERR_CALL_CYCLE);
+
+    machine seed(
+        machines: @mutable [|ap|::MachineRow],
+        blocks: @mutable [|ap|::BlockRow],
+        ops: @mutable [|ap|::OpRow],
+        i: u64
+    )
+        requires i <= 80u64
+        terminates by 80u64 - i {
+        transition i < 80u64 && i < machines.length && i < blocks.length && i < ops.length {
+            false -> {},
+            true -> {
+                machines[i] = |ap|::MachineRow {
+                    terminates: i < 79u64,
+                    entry_block: 0u64,
+                    block_start: i,
+                    block_len: 1u64
+                };
+                blocks[i] = |ap|::BlockRow {
+                    op_start: i,
+                    op_len: 1u64,
+                    term_kind: |ap|::TERM_INVOKE_NO_NORMAL,
+                    invoke_callee: 0u64,
+                    succ_start: 0u64,
+                    succ_len: 0u64
+                };
+                ops[i] = match i == 79u64 {
+                    true -> |ap|::OpRow {
+                            kind: |ap|::OP_CALL_DYNAMIC,
+                            target_or_start: 0u64,
+                            target_len: 2u64
+                        },
+                    false -> |ap|::OpRow {
+                            kind: |ap|::OP_CALL_MACHINE,
+                            target_or_start: i + 1u64,
+                            target_len: 0u64
+                        }
+                };
+                seed(machines, blocks, ops, i + 1u64)
+            }
+        }
+    }
+
+    machine verify(
+        machines: @[|ap|::MachineRow],
+        blocks: @[|ap|::BlockRow],
+        ops: @[|ap|::OpRow],
+        state: @mutable DeepTarjanScratch,
+        limit: u64
+    ) -> u64
+        requires limit <= 80u64 {
+        let dyn_targets: [u64; 2] = [0u64, 0u64];
+        let succs: [u64; 0] = [];
+        mutable may_return: [bool8; 80];
+        |ap|::verify_per_step_progress(
+            machines,
+            blocks,
+            ops,
+            @dyn_targets[..],
+            @succs[..],
+            @mutable may_return[..],
+            @mutable state.vertices[..],
+            @mutable state.on_stack[..],
+            @mutable state.disc[..],
+            @mutable state.tarjan_stack[..],
+            @mutable state.dfs[..],
+            @mutable state.low[..],
+            @mutable state.edge_targets[..limit]
+        )
+    }
 }
