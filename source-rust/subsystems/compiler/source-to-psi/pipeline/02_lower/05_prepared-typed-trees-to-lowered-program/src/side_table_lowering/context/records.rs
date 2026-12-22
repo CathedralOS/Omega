@@ -594,6 +594,33 @@ impl<'a> SideTableContext<'a> {
                     "data access policy could not be resolved",
                 )
             })?;
+            if !plan.observations.is_empty() {
+                return Err(crate::reject(
+                    machine_id,
+                    crate::SourceOrigin::of(policy_span),
+                    "data declaration access policies do not support field observations; attach observations to a placed view or named domain",
+                ));
+            }
+            for (region, callers) in plan.readers.iter().chain(&plan.writers) {
+                if let super::super::access::PolicyRegion::Field { owner, .. } = region
+                    && *owner != owner_symbol
+                {
+                    return Err(crate::reject(
+                        machine_id,
+                        crate::SourceOrigin::of(policy_span),
+                        "data access policy rule targets another type",
+                    ));
+                }
+                for &expr in callers {
+                    if super::super::access::callable_symbol(self, expr).is_none() {
+                        return Err(crate::reject(
+                            machine_id,
+                            crate::SourceOrigin::of(policy_span),
+                            "data access policy caller entry must resolve to a machine declaration",
+                        ));
+                    }
+                }
+            }
             let auto_cleanup = plan
                 .auto_cleanup
                 .map(|expr| {

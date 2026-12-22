@@ -207,6 +207,7 @@ pub(crate) fn lower_const_initializer_body(
         skip_top_level_const_fold: true,
         erased_context: false,
         allow_mutable_omission: false,
+        data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
     };
@@ -291,6 +292,7 @@ pub(crate) fn lower_open_generic_callback_body(
         skip_top_level_const_fold: false,
         erased_context: false,
         allow_mutable_omission: false,
+        data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
     };
@@ -450,6 +452,7 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
         skip_top_level_const_fold: false,
         erased_context: false,
         allow_mutable_omission: false,
+        data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots,
     };
@@ -1112,6 +1115,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     skip_top_level_const_fold: bool, // True once for `const` initializers so Stage 06 checks `data requires`.
     erased_context: bool, // Permits reading `erased_slots` inside witness/erased-argument lowering.
     allow_mutable_omission: bool, // True only for direct RHS of mutable binding or assignment.
+    data_access_mode: super::access::DataAccessMode, // Active read/write mode for default-domain `data` access rules.
     block_floor: Option<usize>, // Slot count on entry to an expression block; assignments below it use `Store`.
     open_generic_layout_slots: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
@@ -1359,6 +1363,7 @@ fn lower_single_machine(
         skip_top_level_const_fold: false,
         erased_context: false,
         allow_mutable_omission: false,
+        data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
     };
@@ -2053,7 +2058,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn lower_collection_index(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
-        let index = self.lower_expression(handle)?;
+        let saved_access_mode = self.data_access_mode;
+        self.data_access_mode = super::access::DataAccessMode::Read;
+        let index_result = self.lower_expression(handle);
+        self.data_access_mode = saved_access_mode;
+        let index = index_result?;
         let index_type = ValueType::plain(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
         ));

@@ -411,6 +411,14 @@ fn encode_domain_access_plan(
             encoder.field_by("policy", &plan.policy, encode_nominal)?;
             encoder.sequence_field("readers", &plan.readers, encode_domain_access_caller_rule)?;
             encoder.sequence_field("writers", &plan.writers, encode_domain_access_caller_rule)?;
+            encoder.sequence_field("consumers", &plan.consumers, |encoder, row| {
+                encoder.sequence(row, encode_domain_access_caller)
+            })?;
+            encoder.option_field(
+                "auto_cleanup",
+                plan.auto_cleanup.as_ref(),
+                encode_domain_access_caller,
+            )?;
             encoder.sequence_field(
                 "observations",
                 &plan.observations,
@@ -418,6 +426,18 @@ fn encode_domain_access_plan(
             )
         })
     })
+}
+
+fn encode_domain_access_caller(
+    encoder: &mut Encoder,
+    caller: &crate::record::PackageReviewDomainAccessCaller,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.field_by("route", &caller.route, encode_domain_establishment_route)?;
+    encoder.option_field(
+        "application",
+        caller.application.as_deref(),
+        |encoder, value| encoder.string(value),
+    )
 }
 
 fn encode_domain_access_caller_rule(
@@ -442,14 +462,7 @@ fn encode_domain_access_caller_rule(
             })
         }
     })?;
-    encoder.sequence_field("callers", &rule.callers, |encoder, caller| {
-        encoder.field_by("route", &caller.route, encode_domain_establishment_route)?;
-        encoder.option_field(
-            "application",
-            caller.application.as_deref(),
-            |encoder, value| encoder.string(value),
-        )
-    })
+    encoder.sequence_field("callers", &rule.callers, encode_domain_access_caller)
 }
 
 fn encode_domain_access_exposure(

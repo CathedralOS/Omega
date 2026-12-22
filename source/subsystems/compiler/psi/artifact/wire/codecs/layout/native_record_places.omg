@@ -1669,7 +1669,7 @@ machine passive_cleanup(
 ) -> bool8 {
     let h: |types|::DeclarationHeader = row.header;
     (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim && h.no_code_affine_cleanup
-        && h.descriptor_cleanup && !h.has_erased_lifetimes && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
+        && h.descriptor_cleanup && !h.has_erased_lifetimes && !h.has_nominal_cleanup && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
 }
 
 // A scalarized owned sum travels in the ordinary record argument span.

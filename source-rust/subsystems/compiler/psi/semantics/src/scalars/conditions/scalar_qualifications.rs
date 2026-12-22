@@ -2347,13 +2347,30 @@ fn validate_bodies_into(
         let erases = source_domains
             .iter()
             .any(|id| destination_domains.binary_search(id).is_err());
-        if source_domains.iter().any(|id| {
-            destination_domains.binary_search(id).is_err()
-                && scalar_domain(module, *id)
-                    .and_then(|row| row.access_policy.as_ref())
-                    .is_some_and(|plan| plan.has_operation_rules())
-        }) {
-            return malformed("removing this domain would lose its memory access rules");
+        for id in source_domains
+            .iter()
+            .filter(|id| destination_domains.binary_search(id).is_err())
+        {
+            if let Some(plan) =
+                scalar_domain(module, *id).and_then(|row| row.access_policy.as_ref())
+            {
+                if plan.has_operation_rules() {
+                    return malformed("removing this domain would lose its memory access rules");
+                }
+                if !plan.consumers.is_empty() {
+                    let authorized = plan.consumers.iter().all(|row| {
+                        row.iter().any(|caller| {
+                            crate::structural_qualifications::caller_matches_machine(
+                                module, machine.id, caller,
+                            )
+                            .unwrap_or(false)
+                        })
+                    });
+                    if !authorized {
+                        return malformed("removing this domain requires an authorized consumer");
+                    }
+                }
+            }
         }
         for id in destination_domains {
             let domain = scalar_domain(module, *id).ok_or(

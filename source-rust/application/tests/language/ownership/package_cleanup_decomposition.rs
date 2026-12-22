@@ -754,3 +754,136 @@ machine main() crashes? Trap {
     let (output, report) = program::invoke(&unauthorized, &["--check"]);
     assert!(!output.status.success(), "{report}");
 }
+
+#[test]
+fn scalar_domain_allow_consumers_gates_domain_removal() {
+    let valid = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+domain u64::Held access |layout|::ConsumedBy<|reflect|::callable(unlock)>;
+
+machine unlock(value: u64 in Held) -> u64 {
+    value as -Held
+}
+
+machine main() crashes? Trap {
+    let held: u64 in Held = 11u64 as +Held;
+    let plain: u64 = unlock(held);
+    transition plain == 11u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(valid);
+
+    let unauthorized = valid.replace("unlock(held)", "held as -Held");
+    let (output, report) = program::invoke(&unauthorized, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn data_access_policy_enforces_readers_writers_and_rejects_observations() {
+    let valid = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Vault access VaultAccess {
+    label: u64;
+    secret: u64;
+}
+
+VaultAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::field(Vault::secret),
+            [|reflect|::callable(read_secret)]
+        );
+        |access|::allow_writers(
+            @mutable plan,
+            |reflect|::field(Vault::secret),
+            [|reflect|::callable(write_secret)]
+        );
+        plan
+    }
+}
+
+machine read_secret(vault: @Vault) -> u64 {
+    vault.secret
+}
+
+machine write_secret(vault: @mutable Vault, next: u64) {
+    vault.secret = next;
+}
+
+machine main() crashes? Trap {
+    mutable vault: Vault = Vault { label: 7u64, secret: 1u64 };
+    write_secret(@mutable vault, 42u64);
+    let value: u64 = read_secret(@vault);
+    let label: u64 = vault.label;
+    transition value == 42u64 && label == 7u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(valid);
+
+    // Negative 1: unauthorized direct field read rejects.
+    let bad_read = valid.replace("read_secret(@vault)", "vault.secret");
+    let (output, report) = program::invoke(&bad_read, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative 2: unauthorized direct field write rejects.
+    let bad_write = valid.replace(
+        "write_secret(@mutable vault, 42u64);",
+        "vault.secret = 42u64;",
+    );
+    let (output, report) = program::invoke(&bad_write, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative 3: unauthorized whole-value replacement rejects.
+    let bad_replace = valid.replace(
+        "write_secret(@mutable vault, 42u64);",
+        "vault = Vault { label: 7u64, secret: 42u64 };",
+    );
+    let (output, report) = program::invoke(&bad_replace, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative 4: unauthorized equality (whole-value read) rejects.
+    let bad_eq = valid.replace(
+        "let label: u64 = vault.label;",
+        "let other: Vault = Vault { label: 7u64, secret: 42u64 };\n    let same: bool8 = vault == other;\n    let label: u64 = match same { true -> 7u64, false -> 0u64 };",
+    );
+    let (output, report) = program::invoke(&bad_eq, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative 5: `observe` on a non-placed `data` default domain rejects (fail closed).
+    let data_observe = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Regs access RegsAccess { status: u64; }
+RegsAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Regs::status), |layout|::FieldAccess::Inaccessible);
+        plan
+    }
+}
+machine main() { let _r: Regs = Regs { status: 0u64 }; }
+"#;
+    let (output, report) = program::invoke(data_observe, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}

@@ -85,6 +85,9 @@ public data ShapeHeaderDecoded [copy] {
 
 // The shape offset points at the first payload byte. A zero quotient or
 // cleanup machine denotes absence. Identity table indices can themselves be zero.
+// When `has_nominal_cleanup` is true, `cleanup_machine == 0` denotes `None`
+// (consumer-only authorization) and `authorized_consumers_offset` points at the
+// first of `authorized_consumer_count` validated nonzero LE u64 MachineIds.
 public data DeclarationHeader [copy] {
     quotient_carrier: u64;
     type_id: u64;
@@ -95,8 +98,11 @@ public data DeclarationHeader [copy] {
     descriptor_cleanup: bool8;
     has_erased_lifetimes: bool8;
     multiplicity: u8;
+    has_nominal_cleanup: bool8;
     cleanup_declaration: u32;
     cleanup_machine: u64;
+    authorized_consumers_offset: u64;
+    authorized_consumer_count: u64;
     shape: ShapeHeaderDecoded;
 }
 
@@ -275,9 +281,25 @@ public machine decode_declaration_header(
                 true -> index(buf, @mutable pos),
                 false -> 0u32
             };
-            let cleanup_machine: u64 = match has_cleanup {
+            let has_cleanup_machine: bool8 = match has_cleanup {
+                true -> flag(buf, @mutable pos),
+                false -> false
+            };
+            let cleanup_machine: u64 = match has_cleanup && has_cleanup_machine {
                 true -> id(buf, @mutable pos),
                 false -> 0u64
+            };
+            let consumer_count: u64 = match has_cleanup {
+                true -> (index(buf, @mutable pos) as u64),
+                false -> 0u64
+            };
+            let consumers_offset: u64 = match has_cleanup && consumer_count > 0u64 {
+                true -> pos.offset,
+                false -> 0u64
+            };
+            match has_cleanup {
+                true -> validate_consumer_ids(buf, @mutable pos, consumer_count),
+                false -> {}
             };
             match pos.code != OK {
                 true -> pos.code,
@@ -294,14 +316,47 @@ public machine decode_declaration_header(
                             out.descriptor_cleanup = descriptor;
                             out.has_erased_lifetimes = erased;
                             out.multiplicity = multiplicity;
+                            out.has_nominal_cleanup = has_cleanup;
                             out.cleanup_declaration = cleanup_declaration;
                             out.cleanup_machine = cleanup_machine;
+                            out.authorized_consumers_offset = consumers_offset;
+                            out.authorized_consumer_count = consumer_count;
                             out.shape = shape;
                         },
                         false -> {}
                     };
                     shape.code
                 }
+            }
+        }
+    }
+
+    machine validate_consumer_ids(
+        bytes: @[u8],
+        r: @mutable WireCursor,
+        consumer_count: u64
+    ) {
+        transition {
+            r.code != OK -> {},
+            consumer_count == 0u64 -> {},
+            r.offset > bytes.length || consumer_count > bytes.length - r.offset -> {
+                r.code = ERR_UNEXPECTED_END;
+            },
+            _ -> read_consumer_ids(bytes, r, consumer_count)
+        }
+    }
+
+    machine read_consumer_ids(
+        bytes: @[u8],
+        r: @mutable WireCursor,
+        remaining_consumers: u64
+    )
+        terminates by remaining_consumers {
+        transition {
+            r.code != OK || remaining_consumers == 0u64 -> {},
+            _ -> {
+                _ = id(bytes, r);
+                read_consumer_ids(bytes, r, remaining_consumers - 1u64)
             }
         }
     }
@@ -604,18 +659,55 @@ machine read_fragments(
     }
 }
 
+// Reads the validated authorized consumer MachineId at `consumer_index` from a
+// decoded header. Rejects out-of-range indices, truncation, or zero identities.
+public machine read_authorized_consumer(
+    buf: @[u8],
+    header: @DeclarationHeader,
+    consumer_index: u64
+) -> DecodeU64 {
+    let base_offset: u64 = header.authorized_consumers_offset;
+    transition {
+        !header.has_nominal_cleanup || consumer_index >= header.authorized_consumer_count || consumer_index >= 1073741824u64 ->
+            DecodeU64 { code: ERR_UNEXPECTED_END, value: 0u64, offset: base_offset },
+        _ -> read_at(buf, base_offset, consumer_index * 8u64)
+    }
+
+    machine read_at(
+        buf: @[u8],
+        base_offset: u64,
+        byte_offset: u64
+    ) -> DecodeU64 {
+        transition base_offset <= buf.length && byte_offset <= buf.length - base_offset {
+            false -> DecodeU64 { code: ERR_UNEXPECTED_END, value: 0u64, offset: base_offset },
+            true -> {
+                let entry_offset: u64 = base_offset + byte_offset;
+                let decoded: DecodeU64 = read_u64_le(buf, entry_offset);
+                match decoded.code == OK && decoded.value == 0u64 {
+                    true -> DecodeU64 { code: ERR_ZERO_IDENTITY, value: 0u64, offset: entry_offset },
+                    false -> decoded
+                }
+            }
+        }
+    }
+}
+
 // Encodes the canonical structural type declaration header (up through the
-// nominal cleanup link; the shape tag and payload follow immediately).
-public machine encode_declaration_header(
+// Marker 328 nominal cleanup selection; the shape tag and payload follow
+// immediately). Restores `writer.offset` on any error.
+public machine encode_declaration_header_with_consumers(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
-    header: @DeclarationHeader
+    header: @DeclarationHeader,
+    authorized_consumers: @[u64]
 ) -> u8 {
     transition {
         header.type_id == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         validate_multiplicity_tag(header.multiplicity) != OK -> |codec|::CODEC_ERR_INVALID_TAG,
         header.owns_linear_claim && header.multiplicity != 3u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        !header.has_nominal_cleanup && (header.cleanup_machine != 0u64 || authorized_consumers.length != 0u64) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
+            let start_offset: u64 = writer.offset;
             let s0: u8 = match header.quotient_carrier == 0u64 {
                 true -> |wire|::write_u8(writer, bytes, 0u8),
                 false -> {
@@ -658,10 +750,10 @@ public machine encode_declaration_header(
                 true -> |wire|::write_u8(writer, bytes, header.multiplicity),
                 false -> s7
             };
-            match s8 == |codec|::CODEC_OK {
+            let status: u8 = match s8 == |codec|::CODEC_OK {
                 false -> s8,
                 true ->
-                    match header.cleanup_machine == 0u64 {
+                    match !header.has_nominal_cleanup {
                         true -> |wire|::write_u8(writer, bytes, 0u8),
                         false -> {
                             let c0: u8 = |wire|::write_u8(writer, bytes, 1u8);
@@ -669,14 +761,39 @@ public machine encode_declaration_header(
                                 true -> |wire|::write_u32(writer, bytes, header.cleanup_declaration),
                                 false -> c0
                             };
-                            match c1 == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(writer, bytes, header.cleanup_machine),
+                            let c2: u8 = match c1 == |codec|::CODEC_OK {
+                                true -> |wire|::write_optional_id(writer, bytes, header.cleanup_machine != 0u64, header.cleanup_machine),
                                 false -> c1
+                            };
+                            match c2 == |codec|::CODEC_OK {
+                                true -> |wire|::write_ids(writer, bytes, authorized_consumers),
+                                false -> c2
                             }
                         }
                     }
+            };
+            match status == |codec|::CODEC_OK {
+                true -> |codec|::CODEC_OK,
+                false -> {
+                    writer.offset = start_offset;
+                    status
+                }
             }
         }
+    }
+}
+
+// Encodes the canonical structural type declaration header with no authorized
+// consumer list. Fails closed if `header.authorized_consumer_count != 0`.
+public machine encode_declaration_header(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    header: @DeclarationHeader
+) -> u8 {
+    let empty_consumers: [u64; 0] = [];
+    transition {
+        header.authorized_consumer_count != 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> encode_declaration_header_with_consumers(writer, bytes, header, @empty_consumers[..])
     }
 }
 

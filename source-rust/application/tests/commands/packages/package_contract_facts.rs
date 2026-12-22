@@ -593,6 +593,42 @@ fn review_retains_public_domain_issuance_and_access_policy() {
          }",
         true,
     );
+    // Positive twin: named AccessPolicy with allow_consumers and auto_cleanup, plus core DroppedBy.
+    review_signature(
+        "use {omega}/language/core/memory/access.omg;
+         use {omega}/language/core/memory/layout.omg;
+         use {omega}/language/core/types/reflect.omg;
+         public data Lease [linear] { id: u64; }
+         public domain Lease::Held access LeasePolicy;
+         public domain Lease::Auto access |layout|::DroppedBy<|reflect|::callable(close_lease)>;
+         public LeasePolicy satisfies |layout|::AccessPolicy {
+             machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+                 mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+                 |access|::allow_consumers(@mutable plan, [|reflect|::callable(close_lease)]);
+                 |access|::auto_cleanup(@mutable plan, |reflect|::callable(close_lease));
+                 plan
+             }
+         }
+         public machine close_lease(lease: Lease) { let Lease { id as _ } = move lease; }",
+        true,
+    );
+    // Negative twin: auto_cleanup without matching allow_consumers fails review.
+    review_signature(
+        "use {omega}/language/core/memory/access.omg;
+         use {omega}/language/core/memory/layout.omg;
+         use {omega}/language/core/types/reflect.omg;
+         public data Lease [linear] { id: u64; }
+         public domain Lease::Bad access BadLeasePolicy;
+         public BadLeasePolicy satisfies |layout|::AccessPolicy {
+             machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+                 mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+                 |access|::auto_cleanup(@mutable plan, |reflect|::callable(close_lease));
+                 plan
+             }
+         }
+         public machine close_lease(lease: Lease) { let Lease { id as _ } = move lease; }",
+        false,
+    );
     // Negative twin: unknown AccessPolicy fails closed.
     review_signature(
         "public data Regs { status: u32; }

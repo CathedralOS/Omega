@@ -104,6 +104,20 @@ impl Names<'_> {
                 self.domain_access_caller_rule(output, indent, axis, rule)?;
             }
         }
+        for row in &plan.consumers {
+            writeln!(output, "{indent}  consumers")?;
+            if row.is_empty() {
+                writeln!(output, "{indent}    none")?;
+            } else {
+                for caller in row {
+                    self.domain_access_caller(output, indent, caller)?;
+                }
+            }
+        }
+        if let Some(cleanup) = &plan.auto_cleanup {
+            writeln!(output, "{indent}  auto_cleanup")?;
+            self.domain_access_caller(output, indent, cleanup)?;
+        }
         for observation in &plan.observations {
             write!(output, "{indent}  observe ")?;
             if let Some(case_name) = &observation.case_name {
@@ -170,35 +184,44 @@ impl Names<'_> {
             return writeln!(output, "{indent}    none");
         }
         for caller in &rule.callers {
-            match &caller.route {
-                PackageReviewDomainEstablishmentRoute::CheckedRequirement {
-                    requirement_identity,
-                    ..
-                } => write!(
-                    output,
-                    "{indent}    checked requirement {}",
-                    self.name(requirement_identity)
-                )?,
-                PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
-                    requirement_identity,
-                    ..
-                } => write!(
-                    output,
-                    "{indent}    boundary requirement {}",
-                    self.name(requirement_identity)
-                )?,
-                PackageReviewDomainEstablishmentRoute::ExactMachine { machine_identity } => write!(
-                    output,
-                    "{indent}    machine {}",
-                    self.name(machine_identity)
-                )?,
-            }
-            match &caller.application {
-                Some(application) => writeln!(output, " ({application})")?,
-                None => writeln!(output)?,
-            }
+            self.domain_access_caller(output, indent, caller)?;
         }
         Ok(())
+    }
+
+    fn domain_access_caller(
+        &self,
+        output: &mut Output,
+        indent: &str,
+        caller: &review_evidence::record::PackageReviewDomainAccessCaller,
+    ) -> fmt::Result {
+        match &caller.route {
+            PackageReviewDomainEstablishmentRoute::CheckedRequirement {
+                requirement_identity,
+                ..
+            } => write!(
+                output,
+                "{indent}    checked requirement {}",
+                self.name(requirement_identity)
+            )?,
+            PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
+                requirement_identity,
+                ..
+            } => write!(
+                output,
+                "{indent}    boundary requirement {}",
+                self.name(requirement_identity)
+            )?,
+            PackageReviewDomainEstablishmentRoute::ExactMachine { machine_identity } => write!(
+                output,
+                "{indent}    machine {}",
+                self.name(machine_identity)
+            )?,
+        }
+        match &caller.application {
+            Some(application) => writeln!(output, " ({application})"),
+            None => writeln!(output),
+        }
     }
 
     fn domain_issuance(

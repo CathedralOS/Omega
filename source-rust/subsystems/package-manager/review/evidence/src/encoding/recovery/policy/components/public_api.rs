@@ -355,7 +355,16 @@ fn domain_access_plan(reader: &mut Reader<'_>) -> Result<PackageReviewDomainAcce
         policy: nominal(reader)?,
         readers: reader.sequence(42, domain_access_caller_rule)?,
         writers: reader.sequence(42, domain_access_caller_rule)?,
+        consumers: reader.sequence(42, |reader| reader.sequence(42, domain_access_caller))?,
+        auto_cleanup: reader.option(domain_access_caller)?,
         observations: reader.sequence(42, domain_field_observation)?,
+    })
+}
+
+fn domain_access_caller(reader: &mut Reader<'_>) -> Result<PackageReviewDomainAccessCaller, Error> {
+    Ok(PackageReviewDomainAccessCaller {
+        route: establishment_route(reader)?,
+        application: reader.option(Reader::string)?,
     })
 }
 
@@ -369,12 +378,7 @@ fn domain_access_caller_rule(
             field_name: reader.string()?,
         },
     });
-    let callers = reader.sequence(42, |reader| {
-        Ok(PackageReviewDomainAccessCaller {
-            route: establishment_route(reader)?,
-            application: reader.option(Reader::string)?,
-        })
-    })?;
+    let callers = reader.sequence(42, domain_access_caller)?;
     Ok(PackageReviewDomainAccessCallerRule { region, callers })
 }
 

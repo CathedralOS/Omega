@@ -602,26 +602,50 @@ machine put_valid_access_policy(
     put_u32(writer, buffer, 0u32); // 0 callers
     // writers: 0 rules
     put_u32(writer, buffer, 0u32);
-    // observations: 2 rows (Stable read-only + Atomic atomic-only)
-    put_u32(writer, buffer, 2u32);
-    // Observation 0: Stable (family 0), read=true, 12 atomic flags = false, exposure = 0
+    // Marker 328 consumers: 1 row with 1 caller
+    put_u32(writer, buffer, 1u32);
+    put_u32(writer, buffer, 1u32);
+    put_bool(writer, buffer, false); // required_flag
+    put_u32(writer, buffer, 0u32); // first bytes
+    put_u32(writer, buffer, 0u32); // second bytes
+    put_u32(writer, buffer, 0u32); // third bytes
+    put_u8(writer, buffer, 5u8); // route tag 5 (ExactMachine)
+    put_u32(writer, buffer, 1u32); // declaration_identity
+    put_u32(writer, buffer, 2u32); // machine_identity
+    // Marker 328 auto_cleanup: Some(1 caller)
+    put_bool(writer, buffer, true);
+    put_bool(writer, buffer, true); // required_flag
+    put_u32(writer, buffer, 0u32); // first bytes
+    put_u32(writer, buffer, 0u32); // second bytes
+    put_u32(writer, buffer, 0u32); // third bytes
+    put_u8(writer, buffer, 5u8); // route tag 5 (ExactMachine)
+    put_u32(writer, buffer, 1u32); // declaration_identity
+    put_u32(writer, buffer, 3u32); // machine_identity
+    // observations: 3 rows (Stable, External, Atomic — Marker 327+ family payloads)
+    put_u32(writer, buffer, 3u32);
+    // Observation 0: Stable (family 0), read=true, take=false, write=false, swap=true, exposure = 0
     put_u32(writer, buffer, 0u32);
     put_bool(writer, buffer, false);
     put_bool(writer, buffer, true);
     put_u8(writer, buffer, 0u8); // family 0 (Stable)
-    put_bool(writer, buffer, true); // perm_read
-    put_bool(writer, buffer, false); // perm_take
-    put_bool(writer, buffer, false); // perm_write
-    write_false_boolean_flags(writer, buffer, 12u32);
+    put_bool(writer, buffer, true); // read
+    put_bool(writer, buffer, false); // take
+    put_bool(writer, buffer, false); // write
+    put_bool(writer, buffer, true); // swap
     put_u8(writer, buffer, 0u8); // exposure 0
-    // Observation 1: Atomic (family 2), read/take/write=false, first atomic flag=true, exposure = 1
+    // Observation 1: External (family 1), read_kind=2 (Take), write=true, exposure = 0
     put_u32(writer, buffer, 1u32);
     put_bool(writer, buffer, false);
     put_bool(writer, buffer, true);
+    put_u8(writer, buffer, 1u8); // family 1 (External)
+    put_u8(writer, buffer, 2u8); // read_kind = Take
+    put_bool(writer, buffer, true); // write
+    put_u8(writer, buffer, 0u8); // exposure 0
+    // Observation 2: Atomic (family 2), first atomic flag=true + 11 false flags, exposure = 1
+    put_u32(writer, buffer, 2u32);
+    put_bool(writer, buffer, false);
+    put_bool(writer, buffer, true);
     put_u8(writer, buffer, 2u8); // family 2 (Atomic)
-    put_bool(writer, buffer, false); // perm_read
-    put_bool(writer, buffer, false); // perm_take
-    put_bool(writer, buffer, false); // perm_write
     put_bool(writer, buffer, true); // atomic flag 0
     write_false_boolean_flags(writer, buffer, 11u32);
     put_u8(writer, buffer, 1u8); // exposure 1
@@ -1758,7 +1782,8 @@ machine check_non_canonical_scalar_qualifications()
     );
     require_true(domain_order_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && domain_order_result.domain_count == 0u64 && domain_order_result.next == 0u64);
 
-    // 5. scalar_qualifications: invalid ObservationDemand (Atomic family with perm_read = true)
+    // 5. scalar_qualifications: Marker 328 DomainAccess (consumers + auto_cleanup=None)
+    // and Marker 327+ ObservationDemand tag/bool refusals.
     mutable obs_demand_bytes: [u8; 256];
     mutable obs_demand_writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32); // 1 domain
@@ -1774,20 +1799,66 @@ machine check_non_canonical_scalar_qualifications()
     put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false); // issuance absent
     put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32); // readers
     put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32); // writers
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32); // consumers: 1 row
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32); // 1 caller
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    let consumer_route_tag_offset: u64 = obs_demand_writer.offset;
+    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 5u8);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 2u32);
+    let auto_cleanup_flag_offset: u64 = obs_demand_writer.offset;
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false); // auto_cleanup absent
     put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u32); // 1 observation
     put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
     put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
     put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], true);
-    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 2u8); // family 2 (Atomic)
-    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], true); // perm_read forbidden on Atomic
-    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
-    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], false);
-    write_false_boolean_flags(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 12u32);
-    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u8);
+    let obs_family_offset: u64 = obs_demand_writer.offset;
+    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 1u8); // family 1 (External)
+    let obs_read_kind_offset: u64 = obs_demand_writer.offset;
+    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 2u8); // read_kind = Take
+    put_bool(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], true); // write
+    put_u8(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u8); // exposure 0
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32); // reach
+    // Remaining 7 scalar_qualification tables (returns, sets, field_quals, prim_quals, coercions, float_ranges, int_ranges)
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
+    put_u32(@mutable obs_demand_writer, @mutable obs_demand_bytes[..], 0u32);
     let obs_demand_end: u64 = obs_demand_writer.offset;
-    require_in_bounds(obs_demand_end, obs_demand_bytes.length);
-    let obs_demand_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@obs_demand_bytes[0u64..obs_demand_end], 0u64, 4u64);
-    require_true(obs_demand_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && obs_demand_result.domain_count == 0u64 && obs_demand_result.next == 0u64);
+    require_true(obs_demand_end <= obs_demand_bytes.length && consumer_route_tag_offset < obs_demand_bytes.length && auto_cleanup_flag_offset < obs_demand_bytes.length
+        && obs_family_offset < obs_demand_bytes.length && obs_read_kind_offset < obs_demand_bytes.length);
+    // Positive baseline: consumers non-empty + auto_cleanup = None + External observation.
+    let obs_ok_result: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@obs_demand_bytes[0u64..obs_demand_end], 0u64, 4u64);
+    require_true(obs_ok_result.status == |codec|::CODEC_OK && obs_ok_result.domain_count == 1u64 && obs_ok_result.next == obs_demand_end);
+
+    // Negative 5a: invalid External read_kind tag (3u8).
+    obs_demand_bytes[obs_read_kind_offset] = 3u8;
+    let bad_read_kind: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@obs_demand_bytes[0u64..obs_demand_end], 0u64, 4u64);
+    require_true(bad_read_kind.status == |codec|::CODEC_ERR_INVALID_TAG && bad_read_kind.domain_count == 0u64 && bad_read_kind.next == 0u64);
+    obs_demand_bytes[obs_read_kind_offset] = 2u8;
+
+    // Negative 5b: retired observation family tag (3u8).
+    obs_demand_bytes[obs_family_offset] = 3u8;
+    let bad_obs_family: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@obs_demand_bytes[0u64..obs_demand_end], 0u64, 4u64);
+    require_true(bad_obs_family.status == |codec|::CODEC_ERR_INVALID_TAG && bad_obs_family.domain_count == 0u64 && bad_obs_family.next == 0u64);
+    obs_demand_bytes[obs_family_offset] = 1u8;
+
+    // Negative 5c: invalid auto_cleanup presence boolean (2u8).
+    obs_demand_bytes[auto_cleanup_flag_offset] = 2u8;
+    let bad_cleanup_bool: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@obs_demand_bytes[0u64..obs_demand_end], 0u64, 4u64);
+    require_true(bad_cleanup_bool.status == |codec|::CODEC_ERR_INVALID_BOOLEAN && bad_cleanup_bool.domain_count == 0u64 && bad_cleanup_bool.next == 0u64);
+    obs_demand_bytes[auto_cleanup_flag_offset] = 0u8;
+
+    // Negative 5d: invalid consumer route tag (7u8).
+    obs_demand_bytes[consumer_route_tag_offset] = 7u8;
+    let bad_consumer_route: |prelude|::ScalarQualificationsResult = |prelude|::decode_scalar_qualifications(@obs_demand_bytes[0u64..obs_demand_end], 0u64, 4u64);
+    require_true(bad_consumer_route.status == |codec|::CODEC_ERR_INVALID_TAG && bad_consumer_route.domain_count == 0u64 && bad_consumer_route.next == 0u64);
 
     // 6. scalar_qualifications: zero set_id in sets
     mutable zero_set_bytes: [u8; 64];
