@@ -562,16 +562,30 @@ fn application_boundaries(
                 "source/application/project_build/source_to_native",
             ],
         );
+        // `project_build/entry` still routes published build requests through
+        // `07_checked-program-to-psi` while PR #25850 completes facade migration;
+        // every other application directory must route through `facade/`.
+        let pending_stage07_entry = under(file, &["source/application/project_build/entry"]);
         let private_package = |directory: &str| {
             under(
                 directory,
                 &[
                     "source/subsystems/compiler/source-to-psi/pipeline/00_ingest",
+                    "source/subsystems/compiler/source-to-psi/pipeline/01_analyze",
+                    "source/subsystems/compiler/source-to-psi/pipeline/02_lower",
+                    "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
                     "source/subsystems/compiler/source-to-psi/representations/tokens",
                     "source/subsystems/compiler/psi-to-code/pipeline",
                     "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline",
                 ],
-            ) || (facade_only && internal(directory))
+            ) || (!pending_stage07_entry
+                && under(
+                    directory,
+                    &[
+                        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+                    ],
+                ))
+                || (facade_only && internal(directory))
         };
         for dependency in &module.paths {
             if private_package(&dependency.directory) {
@@ -593,5 +607,80 @@ fn application_boundaries(
                 violations.push(format!("{file}:{}: application imports private compiler module '{{{name}}}/{}' directly", import.line, import.path));
             }
         }
+    }
+}
+
+#[test]
+fn application_forbids_numbered_pipeline_stages_and_psi_forbids_native_targets() {
+    let root = std::env::temp_dir().join(format!(
+        "omega_app_pipeline_and_psi_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let write = |rel: &str, content: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    write(
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/build.omg",
+        &build_fixture("tokens_to_syntax_trees", &[]),
+    );
+    write(
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/build.omg",
+        &build_fixture("syntax_trees_to_symbol_resolved_trees", &[]),
+    );
+    write(
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg",
+        &build_fixture("checked_program_to_psi", &[]),
+    );
+    write(
+        "source/subsystems/compiler/psi-to-code/targets/calling-conventions/build.omg",
+        &build_fixture("backend_calling_conventions", &[]),
+    );
+    write(
+        "source/subsystems/compiler/psi/build.omg",
+        &build_fixture(
+            "compiler_psi",
+            &["../psi-to-code/targets/calling-conventions"],
+        ),
+    );
+    write(
+        "source/application/commands/build.omg",
+        &build_fixture(
+            "app_commands",
+            &[
+                "../../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
+                "../../subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+                "../../subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+            ],
+        ),
+    );
+
+    let mut violations = Vec::new();
+    let modules = source_graph::read(&root, &mut violations);
+    let packages = source_packages::Packages::collect(&modules);
+    check_subsystems(&modules, &packages, &mut violations);
+    application_boundaries(&root, &modules, &mut violations);
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("source/subsystems/compiler/psi/build.omg")
+                && v.contains("backend_calling_conventions")),
+        "expected psi -> calling-conventions rejection: {violations:?}"
+    );
+    for stage in [
+        "01_tokens-to-syntax-trees",
+        "02_syntax-trees-to-symbol-resolved-trees",
+        "07_checked-program-to-psi",
+    ] {
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("source/application/commands/build.omg") && v.contains(stage)),
+            "expected application -> {stage} rejection: {violations:?}"
+        );
     }
 }
