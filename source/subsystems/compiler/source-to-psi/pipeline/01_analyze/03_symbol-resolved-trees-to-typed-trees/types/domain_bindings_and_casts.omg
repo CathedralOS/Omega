@@ -372,19 +372,22 @@ machine named_source_binding(
     }
 }
 
-machine unwrap_to_generic_ref(
+// Each wrapper consumes a node. Bound malformed cycles by the page,
+// so a long valid chain still exposes the binding's argument domains.
+machine binding_arguments(
     page: @|types|::TypeReferenceTable,
     reference: u64,
-    remaining: u8
-) -> u64
+    remaining: u64
+) -> |rel|::PageHandleSpan
     terminates by remaining {
-    transition remaining == 0u8 || reference == 0u64 || reference > page.count || reference > page.nodes.length {
-        true -> reference,
-        false ->
-            match page.nodes[reference - 1u64] {
-                |types|::TypeReferenceNode::Reference { referee,.. } -> unwrap_to_generic_ref(page, referee.arena_index as u64, remaining - 1u8),
-                |types|::TypeReferenceNode::Constrained { base_type,.. } -> unwrap_to_generic_ref(page, base_type.arena_index as u64, remaining - 1u8),
-                _ -> reference
+    transition {
+        remaining == 0 || reference == 0 || reference > page.count || reference > page.nodes.length -> |rel|::PageHandleSpan { .. },
+        _ ->
+            match page.nodes[reference - 1] {
+                |types|::TypeReferenceNode::Reference { referee,.. } -> binding_arguments(page, referee.arena_index as u64, remaining - 1),
+                |types|::TypeReferenceNode::Constrained { base_type,.. } -> binding_arguments(page, base_type.arena_index as u64, remaining - 1),
+                |types|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
+                _ -> |rel|::PageHandleSpan { .. }
             }
     }
 }
@@ -432,26 +435,13 @@ machine check_generic_instance_binding_domains(
             let expected_ref: u64 = local_binding_type_ref(tables, resolved, symbol);
             let source_sym: u32 = named_source_binding(@tables.expressions, resolved, value);
             let actual_ref: u64 = local_binding_type_ref(tables, resolved, source_sym);
-            let exp_gen: u64 = unwrap_to_generic_ref(@tables.type_references, expected_ref, 16u8);
-            let act_gen: u64 = unwrap_to_generic_ref(@tables.type_references, actual_ref, 16u8);
-            transition exp_gen > 0u64 && exp_gen <= tables.type_references.nodes.length && act_gen > 0u64 && act_gen <= tables.type_references.nodes.length {
-                false -> {},
-                true ->
-                    match tables.type_references.nodes[exp_gen - 1u64] {
-                        |types|::TypeReferenceNode::Generic { arguments as exp_args,.. } ->
-                            match tables.type_references.nodes[act_gen - 1u64] {
-                                |types|::TypeReferenceNode::Generic { arguments as act_args,.. } -> {
-                                    let count: u32 = match exp_args.count <= act_args.count {
-                                        true -> exp_args.count,
-                                        false -> act_args.count
-                                    };
-                                    check_arg_pairs(tables, resolved, carrier, value, destination, exp_args, act_args, 0u32, count, typed)
-                                },
-                                _ -> {}
-                            },
-                        _ -> {}
-                    }
-            }
+            let expected: |rel|::PageHandleSpan = binding_arguments(@tables.type_references, expected_ref, tables.type_references.count);
+            let actual: |rel|::PageHandleSpan = binding_arguments(@tables.type_references, actual_ref, tables.type_references.count);
+            let count: u32 = match expected.count <= actual.count {
+                true -> expected.count,
+                false -> actual.count
+            };
+            check_arg_pairs(tables, resolved, carrier, value, destination, expected, actual, 0, count, typed)
         }
     }
 

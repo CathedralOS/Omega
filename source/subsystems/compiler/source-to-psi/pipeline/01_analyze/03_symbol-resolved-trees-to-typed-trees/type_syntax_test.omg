@@ -6443,6 +6443,36 @@ public machine test_peel_references_resident_local_binding_domain_twins()
             _ -> false
         }
     );
+
+    // A domain mismatch is still visible after more than sixteen wrappers.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    wrap(@mutable tables.type_references, 7, 24);
+    tables.statements.statements[2] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData { type_reference: make_handle(23), .. }
+    };
+    |domains|::check_binding_domain(@tables.spellings, @tables, @resolved, bad_local, make_handle(0), |tside|::TypeEvidence::Local, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    machine wrap(
+        page: @mutable |types|::TypeReferenceTable,
+        index: u64,
+        end: u64
+    )
+        requires index > 0 && index <= end && end <= 24
+        terminates by end - index {
+        transition index < end && index < page.nodes.length {
+            false -> {},
+            true -> {
+                page.nodes[index] = |types|::TypeReferenceNode::Reference {
+                    referee: make_handle(index - 1),
+                    access: |semantics|::REF_SHARED,
+                    ..
+                };
+                page.count = index + 1;
+                wrap(page, index + 1, end)
+            }
+        }
+    }
 }
 
 public machine test_sealed_core_resident_and_each_recognition_via_init_twins()

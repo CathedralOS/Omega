@@ -192,28 +192,31 @@ machine record_legacy_resident_run_binding(
     };
 }
 
-machine record_each_intrinsic_decl(
+// Declaration names and operations share the authenticated file. Only
+// operations classified for this family belong in the sealed index.
+machine index_operation(
     bindings: @mutable Bindings,
+    file: u8,
     name: @[u8],
     symbol: u32
 ) {
-    match {
-        bytes_eq(name, "EachQuantity") -> {
-            bindings.intrinsic_decls.each_quantity = symbol;
+    let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+    let kind: u8 = match {
+        !op.found || op.intrinsic.tag != |sealed|::SI_COMPILER_PRIMITIVE -> PRIMITIVE_KIND_NONE,
+        file == |files|::BF_CORE_EACH && op.intrinsic.sub == |sealed|::CP_CORE_EACH -> PRIMITIVE_KIND_CORE_EACH,
+        file == |files|::BF_CORE_RESIDENT && op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT -> PRIMITIVE_KIND_CORE_RESIDENT,
+        file == |files|::BF_CORE_RESIDENT && op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT_PINNED_FIELD_MUT -> PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        _ -> PRIMITIVE_KIND_NONE
+    };
+    match kind != PRIMITIVE_KIND_NONE {
+        true -> {
+            record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, kind, op.intrinsic.aux);
+            match kind == PRIMITIVE_KIND_CORE_RESIDENT {
+                true -> record_legacy_resident_run_binding(bindings, name, op.intrinsic.aux, symbol),
+                false -> {}
+            }
         },
-        bytes_eq(name, "Each") -> {
-            bindings.intrinsic_decls.each = symbol;
-        },
-        bytes_eq(name, "EachAt") -> {
-            bindings.intrinsic_decls.each_at = symbol;
-        },
-        bytes_eq(name, "SparseEach") -> {
-            bindings.intrinsic_decls.sparse_each = symbol;
-        },
-        bytes_eq(name, "SparseEachAt") -> {
-            bindings.intrinsic_decls.sparse_each_at = symbol;
-        },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -270,36 +273,12 @@ public machine index_resident(
     name: @[u8],
     symbol: u32
 ) {
-    transition file == |files|::BF_CORE_RESIDENT && symbol != 0u32 {
-        false -> {},
-        true -> {
-            match bytes_eq(name, "Resident") {
-                true -> {
-                    bindings.intrinsic_decls.resident = symbol;
-                },
-                false -> {}
-            };
-            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
-            match op.found && op.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE {
-                false -> {},
-                true ->
-                    match {
-                        op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT -> {
-                            record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, PRIMITIVE_KIND_CORE_RESIDENT, op.intrinsic.aux);
-                            record_legacy_resident_run_binding(bindings, name, op.intrinsic.aux, symbol);
-                        },
-                        op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT_PINNED_FIELD_MUT -> {
-                            record_sealed_primitive(
-                                @mutable bindings.sealed_primitives,
-                                symbol,
-                                PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
-                                op.intrinsic.aux
-                            );
-                        },
-                        _ -> {}
-                    }
-            };
-        }
+    transition {
+        file != |files|::BF_CORE_RESIDENT || symbol == 0 -> {},
+        bytes_eq(name, "Resident") -> {
+            bindings.intrinsic_decls.resident = symbol;
+        },
+        _ -> index_operation(bindings, file, name, symbol)
     }
 }
 
@@ -309,18 +288,24 @@ public machine index_each(
     name: @[u8],
     symbol: u32
 ) {
-    transition file == |files|::BF_CORE_EACH && symbol != 0u32 {
-        false -> {},
-        true -> {
-            record_each_intrinsic_decl(bindings, name, symbol);
-            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
-            match op.found && op.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && op.intrinsic.sub == |sealed|::CP_CORE_EACH {
-                true -> {
-                    record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, PRIMITIVE_KIND_CORE_EACH, op.intrinsic.aux);
-                },
-                false -> {}
-            };
-        }
+    transition {
+        file != |files|::BF_CORE_EACH || symbol == 0 -> {},
+        bytes_eq(name, "EachQuantity") -> {
+            bindings.intrinsic_decls.each_quantity = symbol;
+        },
+        bytes_eq(name, "Each") -> {
+            bindings.intrinsic_decls.each = symbol;
+        },
+        bytes_eq(name, "EachAt") -> {
+            bindings.intrinsic_decls.each_at = symbol;
+        },
+        bytes_eq(name, "SparseEach") -> {
+            bindings.intrinsic_decls.sparse_each = symbol;
+        },
+        bytes_eq(name, "SparseEachAt") -> {
+            bindings.intrinsic_decls.sparse_each_at = symbol;
+        },
+        _ -> index_operation(bindings, file, name, symbol)
     }
 }
 
