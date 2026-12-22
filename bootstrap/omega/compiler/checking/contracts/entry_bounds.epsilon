@@ -4183,7 +4183,12 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         }
     }
     machine record_val(val: i32) {
-        let len: i32 = self.known_slice_length(source, other);
+        transition self.prove_call_slice_index(source, state_index, before, val, other, guard, truth, strict, 4) {
+            1 -> 1
+            _ -> record_val_known(val, self.known_slice_length(source, other))
+        }
+    }
+    machine record_val_known(val: i32, len: i32) {
         transition (len >= strict) &&
             (self.prove_bound(source, state_index, before, val, 0, len - strict, guard, truth) == 1) {
             true -> 1
@@ -4192,7 +4197,7 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     }
     machine record_omitted(row: OmegaStructLiteralSyntax) {
         let len: i32 = self.known_slice_length(source, other);
-        transition (row.has_omission == 1) && (len >= strict) {
+        transition (row.has_omission == 1) && ((strict == 0) || (len >= strict)) {
             true -> 1
             _ -> delegate_result_field()
         }
@@ -4321,20 +4326,45 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     machine call_origin(place: i32) {
         let root: i32 = self.place_roots[place];
         transition (self.place_indirect[place] == 0) && (root >= 262144) && (root < 278528) {
-            true -> call_local(self.place_fields[place], self.parser.local_data_statements[root - 262144])
+            true -> call_local(root - 262144, self.place_fields[place], self.parser.local_data_statements[root - 262144])
             _ -> delegate_result_field()
         }
     }
-    machine call_local(outer_fld: i32, decl: OmegaLocalDataStatementSyntax) {
+    machine call_local(lslot: i32, outer_fld: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
-            true -> call_init(outer_fld, decl.initial_value)
+            true -> call_init(lslot, outer_fld, decl.initial_value)
             _ -> delegate_result_field()
         }
     }
-    machine call_init(outer_fld: i32, init_expr: i32) {
+    machine call_init(lslot: i32, outer_fld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
             OmegaCheckedValueKind::Call -> call_callee(outer_fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
+            OmegaCheckedValueKind::RecordLiteral -> call_record_lit(lslot, outer_fld, init_expr)
+            _ -> delegate_result_field()
+        }
+    }
+    machine call_record_lit(lslot: i32, outer_fld: i32, init_expr: i32) {
+        transition outer_fld < 0 {
+            true -> call_record_scan(lslot, self.parser.struct_literals[self.parser.expressions[init_expr].payload0], 0)
+            _ -> delegate_result_field()
+        }
+    }
+    machine call_record_scan(lslot: i32, row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> call_record_check(lslot, row, offset)
+            _ -> record_omitted(row)
+        }
+    }
+    machine call_record_check(lslot: i32, row: OmegaStructLiteralSyntax, offset: i32) {
+        transition self.struct_field_slots[row.first_field + offset] == bound.field {
+            true -> call_record_val(lslot, self.parser.struct_literal_fields[row.first_field + offset].value)
+            _ -> call_record_scan(lslot, row, offset + 1)
+        }
+    }
+    machine call_record_val(lslot: i32, val: i32) {
+        transition self.expr_unchanged_between(state_index, self.local_befores[lslot], before, val) == 1 {
+            true -> record_val(val)
             _ -> delegate_result_field()
         }
     }
