@@ -9526,6 +9526,83 @@ machine OmegaScalarCompiler::is_concrete_record_template(@mutable self, index: i
     }
 }
 
+// An implementation argument carries a trait requirement, not an integer
+// index. Resolve its arguments on the data page before opening the trait
+// page. Validating the binder does not select an implementation or layout.
+machine OmegaScalarCompiler::trait_binder_constraint(@mutable self, source: @[u8],
+    owner: OmegaDataSyntax, prior: i32, application: OmegaTypeReferenceSyntax) -> i32 {
+    transition true { true -> visit(application, 0) }
+    machine visit(ref: OmegaTypeReferenceSyntax, count: i32) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Applied -> argument(ref.payload0, count, self.parser.type_references[ref.payload1])
+            OmegaTypeReferenceKind::Named -> head(ref, count)
+            _ -> 0
+        }
+    }
+    machine argument(next: i32, count: i32, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> binder(next, count, self.find_static_binder(source,
+                owner.first_static_parameter, prior, ref.payload0, ref.payload1))
+            _ -> 0
+        }
+    }
+    machine binder(next: i32, count: i32, slot: i32) {
+        transition slot >= 0 { true -> kind(next, count, self.parser.static_parameters[slot]) _ -> 0 }
+    }
+    machine kind(next: i32, count: i32, param: OmegaStaticParameterSyntax) {
+        transition param.kind {
+            OmegaStaticParameterKind::Type -> visit(self.parser.type_references[next], count + 1)
+            _ -> 0
+        }
+    }
+    machine head(ref: OmegaTypeReferenceSyntax, count: i32) {
+        transition self.find_static_binder(source, owner.first_static_parameter, prior, ref.payload0, ref.payload1) < 0 {
+            true -> selected(self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::OrdinaryTrait), count)
+            _ -> 0
+        }
+    }
+    machine selected(index: i32, count: i32) {
+        transition (index >= 0) && ((owner.is_public == 0) ||
+            (self.declaration_public(OmegaDeclarationKind::OrdinaryTrait, index) == 1)) {
+            true -> locate(index, count)
+            _ -> 0
+        }
+    }
+    machine locate(index: i32, count: i32) {
+        transition self.construction.active {
+            1 -> load(index, count, self.parser.unit_index, self.construction.traits[index].unit)
+            _ -> signature(self.parser.ordinary_traits[index], count, self.parser.unit_index)
+        }
+    }
+    machine load(index: i32, count: i32, caller: i32, unit: i32) {
+        transition self.select_construction_unit(source, unit) {
+            1 -> signature(self.parser.ordinary_traits[index - self.construction.units[unit].trait_count], count, caller)
+            _ -> restore(caller, 0)
+        }
+    }
+    machine signature(item: OmegaTraitSyntax, count: i32, caller: i32) {
+        transition item.static_parameter_count == count {
+            true -> parameter(item.first_static_parameter, count, caller)
+            _ -> restore(caller, 0)
+        }
+    }
+    machine parameter(first: i32, remaining: i32, caller: i32) {
+        transition remaining > 0 {
+            true -> expected(first, remaining, caller, self.parser.static_parameters[first])
+            _ -> restore(caller, 1)
+        }
+    }
+    machine expected(first: i32, remaining: i32, caller: i32, param: OmegaStaticParameterSyntax) {
+        transition param.kind {
+            OmegaStaticParameterKind::Type -> parameter(first + 1, remaining - 1, caller)
+            _ -> restore(caller, 0)
+        }
+    }
+    machine restore(unit: i32, result: i32) {
+        transition self.select_construction_unit(source, unit) { 1 -> result _ -> 0 }
+    }
+}
+
 machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: @[u8], row: OmegaDataSyntax) -> i32 {
     transition (row.case_count > 0) && (row.field_count > 0) {
         true -> invalid_shape()
@@ -9554,6 +9631,19 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
     machine index_type(offset: i32, name: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> index_carrier(offset, name, self.scalar_name(source, ref.payload0, ref.payload1))
+            OmegaTypeReferenceKind::Applied -> constraint(offset, name, ref)
+            _ -> unsupported(name.start)
+        }
+    }
+    machine constraint(offset: i32, name: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
+        transition self.parser.static_parameters[row.first_static_parameter + offset].kind {
+            OmegaStaticParameterKind::Const -> validate_constraint(offset, name, ref)
+            _ -> unsupported(name.start)
+        }
+    }
+    machine validate_constraint(offset: i32, name: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
+        transition self.trait_binder_constraint(source, row, offset, ref) {
+            1 -> prior_binder(offset, 0, name)
             _ -> unsupported(name.start)
         }
     }
