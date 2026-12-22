@@ -215,6 +215,15 @@ impl Backing {
         ))
     }
 
+    /// A selected element remains inside the captured array. The array
+    /// bounds conflicts without granting a write to the whole array.
+    pub(in crate::storage::places) fn into_enclosing_region(mut self) -> Self {
+        for region in &mut self.regions {
+            region.place_is_exact = false;
+        }
+        self
+    }
+
     pub(in crate::storage::places) fn with_window_projection(
         mut self,
         projection: terminal_semantics::borrowed_storage::Projection,

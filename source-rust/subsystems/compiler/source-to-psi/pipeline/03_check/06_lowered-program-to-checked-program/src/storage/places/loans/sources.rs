@@ -464,15 +464,16 @@ impl<'a> super::super::Storage<'a> {
                             // The alias bound may end before the selected row.
                             // Replay the captured inline field to check ancestry,
                             // keeping the original window for overlap checks.
-                            if let Some(backing) =
-                                projection.captured_indexed_window_backing(|(block, position)| {
-                                    self.block(block).is_ok_and(|body| {
-                                        // A call can capture its argument at the
-                                        // terminator, just after the last operation.
-                                        (position as usize) <= body.operations.len()
-                                    })
-                                })
-                                && !self.is_borrowed_arrival(*source, concerns)?
+                            let position_exists = |(block, position)| {
+                                // Calls can capture at the terminator.
+                                self.block(block)
+                                    .is_ok_and(|body| (position as usize) <= body.operations.len())
+                            };
+                            let array = projection.captured_indexed_window_backing(position_exists);
+                            let enclosing_only = array.is_none();
+                            if let Some(backing) = array.or_else(|| {
+                                projection.captured_window_element_enclosure(position_exists)
+                            }) && !self.is_borrowed_arrival(*source, concerns)?
                             {
                                 let address = DescriptorCallOrigin::Argument {
                                     source: *source,
@@ -480,7 +481,12 @@ impl<'a> super::super::Storage<'a> {
                                 };
                                 let region =
                                     self.captured_backing(raw, &[], vec![address], None, concerns)?;
-                                parts.push(region.with_window_projection(projection.clone()));
+                                let window = region.with_window_projection(projection.clone());
+                                parts.push(if enclosing_only {
+                                    window.into_enclosing_region()
+                                } else {
+                                    window
+                                });
                                 continue;
                             }
                             projection

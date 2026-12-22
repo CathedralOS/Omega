@@ -1912,6 +1912,49 @@ impl Projection {
         })
     }
 
+    /// A callee may return a window from some element of an array whose
+    /// enclosing row was selected by the caller. Keep only the captured
+    /// prefix up to that array. It bounds the loan, but does not identify
+    /// the erased element or the array that stores the window's bytes.
+    pub fn captured_window_element_enclosure(
+        &self,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<Self> {
+        use terminal_psi::ReferenceOriginProjection::{Element, Exact};
+
+        let steps = self.address.as_ref()?;
+        let depth = steps
+            .iter()
+            .position(|step| !matches!(step, AddressStep::Path(..)))?;
+        if !matches!(steps[depth], AddressStep::ErasedElement { captured: true }) {
+            return None;
+        }
+        let bound = self.captured_window_element_bound_path(position_exists)?;
+        if !bound.iter().all(|step| {
+            matches!(
+                step,
+                Element
+                    | Exact(
+                        StructuralPathSegment::Field(_)
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::FixedIndex(_)
+                    )
+            )
+        }) {
+            return None;
+        }
+        let mut prefix = Self::new(&[]);
+        prefix.address = Some(steps[..depth].to_vec());
+        let (_, first) = prefix.index_captures().next()?;
+        let path = prefix.captured_address_path().ok()?;
+        Some(Self {
+            address: prefix.address,
+            captured_at: Some(first),
+            upgraded_mutability: self.upgraded_mutability,
+            ..Self::new(&path)
+        })
+    }
+
     /// Reference completeness must inspect every captured crossing. The
     /// overlap-oriented `indirect` flag intentionally skips a leading
     /// Referent and cannot authenticate that descriptor's entry identity.

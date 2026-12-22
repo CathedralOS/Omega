@@ -247,6 +247,48 @@ fn captured_address_prefix_keeps_field_extensions_and_each_selector_capture() {
 }
 
 #[test]
+fn a_returned_element_window_keeps_only_the_callers_captured_array() {
+    let first = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let later = (semantic_vocabulary::BlockId::new(1).unwrap(), 1);
+    let selector = |id| StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(id).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let row = |at| {
+        Projection::new(&[
+            selector(1),
+            StructuralPathSegment::Field(TerminalIdentityIndex(7)),
+        ])
+        .at(at)
+    };
+    let array = row(first).then(&Projection::new(&[StructuralPathSegment::Field(
+        TerminalIdentityIndex(8),
+    )]));
+    let slice = Projection::window(ValueId::new(3).unwrap(), ValueId::new(4).unwrap(), later);
+    let result = |field| {
+        Projection::new(&[selector(2), field])
+            .at(later)
+            .then(&slice)
+            .without_runtime_coordinates()
+    };
+    let view = array.then(&result(StructuralPathSegment::Field(
+        TerminalIdentityIndex(9),
+    )));
+    let bound = view.captured_window_element_enclosure(|_| true).unwrap();
+    assert_eq!(bound, array);
+    assert!(row(first).captured_address_is_prefix_of(&bound));
+    assert!(!row(later).captured_address_is_prefix_of(&bound));
+    assert!(view.captured_indexed_window_backing(|_| true).is_none());
+    assert!(view.captured_window_element_enclosure(|_| false).is_none());
+    assert!(
+        array
+            .then(&result(StructuralPathSegment::Referent))
+            .captured_window_element_enclosure(|_| true)
+            .is_none()
+    );
+}
+
+#[test]
 fn captured_address_prefix_refuses_missing_erased_and_non_path_accounts() {
     let first = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
     let later = (semantic_vocabulary::BlockId::new(1).unwrap(), 1);
