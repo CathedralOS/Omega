@@ -682,7 +682,7 @@
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/remap_memo.omg
 6 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/batch_and_abstraction.omg
 8 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/levels.omg
-2 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/terms_and_whnf.omg
+1 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/terms_and_whnf.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/term_syntax_table.omg
 6 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inferred_types.omg

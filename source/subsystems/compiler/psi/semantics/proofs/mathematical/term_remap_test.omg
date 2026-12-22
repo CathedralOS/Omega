@@ -27,7 +27,40 @@ public machine shift_preserves_shared_pairs()
     mutable nodes: [|tw|::TermNode; 12];
     seed(@mutable nodes[..]);
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
-    let result: |tw|::TermOpResult = |tw|::term_shift(@mutable nodes[..], 6, 5, 0, 1);
+    // One slot per level, independent of the number of pending siblings.
+    mutable work: [|tw|::RemapFrame; 6];
+    mutable memo: |rm|::RemapMemoHeader;
+    mutable slots: [|rm|::RemapSlot; 6];
+    mutable spill: [|rm|::RemapOverflowEntry; 1];
+    |rm|::rm_init(@mutable memo, @mutable slots[..]);
+    let shift: |tw|::Remapping = |tw|::Remapping::Shift { amount: 1 };
+    let short: |tw|::TermOpResult = |tw|::remap_term(
+        @|tw|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        6,
+        5,
+        0,
+        shift,
+        @mutable memo,
+        @mutable slots[..],
+        @mutable spill[..],
+        @mutable work[..5],
+        16
+    );
+    require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW && short.next_len == 6);
+    let result: |tw|::TermOpResult = |tw|::remap_term(
+        @|tw|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        6,
+        5,
+        0,
+        shift,
+        @mutable memo,
+        @mutable slots[..],
+        @mutable spill[..],
+        @mutable work[..],
+        16
+    );
     match result.status == |tw|::KERNEL_OK && result.next_len == 12 && result.handle == 11 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 1 {
         true -> {},
         false -> {
@@ -51,7 +84,6 @@ public machine substitute_shared_argument_under_binder()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 16];
-    mutable values: [u32; 16];
     let bad: |tw|::TermOpResult = |tw|::remap_term(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
@@ -63,7 +95,6 @@ public machine substitute_shared_argument_under_binder()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         1
     );
     // Enter the binder and reach the substitution site. The argument
@@ -79,7 +110,6 @@ public machine substitute_shared_argument_under_binder()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         3
     );
     match bad.status == |tw|::KERNEL_ERR_INVALID_HANDLE && limited.status == |tw|::KERNEL_ERR_STEP_CEILING && limited.next_len == 8 {
@@ -99,7 +129,6 @@ public machine substitute_shared_argument_under_binder()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         100
     );
     match result.status == |tw|::KERNEL_OK && result.next_len == 15 && result.handle == 14 && nodes[14].c0 == 5 && nodes[14].c1 == 13 && nodes[13].c0 == nodes[13].c1
@@ -119,7 +148,6 @@ public machine relocation_preserves_shared_pairs()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable remap_values: [u32; 16];
     mutable nodes: [|tw|::TermNode; 12];
     seed(@mutable nodes[..]);
     let result: |tw|::TermOpResult = |tw|::remap_term(
@@ -133,7 +161,6 @@ public machine relocation_preserves_shared_pairs()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     match result.status == |tw|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 4u32 {
@@ -169,7 +196,6 @@ public machine unchanged_graph_needs_no_slots()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable remap_values: [u32; 16];
     mutable nodes: [|tw|::TermNode; 6];
     seed(@mutable nodes[..]);
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
@@ -184,7 +210,6 @@ public machine unchanged_graph_needs_no_slots()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     match result.status == |tw|::KERNEL_OK && result.next_len == 6u32 && result.handle == 5u32 {
@@ -219,7 +244,6 @@ public machine relocation_is_local_to_query()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable remap_values: [u32; 16];
     mutable nodes: [|tw|::TermNode; 3];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     let first: |tw|::TermOpResult = |tw|::remap_term(
@@ -233,7 +257,6 @@ public machine relocation_is_local_to_query()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     let second: |tw|::TermOpResult = |tw|::remap_term(
@@ -247,7 +270,6 @@ public machine relocation_is_local_to_query()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     match first.status == |tw|::KERNEL_OK && second.status == |tw|::KERNEL_OK && first.handle == 1u32 && second.handle == 2u32 && nodes[1].payload == 4u32
@@ -267,7 +289,6 @@ public machine relocation_refuses_overflow()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable remap_values: [u32; 16];
     mutable nodes: [|tw|::TermNode; 2];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 4294967295u32, .. };
     let result: |tw|::TermOpResult = |tw|::remap_term(
@@ -281,7 +302,6 @@ public machine relocation_refuses_overflow()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     match result.status == |tw|::KERNEL_ERR_OVERFLOW && result.next_len == 1u32 {
@@ -300,7 +320,6 @@ public machine appended_rows_cannot_validate_bad_input_edges()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable remap_values: [u32; 16];
     mutable nodes: [|tw|::TermNode; 6];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     // Remapping the first child appends row 2. The input has no such child.
@@ -316,7 +335,6 @@ public machine appended_rows_cannot_validate_bad_input_edges()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     match result.status == |tw|::KERNEL_ERR_INVALID_HANDLE {
@@ -335,7 +353,6 @@ public machine relocation_continues_when_memo_overflow_is_full()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 37];
-    mutable remap_values: [u32; 35];
     mutable nodes: [|tw|::TermNode; 136];
     nodes[64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     chain(@mutable nodes[..], 65u64);
@@ -350,7 +367,6 @@ public machine relocation_continues_when_memo_overflow_is_full()
         @mutable memo_slots[0..64],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     match result.status == |tw|::KERNEL_OK && result.next_len == 134u32 && nodes[99].payload == 4u32 {
@@ -374,7 +390,6 @@ public machine relocation_continues_when_memo_overflow_is_full()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         100
     );
     require_true(shared.status == |tw|::KERNEL_OK && shared.handle == 135 && shared.next_len == 136);
@@ -417,7 +432,8 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
                     term: val,
                     depth: val,
                     operation: |tw|::Remapping::Shift { amount: val },
-                    rebuild: true
+                    next: 4,
+                    ..
                 };
                 dirty_frames(buf, val, idx + 1u64)
             },
@@ -534,9 +550,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
         |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
         mutable w_work: [|tw|::RemapFrame; 256];
-        mutable vals: [u32; 256];
         dirty_frames(@mutable w_work[..], 99u32, 0u64);
-        fill_u32(@mutable vals[..], 999999u32, 0u64);
 
         let short: |tw|::TermOpResult = |tw|::remap_term(
             @|tw|::NO_SUMMARIES[..],
@@ -549,7 +563,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable memo_slots[..],
             @mutable memo_overflow[..],
             @mutable w_work[..80],
-            @mutable vals[..],
             65536
         );
         assert_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -564,7 +577,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable memo_slots[..],
             @mutable memo_overflow[..],
             @mutable w_work[..],
-            @mutable vals[..],
             65536u64
         );
         let shifted_leaf: u32 = follow_fst_leaf(@nodes[..], shifted.handle, 100u64);
@@ -575,7 +587,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 7u32, .. };
         build_fst_chain(@mutable nodes[..], 1u64, 81u64);
         dirty_frames(@mutable w_work[..], 77u32, 0u64);
-        fill_u32(@mutable vals[..], 888888u32, 0u64);
         let reloc: |tw|::TermOpResult = |tw|::remap_term(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
@@ -587,7 +598,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable memo_slots[..],
             @mutable memo_overflow[..],
             @mutable w_work[..],
-            @mutable vals[..],
             65536u64
         );
         let reloc_leaf: u32 = follow_fst_leaf(@nodes[..], reloc.handle, 100u64);
@@ -613,7 +623,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
         |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
         mutable small_work: [|tw|::RemapFrame; 100];
-        mutable small_vals: [u32; 100];
         let tight: |tw|::TermOpResult = |tw|::remap_term(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
@@ -625,16 +634,13 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable memo_slots[..],
             @mutable memo_overflow[..],
             @mutable small_work[..],
-            @mutable small_vals[..],
             65536u64
         );
         assert_true(tight.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
 
         // 256-slot pre-dirtied scratch fits body (81) + nested argument shift (80) on tail.
         mutable w_work: [|tw|::RemapFrame; 256];
-        mutable vals: [u32; 256];
         dirty_frames(@mutable w_work[..], 55u32, 0u64);
-        fill_u32(@mutable vals[..], 777777u32, 0u64);
         let sub: |tw|::TermOpResult = |tw|::remap_term(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
@@ -646,7 +652,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             @mutable memo_slots[..],
             @mutable memo_overflow[..],
             @mutable w_work[..],
-            @mutable vals[..],
             65536u64
         );
         match sub.status == |tw|::KERNEL_OK && (sub.handle as u64) < nodes.length && nodes[sub.handle as u64].tag == |tw|::TERM_LAMBDA {
@@ -680,20 +685,13 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             kind: |tw|::DECL_ORDINARY
         };
 
-        // Legacy 64-frame stack fails closed on 80-deep focus chain.
-        let legacy_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(@mutable nodes[..], 162u32, @decls[..], 161u32, |tw|::budget_default());
-        assert_true(legacy_whnf.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-
         mutable f_parent: [u32; 128];
-        mutable f_slot: [u64; 128];
         mutable memo_header: |rm|::RemapMemoHeader;
         mutable memo_slots: [|rm|::RemapSlot; 32];
         mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
         |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
         mutable subst_work: [|tw|::RemapFrame; 32];
-        mutable subst_vals: [u32; 32];
         fill_u32(@mutable f_parent[..], 666666u32, 0u64);
-        fill_u64(@mutable f_slot[..], 666666u64, 0u64);
 
         let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
             @mutable nodes[..],
@@ -702,31 +700,26 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             161u32,
             |tw|::budget_default(),
             @mutable f_parent[..],
-            @mutable f_slot[..],
             @mutable memo_header,
             @mutable memo_slots[..],
             @mutable memo_overflow[..],
             @mutable subst_work[..],
-            @mutable subst_vals[..],
             65536u64
         );
         assert_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == 0u32);
 
-        // Fail-closed twin: mismatched f_parent / f_slot slice lengths.
-        mutable bad_slot: [u64; 127];
+        // A shorter focus stack cannot reach the leaf.
         let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
             @mutable nodes[..],
             162u32,
             @decls[..],
             161u32,
             |tw|::budget_default(),
-            @mutable f_parent[..],
-            @mutable bad_slot[..],
+            @mutable f_parent[..32],
             @mutable memo_header,
             @mutable memo_slots[..],
             @mutable memo_overflow[..],
             @mutable subst_work[..],
-            @mutable subst_vals[..],
             65536u64
         );
         assert_true(bad_whnf.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -742,8 +735,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         // Chain 35 FST wrappers above nodes[270] = CONST(269), so root is 305 (> 256).
         build_fst_chain(@mutable nodes[..], 271u64, 306u64);
         let roots: [u32; 1] = [305u32];
-
-        // Legacy 256-bit closure fails closed when term/decl index >= 256.
 
         mutable seen_terms: [u64; 6];
         mutable seen_decls: [u64; 5];
@@ -933,7 +924,6 @@ public machine test_incomplete_summary_cannot_hide_bad_edges()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 4];
-    mutable values: [u32; 4];
     let result: |tw|::TermOpResult = |tw|::remap_term(
         @summaries[..],
         @mutable nodes[..],
@@ -945,7 +935,6 @@ public machine test_incomplete_summary_cannot_hide_bad_edges()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         16
     );
     require_true(result.status == |tw|::KERNEL_ERR_INVALID_HANDLE && result.next_len == 2);
@@ -961,7 +950,6 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 8];
-    mutable values: [u32; 8];
 
     // 0: Sort(0)
     nodes[0] = |tw|::TermNode {
@@ -1032,7 +1020,6 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         7
     );
     require_true(shifted.status == |tw|::KERNEL_OK);
@@ -1057,7 +1044,6 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 8];
-    mutable values: [u32; 8];
 
     // 0: Sort(0) (no constants)
     nodes[0] = |tw|::TermNode {
@@ -1142,7 +1128,6 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         1
     );
     require_true(skip_res.status == |tw|::KERNEL_OK && skip_res.handle == 2u32 && skip_res.next_len == 7u32);
@@ -1160,7 +1145,6 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         7
     );
     require_true(reloc_res.status == |tw|::KERNEL_OK && reloc_res.handle != 5u32);
@@ -1183,7 +1167,6 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         1
     );
     require_true(ovf_res.status == |tw|::KERNEL_ERR_OVERFLOW);
@@ -1200,7 +1183,6 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         1
     );
     require_true(bad_res.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
@@ -1247,8 +1229,6 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 96];
-    mutable values: [u32; 96];
-    fill_dirty_u32(@mutable values[..], 9999u32, 0u64);
     let shift_ok: |tw|::TermOpResult = |tw|::remap_term(
         @summaries[..],
         @mutable nodes[..],
@@ -1260,7 +1240,6 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         4096u64
     );
     require_true(shift_ok.status == |tw|::KERNEL_OK);
@@ -1280,7 +1259,6 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[0..0],
-        @mutable values[..],
         4096u64
     );
     require_true(shift_empty_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -1295,25 +1273,9 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[0..32],
-        @mutable values[..],
         4096u64
     );
     require_true(shift_short_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_empty_val: |tw|::TermOpResult = |tw|::remap_term(
-        @summaries[..],
-        @mutable nodes[..],
-        len,
-        var_chain.handle,
-        0u32,
-        |tw|::Remapping::Shift { amount: 5u32 },
-        @mutable memo_header,
-        @mutable memo_slots[..],
-        @mutable memo_overflow[..],
-        @mutable work[..],
-        @mutable values[0u64..0u64],
-        4096u64
-    );
-    require_true(shift_empty_val.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
     let shift_zero_budget: |tw|::TermOpResult = |tw|::remap_term(
         @summaries[..],
         @mutable nodes[..],
@@ -1325,7 +1287,6 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         0u64
     );
     require_true(shift_zero_budget.status == |tw|::KERNEL_ERR_STEP_CEILING);
@@ -1342,7 +1303,6 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         4096u64
     );
     require_true(rel_ok.status == |tw|::KERNEL_OK);
@@ -1362,7 +1322,6 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[0..0],
-        @mutable values[..],
         4096u64
     );
     require_true(rel_empty_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -1377,7 +1336,6 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[0..32],
-        @mutable values[..],
         4096u64
     );
     require_true(rel_short_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -1392,26 +1350,9 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable work[..],
-        @mutable values[..],
         0u64
     );
     require_true(rel_zero_budget.status == |tw|::KERNEL_ERR_STEP_CEILING);
-
-    machine fill_dirty_u32(
-        buf: @mutable [u32],
-        val: u32,
-        idx: u64
-    )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
-            true -> {
-                buf[idx] = val;
-                fill_dirty_u32(buf, val, idx + 1u64)
-            },
-            false -> {}
-        }
-    }
 
     machine build_fst_chain(
         arena: @mutable [|tw|::TermNode],

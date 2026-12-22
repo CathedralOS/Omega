@@ -344,7 +344,6 @@ public machine test_assumption_closure_and_binding_position()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable remap_values: [u32; 16];
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -486,7 +485,6 @@ public machine test_assumption_closure_and_binding_position()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     let rh: u64 = reloc.handle as u64;
@@ -2563,7 +2561,6 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
     |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
-    mutable remap_values: [u32; 16];
     mutable arena: [|tw|::TermNode; 32];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -2637,7 +2634,6 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     require_true(rel0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
@@ -2654,7 +2650,6 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         @mutable memo_slots[..],
         @mutable memo_overflow[..],
         @mutable remap_work[..],
-        @mutable remap_values[..],
         4096
     );
     require_true(rel_lv.status == |tw|::KERNEL_OK);
