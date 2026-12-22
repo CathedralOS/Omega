@@ -388,7 +388,7 @@ machine check_boundary_preconditions(
                 let rhs_slot: u64 = (cand.arg_b as u64) -| 1u64;
                 cand.arg_b > 0u32 && rhs_slot < program.insts.length && program.insts[rhs_slot].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL
             },
-            cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_ATOMIC_OP ->
+            cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE || cand.op == |lpir|::OP_BYTE_WORD_WRITE || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_ATOMIC_OP ->
                 false,
             cand.op == |lpir|::OP_BORROW && cand_id != self_borrow_id -> false,
             cursor == start -> false,

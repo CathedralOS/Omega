@@ -1451,28 +1451,52 @@ machine check_instruction(
                 verdict
             );
         },
-        op == |lpir|::OP_INDEX_READ -> {
+        op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_READ || op == |lpir|::OP_BYTE_WORD_WRITE -> {
+            let write: bool8 = op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_WRITE;
+            let width: u64 = match op == |lpir|::OP_BYTE_WORD_READ || op == |lpir|::OP_BYTE_WORD_WRITE {
+                true -> |instruction_shapes|::byte_word_width(program, facts, inst),
+                false -> 1
+            };
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, true, workspace, verdict);
             |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
-            match |cverdict|::is_ok(verdict) {
-                true ->
+            match write {
+                true -> {
+                    let rhs: u32 = match inst.imm_u64 <= 4294967295u64 {
+                        true -> inst.imm_u64 as u32,
+                        false -> 0
+                    };
+                    |ssa|::check_ssa_use(rhs, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
+                },
+                false -> {}
+            };
+            match {
+                !|cverdict|::is_ok(verdict) -> {},
+                width == 0 -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
+                _ -> {
                     |index_bounds|::check_index_bounds(
                         program,
                         facts,
                         block_local_slot,
                         inst.arg_a,
                         inst.arg_b,
+                        width,
                         machine_idx,
                         block_idx,
                         inst_id,
                         workspace,
                         states,
                         verdict
-                    ),
-                false -> {}
+                    );
+                    match write {
+                        true -> |borrow_checks|::check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict),
+                        false -> {}
+                    };
+                }
             };
+            // Element refinements describe one element. They do not
+            // constrain a value assembled from several bytes.
             let base: u64 = inst.arg_a as u64;
-            match |cverdict|::is_ok(verdict) && base > 0 && base <= program.insts.length && base <= |lpir|::MAX_LOWERED_INSTS {
+            match op == |lpir|::OP_INDEX_READ && |cverdict|::is_ok(verdict) && base > 0 && base <= program.insts.length && base <= |lpir|::MAX_LOWERED_INSTS {
                 false -> {},
                 true -> {
                     let ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[base - 1].type_id);
@@ -1535,34 +1559,6 @@ machine check_instruction(
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
                     }
                 }
-            };
-        },
-        op == |lpir|::OP_INDEX_WRITE -> {
-            let rhs_val: u32 = match inst.imm_u64 <= 4294967295u64 {
-                true -> inst.imm_u64 as u32,
-                false -> 0u32
-            };
-            |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, true, workspace, verdict);
-            |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
-            |ssa|::check_ssa_use(rhs_val, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
-            match |cverdict|::is_ok(verdict) {
-                true -> {
-                    |index_bounds|::check_index_bounds(
-                        program,
-                        facts,
-                        block_local_slot,
-                        inst.arg_a,
-                        inst.arg_b,
-                        machine_idx,
-                        block_idx,
-                        inst_id,
-                        workspace,
-                        states,
-                        verdict
-                    );
-                    |borrow_checks|::check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict);
-                },
-                false -> {}
             };
         },
         op == |lpir|::OP_CASE_TEST -> {
