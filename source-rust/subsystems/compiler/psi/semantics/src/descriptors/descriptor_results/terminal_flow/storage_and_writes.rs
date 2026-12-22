@@ -61,6 +61,18 @@ pub(super) fn record_owned_consumption(
             step.consumed.push(consumed);
             return Some(());
         }
+        if super::super::invocation::erased_argument_runtime_prefix(
+            types,
+            root_type,
+            &argument.path,
+        )
+        .is_some()
+        {
+            // Moving an `[erased]` field (such as `live` or `tail` out of a
+            // core-memory wrapper) retires zero runtime bytes and consumes no
+            // runtime descriptor locations.
+            return Some(());
+        }
         // Moving a runtime-indexed element that carries no descriptors,
         // references, or hidden borrowing contents consumes no descriptor
         // locations.
@@ -370,6 +382,18 @@ impl FlowAdapter<'_> {
                                     None,
                                 )
                             })
+                            .or_else(|| {
+                                if projection.field.is_some() {
+                                    return None;
+                                }
+                                let prefix =
+                                    super::super::invocation::erased_argument_runtime_prefix(
+                                        types,
+                                        root_type,
+                                        projection.path,
+                                    )?;
+                                types.descriptor_location(root, root_type, prefix, None)
+                            })
                     })
                 }
                 StructuralStorageUse::Element {
@@ -480,7 +504,14 @@ impl FlowAdapter<'_> {
                         // Resolve the entire projection. A prefix covering a
                         // dynamic element or a view into other storage does
                         // not identify an inline field of this local.
-                        && (run.path.is_empty() || inline(&run.path, None))
+                        && (run.path.is_empty()
+                            || inline(&run.path, None)
+                            || root_type.is_some_and(|carrier| {
+                                super::super::invocation::erased_argument_runtime_prefix(
+                                    types, carrier, &run.path,
+                                )
+                                .is_some_and(|prefix| prefix.is_empty() || inline(prefix, None))
+                            }))
                 }
                 _ => false,
             };
@@ -654,7 +685,22 @@ impl FlowAdapter<'_> {
             // descriptor names. Explicit source projections still
             // retain any actual referent or element selection.
             OperationKind::MoveStructuralValue { source } => {
-                payload_writes.push(self.value_query(source.place, &source.path, None));
+                let types = self.zeroed_cases.types();
+                let is_erased =
+                    self.graph
+                        .place_types
+                        .get(&source.place)
+                        .is_some_and(|root_type| {
+                            super::super::invocation::erased_argument_runtime_prefix(
+                                types,
+                                *root_type,
+                                &source.path,
+                            )
+                            .is_some()
+                        });
+                if !is_erased {
+                    payload_writes.push(self.value_query(source.place, &source.path, None));
+                }
             }
             OperationKind::MoveStructuralField {
                 source,
@@ -739,11 +785,25 @@ impl FlowAdapter<'_> {
             terminal_psi::call_structural_argument_variants!(arguments) => {
                 let types = self.zeroed_cases.types();
                 for argument in arguments {
-                    let selected = crate::runtime_structural_path_tip(
-                        types,
-                        *self.graph.place_types.get(&argument.place)?,
-                        &argument.path,
-                    );
+                    let root_type = *self.graph.place_types.get(&argument.place)?;
+                    let runtime_path =
+                        if crate::runtime_structural_path_tip(types, root_type, &argument.path)
+                            .is_some()
+                        {
+                            argument.path.as_slice()
+                        } else if let Some(prefix) =
+                            super::super::invocation::erased_argument_runtime_prefix(
+                                types,
+                                root_type,
+                                &argument.path,
+                            )
+                        {
+                            prefix
+                        } else {
+                            argument.path.as_slice()
+                        };
+                    let selected =
+                        crate::runtime_structural_path_tip(types, root_type, runtime_path);
                     let mutation = selected
                         .map(|selected| crate::shared_mutation_indexed(types, selected.id, &[]))
                         .unwrap_or(crate::SharedMutation::Unbounded);
@@ -752,11 +812,7 @@ impl FlowAdapter<'_> {
                     } else if argument.access != StructuralAccess::SharedBorrow
                         || mutation != crate::SharedMutation::None
                     {
-                        payload_writes.push(self.payload_query(
-                            argument.place,
-                            &argument.path,
-                            None,
-                        ));
+                        payload_writes.push(self.payload_query(argument.place, runtime_path, None));
                     }
                 }
             }

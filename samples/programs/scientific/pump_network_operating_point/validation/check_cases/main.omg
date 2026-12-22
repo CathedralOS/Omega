@@ -5,8 +5,6 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
@@ -16,6 +14,7 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const JSON_CAP: u64 = 262144;
@@ -59,8 +58,6 @@ data JsonUint [copy] {
     next_pos: u64;
     ok: bool8;
 }
-
-domain PumpWorkspace::Storage;
 
 data PumpWorkspace {
     freeze_buf: [u8; 512];
@@ -1587,33 +1584,25 @@ public machine main()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let size: u64 = size_of::<PumpWorkspace>();
-    let capacity: u64 = |vm|::page_round_up_4k(size);
-    transition capacity == 0 || capacity < size {
-        true -> |proc_exit|::ProcessExit::exit_process(1),
-        false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |proc_exit|::ProcessExit::exit_process(1),
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run_mod|::Run<PumpWorkspace in PumpWorkspace::Storage, PumpWorkspace> in |run_mod|::Run::Live<PumpWorkspace in PumpWorkspace::Storage, PumpWorkspace> = |run_mod|::Run::initialize_zeroed::<PumpWorkspace in PumpWorkspace::Storage, PumpWorkspace>(move extent);
-                    let slots: @mutable [PumpWorkspace] = |run_mod|::Run::as_mut_slice::<PumpWorkspace in PumpWorkspace::Storage, PumpWorkspace>(@mutable storage);
-                    let exit_code: i32 = match slots.length > 0 {
-                        true -> {
-                            match parse_cli(@mutable slots[0]) {
-                                true -> blocks? run_validation(@mutable slots[0]),
-                                false -> {
-                                    |stderr|::ErrorConsole::write_line("usage: check_pump_cases <native-exe> [--omega <omega>] [--project <dir>] [--scratch <dir>]");
-                                    2
-                                }
-                            }
-                        },
-                        false -> 1
-                    };
-                    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_plain::<PumpWorkspace in PumpWorkspace::Storage, PumpWorkspace>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    |proc_exit|::ProcessExit::exit_process(exit_code);
-                }
-            }
+    transition |pages|::allocate_zeroed::<PumpWorkspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(1),
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable workspace_storage: |pages|::PageBuffer<PumpWorkspace> = move storage;
+            let slots: @mutable [PumpWorkspace] = |pages|::as_mut_slice::<PumpWorkspace>(@mutable workspace_storage);
+            let exit_code: i32 = match slots.length > 0 {
+                true -> {
+                    match parse_cli(@mutable slots[0]) {
+                        true -> blocks? run_validation(@mutable slots[0]),
+                        false -> {
+                            |stderr|::ErrorConsole::write_line("usage: check_pump_cases <native-exe> [--omega <omega>] [--project <dir>] [--scratch <dir>]");
+                            2
+                        }
+                    }
+                },
+                false -> 1
+            };
+            |pages|::release_plain::<PumpWorkspace>(move workspace_storage);
+            |proc_exit|::ProcessExit::exit_process(exit_code);
         }
     }
 }

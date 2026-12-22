@@ -1,9 +1,8 @@
 use strip_pool/strip_pool_state.omg as strip_state;
 use thread/thread.omg;
+use virtual_memory/pages.omg;
 use virtual_memory/virtual_memory.omg as vmem;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 
 // Portable, zero-Unsafe, heap-backed strip worker pool.
 //
@@ -20,14 +19,14 @@ use {omega}/language/core/memory/run.omg;
 // `create_pool`, reused across any number of `dispatch_strips` calls, and
 // freed via `destroy_pool`).
 public data StripPool [linear] {
-    s0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
-    s7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;
+    s0: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s1: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s5: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s6: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
+    s7: |pages|::PageBuffer<|strip_state|::StripWorkerSlot>;
     max_workers: u64;
 }
 
@@ -54,15 +53,14 @@ public machine create_pool(
 ) -> StripPool
     reaches |vmem|::OsPageMemory
     crashes? Trap {
-    let slot_bytes: u64 = size_of::<|strip_state|::StripWorkerSlot>();
-    let r0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r2: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r3: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r4: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r5: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r6: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
-    let r7: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
+    let r0: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r1: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r5: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r6: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let r7: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     StripPool {
         s0: move r0,
         s1: move r1,
@@ -76,13 +74,12 @@ public machine create_pool(
     }
 
     machine alloc_slot(
-        slot_bytes: u64
-    ) -> |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
+    ) -> |pages|::PageBuffer<|strip_state|::StripWorkerSlot>
         reaches |vmem|::OsPageMemory
         crashes? Trap {
-        transition |vmem|::VirtualMemoryHost::try_allocate(slot_bytes) {
-            |vmem|::VirtualMemoryResult::Ok { extent } -> |run|::Run::initialize_zeroed::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory,
-            |strip_state|::StripWorkerSlot>(move extent), _ -> {
+        transition |pages|::allocate_zeroed::<|strip_state|::StripWorkerSlot>(1u64) {
+            |pages|::ZeroedAllocation::Ready { storage } -> move storage,
+            |pages|::ZeroedAllocation::Failed -> {
                 crash Trap;
             }
         }
@@ -95,22 +92,14 @@ public machine destroy_pool(
 )
     reaches |vmem|::OsPageMemory {
     let { s0, s1, s2, s3, s4, s5, s6, s7, max_workers as _ } = move pool;
-    free_slot(move s0);
-    free_slot(move s1);
-    free_slot(move s2);
-    free_slot(move s3);
-    free_slot(move s4);
-    free_slot(move s5);
-    free_slot(move s6);
-    free_slot(move s7);
-
-    machine free_slot(
-        r: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
-    )
-        reaches |vmem|::OsPageMemory {
-        let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move r);
-        |vmem|::VirtualMemoryHost::deallocate(move ext);
-    }
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s0);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s1);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s2);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s3);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s4);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s5);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s6);
+    |pages|::release_plain::<|strip_state|::StripWorkerSlot>(move s7);
 }
 
 // Dispatches `total_units` uniform work units across `requested_workers`
@@ -152,14 +141,14 @@ public machine dispatch_strips(
 
     // Prepare active slots and spawn OS threads for workers 1..workers.
     mutable handles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |run|::Run::as_mut_slice::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
 
     handles[1u64] = maybe_launch(sl1, 1u64, workers, starts[1u64], counts[1u64], input, in_stride, out_stride, job_kind, params);
     handles[2u64] = maybe_launch(sl2, 2u64, workers, starts[2u64], counts[2u64], input, in_stride, out_stride, job_kind, params);

@@ -1,5 +1,5 @@
 use virtual_memory/pages.omg;
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use virtual_memory/platforms/darwin/arm64/virtual_memory.omg as macos_virtual_memory_impl;
@@ -8,18 +8,26 @@ use virtual_memory/virtual_memory.omg;
 machine configure(
     builder: @mutable BuildPlan
 ) {
-    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, macos_arm64);
-    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, ios_arm64);
-    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, ios_arm64_simulator);
-    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, macos_x86_64);
-    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, macos_arm64);
-    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, macos_x86_64);
+    Build::select_provider::<|backing|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |virtual_memory|::SystemBackingAcquisition>(
+        builder,
+        macos_arm64
+    );
+    Build::select_provider::<|backing|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |virtual_memory|::SystemBackingAcquisition>(
+        builder,
+        ios_arm64
+    );
+    Build::select_provider::<|backing|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |virtual_memory|::SystemBackingAcquisition>(
+        builder,
+        ios_arm64_simulator
+    );
+    Build::select_provider::<|backing|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |virtual_memory|::SystemBackingAcquisition>(
+        builder,
+        macos_x86_64
+    );
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_arm64);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, ios_arm64);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, ios_arm64_simulator);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_x86_64);
-    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |macos_virtual_memory_impl|::DarwinZeroedVirtualMemory>(builder, macos_arm64);
-    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |macos_virtual_memory_impl|::DarwinZeroedVirtualMemory>(builder, macos_x86_64);
     Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(
         builder,
         macos_arm64,

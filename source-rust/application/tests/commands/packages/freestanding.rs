@@ -16,19 +16,19 @@ fn uefi_package_can_partition_backing_with_the_bundled_bump_strategy() {
             (
                 "allocator.omg",
                 r#"use {allocation}/bump/bump.omg as bump;
-                use {omega}/language/core/memory/extent.omg as range;
-                public data Partition {
-                    issued: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant;
+                use {allocation}/extent.omg as range;
+                public data Partition [linear] {
+                    issued: |range|::Extent;
                     strategy: |bump|::Bump;
                 }
-                public machine carve(whole: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant, size: u64) -> Partition
+                public machine carve(whole: |range|::Extent, size: u64) -> Partition
                 requires size <= whole.length
                 {
                     let available: u64 = whole.length;
-                    mutable state: |bump|::Bump = |bump|::open(whole);
-                    let piece: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant =
+                    mutable state: |bump|::Bump = |bump|::open(move whole);
+                    let piece: |range|::Extent =
                         |bump|::allocate(@mutable state, size, available);
-                    Partition { issued: piece, strategy: state }
+                    Partition { issued: move piece, strategy: move state }
                 }"#,
             ),
         ],

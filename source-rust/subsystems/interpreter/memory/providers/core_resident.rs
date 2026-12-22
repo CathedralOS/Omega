@@ -830,54 +830,89 @@ impl TerminalExecution<'_> {
                     storage.stage_scalar_endpoint(&field_endpoint, scalar_val)?;
                 }
                 StructuralFieldType::Structural(value_struct_ty) => {
-                    let layout = self
-                        .structural_representation_layout(*value_struct_ty)
-                        .ok_or(TerminalInterpretError::ContentTransformationMismatch(
-                            "move_out / destroy_in_place found no live Resident at address",
-                        ))?;
-                    let byte_size_usize = usize::try_from(layout.size).map_err(|_| malformed())?;
-                    let (allocation, offset) =
-                        self.ensure_core_backing_region(addr, layout.size)?;
-                    let rep = RepresentationView::of_provider_bytes(
-                        allocation,
-                        offset,
-                        byte_size_usize,
-                        layout,
-                    )?;
-                    let read_view = ElementView::representation(
-                        rep,
-                        out_value.clone(),
-                        StructuralAccess::SharedBorrow,
-                        resident_arg.place,
-                    );
-                    let types = self.structural_types();
-                    let decoded_leaves: Vec<(Vec<StructuralPathSegment>, TerminalScalarValue)> =
-                        self.representation_element_leaves(&read_view, 0)?
-                            .map(|leaf| leaf.map(|(path, scalar)| (path.to_vec(), scalar)))
-                            .collect::<Result<_, _>>()?;
-                    for (leaf_path, scalar) in decoded_leaves {
-                        let mut full_path = Vec::with_capacity(leaf_path.len() + 1);
-                        full_path.push(StructuralPathSegment::Field(value_field.identity));
-                        full_path.extend_from_slice(&leaf_path);
-                        let mut home = StructuralRuntimePlace {
-                            opaque_identity: out_home.opaque_identity,
-                            path: full_path,
-                        };
-                        let endpoint =
-                            if let Some(field) = terminal_semantics::runtime_structural_field(
-                                types,
-                                result.structural_type,
-                                &home.path,
-                            ) && field.field_type.scalar_type().is_some()
-                            {
-                                home.path.pop();
-                                PrimitiveStorageEndpoint::ScalarField(
-                                    StructuralScalarRuntimeField::member(home, field.id),
-                                )
-                            } else {
-                                PrimitiveStorageEndpoint::Scalar(home)
+                    if let Some(layout) = self.structural_representation_layout(*value_struct_ty) {
+                        let byte_size_usize =
+                            usize::try_from(layout.size).map_err(|_| malformed())?;
+                        let (allocation, offset) =
+                            self.ensure_core_backing_region(addr, layout.size)?;
+                        let rep = RepresentationView::of_provider_bytes(
+                            allocation,
+                            offset,
+                            byte_size_usize,
+                            layout,
+                        )?;
+                        let read_view = ElementView::representation(
+                            rep,
+                            out_value.clone(),
+                            StructuralAccess::SharedBorrow,
+                            resident_arg.place,
+                        );
+                        let types = self.structural_types();
+                        let decoded_leaves: Vec<(Vec<StructuralPathSegment>, TerminalScalarValue)> =
+                            self.representation_element_leaves(&read_view, 0)?
+                                .map(|leaf| leaf.map(|(path, scalar)| (path.to_vec(), scalar)))
+                                .collect::<Result<_, _>>()?;
+                        for (leaf_path, scalar) in decoded_leaves {
+                            let mut full_path = Vec::with_capacity(leaf_path.len() + 1);
+                            full_path.push(StructuralPathSegment::Field(value_field.identity));
+                            full_path.extend_from_slice(&leaf_path);
+                            let mut home = StructuralRuntimePlace {
+                                opaque_identity: out_home.opaque_identity,
+                                path: full_path,
                             };
-                        storage.stage_scalar_endpoint(&endpoint, scalar)?;
+                            let endpoint =
+                                if let Some(field) = terminal_semantics::runtime_structural_field(
+                                    types,
+                                    result.structural_type,
+                                    &home.path,
+                                ) && field.field_type.scalar_type().is_some()
+                                {
+                                    home.path.pop();
+                                    PrimitiveStorageEndpoint::ScalarField(
+                                        StructuralScalarRuntimeField::member(home, field.id),
+                                    )
+                                } else {
+                                    PrimitiveStorageEndpoint::Scalar(home)
+                                };
+                            storage.stage_scalar_endpoint(&endpoint, scalar)?;
+                        }
+                    } else if let Ok((byte_size, _)) =
+                        super::value_image::geometry::ImageGeometry::for_execution(self)
+                            .layout(*value_struct_ty)
+                        && byte_size > 0
+                    {
+                        let byte_size_usize =
+                            usize::try_from(byte_size).map_err(|_| malformed())?;
+                        let (allocation, offset) =
+                            self.ensure_core_backing_region(addr, byte_size)?;
+                        let image_bytes = {
+                            let provider_bytes = self
+                                .provider_storage
+                                .allocations
+                                .get(allocation)
+                                .bytes()
+                                .ok_or(malformed())?;
+                            let guard = provider_bytes
+                                .read()
+                                .map_err(TerminalInterpretError::ResidentStorage)?;
+                            let byte_end = offset.checked_add(byte_size_usize).ok_or(malformed())?;
+                            guard.get(offset..byte_end).ok_or(malformed())?.to_vec()
+                        };
+                        let mut field_dest = out_home;
+                        field_dest
+                            .path
+                            .push(StructuralPathSegment::Field(value_field.identity));
+                        storage = super::value_image::decoding::restore_structure(
+                            self,
+                            None,
+                            *value_struct_ty,
+                            &image_bytes,
+                            field_dest,
+                        )?;
+                    } else {
+                        return Err(TerminalInterpretError::ContentTransformationMismatch(
+                            "move_out / destroy_in_place found no live Resident at address",
+                        ));
                     }
                 }
                 StructuralFieldType::Atomic(_)
@@ -1038,6 +1073,13 @@ impl TerminalExecution<'_> {
             | StructuralTypeShape::TypeParameter => self
                 .structural_representation_layout(referent_type)
                 .map(|layout| layout.size)
+                .or_else(|| {
+                    super::value_image::geometry::ImageGeometry::for_execution(self)
+                        .layout(referent_type)
+                        .ok()
+                        .map(|(size, _)| size)
+                        .filter(|size| *size > 0)
+                })
                 .ok_or(TerminalInterpretError::ContentTransformationMismatch(
                     "core resident borrow found no live Resident at address",
                 ))?,
@@ -1290,7 +1332,15 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let result_decl = self.structural_declaration(result.structural_type)?.clone();
-        let (is_byte_view, layout) = match result_decl.shape {
+        enum SlicePlan {
+            ByteView(RepresentationElementLayout),
+            FlattenedElement(RepresentationElementLayout),
+            StructuralElement {
+                element: StructuralTypeId,
+                stride: u64,
+            },
+        }
+        let plan = match result_decl.shape {
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                 access: view_access,
             }) => {
@@ -1306,7 +1356,7 @@ impl TerminalExecution<'_> {
                 if !expected {
                     return Err(malformed());
                 }
-                (true, u8_byte_layout()?)
+                SlicePlan::ByteView(u8_byte_layout()?)
             }
             StructuralTypeShape::ElementView {
                 element,
@@ -1325,14 +1375,22 @@ impl TerminalExecution<'_> {
                 if !expected {
                     return Err(malformed());
                 }
-                let layout = terminal_semantics::representation_element_layout(
+                if let Some(layout) = terminal_semantics::representation_element_layout(
                     self.program.catalogs.types.structural_types.iter(),
                     element,
-                )
-                .ok_or(TerminalInterpretError::ContentTransformationMismatch(
-                    "core resident borrow_slice requires a representable native element layout",
-                ))?;
-                (false, layout)
+                ) {
+                    SlicePlan::FlattenedElement(layout)
+                } else {
+                    let (stride, _) =
+                        super::value_image::geometry::ImageGeometry::for_execution(self)
+                            .layout(element)
+                            .map_err(|_| {
+                                TerminalInterpretError::ContentTransformationMismatch(
+                                    "core resident borrow_slice requires a representable native element layout",
+                                )
+                            })?;
+                    SlicePlan::StructuralElement { element, stride }
+                }
             }
             StructuralTypeShape::Opaque
             | StructuralTypeShape::BorrowingOpaque { .. }
@@ -1348,30 +1406,204 @@ impl TerminalExecution<'_> {
             | StructuralTypeShape::TypeParameter => return Err(malformed()),
         };
 
-        let byte_length = count.checked_mul(layout.size).ok_or(malformed())?;
-        let byte_length_usize = usize::try_from(byte_length).map_err(|_| malformed())?;
-        let rep = if count == 0 || byte_length == 0 {
-            RepresentationView::empty(layout)
-        } else {
-            let (allocation, offset) = self.ensure_core_backing_region(base, byte_length)?;
-            RepresentationView::of_provider_bytes(allocation, offset, byte_length_usize, layout)?
-        };
         let mut identity_cursor = self.local_structural_identities.cursor();
         let mut descriptor_value =
             self.mint_staged(&mut identity_cursor, result.structural_type)?;
         descriptor_value.projected_qualifications = result.projected_qualifications.clone();
-        self.local_structural_identities
-            .commit_cursor(identity_cursor);
-        let element_view =
-            ElementView::representation(rep, descriptor_value.clone(), access, owner_place);
-        if is_byte_view {
-            self.byte_sequence_values.insert(
-                result.place,
-                ByteSequenceBinding::Representation(Arc::new(element_view)),
-            )?;
-        } else {
-            self.element_view_values
-                .insert(result.place, element_view)?;
+
+        match plan {
+            SlicePlan::ByteView(layout) => {
+                let byte_length = count.checked_mul(layout.size).ok_or(malformed())?;
+                let byte_length_usize = usize::try_from(byte_length).map_err(|_| malformed())?;
+                let rep = if count == 0 || byte_length == 0 {
+                    RepresentationView::empty(layout)
+                } else {
+                    let (allocation, offset) =
+                        self.ensure_core_backing_region(base, byte_length)?;
+                    RepresentationView::of_provider_bytes(
+                        allocation,
+                        offset,
+                        byte_length_usize,
+                        layout,
+                    )?
+                };
+                self.local_structural_identities
+                    .commit_cursor(identity_cursor);
+                let element_view =
+                    ElementView::representation(rep, descriptor_value.clone(), access, owner_place);
+                self.byte_sequence_values.insert(
+                    result.place,
+                    ByteSequenceBinding::Representation(Arc::new(element_view)),
+                )?;
+            }
+            SlicePlan::FlattenedElement(layout) => {
+                let byte_length = count.checked_mul(layout.size).ok_or(malformed())?;
+                let byte_length_usize = usize::try_from(byte_length).map_err(|_| malformed())?;
+                let rep = if count == 0 || byte_length == 0 {
+                    RepresentationView::empty(layout)
+                } else {
+                    let (allocation, offset) =
+                        self.ensure_core_backing_region(base, byte_length)?;
+                    RepresentationView::of_provider_bytes(
+                        allocation,
+                        offset,
+                        byte_length_usize,
+                        layout,
+                    )?
+                };
+                self.local_structural_identities
+                    .commit_cursor(identity_cursor);
+                let element_view =
+                    ElementView::representation(rep, descriptor_value.clone(), access, owner_place);
+                self.element_view_values
+                    .insert(result.place, element_view)?;
+            }
+            SlicePlan::StructuralElement { element, stride } => {
+                let byte_length = count.checked_mul(stride).ok_or(malformed())?;
+                let end = base.checked_add(byte_length).ok_or(malformed())?;
+                let has_cells_in_range = count > 0
+                    && self
+                        .core_residents
+                        .cells
+                        .iter()
+                        .any(|cell| cell.address >= base && cell.address < end);
+                if has_cells_in_range {
+                    let count_usize = usize::try_from(count).map_err(|_| malformed())?;
+                    let mut values = Vec::with_capacity(count_usize);
+                    for index in 0..count {
+                        let cell_addr = base
+                            .checked_add(index.checked_mul(stride).ok_or(malformed())?)
+                            .ok_or(malformed())?;
+                        let Some(cell) = self.core_residents.get_cell(cell_addr) else {
+                            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                                "core resident borrow_slice found partial structural cell range",
+                            ));
+                        };
+                        let CoreResidentPayload::Structural {
+                            value,
+                            structural_type,
+                        } = &cell.payload
+                        else {
+                            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                                "core resident borrow_slice expected structural cell payload",
+                            ));
+                        };
+                        if *structural_type != element {
+                            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                                "core resident borrow_slice cell type mismatch",
+                            ));
+                        }
+                        values.push(Ok(value.clone()));
+                    }
+                    let sequence = Arc::new(
+                        crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
+                            count_usize,
+                            values,
+                            self.account.as_ref(),
+                        )?,
+                    );
+                    self.local_structural_identities
+                        .commit_cursor(identity_cursor);
+                    let element_view = ElementView::provider_elements(
+                        super::windowed_sequence::PlainElementSequence::from_sequence(sequence),
+                        descriptor_value.clone(),
+                        access,
+                        owner_place,
+                    );
+                    self.element_view_values
+                        .insert(result.place, element_view)?;
+                } else if count == 0 {
+                    self.local_structural_identities
+                        .commit_cursor(identity_cursor);
+                    let element_view = ElementView::provider_elements(
+                        super::windowed_sequence::PlainElementSequence::default(),
+                        descriptor_value.clone(),
+                        access,
+                        owner_place,
+                    );
+                    self.element_view_values
+                        .insert(result.place, element_view)?;
+                } else {
+                    let count_usize = usize::try_from(count).map_err(|_| malformed())?;
+                    let stride_usize = usize::try_from(stride).map_err(|_| malformed())?;
+                    let byte_length_usize =
+                        usize::try_from(byte_length).map_err(|_| malformed())?;
+                    let (allocation, offset) =
+                        self.ensure_core_backing_region(base, byte_length)?;
+                    let mut staged_cells: Vec<(u64, TerminalStructuralValue, ConstructorStorage)> =
+                        Vec::with_capacity(count_usize);
+                    {
+                        let provider_bytes = self
+                            .provider_storage
+                            .allocations
+                            .get(allocation)
+                            .bytes()
+                            .ok_or(malformed())?;
+                        let guard = provider_bytes
+                            .read()
+                            .map_err(TerminalInterpretError::ResidentStorage)?;
+                        let full_slice = guard
+                            .get(offset..offset.checked_add(byte_length_usize).ok_or(malformed())?)
+                            .ok_or(malformed())?;
+                        for element_index in 0..count_usize {
+                            let start =
+                                element_index.checked_mul(stride_usize).ok_or(malformed())?;
+                            let elem_end = start.checked_add(stride_usize).ok_or(malformed())?;
+                            let element_bytes =
+                                full_slice.get(start..elem_end).ok_or(malformed())?;
+                            let cell_address = base
+                                .checked_add(u64::try_from(start).map_err(|_| malformed())?)
+                                .ok_or(malformed())?;
+                            let element_value = self.mint_staged(&mut identity_cursor, element)?;
+                            let decoded = super::value_image::decoding::restore_structure(
+                                self,
+                                None,
+                                element,
+                                element_bytes,
+                                StructuralRuntimePlace::from(&element_value),
+                            )?;
+                            staged_cells.push((cell_address, element_value, decoded));
+                        }
+                    }
+                    let mut detached_cells = Vec::with_capacity(count_usize);
+                    let mut values = Vec::with_capacity(count_usize);
+                    for (cell_address, element_value, decoded) in staged_cells {
+                        detached_cells.push((
+                            cell_address,
+                            element_value.clone(),
+                            decoded.into_detached()?,
+                        ));
+                        values.push(Ok(element_value));
+                    }
+                    let sequence = Arc::new(
+                        crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
+                            count_usize,
+                            values,
+                            self.account.as_ref(),
+                        )?,
+                    );
+                    self.local_structural_identities
+                        .commit_cursor(identity_cursor);
+                    for (cell_address, element_value, detached) in detached_cells {
+                        detached.install(self)?;
+                        self.core_residents.insert_cell(
+                            cell_address,
+                            CoreResidentPayload::Structural {
+                                value: element_value,
+                                structural_type: element,
+                            },
+                        )?;
+                    }
+                    let element_view = ElementView::provider_elements(
+                        super::windowed_sequence::PlainElementSequence::from_sequence(sequence),
+                        descriptor_value.clone(),
+                        access,
+                        owner_place,
+                    );
+                    self.element_view_values
+                        .insert(result.place, element_view)?;
+                }
+            }
         }
         self.structural_values
             .insert(result.place, descriptor_value)?;

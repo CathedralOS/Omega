@@ -11,8 +11,6 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as data_items;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega_package_manager}/driver/planning/accepted_graph.omg;
 use {omega_package_manager}/driver/review/build_edit.omg as edit;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;
@@ -26,6 +24,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/record_views.omg as views;
 
@@ -45,8 +44,6 @@ public data BuildEditResult [copy] {
     case RevisionNeedsRootGitDependency;
     case Unavailable;
 }
-
-domain EditWorkspace::Pages;
 
 data TranslatedBuild {
     pool: [u8; MAX_POOL_BYTES];
@@ -1284,28 +1281,20 @@ public machine plan_install_build_edit(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let size: u64 = size_of::<EditWorkspace>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition rounded >= size && rounded > 0u64 {
-        false -> BuildEditResult::Unavailable,
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { .. } -> BuildEditResult::Unavailable,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<EditWorkspace in EditWorkspace::Pages, EditWorkspace> in |run|::Run::Live<EditWorkspace in EditWorkspace::Pages, EditWorkspace> = |run|::Run::initialize_zeroed::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move extent);
-                    let result: BuildEditResult = run_install_in_slots(
-                        source,
-                        request_bytes,
-                        request,
-                        manual_proposal_out,
-                        replacement_out,
-                        |run|::Run::as_mut_slice::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(@mutable storage)
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    result
-                }
-            }
+    transition |vm_pages|::allocate_zeroed::<EditWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> BuildEditResult::Unavailable,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<EditWorkspace> = move owned;
+            let result: BuildEditResult = run_install_in_slots(
+                source,
+                request_bytes,
+                request,
+                manual_proposal_out,
+                replacement_out,
+                |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage)
+            );
+            |vm_pages|::release_plain::<EditWorkspace>(move storage);
+            result
         }
     }
 }
@@ -1322,30 +1311,22 @@ public machine plan_update_revision_build_edit(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let size: u64 = size_of::<EditWorkspace>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition rounded >= size && rounded > 0u64 {
-        false -> BuildEditResult::Unavailable,
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { .. } -> BuildEditResult::Unavailable,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<EditWorkspace in EditWorkspace::Pages, EditWorkspace> in |run|::Run::Live<EditWorkspace in EditWorkspace::Pages, EditWorkspace> = |run|::Run::initialize_zeroed::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move extent);
-                    let result: BuildEditResult = run_update_revision_in_slots(
-                        source,
-                        lock_bytes,
-                        selection_span,
-                        argument_bytes,
-                        next_revision,
-                        manual_proposal_out,
-                        replacement_out,
-                        |run|::Run::as_mut_slice::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(@mutable storage)
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    result
-                }
-            }
+    transition |vm_pages|::allocate_zeroed::<EditWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> BuildEditResult::Unavailable,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<EditWorkspace> = move owned;
+            let result: BuildEditResult = run_update_revision_in_slots(
+                source,
+                lock_bytes,
+                selection_span,
+                argument_bytes,
+                next_revision,
+                manual_proposal_out,
+                replacement_out,
+                |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage)
+            );
+            |vm_pages|::release_plain::<EditWorkspace>(move storage);
+            result
         }
     }
 }

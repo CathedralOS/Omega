@@ -6,8 +6,6 @@ use {native_exit_surface}/exit_surface.omg as surface;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
@@ -17,16 +15,15 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const INITIAL_BUF_CAP: u64 = 65536;
 const MAX_BUF_CAP: u64 = 67108864;
 const POLL_MILLIS: u32 = 2;
 
-domain<T> T::PagePlacement;
-
 data PageBuffer [linear] {
-    storage: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8>;
+    storage: |pages|::PageBuffer<u8>;
 }
 
 data BufferAllocResult {
@@ -56,8 +53,8 @@ machine release_page_buffer(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in PagePlacement>(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    let { storage } = move buffer;
+    |pages|::release_plain::<u8>(move storage);
 }
 
 machine allocate_page_buffer(
@@ -70,12 +67,10 @@ machine allocate_page_buffer(
     transition rounded == 0 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let live: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move extent);
-                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move live } }
-                },
-                _ -> BufferAllocResult::Failed
+            transition |pages|::allocate_zeroed::<u8>(rounded) {
+                |pages|::ZeroedAllocation::Ready { storage } ->
+                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
+                |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
     }
@@ -104,7 +99,7 @@ machine transfer_page_prefix(
     used_len: u64
 ) -> bool8
     reaches none {
-    let source_slice: @[u8] = |run|::Run::as_slice::<u8 in PagePlacement, u8>(@source_buffer.storage);
+    let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
         true -> {
             copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
@@ -136,7 +131,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in PagePlacement, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|pages|::as_mut_slice::<u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
@@ -158,7 +153,7 @@ machine read_file_chunk(
 ) -> |fs|::IoResult
     blocks?
     reaches |fs_auth|::FilesystemContentRead {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in PagePlacement, u8>(@mutable buf.storage);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
     transition offset <= slice.length {
         false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> {
@@ -313,7 +308,7 @@ machine write_buffer_to_file(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let slice: @[u8] = |run|::Run::as_slice::<u8 in PagePlacement, u8>(@buf.storage);
+    let slice: @[u8] = |pages|::as_slice::<u8>(@buf.storage);
     let safe_len: u64 = match used_len <= slice.length {
         true -> used_len,
         false -> slice.length
@@ -360,7 +355,7 @@ machine read_pipe_into_buffer(
 ) -> |cp|::PipeTransferOutcome
     blocks?
     reaches none {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in PagePlacement, u8>(@mutable buf.storage);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
     transition cursor <= slice.length && end_pos <= slice.length && cursor <= end_pos {
         false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::InvalidInput },
         true -> blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable slice[cursor..end_pos], remaining)
@@ -481,7 +476,7 @@ machine run_child_with_stdin_buf(
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let stdin_slice: @[u8] = |run|::Run::as_slice::<u8 in PagePlacement, u8>(@stdin_buf.storage);
+    let stdin_slice: @[u8] = |pages|::as_slice::<u8>(@stdin_buf.storage);
     let safe_len: u64 = match stdin_len <= stdin_slice.length {
         true -> stdin_len,
         false -> stdin_slice.length

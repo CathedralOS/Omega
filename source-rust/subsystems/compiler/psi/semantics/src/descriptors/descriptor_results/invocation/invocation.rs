@@ -26,6 +26,125 @@ pub struct DescriptorMachineSignature<'a> {
     pub result: Option<&'a terminal_psi::StructuralResultDeclaration>, // Declared structural return contract, if any.
 }
 
+/// Resolves the descriptor location and contents query for a structural call
+/// argument. When an argument projects into an `[erased]` linear custody field
+/// (such as `@mutable buffer.live` passed to `borrow_slice_mut`), the erased
+/// field itself has no runtime storage slot, so we resolve its enclosing
+/// runtime owner prefix to preserve conservative lifetime dependency tracking.
+pub(super) fn actual_argument_descriptors(
+    types: &StructuralTypeIndex<'_>,
+    actual: &StructuralArgument,
+    root: StructuralTypeId,
+) -> (Option<DescriptorLocation>, Option<DescriptorContentsQuery>) {
+    let location = types.descriptor_location(actual.place, root, &actual.path, None);
+    let contents = super::contents::descriptor_contents_query_indexed(
+        types,
+        actual.place,
+        root,
+        &actual.path,
+        None,
+    );
+    if location.is_some() || contents.is_some() {
+        return (location, contents);
+    }
+    let Some(runtime_prefix) = erased_argument_runtime_prefix(types, root, &actual.path) else {
+        return (None, None);
+    };
+    (
+        types.descriptor_location(actual.place, root, runtime_prefix, None),
+        super::contents::descriptor_contents_query_indexed(
+            types,
+            actual.place,
+            root,
+            runtime_prefix,
+            None,
+        ),
+    )
+}
+
+pub(in crate::descriptors::descriptor_results) fn erased_argument_runtime_prefix<'path>(
+    types: &StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+    path: &'path [StructuralPathSegment],
+) -> Option<&'path [StructuralPathSegment]> {
+    if path.is_empty() {
+        return None;
+    }
+    let mut current_type = root;
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for (index, segment) in path.iter().enumerate() {
+        let decl = types.find(current_type)?;
+        match segment {
+            StructuralPathSegment::Referent if case_fields.is_none() => {
+                let StructuralTypeShape::Reference { referent, .. } = decl.shape else {
+                    return None;
+                };
+                current_type = referent;
+            }
+            StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. }
+                if case_fields.is_none() =>
+            {
+                current_type = match decl.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+            }
+            StructuralPathSegment::Case(case_id) if case_fields.is_none() => {
+                let cases = decl.shape.sum_cases()?;
+                let case = exactly_one(cases.iter(), |candidate| candidate.id == *case_id)?;
+                case_fields = Some(case.fields.as_slice());
+            }
+            StructuralPathSegment::Field(field_identity) => {
+                let fields: &[terminal_psi::StructuralFieldDeclaration] = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => match &decl.shape {
+                        terminal_psi::record_or_mixed_shape_pattern!(fields) => fields.as_slice(),
+                        _ => return None,
+                    },
+                };
+                let field = exactly_one(fields.iter(), |candidate| {
+                    candidate.identity == *field_identity
+                })?;
+                if field.relevance.is_erased() {
+                    let mut tail_type = match field.field_type {
+                        terminal_psi::StructuralFieldType::Structural(id) => Some(id),
+                        terminal_psi::StructuralFieldType::Erased { .. } => None,
+                        _ => None,
+                    };
+                    for tail_segment in &path[index + 1..] {
+                        let StructuralPathSegment::Field(next_identity) = tail_segment else {
+                            return None;
+                        };
+                        let next_decl = types.find(tail_type?)?;
+                        let next_fields = match &next_decl.shape {
+                            terminal_psi::record_or_mixed_shape_pattern!(fields) => {
+                                fields.as_slice()
+                            }
+                            _ => return None,
+                        };
+                        let next_field = exactly_one(next_fields.iter(), |candidate| {
+                            candidate.identity == *next_identity
+                        })?;
+                        tail_type = match next_field.field_type {
+                            terminal_psi::StructuralFieldType::Structural(id) => Some(id),
+                            _ => None,
+                        };
+                    }
+                    return Some(&path[..index]);
+                }
+                let terminal_psi::StructuralFieldType::Structural(next_type) = field.field_type
+                else {
+                    return None;
+                };
+                current_type = next_type;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 pub(crate) fn machine_invocation(
     owner: DescriptorInvocationOwner,
     types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
@@ -91,14 +210,9 @@ pub fn machine_invocation_for_signature_indexed(
             return None;
         }
         let root = actual_root_types.next()??;
-        arguments.push(types.descriptor_location(actual.place, root, &actual.path, None));
-        argument_contents.push(super::contents::descriptor_contents_query_indexed(
-            types,
-            actual.place,
-            root,
-            &actual.path,
-            None,
-        ));
+        let (location, contents) = actual_argument_descriptors(types, actual, root);
+        arguments.push(location);
+        argument_contents.push(contents);
     }
     if actual_root_types.next().is_some() {
         return None;
@@ -451,14 +565,9 @@ fn public_invocation_at_indexed(
             return None;
         }
         let root = place_type(actual.place)?;
-        arguments.push(types.descriptor_location(actual.place, root, &actual.path, None));
-        argument_contents.push(super::contents::descriptor_contents_query_indexed(
-            types,
-            actual.place,
-            root,
-            &actual.path,
-            None,
-        ));
+        let (location, contents) = actual_argument_descriptors(types, actual, root);
+        arguments.push(location);
+        argument_contents.push(contents);
         if !invalidates_contents {
             invalidates_contents =
                 slot_kind.may_write_indirect_contents_indexed(types, root, actual);

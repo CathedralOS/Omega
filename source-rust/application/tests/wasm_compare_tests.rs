@@ -782,65 +782,73 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     let main = r#"use {allocation}/bump/bump.omg as bump;
+use {allocation}/extent.omg as ext;
 use {allocation}/main.omg as bump_mem;
-use {omega}/language/core/memory/extent.omg as ext;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {system}/console/console.omg as con;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine fail() crashes Trap { crash Trap; }
-machine expect(cond: bool8) crashes? Trap {
-    transition cond { true -> ok(), false -> fail() }
-    machine ok() {}
+
+machine release_extent(
+    storage: |bump_mem|::VacantStorage,
+    ticket: |vm|::OsPageTicket
+) reaches |vm|::OsPageMemory {
+    let { base, length, region as r } = move storage;
+    |vm|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion {
+        base: base,
+        length: length,
+        region: move r,
+        ticket: move ticket
+    });
 }
 
-machine fail_bump(b: |bump|::Bump) reaches |vm|::OsPageMemory crashes Trap {
-    |vm|::VirtualMemoryHost::deallocate(move b.tail);
-    fail();
-}
-
-machine finish_bump(b: |bump|::Bump, part: |bump_mem|::VacantStorage)
+machine finish_bump(
+    b: |bump|::Bump,
+    part: |bump_mem|::VacantStorage,
+    ticket: |vm|::OsPageTicket
+)
 requires part.base == b.base, embed(part.length) + embed(b.remaining) == embed(b.capacity), part.length == 128u64
 reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
 {
     let released: |bump|::Released = |bump|::release(move b, move part);
     let reset_b: |bump|::Bump = |bump|::reset(move released.strategy, move released.retired_storage);
-    |vm|::VirtualMemoryHost::deallocate(move reset_b.tail);
+    release_extent(move reset_b.tail, move ticket);
     |con|::Console::write("vm-bump-ok");
 }
 
-machine exercise_bump(raw: |ext|::Extent in |ext|::Extent::Granted & |ext|::Extent::Vacant)
+machine exercise_bump(
+    raw: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
+)
 reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
 {
-    expect(raw.length >= 4096u64);
-    let vacant: |bump_mem|::VacantStorage = raw;
-    mutable b: |bump|::Bump = |bump|::open(move vacant);
-    transition |bump|::try_allocate(@mutable b, 128u64) {
-        |bump|::Attempt::Allocated { allocation } -> check_part(move b, move allocation),
-        |bump|::Attempt::Exhausted -> fail_bump(move b)
-    }
-
-    machine check_part(b: |bump|::Bump, part: |bump_mem|::VacantStorage)
-    reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
-    {
-        transition part.base == b.base && part.length == 128u64 && b.remaining <= b.capacity && part.length == b.capacity - b.remaining {
-            true -> finish_bump(move b, move part),
-            false -> fail_both(move b, move part)
+    transition raw.length >= 4096u64 {
+        false -> {
+            |vm|::deallocate_zeroed(move raw);
+            fail();
+        },
+        true -> {
+            let { base, length, region as r, ticket } = move raw;
+            let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
+            let vacant: |bump_mem|::VacantStorage = |ext|::Extent {
+                base: base,
+                length: length,
+                region: move unknown
+            };
+            mutable b: |bump|::Bump = |bump|::open(move vacant);
+            let avail: u64 = b.remaining;
+            let part: |bump_mem|::VacantStorage = |bump|::allocate(@mutable b, 128u64, avail);
+            finish_bump(move b, move part, move ticket);
         }
-    }
-
-    machine fail_both(b: |bump|::Bump, part: |bump_mem|::VacantStorage)
-    reaches |vm|::OsPageMemory crashes Trap
-    {
-        |vm|::VirtualMemoryHost::deallocate(move part);
-        |vm|::VirtualMemoryHost::deallocate(move b.tail);
-        fail();
     }
 }
 
 public machine entry() reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> exercise_bump(move extent),
+        |vm|::VirtualMemoryResult::Ok { mapping } -> exercise_bump(move mapping),
         |vm|::VirtualMemoryResult::Failed { .. } -> fail()
     }
 }
@@ -1897,8 +1905,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine entry() reaches |proc_auth|::StandardOutput, |vm|::OsPageMemory crashes? Trap crashes? Abort {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            |vm|::VirtualMemoryHost::deallocate(move extent);
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            |vm|::deallocate_zeroed(move mapping);
             |con|::Console::write("w64");
         },
         |vm|::VirtualMemoryResult::Failed { .. } -> { crash Trap; }

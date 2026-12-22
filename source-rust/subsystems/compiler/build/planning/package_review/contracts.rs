@@ -2293,10 +2293,13 @@ impl<'a> Scope<'a> {
                 Self::Data(_, data, _, _) => {
                     (ast.items.type_parameters(data.type_parameters), &[][..])
                 }
+                Self::Domain(domain, _) => {
+                    (ast.items.type_parameters(domain.type_parameters), &[][..])
+                }
                 Self::Callable(_, _, _, _, owner_params, sig_params, _, _) => {
                     (*owner_params, *sig_params)
                 }
-                Self::Domain(_, _) | Self::MathematicalDefinition(_, _, _) => (&[][..], &[][..]),
+                Self::MathematicalDefinition(_, _, _) => (&[][..], &[][..]),
             };
             let operand = super::extent::layout_query_operand(
                 declarations,
@@ -3614,27 +3617,31 @@ impl<'a> Scope<'a> {
                         return Ok(constant);
                     }
                     if let Some(receiver) = name(handle)
-                        && let Some((ordinal, type_reference)) = ast
-                            .items
-                            .type_parameters(data.type_parameters)
-                            .iter()
-                            .enumerate()
-                            .find_map(|(ordinal, parameter)| {
-                                (parameter.name.as_str(ast) == receiver)
-                                    .then_some((ordinal, &parameter.kind))
-                            })
-                            .and_then(|(ordinal, kind)| match kind {
-                                syntax_trees::item::TypeParameterKind::Const { type_reference } => {
-                                    Some((ordinal, *type_reference))
-                                }
-                                syntax_trees::item::TypeParameterKind::Type
-                                | syntax_trees::item::TypeParameterKind::Implementation
-                                | syntax_trees::item::TypeParameterKind::Value { .. }
-                                | syntax_trees::item::TypeParameterKind::Proof { .. }
-                                | syntax_trees::item::TypeParameterKind::Machine { .. }
-                                | syntax_trees::item::TypeParameterKind::Proposition { .. }
-                                | syntax_trees::item::TypeParameterKind::SomeType => None,
-                            })
+                        && let Some((ordinal, type_reference)) =
+                            ast.items
+                                .type_parameters(data.type_parameters)
+                                .iter()
+                                .enumerate()
+                                .find_map(|(ordinal, parameter)| {
+                                    (parameter.name.as_str(ast) == receiver)
+                                        .then_some((ordinal, &parameter.kind))
+                                })
+                                .and_then(|(ordinal, kind)| match kind {
+                                    syntax_trees::item::TypeParameterKind::Const {
+                                        type_reference,
+                                    }
+                                    | syntax_trees::item::TypeParameterKind::Value {
+                                        type_reference,
+                                    } => Some((ordinal, *type_reference)),
+                                    syntax_trees::item::TypeParameterKind::Type
+                                    | syntax_trees::item::TypeParameterKind::Implementation
+                                    | syntax_trees::item::TypeParameterKind::Proof { .. }
+                                    | syntax_trees::item::TypeParameterKind::Machine { .. }
+                                    | syntax_trees::item::TypeParameterKind::Proposition {
+                                        ..
+                                    }
+                                    | syntax_trees::item::TypeParameterKind::SomeType => None,
+                                })
                     {
                         return Ok((
                             Expression::GenericBinder(ordinal as u32),
@@ -3864,10 +3871,12 @@ impl<'a> Scope<'a> {
                                 .and_then(|(ordinal, kind)| match kind {
                                     syntax_trees::item::TypeParameterKind::Const {
                                         type_reference,
+                                    }
+                                    | syntax_trees::item::TypeParameterKind::Value {
+                                        type_reference,
                                     } => Some((ordinal, *type_reference)),
                                     syntax_trees::item::TypeParameterKind::Type
                                     | syntax_trees::item::TypeParameterKind::Implementation
-                                    | syntax_trees::item::TypeParameterKind::Value { .. }
                                     | syntax_trees::item::TypeParameterKind::Proof { .. }
                                     | syntax_trees::item::TypeParameterKind::Machine { .. }
                                     | syntax_trees::item::TypeParameterKind::Proposition {

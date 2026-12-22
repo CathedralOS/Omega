@@ -45,7 +45,10 @@ use terminal_psi::{
 };
 
 use crate::descriptors::row_source::DescriptorRowSource;
-use crate::domain_issuance::{DeniedEstablishment, excludes_machine, issuer_route_authorizes};
+use crate::domain_issuance::{
+    DeniedEstablishment, boundary_provider_authorizes_introduction, excludes_machine,
+    issuer_route_authorizes,
+};
 
 /// The one rule a lowered structural value breaks, and in which machine.
 #[derive(Debug, Clone, PartialEq, Eq)]

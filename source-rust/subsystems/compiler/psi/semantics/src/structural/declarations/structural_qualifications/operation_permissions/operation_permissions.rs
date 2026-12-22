@@ -1141,29 +1141,97 @@ impl<'a> Permissions<'_, 'a> {
         &self,
         id: semantic_vocabulary::BoundaryMachineId,
     ) -> Option<terminal_psi::StructuralAccess> {
-        use language_core::sealed_intrinsics::{CoreResidentOperation, RunSliceOperation};
-        match self
+        use language_core::sealed_intrinsics::{
+            CoreEachOperation, CoreResidentOperation, RunSliceOperation,
+        };
+        let execution = self
             .module
             .boundary_machine(id)?
             .declaration
             .as_ref()?
-            .execution
-        {
-            terminal_psi::CheckedBoundaryExecution::RunSlice(operation) => {
-                return Some(match operation {
-                    RunSliceOperation::Shared => terminal_psi::StructuralAccess::SharedBorrow,
-                    RunSliceOperation::Mutable => terminal_psi::StructuralAccess::MutableBorrow,
-                });
+            .execution;
+        match execution {
+            terminal_psi::CheckedBoundaryExecution::RunSlice(operation) => Some(match operation {
+                RunSliceOperation::Shared => terminal_psi::StructuralAccess::SharedBorrow,
+                RunSliceOperation::Mutable => terminal_psi::StructuralAccess::MutableBorrow,
+            }),
+            terminal_psi::CheckedBoundaryExecution::CoreResident(operation) => match operation {
+                CoreResidentOperation::BorrowShared
+                | CoreResidentOperation::PinnedAsRef
+                | CoreResidentOperation::BorrowSlice => {
+                    Some(terminal_psi::StructuralAccess::SharedBorrow)
+                }
+                CoreResidentOperation::BorrowMut
+                | CoreResidentOperation::BorrowPinnedMut
+                | CoreResidentOperation::BorrowSliceMut => {
+                    Some(terminal_psi::StructuralAccess::MutableBorrow)
+                }
+                CoreResidentOperation::Initialize
+                | CoreResidentOperation::InitializePinned
+                | CoreResidentOperation::MoveOut
+                | CoreResidentOperation::DestroyTake
+                | CoreResidentOperation::StackBackingOpen
+                | CoreResidentOperation::StackBackingClose
+                | CoreResidentOperation::AdoptZeroed
+                | CoreResidentOperation::ZeroInitialize
+                | CoreResidentOperation::RetirePlain
+                | CoreResidentOperation::Relocate => None,
+            },
+            terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. } => {
+                Some(terminal_psi::StructuralAccess::MutableBorrow)
             }
-            terminal_psi::CheckedBoundaryExecution::CoreResident(
-                CoreResidentOperation::BorrowSlice,
-            ) => return Some(terminal_psi::StructuralAccess::SharedBorrow),
-            terminal_psi::CheckedBoundaryExecution::CoreResident(
-                CoreResidentOperation::BorrowSliceMut,
-            ) => return Some(terminal_psi::StructuralAccess::MutableBorrow),
-            _ => {}
+            terminal_psi::CheckedBoundaryExecution::CoreEach(operation) => match operation {
+                CoreEachOperation::BorrowOne | CoreEachOperation::SparseBorrowOne => {
+                    Some(terminal_psi::StructuralAccess::SharedBorrow)
+                }
+                CoreEachOperation::BorrowOneMut | CoreEachOperation::SparseBorrowOneMut => {
+                    Some(terminal_psi::StructuralAccess::MutableBorrow)
+                }
+                CoreEachOperation::EmptyQuantity
+                | CoreEachOperation::RetireEmptyQuantity
+                | CoreEachOperation::FromOneQuantity
+                | CoreEachOperation::IntoOneQuantity
+                | CoreEachOperation::SplitQuantity
+                | CoreEachOperation::MergeQuantity
+                | CoreEachOperation::Empty
+                | CoreEachOperation::RetireEmpty
+                | CoreEachOperation::FromOne
+                | CoreEachOperation::IntoOne
+                | CoreEachOperation::Split
+                | CoreEachOperation::Merge
+                | CoreEachOperation::ShiftLeft
+                | CoreEachOperation::ShiftRight
+                | CoreEachOperation::SparseEmpty
+                | CoreEachOperation::SparseRetireEmpty
+                | CoreEachOperation::SparseFromOne
+                | CoreEachOperation::SparseFromRange
+                | CoreEachOperation::SparseIntoRange
+                | CoreEachOperation::SparseMerge
+                | CoreEachOperation::SparseSplitOne => None,
+            },
+            terminal_psi::CheckedBoundaryExecution::AccessView => {
+                self.is_extent_access_view_boundary(id)
+            }
+            terminal_psi::CheckedBoundaryExecution::Provider
+            | terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+            | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
+            | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+            | terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
+            | terminal_psi::CheckedBoundaryExecution::AccessInitialize
+            | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+            | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+            | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+            | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+            | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
+            | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptFinishCompletion
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
+            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
+            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte => None,
         }
-        self.is_extent_access_view_boundary(id)
     }
 
     fn resolve_callers(
@@ -1181,19 +1249,7 @@ impl<'a> Permissions<'_, 'a> {
         ) || matches!(
             &subject.source,
             DescriptorSourceOrigin::Provider(provider)
-                if self
-                    .module
-                    .boundary_machine(provider.boundary)
-                    .and_then(|boundary| boundary.declaration.as_ref())
-                    .is_some_and(|decl| matches!(
-                        decl.execution,
-                        terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                            | terminal_psi::CheckedBoundaryExecution::CoreResident(
-                                language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
-                                    | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
-                            )
-                    ))
-                    || self.is_extent_access_view_boundary(provider.boundary).is_some()
+                if self.borrowed_provider_access(provider.boundary).is_some()
         ) {
             return Ok(SubjectCallers::default());
         }
@@ -2011,50 +2067,7 @@ impl<'a> Permissions<'_, 'a> {
                     &mut requirements,
                 )?;
             } else if let DescriptorSourceOrigin::Provider(provider) = &subject.source
-                && let Some(boundary) = self.module.boundary_machine(provider.boundary)
-                && let Some(is_shared_slice) =
-                    boundary
-                        .declaration
-                        .as_ref()
-                        .and_then(|decl| {
-                            match decl.execution {
-                        terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op) => Some(
-                            slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared,
-                        ),
-                        terminal_psi::CheckedBoundaryExecution::CoreResident(
-                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice,
-                        ) => Some(true),
-                        terminal_psi::CheckedBoundaryExecution::CoreResident(
-                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut,
-                        ) => Some(false),
-                        _ => None,
-                    }
-                        })
-            {
-                if is_shared_slice && operation.reads_and_writes().1 {
-                    return Err(failure(
-                        subject.machine,
-                        "immutable run slice storage cannot be modified",
-                    ));
-                }
-                if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
-                    self.policy_requirements(
-                        subject.machine,
-                        &[],
-                        &result.qualifications,
-                        result.projected_qualifications.iter(),
-                        include_contents,
-                        &mut requirements,
-                    )?;
-                    self.scalar_policy_requirements(
-                        result.structural_type,
-                        &[],
-                        include_contents,
-                        &mut requirements,
-                    );
-                }
-            } else if let DescriptorSourceOrigin::Provider(provider) = &subject.source
-                && let Some(view_access) = self.is_extent_access_view_boundary(provider.boundary)
+                && let Some(view_access) = self.borrowed_provider_access(provider.boundary)
                 && let Some(boundary) = self.module.boundary_machine(provider.boundary)
             {
                 if view_access == terminal_psi::StructuralAccess::SharedBorrow
@@ -2062,7 +2075,7 @@ impl<'a> Permissions<'_, 'a> {
                 {
                     return Err(failure(
                         subject.machine,
-                        "immutable access view storage cannot be modified",
+                        "immutable borrowed provider storage cannot be modified",
                     ));
                 }
                 if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
@@ -2844,44 +2857,58 @@ impl<'a> Permissions<'_, 'a> {
         position: DescriptorPosition,
         query: &DescriptorContentsQuery,
     ) -> Option<Vec<DescriptorSourceOrigin>> {
-        query
-            .steps
-            .iter()
-            .position(|step| {
-                matches!(
-                    step,
-                    DescriptorContentsStep::Element { .. }
-                        | DescriptorContentsStep::Address(
-                            crate::descriptor_lifetimes::DescriptorPathSegment::Referent
-                        )
+        let root_type = *self
+            .descriptor(machine)
+            .ok()?
+            .place_types
+            .get(&query.root)?;
+        let layout = query.inline_layout_indexed(self.analysis.type_index(), root_type)?;
+        let prefix = if let Some(index) = query.steps.iter().position(|step| {
+            matches!(
+                step,
+                DescriptorContentsStep::Element { .. }
+                    | DescriptorContentsStep::Address(
+                        crate::descriptor_lifetimes::DescriptorPathSegment::Referent
+                    )
+            )
+        }) {
+            if layout.tail_start > index + 1 {
+                return None;
+            }
+            DescriptorContentsQuery {
+                root: query.root,
+                steps: query.steps[..index].to_vec(),
+            }
+        } else {
+            // An indexed element write (e.g. `bytes[0].first = 73`) lowers through
+            // a jump passing `bytes[0]` into a borrowed block-arrival parameter
+            // (`Arrival { access != Owned }`). When `query` stays inline within
+            // that arrival, verify the arrival root's provider backing directly.
+            if !layout.is_inline()
+                || !matches!(
+                    self.descriptor(machine).ok()?.place_definition(query.root),
+                    Some(crate::descriptor_results::DescriptorDefinition::Arrival { access })
+                        if *access != terminal_psi::StructuralAccess::Owned
                 )
-            })
-            .and_then(|index| {
-                let root_type = *self
-                    .descriptor(machine)
-                    .ok()?
-                    .place_types
-                    .get(&query.root)?;
-                let layout = query.inline_layout_indexed(self.analysis.type_index(), root_type)?;
-                if layout.tail_start > index + 1 {
-                    return None;
+            {
+                return None;
+            }
+            DescriptorContentsQuery {
+                root: query.root,
+                steps: Vec::new(),
+            }
+        };
+        let origins = self
+            .analysis
+            .symbolic_contents_origins(machine, position, &prefix)?;
+        (!origins.is_empty()
+            && origins.iter().all(|origin| match origin {
+                DescriptorSourceOrigin::Provider(provider) => {
+                    self.borrowed_provider_access(provider.boundary).is_some()
                 }
-                let prefix = DescriptorContentsQuery {
-                    root: query.root,
-                    steps: query.steps[..index].to_vec(),
-                };
-                let origins = self
-                    .analysis
-                    .symbolic_contents_origins(machine, position, &prefix)?;
-                (!origins.is_empty()
-                    && origins.iter().all(|origin| match origin {
-                        DescriptorSourceOrigin::Provider(provider) => {
-                            self.borrowed_provider_access(provider.boundary).is_some()
-                        }
-                        _ => self.local_native_slice(machine, origin),
-                    }))
-                .then_some(origins)
-            })
+                _ => self.local_native_slice(machine, origin),
+            }))
+        .then_some(origins)
     }
 
     fn query_is_ungoverned_outside(

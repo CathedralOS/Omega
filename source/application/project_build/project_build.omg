@@ -108,7 +108,6 @@ use {application_source_to_native}/application_image.omg as executable;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {backend_target}/target_profile.omg as targets;
 use project_build/build_directory.omg as output;
-use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
 use {cli_options}/compile.omg;
 use {system}/time/time_host.omg;
@@ -403,7 +402,7 @@ public machine load(
             false
         },
         |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let storage: @[u8] = |input|::as_slice(@buffer);
             let ok: bool8 = match length <= storage.length {
                 true -> {
                     let source: @[u8] = @storage[..length];
@@ -1009,8 +1008,8 @@ machine check_in_fresh_scratch(
     transition |page_slabs|::allocate_check_scratch() {
         |page_slabs|::CheckScratchAllocation::Failed -> |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict),
         |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
-            mutable scratch: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Scratch> = move owned_scratch;
-            let admitted: bool8 = check_in_scratch(workspace, |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch));
+            mutable scratch: |vm_pages|::PageBuffer<|frontend|::Stage06Scratch> = move owned_scratch;
+            let admitted: bool8 = check_in_scratch(workspace, |vm_pages|::as_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch));
             |page_slabs|::release_check_scratch(move scratch);
             admitted
         }
@@ -2278,13 +2277,13 @@ machine publish_selected_in_fresh_scratch(
     transition |page_slabs|::allocate_check_scratch() {
         |page_slabs|::CheckScratchAllocation::Failed -> |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, artifact),
         |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
-            mutable scratch: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Scratch> = move owned_scratch;
+            mutable scratch: |vm_pages|::PageBuffer<|frontend|::Stage06Scratch> = move owned_scratch;
             let result: |frontend|::BuildPublication = publish_selected_in_slice(
                 symbol,
                 entry,
                 host,
                 workspace,
-                |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch),
+                |vm_pages|::as_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch),
                 publication,
                 artifact
             );
@@ -4111,7 +4110,7 @@ machine acquire_children(
             let complete: bool8 = match |page_slabs|::allocate_stage06() {
                 |page_slabs|::Stage06Allocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
                 |page_slabs|::Stage06Allocation::Ready { storage as owned } -> {
-                    mutable storage: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned;
+                    mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned;
                     let visited: bool8 = blocks? visit_children_with_workspace(
                         command,
                         path,
@@ -4122,7 +4121,7 @@ machine acquire_children(
                         host,
                         children,
                         child,
-                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
+                        |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
                         child_slabs,
                         query_slabs
                     );
@@ -4321,11 +4320,11 @@ machine check_named_product(
             transition |page_slabs|::allocate_stage06() {
                 |page_slabs|::Stage06Allocation::Failed -> failure("omega: virtual memory allocation failed"),
                 |page_slabs|::Stage06Allocation::Ready { storage as owned } -> {
-                    mutable storage: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned;
+                    mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned;
                     let ok: bool8 = blocks? check_named_product_pending(
                         project,
                         child_slabs,
-                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
+                        |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
                         command,
                         check_only,
                         inventory,
@@ -6688,12 +6687,12 @@ machine emit_source(
     transition |page_slabs|::allocate_installed_policy() {
         |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
         |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
-            mutable policy_storage: |vm_pages|::ZeroedPageRun<|entry_candidates|::InstalledProjection> = move owned_policy;
+            mutable policy_storage: |vm_pages|::PageBuffer<|entry_candidates|::InstalledProjection> = move owned_policy;
             let ok: bool8 = blocks? emit_source_with_policy(
                 project,
                 workspace,
                 emission,
-                |vm_pages|::as_zeroed_mut_slice::<|entry_candidates|::InstalledProjection>(@mutable policy_storage),
+                |vm_pages|::as_mut_slice::<|entry_candidates|::InstalledProjection>(@mutable policy_storage),
                 directory,
                 slot,
                 portable
@@ -6818,7 +6817,7 @@ machine emit_native_source(
                 installed_policy,
                 slot,
                 false,
-                |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
+                |input|::as_mut_slice(@mutable buffer)
             );
             let next_size: u64 = next_image_size(product, size);
             transition next_size != 0 {
@@ -6827,15 +6826,7 @@ machine emit_native_source(
                     blocks? emit_native_source(project, workspace, emission, installed_policy, directory, slot, next_size)
                 },
                 false -> {
-                    let ok: bool8 = blocks? publish_product(
-                        product,
-                        project,
-                        emission,
-                        directory,
-                        false,
-                        false,
-                        |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage)
-                    );
+                    let ok: bool8 = blocks? publish_product(product, project, emission, directory, false, false, |input|::as_slice(@buffer));
                     |input|::release(move buffer);
                     ok
                 }
@@ -6878,14 +6869,7 @@ machine emit_native_saved(
         |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
         |input|::Allocation::Ready { buffer as owned } -> {
             mutable buffer: |input|::Buffer = move owned;
-            let product: |executable|::Outcome = emit_saved_attempt(
-                project,
-                emission,
-                directory,
-                artifact,
-                ids,
-                |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
-            );
+            let product: |executable|::Outcome = emit_saved_attempt(project, emission, directory, artifact, ids, |input|::as_mut_slice(@mutable buffer));
             let next_size: u64 = next_image_size(product, size);
             transition next_size != 0 {
                 true -> {
@@ -6893,15 +6877,7 @@ machine emit_native_saved(
                     blocks? emit_native_saved(project, emission, directory, artifact, ids, batch, next_size)
                 },
                 false -> {
-                    let ok: bool8 = blocks? publish_product(
-                        product,
-                        project,
-                        emission,
-                        directory,
-                        true,
-                        batch,
-                        |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage)
-                    );
+                    let ok: bool8 = blocks? publish_product(product, project, emission, directory, true, batch, |input|::as_slice(@buffer));
                     |input|::release(move buffer);
                     ok
                 }

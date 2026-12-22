@@ -32,8 +32,6 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
@@ -89,8 +87,6 @@ const MAX_TYPES: u64 = 256u64;
 const MAX_FIELDS: u64 = 4096;
 const MAX_BLOCKS: u64 = |control_cycles|::MAX_BLOCKS;
 const MAX_EDGES: u64 = |control_cycles|::MAX_EDGES;
-
-public domain AnalyzeWorkspace::AnalyzeMemory;
 
 public data AnalyzeWorkspace {
     artifact_bytes: [u8; 8388608];
@@ -3999,47 +3995,30 @@ public machine run_artifact(
     crashes? Trap
     crashes? Abort
     terminates? {
-    let raw_size: u64 = size_of::<AnalyzeWorkspace>();
-    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
-    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("cannot analyze program: failed to size analysis workspace");
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        true -> {
-            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                |vmem|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace> in |run|::Run::Live<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace> = |run|::Run::initialize_zeroed::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(move extent);
-                    mutable trace: |timings|::Trace;
-                    trace.enabled = req.timings;
-                    let code: i32 = blocks? run_artifact_in_slots(
-                        @mutable trace,
-                        req,
-                        |run|::Run::as_mut_slice::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(@mutable storage)
-                    );
-                    match code == 0i32 {
-                        true -> |timings|::begin(@mutable trace, |timings|::Stage::ReleaseInput),
-                        false -> {}
-                    };
-                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(move storage);
-                    |vmem|::VirtualMemoryHost::deallocate(move ext);
-                    match code == 0i32 {
-                        true -> |timings|::finish(@trace, req),
-                        false -> {
-                            |process_exit|::ProcessExit::exit_process(code);
-                        }
-                    };
-                },
-                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(1);
+    transition |vm_pages|::allocate_zeroed::<AnalyzeWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<AnalyzeWorkspace> = move owned;
+            mutable trace: |timings|::Trace;
+            trace.enabled = req.timings;
+            let code: i32 = blocks? run_artifact_in_slots(@mutable trace, req, |vm_pages|::as_mut_slice::<AnalyzeWorkspace>(@mutable storage));
+            match code == 0i32 {
+                true -> |timings|::begin(@mutable trace, |timings|::Stage::ReleaseInput),
+                false -> {}
+            };
+            |vm_pages|::release_plain::<AnalyzeWorkspace>(move storage);
+            match code == 0i32 {
+                true -> |timings|::finish(@trace, req),
+                false -> {
+                    |process_exit|::ProcessExit::exit_process(code);
                 }
-            }
+            };
+        },
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            |process_exit|::ProcessExit::exit_process(1);
         }
     }
 }
-
-domain SourceAnalyzeWorkspace::SourceAnalyzeMemory;
 
 data SourceAnalyzeWorkspace {
     children: |bundled|::Workspace;
@@ -4353,7 +4332,7 @@ machine execute_analyze_source(
                                 true -> {
                                     transition blocks? |pages|::read(@resolved_path[..end]) {
                                         |pages|::Result::Loaded { buffer, length } -> {
-                                            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                                            let storage: @[u8] = |pages|::as_slice(@buffer);
                                             let code: i32 = match length <= storage.length {
                                                 true ->
                                                     blocks? compile_and_analyze_source(
@@ -4450,13 +4429,13 @@ machine run_source_in_slots(
                     1i32
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned_stage06;
+                    mutable stage06: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned_stage06;
                     let code: i32 = blocks? run_source_with_workspaces(
                         trace,
                         inventory,
                         req,
                         @mutable slots[0u64],
-                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
+                        |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
                     );
                     |page_slabs|::release_stage06(move stage06);
                     code
@@ -4475,43 +4454,27 @@ public machine run_source(
     crashes? Trap
     crashes? Abort
     terminates? {
-    let raw_size: u64 = size_of::<SourceAnalyzeWorkspace>();
-    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
-    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("cannot analyze program: failed to size analysis workspace");
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        true -> {
-            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                |vmem|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace> in |run|::Run::Live<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace> = |run|::Run::initialize_zeroed::<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace>(move extent);
-                    mutable trace: |timings|::Trace;
-                    trace.enabled = req.timings;
-                    let code: i32 = blocks? run_source_in_slots(
-                        @mutable trace,
-                        inventory,
-                        req,
-                        |run|::Run::as_mut_slice::<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace>(@mutable storage)
-                    );
-                    match code == 0i32 {
-                        true -> |timings|::begin(@mutable trace, |timings|::Stage::ReleaseInput),
-                        false -> {}
-                    };
-                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace>(move storage);
-                    |vmem|::VirtualMemoryHost::deallocate(move ext);
-                    match code == 0i32 {
-                        true -> |timings|::finish(@trace, req),
-                        false -> {
-                            |process_exit|::ProcessExit::exit_process(code);
-                        }
-                    };
-                },
-                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(1);
+    transition |vm_pages|::allocate_zeroed::<SourceAnalyzeWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<SourceAnalyzeWorkspace> = move owned;
+            mutable trace: |timings|::Trace;
+            trace.enabled = req.timings;
+            let code: i32 = blocks? run_source_in_slots(@mutable trace, inventory, req, |vm_pages|::as_mut_slice::<SourceAnalyzeWorkspace>(@mutable storage));
+            match code == 0i32 {
+                true -> |timings|::begin(@mutable trace, |timings|::Stage::ReleaseInput),
+                false -> {}
+            };
+            |vm_pages|::release_plain::<SourceAnalyzeWorkspace>(move storage);
+            match code == 0i32 {
+                true -> |timings|::finish(@trace, req),
+                false -> {
+                    |process_exit|::ProcessExit::exit_process(code);
                 }
-            }
+            };
+        },
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            |process_exit|::ProcessExit::exit_process(1);
         }
     }
 }

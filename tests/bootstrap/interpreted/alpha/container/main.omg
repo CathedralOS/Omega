@@ -5,23 +5,20 @@ use {alpha_container_parser}/parser.omg as container_parser;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const INITIAL_BUF_CAP: u64 = 65536;
 const MAX_BUF_CAP: u64 = 67108864;
 
-domain<T> T::FileStorage;
-
 data PageBuffer [linear] {
-    storage: |run|::Run<u8 in FileStorage, u8> in |run|::Run::Live<u8 in FileStorage, u8>;
+    storage: |pages|::PageBuffer<u8>;
 }
 
 data BufferAllocResult {
@@ -42,7 +39,7 @@ data CliConfig {
     container_path: [u8; 4096];
     container_len: u64;
     has_format: bool8;
-    format: |container_parser|::ContainerFormat;
+    format_kind: u8;
     has_hole_off: bool8;
     hole_off: u64;
     has_hole_size: bool8;
@@ -56,16 +53,14 @@ data CliConfig {
     pristine_len: u64;
 }
 
-domain CliConfig::Storage;
-
 machine release_page_buffer(
     buffer: PageBuffer
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in FileStorage>(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    let { storage } = move buffer;
+    |pages|::release_plain::<u8>(move storage);
 }
 
 machine allocate_page_buffer(
@@ -78,12 +73,10 @@ machine allocate_page_buffer(
     transition rounded == 0u64 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let live: |run|::Run<u8 in FileStorage, u8> in |run|::Run::Live<u8 in FileStorage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in FileStorage>(move extent);
-                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move live } }
-                },
-                _ -> BufferAllocResult::Failed
+            transition |pages|::allocate_zeroed::<u8>(rounded) {
+                |pages|::ZeroedAllocation::Ready { storage } ->
+                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
+                |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
     }
@@ -112,7 +105,7 @@ machine transfer_page_prefix(
     used_len: u64
 ) -> bool8
     reaches none {
-    let source_slice: @[u8] = |run|::Run::as_slice::<u8 in FileStorage, u8>(@source_buffer.storage);
+    let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
         true -> {
             copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
@@ -144,7 +137,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in FileStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|pages|::as_mut_slice::<u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
@@ -166,7 +159,7 @@ machine read_file_chunk(
 ) -> |fs|::IoResult
     blocks?
     reaches |fs_auth|::FilesystemContentRead {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in FileStorage, u8>(@mutable buf.storage);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
     transition offset <= slice.length {
         false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> {
@@ -538,21 +531,21 @@ machine parse_cli(
                         match slice_eq(format_name, "pe") {
                             true -> {
                                 slots[0].has_format = true;
-                                slots[0].format = |container_parser|::ContainerFormat::Pe;
+                                slots[0].format_kind = 0u8;
                                 walk(slots, index +% 1u64)
                             },
                             false ->
                                 match slice_eq(format_name, "macho") {
                                     true -> {
                                         slots[0].has_format = true;
-                                        slots[0].format = |container_parser|::ContainerFormat::MachO;
+                                        slots[0].format_kind = 1u8;
                                         walk(slots, index +% 1u64)
                                     },
                                     false ->
                                         match slice_eq(format_name, "elf") {
                                             true -> {
                                                 slots[0].has_format = true;
-                                                slots[0].format = |container_parser|::ContainerFormat::Elf;
+                                                slots[0].format_kind = 2u8;
                                                 walk(slots, index +% 1u64)
                                             },
                                             false -> false
@@ -780,7 +773,7 @@ machine normalize_file(
         length: u64
     ) -> bool8
         reaches none {
-        let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in FileStorage, u8>(@mutable buf.storage);
+        let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
         let safe_len: u64 = match length <= slice.length {
             true -> length,
             false -> slice.length
@@ -796,7 +789,7 @@ machine normalize_file(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let slice: @[u8] = |run|::Run::as_slice::<u8 in FileStorage, u8>(@buf.storage);
+        let slice: @[u8] = |pages|::as_slice::<u8>(@buf.storage);
         let safe_len: u64 = match length <= slice.length {
             true -> length,
             false -> slice.length
@@ -841,9 +834,9 @@ machine invoke_validate(
     pristine_len: u64
 ) -> |container_parser|::CheckOutcome
     reaches none {
-    let c_slice: @[u8] = |run|::Run::as_slice::<u8 in FileStorage, u8>(@container_buf.storage);
-    let t_slice: @[u8] = |run|::Run::as_slice::<u8 in FileStorage, u8>(@tape_buf.storage);
-    let p_slice: @[u8] = |run|::Run::as_slice::<u8 in FileStorage, u8>(@pristine_buf.storage);
+    let c_slice: @[u8] = |pages|::as_slice::<u8>(@container_buf.storage);
+    let t_slice: @[u8] = |pages|::as_slice::<u8>(@tape_buf.storage);
+    let p_slice: @[u8] = |pages|::as_slice::<u8>(@pristine_buf.storage);
     let safe_c: u64 = match container_len <= c_slice.length {
         true -> container_len,
         false -> c_slice.length
@@ -856,9 +849,14 @@ machine invoke_validate(
         true -> pristine_len,
         false -> p_slice.length
     };
+    let format: |container_parser|::ContainerFormat = match cfg.format_kind {
+        0u8 -> |container_parser|::ContainerFormat::Pe,
+        1u8 -> |container_parser|::ContainerFormat::MachO,
+        _ -> |container_parser|::ContainerFormat::Elf
+    };
     |container_parser|::validate_container(
         @c_slice[0..safe_c],
-        cfg.format,
+        format,
         cfg.hole_off,
         cfg.hole_size,
         cfg.max_tape,
@@ -885,10 +883,10 @@ machine report_outcome(
             |console|::Console::write("container OK ");
             |console|::Console::write(path);
             |console|::Console::write(": valid ");
-            match cfg.format {
-                |container_parser|::ContainerFormat::Pe -> |console|::Console::write("pe"),
-                |container_parser|::ContainerFormat::MachO -> |console|::Console::write("macho"),
-                |container_parser|::ContainerFormat::Elf -> |console|::Console::write("elf")
+            match cfg.format_kind {
+                0u8 -> |console|::Console::write("pe"),
+                1u8 -> |console|::Console::write("macho"),
+                _ -> |console|::Console::write("elf")
             };
             match cfg.stamped {
                 false -> |console|::Console::write_line("; pristine hole is all-zero"),
@@ -1074,11 +1072,11 @@ machine run_parsed(
 }
 
 machine parse_into_storage(
-    storage: @mutable |run|::Run<CliConfig in CliConfig::Storage, CliConfig> in |run|::Run::Live<CliConfig in CliConfig::Storage, CliConfig>
+    storage: @mutable |pages|::PageBuffer<CliConfig>
 ) -> bool8
     terminates?
     reaches |proc_auth|::ProcessArguments {
-    let slots: @mutable [CliConfig] = |run|::Run::as_mut_slice::<CliConfig in CliConfig::Storage, CliConfig>(storage);
+    let slots: @mutable [CliConfig] = |pages|::as_mut_slice::<CliConfig>(storage);
     transition slots.length == 0u64 {
         true -> false,
         false -> parse_cli(slots)
@@ -1086,14 +1084,14 @@ machine parse_into_storage(
 }
 
 machine dispatch_from_storage(
-    storage: @|run|::Run<CliConfig in CliConfig::Storage, CliConfig> in |run|::Run::Live<CliConfig in CliConfig::Storage, CliConfig>
+    storage: @|pages|::PageBuffer<CliConfig>
 ) -> i32
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let slots: @[CliConfig] = |run|::Run::as_slice::<CliConfig in CliConfig::Storage, CliConfig>(storage);
+    let slots: @[CliConfig] = |pages|::as_slice::<CliConfig>(storage);
     transition slots.length == 0u64 {
         true -> 1,
         false -> blocks? run_parsed(@slots[0])
@@ -1101,7 +1099,7 @@ machine dispatch_from_storage(
 }
 
 machine run_with_cfg(
-    storage: @mutable |run|::Run<CliConfig in CliConfig::Storage, CliConfig> in |run|::Run::Live<CliConfig in CliConfig::Storage, CliConfig>
+    storage: @mutable |pages|::PageBuffer<CliConfig>
 ) -> i32
     blocks?
     terminates?
@@ -1123,20 +1121,13 @@ public machine main()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let cfg_size: u64 = size_of::<CliConfig>();
-    let cfg_cap: u64 = |vm|::page_round_up_4k(cfg_size);
-    transition cfg_cap == 0u64 || cfg_cap < cfg_size {
-        true -> |proc_exit|::ProcessExit::exit_process(1),
-        false ->
-            match |vm|::VirtualMemoryHost::try_allocate(cfg_cap) {
-                |vm|::VirtualMemoryResult::Failed { .. } -> |proc_exit|::ProcessExit::exit_process(1),
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<CliConfig in CliConfig::Storage, CliConfig> in |run|::Run::Live<CliConfig in CliConfig::Storage, CliConfig> = |run|::Run::initialize_zeroed::<CliConfig in CliConfig::Storage, CliConfig>(move extent);
-                    let exit_code: i32 = blocks? run_with_cfg(@mutable storage);
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<CliConfig in CliConfig::Storage, CliConfig>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    |proc_exit|::ProcessExit::exit_process(exit_code);
-                }
-            }
+    match |pages|::allocate_zeroed::<CliConfig>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(1),
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable cfg_storage: |pages|::PageBuffer<CliConfig> = move storage;
+            let exit_code: i32 = blocks? run_with_cfg(@mutable cfg_storage);
+            |pages|::release_plain::<CliConfig>(move cfg_storage);
+            |proc_exit|::ProcessExit::exit_process(exit_code);
+        }
     }
 }

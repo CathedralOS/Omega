@@ -148,17 +148,25 @@ pub(crate) fn boundary_call_write_effect_for_row(
     // receipts after Stage 05 claim publication. They consume only owned
     // runs/residents, have no service reach, and perform no caller-storage writes.
     let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
+        use language_core::sealed_intrinsics::CoreResidentOperation;
         matches!(
             decl.execution,
             terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
                 | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                 | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
-                | terminal_psi::CheckedBoundaryExecution::CoreResident(
-                    language_core::sealed_intrinsics::CoreResidentOperation::AdoptZeroed
-                        | language_core::sealed_intrinsics::CoreResidentOperation::RetirePlain,
-                )
                 | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
+                | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                    CoreResidentOperation::Initialize
+                        | CoreResidentOperation::InitializePinned
+                        | CoreResidentOperation::MoveOut
+                        | CoreResidentOperation::DestroyTake
+                        | CoreResidentOperation::StackBackingClose
+                        | CoreResidentOperation::AdoptZeroed
+                        | CoreResidentOperation::ZeroInitialize
+                        | CoreResidentOperation::RetirePlain
+                        | CoreResidentOperation::Relocate
+                )
         )
     });
     if is_pure_run_custody
@@ -167,8 +175,11 @@ pub(crate) fn boundary_call_write_effect_for_row(
             .iter()
             .zip(&declaration.structural_parameters)
             .all(|(argument, parameter)| {
-                argument.access == StructuralAccess::Owned
-                    && parameter.access == StructuralAccess::Owned
+                argument.access == parameter.access
+                    && matches!(
+                        argument.access,
+                        StructuralAccess::Owned | StructuralAccess::SharedBorrow
+                    )
             })
     {
         return ProviderWriteEffect::None;

@@ -3,19 +3,15 @@
 
 use {beta_ref_asm}/assembler.omg as asm;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg as fs;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const INITIAL_BUF_CAP: u64 = 65536;
 const MAX_BUF_CAP: u64 = 67108864;
-
-domain<T> T::ByteStorage;
-domain OutputArena::Storage;
 
 data OutputArena {
     bytes: [u8; 16777216];
@@ -23,7 +19,7 @@ data OutputArena {
 }
 
 data PageBuffer [linear] {
-    storage: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8>;
+    storage: |pages|::PageBuffer<u8>;
 }
 
 data BufferAllocResult {
@@ -42,8 +38,8 @@ machine release_page_buffer(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in ByteStorage>(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    let { storage } = move buffer;
+    |pages|::release_plain::<u8>(move storage);
 }
 
 machine allocate_page_buffer(
@@ -56,12 +52,10 @@ machine allocate_page_buffer(
     transition rounded == 0u64 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let live: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in ByteStorage>(move extent);
-                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move live } }
-                },
-                _ -> BufferAllocResult::Failed
+            transition |pages|::allocate_zeroed::<u8>(rounded) {
+                |pages|::ZeroedAllocation::Ready { storage } ->
+                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
+                |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
     }
@@ -90,7 +84,7 @@ machine transfer_page_prefix(
     used_len: u64
 ) -> bool8
     reaches none {
-    let source_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@source_buffer.storage);
+    let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
         true -> {
             copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
@@ -122,7 +116,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|pages|::as_mut_slice::<u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
@@ -143,7 +137,7 @@ machine read_stdin_chunk(
 ) -> |fs|::IoResult
     blocks?
     reaches |proc_auth|::StandardInput {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable buf.storage);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
     transition offset <= slice.length {
         false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? |console|::Console::read_stdin_bytes(@mutable slice[offset..slice.length])
@@ -243,7 +237,7 @@ machine run_assemble_with_arena(
     arena: @mutable OutputArena
 ) -> i32
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
-    let src_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@source_buf.storage);
+    let src_slice: @[u8] = |pages|::as_slice::<u8>(@source_buf.storage);
     let safe_src: u64 = match source_len <= src_slice.length {
         true -> source_len,
         false -> src_slice.length
@@ -273,10 +267,10 @@ machine run_assemble_with_arena(
 machine dispatch_with_arena(
     source_buf: @PageBuffer,
     source_len: u64,
-    storage: @mutable |run|::Run<OutputArena in OutputArena::Storage, OutputArena> in |run|::Run::Live<OutputArena in OutputArena::Storage, OutputArena>
+    storage: @mutable |pages|::PageBuffer<OutputArena>
 ) -> i32
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
-    let slots: @mutable [OutputArena] = |run|::Run::as_mut_slice::<OutputArena in OutputArena::Storage, OutputArena>(storage);
+    let slots: @mutable [OutputArena] = |pages|::as_mut_slice::<OutputArena>(storage);
     transition slots.length == 0u64 {
         true -> 1,
         false -> run_assemble_with_arena(source_buf, source_len, @mutable slots[0])
@@ -296,24 +290,17 @@ public machine main()
         },
         ReadBytesOutcome::Loaded { buffer as src_owned, length as src_len } -> {
             mutable src_buf: PageBuffer = move src_owned;
-            let arena_size: u64 = size_of::<OutputArena>();
-            let arena_cap: u64 = |vm|::page_round_up_4k(arena_size);
-            let inner: i32 = match arena_cap == 0u64 || arena_cap < arena_size {
-                true -> 1,
-                false ->
-                    match |vm|::VirtualMemoryHost::try_allocate(arena_cap) {
-                        |vm|::VirtualMemoryResult::Failed { .. } -> {
-                            |stderr|::ErrorConsole::write_line("beta_ref: failed to allocate output buffer");
-                            1
-                        },
-                        |vm|::VirtualMemoryResult::Ok { extent } -> {
-                            mutable arena_storage: |run|::Run<OutputArena in OutputArena::Storage, OutputArena> in |run|::Run::Live<OutputArena in OutputArena::Storage, OutputArena> = |run|::Run::initialize_zeroed::<OutputArena in OutputArena::Storage, OutputArena>(move extent);
-                            let res: i32 = dispatch_with_arena(@src_buf, src_len, @mutable arena_storage);
-                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<OutputArena in OutputArena::Storage, OutputArena>(move arena_storage);
-                            |vm|::VirtualMemoryHost::deallocate(move retired);
-                            res
-                        }
-                    }
+            let inner: i32 = match |pages|::allocate_zeroed::<OutputArena>(1u64) {
+                |pages|::ZeroedAllocation::Failed -> {
+                    |stderr|::ErrorConsole::write_line("beta_ref: failed to allocate output buffer");
+                    1
+                },
+                |pages|::ZeroedAllocation::Ready { storage } -> {
+                    mutable arena_storage: |pages|::PageBuffer<OutputArena> = move storage;
+                    let res: i32 = dispatch_with_arena(@src_buf, src_len, @mutable arena_storage);
+                    |pages|::release_plain::<OutputArena>(move arena_storage);
+                    res
+                }
             };
             release_page_buffer(move src_buf);
             inner

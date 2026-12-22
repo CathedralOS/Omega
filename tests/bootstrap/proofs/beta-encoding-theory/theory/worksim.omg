@@ -7,7 +7,6 @@ use identity.omg;
 use stepper.omg;
 use {proofs_support}/deep_stack.omg as stack_mod;
 use {proofs_support}/wire.omg as wire_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const SIM_MAX_TERMS: u64 = 131072;
@@ -222,7 +221,7 @@ public machine simulate_request_work(
         |stack_mod|::ByteArenaOutcome::Failed -> false,
         |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
             mutable sim_arena: |stack_mod|::ByteArena = move arena;
-            let simulator_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable sim_arena.storage);
+            let simulator_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable sim_arena.storage);
             mutable sim: SimLayout = layout_init;
             let ok: bool8 = run_sim(catalog, request, simulator_buffer, @mutable sim, out_work);
             |stack_mod|::release_byte_arena(move sim_arena);
@@ -1760,7 +1759,7 @@ machine run_worksim_group(
                 },
                 |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
                     mutable definitions_arena: |stack_mod|::ByteArena = move arena;
-                    let definitions_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable definitions_arena.storage);
+                    let definitions_slice: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable definitions_arena.storage);
                     mutable definitions_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                     |encoding|::emit_section_bytes(@catalog, definitions_slice, @mutable definitions_state);
                     let ok_group: bool8 = match !definitions_state.overflow && definitions_state.length <= definitions_slice.length {
@@ -1796,7 +1795,7 @@ machine run_worksim_group(
                     |stack_mod|::SecondaryByteArenaOutcome::Failed -> false,
                     |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
                         mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
-                        let stepper_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                        let stepper_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable secondary_arena.storage);
                         let ok: bool8 = with_req_arena(group_idx, catalog, definitions, stepper_buffer, layout_init);
                         |stack_mod|::release_secondary_byte_arena(move secondary_arena);
                         ok
@@ -1820,7 +1819,7 @@ machine run_worksim_group(
                 |stack_mod|::TertiaryByteArenaOutcome::Failed -> false,
                 |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
                     mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
-                    let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+                    let request_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable tertiary_arena.storage);
                     let ok: bool8 = verify_single_group(group_idx, catalog, definitions, stepper_buffer, request_buffer, layout_init);
                     |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);
                     ok

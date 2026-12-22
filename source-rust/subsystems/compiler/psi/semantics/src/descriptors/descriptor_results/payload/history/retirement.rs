@@ -375,28 +375,65 @@ pub(super) fn writes_incoming_bytes(
         })
 }
 
+fn provider_write_origins(
+    machine: &DescriptorMachine,
+    analysis: &mut DescriptorAnalysis<'_>,
+    position: DescriptorPosition,
+    query: &DescriptorContentsQuery,
+) -> Option<Vec<DescriptorSourceOrigin>> {
+    let prefix = if let Some(crossing) = query.steps.iter().rposition(|step| {
+        matches!(
+            step,
+            DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
+                | DescriptorContentsStep::Element { .. }
+        )
+    }) {
+        DescriptorContentsQuery {
+            root: query.root,
+            steps: query.steps[..crossing].to_vec(),
+        }
+    } else if matches!(
+        machine.place_definition(query.root),
+        Some(DescriptorDefinition::Arrival { access }) if *access != StructuralAccess::Owned
+    ) {
+        DescriptorContentsQuery {
+            root: query.root,
+            steps: Vec::new(),
+        }
+    } else {
+        return None;
+    };
+    let origins = analysis.symbolic_contents_origins(machine.id, position, &prefix)?;
+    (!origins.is_empty()).then_some(origins)
+}
+
 pub(super) fn writes_provider_referent(
     machine: &DescriptorMachine,
     analysis: &mut DescriptorAnalysis<'_>,
     position: DescriptorPosition,
     query: &DescriptorContentsQuery,
 ) -> bool {
-    let Some(crossing) = query.steps.iter().rposition(|step| {
-        *step == DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
-    }) else {
-        return false;
-    };
-    let prefix = DescriptorContentsQuery {
-        root: query.root,
-        steps: query.steps[..crossing].to_vec(),
-    };
-    let Some(origins) = analysis.symbolic_contents_origins(machine.id, position, &prefix) else {
-        return false;
-    };
-    !origins.is_empty()
-        && origins
+    provider_write_origins(machine, analysis, position, query).is_some_and(|origins| {
+        origins
             .iter()
             .all(|origin| matches!(origin, DescriptorSourceOrigin::Provider(_)))
+    })
+}
+
+pub(super) fn writes_provider_access_view(
+    machine: &DescriptorMachine,
+    analysis: &mut DescriptorAnalysis<'_>,
+    position: DescriptorPosition,
+    query: &DescriptorContentsQuery,
+) -> bool {
+    provider_write_origins(machine, analysis, position, query).is_some_and(|origins| {
+        origins.iter().all(|origin| {
+            matches!(
+                origin,
+                DescriptorSourceOrigin::Provider(provider) if provider.is_access_view
+            )
+        })
+    })
 }
 
 pub(super) fn retain_private_grants(
@@ -418,6 +455,7 @@ pub(super) fn retain_private_grants(
 
 pub(super) enum GrantSource {
     Store,
+    ProviderAccessViewStore,
     UnknownCall,
 }
 
@@ -442,19 +480,30 @@ pub(super) fn filter_private_grants(
             .is_some_and(DescriptorDefinition::has_independent_storage);
         // An unknown call can change external storage, including referents
         // of a private descriptor. Only a wholly owned, unexposed image
-        // has no such dependencies. Never use this for an actual store.
+        // has no such dependencies. A write through a checked external
+        // provider access view (`CoreResident::Borrow*`, `CoreEach::Borrow*`,
+        // `RunSlice`, `AccessView`, `LeaseGetMutable`) writes resident or
+        // paused storage rather than any local's inline fields, so wholly
+        // owned local values in typed memory without native write reach also
+        // keep their inline and erased-field memberships.
         let storage = &machine.private_storage;
-        let owned = matches!(source, GrantSource::UnknownCall)
-            && independent
-            && storage.typed_memory
-            && storage.no_native_write_reach
-            && storage.unexposed_locals.binary_search(root).is_ok()
-            && crate::descriptor_results::plain_owned_shape_indexed(
-                type_index.get_or_insert_with(|| {
-                    crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
-                }),
-                contract.carrier,
-            );
+        let owned = match source {
+            GrantSource::UnknownCall => {
+                independent
+                    && storage.typed_memory
+                    && storage.no_native_write_reach
+                    && storage.unexposed_locals.binary_search(root).is_ok()
+            }
+            GrantSource::ProviderAccessViewStore => {
+                independent && storage.typed_memory && storage.no_native_write_reach
+            }
+            GrantSource::Store => false,
+        } && crate::descriptor_results::plain_owned_shape_indexed(
+            type_index.get_or_insert_with(|| {
+                crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
+            }),
+            contract.carrier,
+        );
         let private = owned || (independent && !content_independent.is_empty() && unexposed(*root));
         if !private {
             let contract = Arc::make_mut(contract);
@@ -481,7 +530,14 @@ pub(super) fn filter_private_grants(
         });
         let keep_projection = |row: &terminal_psi::StructuralPathQualification| {
             keep(&row.domain)
-                && crate::canonical_inline_region(&*index, carrier, &row.path).is_some()
+                && (crate::canonical_inline_region(&*index, carrier, &row.path).is_some()
+                    || crate::descriptors::descriptor_results::invocation::erased_argument_runtime_prefix(
+                        index, carrier, &row.path,
+                    )
+                    .is_some_and(|prefix| {
+                        prefix.is_empty()
+                            || crate::canonical_inline_region(&*index, carrier, prefix).is_some()
+                    }))
         };
         if contract.scalar_observations.is_empty()
             && contract.qualifications.iter().all(keep)

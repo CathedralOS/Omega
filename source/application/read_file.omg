@@ -2,18 +2,15 @@
 // consumer releases it. Only the prefix ending at EOF is part of the input.
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/filesystem/filesystem.omg as fs;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 
-public domain<T> T::Placement;
-
 public data Buffer [linear] {
-    storage: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8>;
+    storage: |vm_pages|::PageBuffer<u8>;
 }
 
 public data Result {
@@ -22,14 +19,29 @@ public data Result {
     case OutOfMemory;
 }
 
+public machine as_slice<'view>(
+    buffer: @'view Buffer
+) -> @'view [u8]
+    reaches none
+    ensures result.length == buffer.storage.count {
+    |vm_pages|::as_slice::<u8>(@buffer.storage)
+}
+
+public machine as_mut_slice<'view>(
+    buffer: @'view mutable Buffer
+) -> @'view mutable [u8]
+    reaches none
+    ensures result.length == buffer.storage.count {
+    |vm_pages|::as_mut_slice::<u8>(@mutable buffer.storage)
+}
+
 public machine release(
     buffer: Buffer
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in Placement>(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |vm_pages|::release_plain::<u8>(move buffer.storage);
 }
 
 machine copy_prefix(
@@ -61,12 +73,9 @@ public machine allocate(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |vm|::VirtualMemoryHost::try_allocate(size) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            let live: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
-            Allocation::Ready { buffer: Buffer { storage: move live } }
-        },
-        _ -> Allocation::Failed
+    transition |vm_pages|::allocate_bytes(size) {
+        |vm_pages|::ZeroedAllocation::Ready { storage } -> Allocation::Ready { buffer: Buffer { storage: move storage } },
+        |vm_pages|::ZeroedAllocation::Failed -> Allocation::Failed
     }
 }
 
@@ -129,7 +138,7 @@ machine transfer(
     dst: @mutable [u8],
     old: @Buffer
 ) -> bool8 {
-    let src: @[u8] = |run|::Run::as_slice::<u8 in Placement, u8>(@old.storage);
+    let src: @[u8] = as_slice(old);
     transition src.length < dst.length {
         true -> {
             copy_prefix(dst, src, 0);
@@ -160,7 +169,7 @@ machine grow(
                 },
                 Allocation::Ready { buffer as fresh } -> {
                     mutable larger: Buffer = move fresh;
-                    let copied: bool8 = transfer(|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage), @buffer);
+                    let copied: bool8 = transfer(as_mut_slice(@mutable larger), @buffer);
                     release(move buffer);
                     transition copied {
                         true -> Allocation::Ready { buffer: move larger },
@@ -198,7 +207,7 @@ machine read_stdin_to_end(
     crashes? Trap
     crashes? Abort {
     mutable buffer: Buffer = move owned;
-    let output: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.storage);
+    let output: @mutable [u8] = as_mut_slice(@mutable buffer);
     let capacity: u64 = output.length;
     transition {
         filled >= capacity -> {
@@ -243,7 +252,7 @@ public machine read_to_end(
     crashes? Abort {
     mutable buffer: Buffer = move owned;
     let capacity: u64 = buffer.storage.count;
-    let got: |fs|::IoResult = blocks? fill(file, |run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.storage), start, stop);
+    let got: |fs|::IoResult = blocks? fill(file, as_mut_slice(@mutable buffer), start, stop);
     transition got {
         |fs|::IoResult::Error { kind } -> {
             release(move buffer);

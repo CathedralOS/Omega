@@ -1,0 +1,17 @@
+public domain StripWorkerSlot::StripSlotMemory;
+
+public data StripWorkerSlot {
+    in_buf: [u8; 1048576];
+    out_buf: [u8; 1048576];
+    scr_buf: [u8; 262144];
+    in_len: u64;
+    out_cap: u64;
+    worker_id: u64;
+    worker_count: u64;
+    strip_start: u64;
+    strip_count: u64;
+    job_kind: u64;
+    params: [u64; 16];
+    result_len: u64;
+    status: u64;
+}

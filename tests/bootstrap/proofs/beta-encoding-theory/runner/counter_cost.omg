@@ -8,7 +8,6 @@ use {proofs_support}/derivation_gate.omg;
 use {proofs_support}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
 use {system}/time/time_host.omg;
@@ -196,10 +195,10 @@ public machine run_counter_cost(
         match prep {
             |runner_gate|::PreparedGateDynamic::Failed -> 1,
             |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
-                let eval_raw: @[u8] = |memory_run|::Run::as_slice::<u8 in |deep_stack|::ArenaMemory, u8>(@eval_path.arena.storage);
-                let chk_raw: @[u8] = |memory_run|::Run::as_slice::<u8 in |deep_stack|::ArenaMemory, u8>(@checker.arena.storage);
-                let defs_raw: @[u8] = |memory_run|::Run::as_slice::<u8 in |deep_stack|::ArenaMemory, u8>(@definitions.arena.storage);
-                let src_raw: @[u8] = |memory_run|::Run::as_slice::<u8 in |deep_stack|::ArenaMemory, u8>(@src_buffer.arena.storage);
+                let eval_raw: @[u8] = |deep_stack|::storage_slice(@eval_path.arena.storage);
+                let chk_raw: @[u8] = |deep_stack|::storage_slice(@checker.arena.storage);
+                let defs_raw: @[u8] = |deep_stack|::storage_slice(@definitions.arena.storage);
+                let src_raw: @[u8] = |deep_stack|::storage_slice(@src_buffer.arena.storage);
                 transition eval_path.length <= eval_raw.length && checker.length <= chk_raw.length && definitions.length <= defs_raw.length && definitions.length <= 0xFFFFFFFFu64
                         && src_buffer.length >= 1 && src_buffer.length < 0xFFFFFFFFFFFFFFFFu64 && src_buffer.length <= src_raw.length {
                     false -> 1,
@@ -270,7 +269,7 @@ public machine run_counter_cost(
                     |deep_stack|::SecondaryByteArenaOutcome::Failed -> false,
                     |deep_stack|::SecondaryByteArenaOutcome::Ok { arena } -> {
                         mutable secondary_arena: |deep_stack|::SecondaryByteArena = move arena;
-                        let dag_buffer: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |deep_stack|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                        let dag_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable secondary_arena.storage);
                         let est_req: u64 = compute_request_estimate(definitions.length, layout);
                         let ok_constructed: bool8 = match est_req >= 1 {
                             false -> false,
@@ -300,7 +299,7 @@ public machine run_counter_cost(
             |deep_stack|::TertiaryByteArenaOutcome::Failed -> false,
             |deep_stack|::TertiaryByteArenaOutcome::Ok { arena as request_arena } -> {
                 mutable tertiary_arena: |deep_stack|::TertiaryByteArena = move request_arena;
-                let request_buffer: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |deep_stack|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+                let request_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable tertiary_arena.storage);
                 let full_metrics: DagMetrics = build_shared_request(definitions, count, layout, dag_buffer, request_buffer);
                 |deep_stack|::release_tertiary_byte_arena(move tertiary_arena);
                 transition full_metrics.ok {
@@ -348,7 +347,7 @@ public machine run_counter_cost(
                     |deep_stack|::SecondaryByteArenaOutcome::Failed -> false,
                     |deep_stack|::SecondaryByteArenaOutcome::Ok { arena } -> {
                         mutable secondary_arena: |deep_stack|::SecondaryByteArena = move arena;
-                        let dag_buffer: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |deep_stack|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                        let dag_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable secondary_arena.storage);
                         let est_req: u64 = compute_request_estimate(definitions.length, layout);
                         let ok_run: bool8 = match est_req >= 1 {
                             false -> false,
@@ -382,7 +381,7 @@ public machine run_counter_cost(
             |deep_stack|::TertiaryByteArenaOutcome::Failed -> false,
             |deep_stack|::TertiaryByteArenaOutcome::Ok { arena as request_arena } -> {
                 mutable tertiary_arena: |deep_stack|::TertiaryByteArena = move request_arena;
-                let request_buffer: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |deep_stack|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+                let request_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable tertiary_arena.storage);
                 let ok_run: bool8 = blocks? evaluate_count_with_arenas(eval_path, checker, definitions, count, also_corrupt, layout, dag_buffer, request_buffer);
                 |deep_stack|::release_tertiary_byte_arena(move tertiary_arena);
                 ok_run

@@ -230,17 +230,16 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
 }
 "#).unwrap();
-    fs::write(project.join("main.omg"), r#"use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
+    fs::write(
+        project.join("main.omg"),
+        r#"use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
 
-domain<T> T::Placement;
-
 data Buffer [linear] {
-    storage: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8>;
+    storage: |pages|::PageBuffer<u8>;
     count: u64;
 }
 data Result {
@@ -250,12 +249,11 @@ data Result {
 machine allocate() -> Result
     reaches |vm|::OsPageMemory
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            let live: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
-            Result::Present { buffer: Buffer { storage: move live, count: 4096u64 } }
+    transition |pages|::allocate_bytes(4096u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            Result::Present { buffer: Buffer { storage: move storage, count: 4096u64 } }
         },
-        |vm|::VirtualMemoryResult::Failed { .. } -> (Result::Failed)
+        |pages|::ZeroedAllocation::Failed -> (Result::Failed)
     }
 }
 machine touch(bytes: @mutable [u8]) {
@@ -267,11 +265,10 @@ machine touch(bytes: @mutable [u8]) {
 machine release(buffer: Buffer)
     reaches |vm|::OsPageMemory
 {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move buffer.storage);
 }
 machine transfer(dst: @mutable [u8], src: @Buffer) -> bool8 {
-    let view: @[u8] = |run|::Run::as_slice(@src.storage);
+    let view: @[u8] = |pages|::as_slice(@src.storage);
     transition view.length > 0u64 && dst.length > 0u64 {
         true -> { dst[0u64] = view[0u64]; (true) },
         _ -> (false)
@@ -283,8 +280,8 @@ machine grow(buffer: Buffer) -> bool8
     transition allocate() {
         Result::Present { buffer as replacement } -> {
             mutable larger: Buffer = move replacement;
-            touch(|run|::Run::as_mut_slice(@mutable larger.storage));
-            let copied: bool8 = transfer(|run|::Run::as_mut_slice(@mutable larger.storage), @buffer);
+            touch(|pages|::as_mut_slice(@mutable larger.storage));
+            let copied: bool8 = transfer(|pages|::as_mut_slice(@mutable larger.storage), @buffer);
             release(move buffer);
             release(move larger);
             (copied)
@@ -310,7 +307,9 @@ machine entry_start()
         Result::Failed -> {}
     }
 }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let saved = project.join("run-field.psi");
     let emit = || {
         Command::new(omega_bin())
@@ -401,13 +400,14 @@ fn vm_run_slice_retire_positive_and_negative_twins() {
     fs::create_dir(&app_dir).unwrap();
     fs::write(
         app_dir.join("main.omg"),
-        r#"use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+        r#"use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {system}/console/console.omg;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {omega}/language/core/authority/process_authority.omg as process;
 
-public domain<T> T::PagePlacement;
+// Marker for wrapped test transformation below.
 
 machine check_zeroed(bytes: @[u8], i: u64, n: u64) -> bool8
 requires n <= bytes.length, i <= n
@@ -474,7 +474,7 @@ public machine main()
 reaches |vm|::OsPageMemory, |process|::StandardOutput
 crashes? Trap {
     transition |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> drop_unexpected_ok(move extent),
+        |vm|::VirtualMemoryResult::Ok { mapping } -> drop_unexpected_ok(move mapping),
         |vm|::VirtualMemoryResult::Failed { code } -> drop_failed(code)
     }
 
@@ -484,58 +484,61 @@ crashes? Trap {
         alloc_real(true);
     }
 
-    machine drop_unexpected_ok(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    machine drop_unexpected_ok(
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
+    )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
-        |vm|::VirtualMemoryHost::deallocate(move storage);
+        |vm|::deallocate_zeroed(move storage);
         alloc_real(false);
     }
 
     machine alloc_real(zero_refused: bool8)
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
-        let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |vm|::allocate(8192u64);
-        run_with_storage(move storage, zero_refused);
+        transition |pages|::allocate_bytes(8192u64) {
+            |pages|::ZeroedAllocation::Ready { storage } -> run_with_storage(move storage, zero_refused),
+            |pages|::ZeroedAllocation::Failed -> fail()
+        }
     }
 
     machine run_with_storage(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        storage: |pages|::PageBuffer<u8>,
         zero_refused: bool8
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
-        transition storage.length >= 8192u64 {
+        transition storage.byte_length >= 8192u64 {
             true -> exercise(move storage, zero_refused),
             false -> drop_and_fail(move storage)
         }
     }
 
-    machine drop_and_fail(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    machine drop_and_fail(storage: |pages|::PageBuffer<u8>)
     reaches |vm|::OsPageMemory crashes? Trap {
-        |vm|::VirtualMemoryHost::deallocate(move storage);
+        |pages|::release_plain::<u8>(move storage);
         fail();
     }
 
     machine exercise(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        storage: |pages|::PageBuffer<u8>,
         zero_refused: bool8
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
-        let orig_len: u64 = storage.length;
-        mutable byte_run: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
-            |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
-        let ro_init: @[u8] = |run|::Run::as_slice(@byte_run);
-        let len_ok: bool8 = ro_init.length == byte_run.count && ro_init.length == orig_len;
+        mutable byte_run: |pages|::PageBuffer<u8> = move storage;
+        let orig_len: u64 = byte_run.count;
+        let ro_init: @[u8] = |pages|::as_slice(@byte_run);
+        let len_ok: bool8 = ro_init.length == byte_run.count && orig_len == byte_run.byte_length;
         let zero_ok: bool8 = check_zeroed(ro_init, 0u64, orig_len);
-        let rw: @mutable [u8] = |run|::Run::as_mut_slice(@mutable byte_run);
+        let rw: @mutable [u8] = |pages|::as_mut_slice(@mutable byte_run);
         fill_pattern(rw, 0u64, orig_len);
-        let ro_after: @[u8] = |run|::Run::as_slice(@byte_run);
+        let ro_after: @[u8] = |pages|::as_slice(@byte_run);
         let first_ok: bool8 = ro_after.length > 0u64 && ro_after[0u64] == 3u8;
         let pat_ok: bool8 = verify_pattern(ro_after, 0u64, orig_len);
 
-        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |run|::Run::retire_byte_run(move byte_run);
+        let retired: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
+            |pages|::into_backing_plain::<u8>(move byte_run);
         let retire_ok: bool8 = retired.length == orig_len;
         |vm|::VirtualMemoryHost::deallocate(move retired);
 
@@ -618,41 +621,39 @@ machine build(plan: @mutable BuildPlan) {
         }
     }
 
-    // The call result has an owned Run and a borrowed byte field.
-    // Reading the Run directly needs its projected origin. Releasing
-    // the borrowed sibling must leave the Run claim intact for retire.
+    // The call result has an owned PageBuffer and a borrowed byte field.
+    // Reading the PageBuffer directly needs its projected origin. Releasing
+    // the borrowed sibling must leave the custody claim intact for retire.
     let main = app_dir.join("main.omg");
     let wrapped = fs::read_to_string(&main)
         .unwrap()
         .replace(
-            "public domain<T> T::PagePlacement;",
-            r#"public domain<T> T::PagePlacement;
-
-public data Wrapped<'a> [linear] {
+            "// Marker for wrapped test transformation below.",
+            r#"public data Wrapped<'a> [linear] {
     tag: @'a [u8];
-    payload: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8>;
+    payload: |pages|::PageBuffer<u8>;
 }
 
 machine wrap<'a>(
     tag: @'a [u8],
-    payload: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8>
+    payload: |pages|::PageBuffer<u8>
 ) -> Wrapped<'a> reaches none {
     Wrapped { tag: tag, payload: move payload }
 }"#,
         )
         .replace(
-            "let ro_after: @[u8] = |run|::Run::as_slice(@byte_run);",
+            "let ro_after: @[u8] = |pages|::as_slice(@byte_run);",
             r#"let marker: [u8; 2] = [17u8, 18u8];
         let wrapped: Wrapped = wrap(@marker[..], move byte_run);
-        let ro_after: @[u8] = |run|::Run::as_slice(@wrapped.payload);"#,
+        let ro_after: @[u8] = |pages|::as_slice(@wrapped.payload);"#,
         )
         .replace(
             "verify_pattern(ro_after, 0u64, orig_len)",
             "ro_after.length == orig_len && verify_pattern(ro_after, 0u64, ro_after.length)",
         )
         .replace(
-            "retire_byte_run(move byte_run)",
-            "retire_byte_run(move wrapped.payload)",
+            "into_backing_plain::<u8>(move byte_run)",
+            "into_backing_plain::<u8>(move wrapped.payload)",
         );
     assert!(wrapped.contains("as_slice(@wrapped.payload)"));
     fs::write(main, wrapped).unwrap();
@@ -671,23 +672,23 @@ machine wrap<'a>(
     assert_eq!(native.stdout, b"VM_RUN_OK\n");
     assert_eq!(psi.stderr, native.stderr);
 
-    // Negative twin 1: non-u8 element type rejected for initialize_zeroed_bytes.
+    // Negative twin 1: non-u8 element type rejected for allocate_bytes.
     let neg_non_u8 = scratch.path().join("neg_non_u8");
     fs::create_dir(&neg_non_u8).unwrap();
     fs::write(
         neg_non_u8.join("main.omg"),
-        r#"use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+        r#"use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public domain<T> T::PagePlacement;
-
 public machine main() reaches |vm|::OsPageMemory crashes? Trap {
-    let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |vm|::allocate(4096u64);
-    let r: |run|::Run<u32 in PagePlacement, u32> in |run|::Run::Live<u32 in PagePlacement, u32> =
-        |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
-    let _s: @[u32] = |run|::Run::as_slice(@r);
+    transition |pages|::allocate_bytes(4096u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            let r: |pages|::PageBuffer<u32> = move storage;
+            let _s: @[u32] = |pages|::as_slice(@r);
+            |pages|::release_plain::<u32>(move r);
+        },
+        |pages|::ZeroedAllocation::Failed -> {}
+    }
 }
 "#,
     )
@@ -721,27 +722,27 @@ machine build(plan: @mutable BuildPlan) {
         .unwrap();
     assert!(
         !neg1.status.success(),
-        "non-u8 initialize_zeroed_bytes must be refused"
+        "non-u8 allocate_bytes must be refused"
     );
 
-    // Negative twin 2: dropping / not deallocating retired Extent must be refused cleanly.
+    // Negative twin 2: dropping / not deallocating retired AcquiredRegion must be refused cleanly.
     let neg_leak = scratch.path().join("neg_leak");
     fs::create_dir(&neg_leak).unwrap();
     fs::write(
         neg_leak.join("main.omg"),
-        r#"use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+        r#"use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public domain<T> T::PagePlacement;
-
 public machine main() reaches |vm|::OsPageMemory crashes? Trap {
-    let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |vm|::allocate(4096u64);
-    let r: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
-        |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
-    let _leaked: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::Run::retire_byte_run(move r);
+    transition |pages|::allocate_bytes(4096u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            let _leaked: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
+                |pages|::into_backing_plain::<u8>(move storage);
+        },
+        |pages|::ZeroedAllocation::Failed -> {}
+    }
 }
 "#,
     )
@@ -772,30 +773,26 @@ machine build(plan: @mutable BuildPlan) {
         .unwrap();
     assert!(
         !neg2.status.success(),
-        "discarding linear retired Extent must be refused"
+        "discarding linear retired AcquiredRegion must be refused"
     );
 
-    // Negative twin 3: writing through shared @[u8] from Run::as_slice must be refused.
+    // Negative twin 3: writing through shared @[u8] from pages::as_slice must be refused.
     let neg_ro_write = scratch.path().join("neg_ro_write");
     fs::create_dir(&neg_ro_write).unwrap();
     fs::write(
         neg_ro_write.join("main.omg"),
-        r#"use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+        r#"use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public domain<T> T::PagePlacement;
-
 public machine main() reaches |vm|::OsPageMemory crashes? Trap {
-    let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |vm|::allocate(4096u64);
-    let r: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
-        |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
-    let ro: @[u8] = |run|::Run::as_slice(@r);
-    ro[0] = 7u8;
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::Run::retire_byte_run(move r);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    transition |pages|::allocate_bytes(4096u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            let ro: @[u8] = |pages|::as_slice(@storage);
+            ro[0] = 7u8;
+            |pages|::release_plain::<u8>(move storage);
+        },
+        |pages|::ZeroedAllocation::Failed -> {}
+    }
 }
 "#,
     )
@@ -829,7 +826,7 @@ machine build(plan: @mutable BuildPlan) {
         .unwrap();
     assert!(
         !neg3.status.success(),
-        "writing through shared Run::as_slice must be refused"
+        "writing through shared pages::as_slice must be refused"
     );
 }
 
@@ -1781,12 +1778,11 @@ fn zeroed_run_in_place_initialization_and_plain_retirement_agree_across_psi_and_
     fs::write(
         app_dir.join("main.omg"),
         r#"use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {system}/console/console.omg as console;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-public domain<T> T::PagePlacement;
 
 public data Mode [copy] {
     case Idle;
@@ -1806,9 +1802,9 @@ machine fail() reaches none crashes Trap ensures false {
 public machine main()
 reaches |vm|::OsPageMemory, |process|::StandardOutput
 crashes? Trap crashes? Abort {
-    transition |vm|::VirtualMemoryHost::try_allocate(65536u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> with_big(move extent),
-        |vm|::VirtualMemoryResult::Failed { code } -> fail_code(code)
+    transition |pages|::allocate_zeroed::<BigState>(1u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> with_big(move storage),
+        |pages|::ZeroedAllocation::Failed -> fail()
     }
 
     machine fail_code(_code: i32) reaches none crashes? Trap {
@@ -1816,40 +1812,43 @@ crashes? Trap crashes? Abort {
     }
 
     machine with_big(
-        big_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        big_buf: |pages|::PageBuffer<BigState>
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap crashes? Abort {
-        let big_len: u64 = big_ext.length;
-        mutable big_run: |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState> =
-            |run|::Run::initialize_zeroed::<BigState in PagePlacement, BigState>(move big_ext);
+        mutable big_run: |pages|::PageBuffer<BigState> = move big_buf;
+        let big_len: u64 = big_run.byte_length;
         let fit_ok: bool8 = check_big(@big_run);
         let mut_ok: bool8 = mutate_and_verify(@mutable big_run);
-        let retired_big: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |run|::Run::retire_plain::<BigState in PagePlacement, BigState>(move big_run);
+        let retired_big: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
+            |pages|::into_backing_plain::<BigState>(move big_run);
         let big_retire_ok: bool8 = retired_big.length == big_len;
         |vm|::VirtualMemoryHost::deallocate(move retired_big);
 
-        // Undersized 4 KiB extent cannot hold a >32 KiB BigState -> count == 0.
+        // Undersized 4 KiB mapping cannot hold a >32 KiB BigState -> Rejected.
         transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-            |vm|::VirtualMemoryResult::Ok { extent } ->
-                with_small(move extent, fit_ok && mut_ok && big_retire_ok),
+            |vm|::VirtualMemoryResult::Ok { mapping } ->
+                with_small(|vm|::forget_zeroed(move mapping), fit_ok && mut_ok && big_retire_ok),
             |vm|::VirtualMemoryResult::Failed { code } -> fail_code(code)
         }
     }
 
     machine with_small(
-        small_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        small_ext: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>,
         prior_ok: bool8
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap crashes? Abort {
-        let small_run: |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState> =
-            |run|::Run::initialize_zeroed::<BigState in PagePlacement, BigState>(move small_ext);
-        let small_ok: bool8 = small_run.count == 0u64;
-        let retired_small: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |run|::Run::retire_plain::<BigState in PagePlacement, BigState>(move small_run);
-        |vm|::VirtualMemoryHost::deallocate(move retired_small);
+        let small_ok: bool8 = match |pages|::zero_initialize_mapping::<BigState>(move small_ext, 1u64) {
+            |pages|::UnknownInitOutcome::Rejected { storage } -> {
+                |vm|::VirtualMemoryHost::deallocate(move storage);
+                true
+            },
+            |pages|::UnknownInitOutcome::Ready { storage } -> {
+                |pages|::release_plain::<BigState>(move storage);
+                false
+            }
+        };
 
         transition prior_ok && small_ok {
             true -> ok(),
@@ -1858,9 +1857,9 @@ crashes? Trap crashes? Abort {
     }
 
     machine check_big(
-        r: @|run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState>
+        r: @|pages|::PageBuffer<BigState>
     ) -> bool8 reaches none {
-        let ro0: @[BigState] = |run|::Run::as_slice(r);
+        let ro0: @[BigState] = |pages|::as_slice(r);
         transition ro0.length == 1u64 {
             true -> verify_zeroed(ro0),
             false -> (false)
@@ -1874,9 +1873,9 @@ crashes? Trap crashes? Abort {
     }
 
     machine mutate_and_verify(
-        r: @mutable |run|::Run<BigState in PagePlacement, BigState> in |run|::Run::Live<BigState in PagePlacement, BigState>
+        r: @mutable |pages|::PageBuffer<BigState>
     ) -> bool8 reaches none {
-        let rw: @mutable [BigState] = |run|::Run::as_mut_slice(r);
+        let rw: @mutable [BigState] = |pages|::as_mut_slice(r);
         transition rw.length == 1u64 {
             true -> exercise_mut(rw),
             false -> (false)
@@ -1987,37 +1986,22 @@ machine build(plan: @mutable BuildPlan) {
 #[test]
 fn zeroed_run_checks_element_multiplicity_before_publication() {
     let scratch = TemporaryDirectory::create("omega_zeroed_run_elements", false).unwrap();
-    // Negative twin: linear element type must be refused by Run::initialize_zeroed.
+    // Negative twin: linear element type must be refused by pages::allocate_zeroed / adopt_zeroed.
     let neg_lin = scratch.path().join("neg_linear");
     fs::create_dir(&neg_lin).unwrap();
     fs::write(
         neg_lin.join("main.omg"),
-        r#"use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+        r#"use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-public domain<T> T::PagePlacement;
 
 public data Ticket [linear] {
     id: u64;
 }
 
 public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> use_storage(move extent),
-        |vm|::VirtualMemoryResult::Failed { code } -> drop_code(code)
-    }
-
-    machine drop_code(_code: i32) reaches none {}
-
-    machine use_storage(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    ) reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
-        let r: |run|::Run<Ticket in PagePlacement, Ticket> in |run|::Run::Live<Ticket in PagePlacement, Ticket> =
-            |run|::Run::initialize_zeroed::<Ticket in PagePlacement, Ticket>(move storage);
-        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |run|::Run::retire_plain::<Ticket in PagePlacement, Ticket>(move r);
-        |vm|::VirtualMemoryHost::deallocate(move retired);
+    transition |pages|::allocate_zeroed::<Ticket>(1u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> |pages|::release_plain::<Ticket>(move storage),
+        |pages|::ZeroedAllocation::Failed -> {}
     }
 }
 "#,
@@ -2055,12 +2039,11 @@ machine build(plan: @mutable BuildPlan) {
     let neg = check(&neg_lin);
     assert!(
         !neg.status.success(),
-        "linear element type must be refused by Run::initialize_zeroed / Run::retire_plain"
+        "linear element type must be refused by adopt_zeroed / retire_plain"
     );
     assert!(
-        show(&neg).contains(
-            "Run::initialize_zeroed requires a plain non-linear element type without cleanup"
-        ),
+        show(&neg)
+            .contains("core memory zero-initialization requires a plain zero-valid Value type"),
         "{}",
         show(&neg)
     );
@@ -2083,17 +2066,14 @@ machine build(plan: @mutable BuildPlan) {
     let source = fs::read_to_string(plain.join("main.omg")).unwrap();
     let changed = source
         .replace(
-            "public domain<T> T::PagePlacement;",
-            "public domain<T> T::PagePlacement;\npublic domain<T> T::OtherPlacement;",
+            "public data Ticket {\n    id: u64;\n}",
+            "public data Ticket {\n    id: u64;\n}\npublic data OtherTicket {\n    id: u64;\n}",
         )
-        .replace(
-            "::retire_plain::<Ticket in PagePlacement",
-            "::retire_plain::<Ticket in OtherPlacement",
-        );
+        .replace("release_plain::<Ticket>", "release_plain::<OtherTicket>");
     fs::write(mismatch.join("main.omg"), changed).unwrap();
     let mismatched = check(&mismatch);
     assert!(
         !mismatched.status.success(),
-        "retirement must preserve placement"
+        "retirement must preserve element type"
     );
 }

@@ -10,8 +10,6 @@ use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_source}/format/format.omg as fmt;
 use {omega_source}/format/printer.omg as pr;
@@ -22,13 +20,12 @@ use {system}/arguments/arguments.omg as argv;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const OUT_BUF_BYTES: u64 = 4194304u64;
 const MAX_PENDING_DIRS: u64 = 2048u64;
 const MAX_PENDING_DIR_BYTES: u64 = 524288u64;
-
-public domain FormatScratch::FormatMemory;
 
 public data FormatScratch {
     parsed_text: |syntax|::ParsedText;
@@ -364,7 +361,7 @@ machine format_stdin(
             (false)
         },
         |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let storage: @[u8] = |input|::as_slice(@buffer);
             let success: bool8 = match length <= storage.length {
                 true -> format_stdin_bytes(@storage[..length], check, scratch),
                 false -> false
@@ -397,7 +394,7 @@ machine format_single_file(
             PathFormatStatus::Error
         },
         |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let storage: @[u8] = |input|::as_slice(@buffer);
             let status: PathFormatStatus = match length <= storage.length {
                 true -> blocks? format_source_bytes(path, @storage[0u64..length], check, scratch, any_changed),
                 false -> {
@@ -756,36 +753,21 @@ public machine run_format(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let raw_size: u64 = size_of::<FormatScratch>();
-    let alloc_bytes: u64 = |vm|::page_round_up_4k(raw_size);
-    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("omega: failed to size formatter workspace");
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<FormatScratch in FormatScratch::FormatMemory, FormatScratch> in |run|::Run::Live<FormatScratch in FormatScratch::FormatMemory, FormatScratch> = |run|::Run::initialize_zeroed::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(move extent);
-                    let ok: bool8 = blocks? format_in_scratch_slots(
-                        request,
-                        check,
-                        |run|::Run::as_mut_slice::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(@mutable storage)
-                    );
-                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move ext);
-                    match ok {
-                        true -> {},
-                        false -> {
-                            |process_exit|::ProcessExit::exit_process(1);
-                        }
-                    };
-                },
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+    transition |vm_pages|::allocate_zeroed::<FormatScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<FormatScratch> = move owned;
+            let ok: bool8 = blocks? format_in_scratch_slots(request, check, |vm_pages|::as_mut_slice::<FormatScratch>(@mutable storage));
+            |vm_pages|::release_plain::<FormatScratch>(move storage);
+            match ok {
+                true -> {},
+                false -> {
                     |process_exit|::ProcessExit::exit_process(1);
                 }
-            }
+            };
+        },
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |process_exit|::ProcessExit::exit_process(1);
         }
     }
 }

@@ -20,8 +20,6 @@ use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
 use {omega_package_manager}/driver/planning/source_policy.omg;
@@ -36,6 +34,7 @@ use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as fshost;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 
 const MAX_LOCKFILE_READ_BYTES: u64 = 1048576u64;
@@ -46,8 +45,6 @@ const MAX_TREE_BYTES: u64 = 268435456u64;
 const MAX_TREE_DEPTH: u64 = 64u64;
 const MAX_TREE_PATH_BYTES: u64 = 4194304u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
-
-public domain PackageAuditScratch::PackageAuditMemory;
 
 public data PackageAuditScratch {
     lockfile_bytes: [u8; 1048576];
@@ -1024,37 +1021,26 @@ public machine run_project_audit(
         true -> project_path,
         false -> "."
     };
-    let raw_size: u64 = size_of::<PackageAuditScratch>();
-    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
-    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("cannot inspect packages: failed to size audit workspace");
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        true -> {
-            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                |vmem|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> in |run|::Run::Live<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> = |run|::Run::initialize_zeroed::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move extent);
-                    let exit_code: i32 = blocks? run_project_audit_in_slots(
-                        profiles,
-                        effective_path,
-                        include_details,
-                        |run|::Run::as_mut_slice::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(@mutable storage)
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move storage);
-                    |vmem|::VirtualMemoryHost::deallocate(move retired);
-                    match exit_code == 0i32 {
-                        true -> {},
-                        false -> {
-                            |process_exit|::ProcessExit::exit_process(exit_code);
-                        }
-                    };
-                },
-                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("cannot inspect packages: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(1);
+    transition |vm_pages|::allocate_zeroed::<PackageAuditScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<PackageAuditScratch> = move owned;
+            let exit_code: i32 = blocks? run_project_audit_in_slots(
+                profiles,
+                effective_path,
+                include_details,
+                |vm_pages|::as_mut_slice::<PackageAuditScratch>(@mutable storage)
+            );
+            |vm_pages|::release_plain::<PackageAuditScratch>(move storage);
+            match exit_code == 0i32 {
+                true -> {},
+                false -> {
+                    |process_exit|::ProcessExit::exit_process(exit_code);
                 }
-            }
+            };
+        },
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("cannot inspect packages: virtual memory allocation failed");
+            |process_exit|::ProcessExit::exit_process(1);
         }
     }
 }
@@ -1108,35 +1094,21 @@ public machine run_source_audit(
             };
         },
         false -> {
-            let raw_size: u64 = size_of::<PackageAuditScratch>();
-            let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
-            transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-                false -> {
-                    |err|::ErrorConsole::write_line("cannot inspect package source: failed to size audit workspace");
-                    |process_exit|::ProcessExit::exit_process(1);
-                },
-                true -> {
-                    transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                        |vmem|::VirtualMemoryResult::Ok { extent } -> {
-                            mutable storage: |run|::Run<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> in |run|::Run::Live<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> = |run|::Run::initialize_zeroed::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move extent);
-                            let exit_code: i32 = blocks? run_source_audit_in_slots(
-                                locator,
-                                |run|::Run::as_mut_slice::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(@mutable storage)
-                            );
-                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move storage);
-                            |vmem|::VirtualMemoryHost::deallocate(move retired);
-                            match exit_code == 0i32 {
-                                true -> {},
-                                false -> {
-                                    |process_exit|::ProcessExit::exit_process(exit_code);
-                                }
-                            };
-                        },
-                        |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
-                            |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
-                            |process_exit|::ProcessExit::exit_process(1);
+            transition |vm_pages|::allocate_zeroed::<PackageAuditScratch>(1u64) {
+                |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+                    mutable storage: |vm_pages|::PageBuffer<PackageAuditScratch> = move owned;
+                    let exit_code: i32 = blocks? run_source_audit_in_slots(locator, |vm_pages|::as_mut_slice::<PackageAuditScratch>(@mutable storage));
+                    |vm_pages|::release_plain::<PackageAuditScratch>(move storage);
+                    match exit_code == 0i32 {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(exit_code);
                         }
-                    }
+                    };
+                },
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(1);
                 }
             }
         }

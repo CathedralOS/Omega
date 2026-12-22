@@ -23,7 +23,7 @@ use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg as out;
 use {system}/console/stderr.omg as err;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine inspect_usage_message(
@@ -138,15 +138,15 @@ public machine run()
     crashes? Trap
     crashes? Abort
     terminates? {
-    transition |pages|::allocate_zeroed_pages::<CommandWorkspace>(1u64) {
-        |pages|::ZeroedPageAllocation::Failed -> {
+    transition |vm_pages|::allocate_zeroed::<CommandWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(1);
         },
-        |pages|::ZeroedPageAllocation::Ready { storage as owned_storage } -> {
-            mutable storage: |pages|::ZeroedPageRun<CommandWorkspace> = move owned_storage;
-            blocks? dispatch(|pages|::as_zeroed_mut_slice::<CommandWorkspace>(@mutable storage));
-            |pages|::release_zeroed_pages::<CommandWorkspace>(move storage);
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<CommandWorkspace> = move owned;
+            blocks? dispatch(|vm_pages|::as_mut_slice::<CommandWorkspace>(@mutable storage));
+            |vm_pages|::release_plain::<CommandWorkspace>(move storage);
         }
     }
 }

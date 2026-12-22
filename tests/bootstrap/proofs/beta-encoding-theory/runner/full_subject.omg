@@ -9,7 +9,6 @@ use {proofs_support}/derivation_gate.omg as gate_mod;
 use {proofs_support}/wire.omg as wire_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -110,8 +109,8 @@ public machine load_historical_blobs_dynamic(
                 },
                 |stack_mod|::DynamicBufferOutcome::Ok { buffer as tape_buffer } -> {
                     mutable live_tape: |stack_mod|::DynamicBuffer = move tape_buffer;
-                    let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_src.arena.storage);
-                    let tape_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_tape.arena.storage);
+                    let src_raw: @[u8] = |stack_mod|::storage_slice(@live_src.arena.storage);
+                    let tape_raw: @[u8] = |stack_mod|::storage_slice(@live_tape.arena.storage);
                     let lengths_ok: bool8 = live_src.length == 47756 && live_src.length <= src_raw.length && live_tape.length == 8575 && live_tape.length <= tape_raw.length;
                     transition lengths_ok {
                         false -> {
@@ -160,7 +159,7 @@ public machine build_full_subject_request(
         |stack_mod|::SecondaryByteArenaOutcome::Failed -> FullSubjectSummary { .. },
         |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
             mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
-            let stepper_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+            let stepper_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable secondary_arena.storage);
             let sum: FullSubjectSummary = run_with_stepper(catalog, defs, source_bytes, tape_bytes, stepper_buffer, layout_init, request_buffer, print_census);
             |stack_mod|::release_secondary_byte_arena(move secondary_arena);
             sum
@@ -653,7 +652,7 @@ public machine run_full_subject_cmd(
             |stack_mod|::ByteArenaOutcome::Failed -> 1,
             |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
                 mutable live_defs: |stack_mod|::ByteArena = move arena;
-                let definitions_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live_defs.storage);
+                let definitions_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live_defs.storage);
                 mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
                 mutable defs_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                 |identity|::build_complete_theory(@mutable catalog, definitions_buffer, @mutable defs_state);
@@ -698,8 +697,8 @@ public machine run_full_subject_cmd(
         match blobs {
             HistoricalBlobsDynamic::Failed -> 1,
             HistoricalBlobsDynamic::Ok { source_buffer, tape_buffer } -> {
-                let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@source_buffer.arena.storage);
-                let tape_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tape_buffer.arena.storage);
+                let src_raw: @[u8] = |stack_mod|::storage_slice(@source_buffer.arena.storage);
+                let tape_raw: @[u8] = |stack_mod|::storage_slice(@tape_buffer.arena.storage);
                 transition source_buffer.length <= src_raw.length && tape_buffer.length <= tape_raw.length {
                     false -> 1,
                     true -> blocks? with_req_arena(catalog, defs, src_raw[0..source_buffer.length], tape_raw[0..tape_buffer.length], emit_path, emit_mode)
@@ -725,7 +724,7 @@ public machine run_full_subject_cmd(
             |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
                 mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
-                let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+                let request_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable tertiary_arena.storage);
                 let sum: FullSubjectSummary = build_full_subject_request(catalog, defs, src, tape, request_buffer, !emit_mode);
                 let exit_code: i32 = blocks? emit_request_buffer(request_buffer, sum, emit_path, emit_mode);
                 |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);

@@ -1,5 +1,5 @@
 use virtual_memory/virtual_memory.omg as vm;
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/wasm_primitives.omg as wasm_prim;
 
@@ -33,7 +33,8 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
             old_pages: u64,
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
-            requires old_pages >= 1u64, aligned >= 65536u64 {
+            requires old_pages >= 1u64, aligned >= 65536u64
+            reaches |vm|::OsPageMemory {
             transition old_pages <= 65535u64 && aligned <= 4294967295u64 && (old_pages * 65536u64) <= 4294967295u64 - aligned {
                 true -> build_extent(old_pages * 65536u64, aligned),
                 false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
@@ -44,90 +45,17 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
             base_u64: u64,
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
-            requires base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64 {
-            let base_addr: address = base_u64 as address;
-            let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
-                base: base_addr,
-                length: aligned
-            }) as + Granted + Vacant;
-            |vm|::VirtualMemoryResult::Ok { extent: ext }
+            requires base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64
+            reaches |vm|::OsPageMemory {
+            |vm|::grant_zeroed_mapping(base_u64 as address, aligned)
         }
     }
 
     machine deallocate(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
     )
         reaches |vm|::OsPageMemory {
-        let raw: |extent|::Extent = storage as - Granted - Vacant;
-        let { base, length } = raw;
-        let _ignored_base: address = base;
-        let _ignored_len: u64 = length;
-    }
-}
-
-public Wasm32WasiZeroedVirtualMemory satisfies |vm|::ZeroedVirtualMemoryHost {
-    machine try_allocate_zeroed(
-        byte_count: u64
-    ) -> |vm|::ZeroedVirtualMemoryResult
-        reaches |vm|::OsPageMemory {
-        let aligned: u64 = round_up_64k(byte_count);
-        transition aligned == 0u64 || aligned > 4294901760u64 {
-            true -> (|vm|::ZeroedVirtualMemoryResult::Failed { code: -12i32 }),
-            false -> grow_checked(aligned)
-        }
-
-        machine grow_checked(
-            aligned: u64
-        ) -> |vm|::ZeroedVirtualMemoryResult
-            requires aligned >= 65536u64, aligned <= 4294901760u64
-            reaches |vm|::OsPageMemory {
-            let pages: u64 = aligned / 65536u64;
-            let old_pages: i64 = |wasm_prim|::WasmMemory::grow_pages(pages);
-            transition old_pages > 0i64 {
-                true -> finish_ok(old_pages as u64, aligned),
-                false -> (|vm|::ZeroedVirtualMemoryResult::Failed { code: -12i32 })
-            }
-        }
-
-        machine finish_ok(
-            old_pages: u64,
-            aligned: u64
-        ) -> |vm|::ZeroedVirtualMemoryResult
-            requires old_pages >= 1u64, aligned >= 65536u64 {
-            transition old_pages <= 65535u64 && aligned <= 4294967295u64 && (old_pages * 65536u64) <= 4294967295u64 - aligned {
-                true -> build_page::<(old_pages * 65536u64) as address,
-                aligned>((old_pages * 65536u64) as address, aligned), false -> (|vm|::ZeroedVirtualMemoryResult::Failed { code: -12i32 })
-            }
-        }
-
-        machine build_page<base: address, aligned: u64>(
-            runtime_base: address,
-            runtime_aligned: u64
-        ) -> |vm|::ZeroedVirtualMemoryResult
-            requires runtime_base == base, runtime_aligned == aligned, base != 0, |region|::no_wrap(base, aligned), embed(base) % 4096 == 0 {
-            let reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, aligned> in |region|::Region::Backed & |region|::Region::Vacant = |region|::OsPageZeroedRegionProvider::grant::<base, aligned>(
-                runtime_base,
-                runtime_aligned
-            ) as + Backed + Vacant;
-            |vm|::ZeroedVirtualMemoryResult::Ok {
-                page: |vm|::ZeroedPage {
-                    base: runtime_base,
-                    length: runtime_aligned,
-                    region: move reg
-                }
-            }
-        }
-    }
-
-    machine deallocate_region(
-        page: |vm|::VacatedPage
-    )
-        reaches |vm|::OsPageMemory {
-        let { base, length, region as backing } = move page;
-        let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = move backing as - Backed - Vacant;
-        let {} = move raw;
-        let _ignored_base: address = base;
-        let _ignored_len: u64 = length;
+        let _raw: |vm|::RawMapping = |vm|::discard_mapping(move storage);
     }
 }
 

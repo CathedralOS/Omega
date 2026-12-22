@@ -186,14 +186,10 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
             return None;
         }
         let root = place_type(actual.place)?;
-        arguments.push(types.descriptor_location(actual.place, root, &actual.path, None));
-        argument_contents.push(super::contents::descriptor_contents_query_indexed(
-            types,
-            actual.place,
-            root,
-            &actual.path,
-            None,
-        ));
+        let (location, contents) =
+            super::invocation::actual_argument_descriptors(types, actual, root);
+        arguments.push(location);
+        argument_contents.push(contents);
         if !invalidates_contents && write_effect != ProviderWriteEffect::None {
             invalidates_contents =
                 slot_kind.may_write_indirect_contents_indexed(types, root, actual);

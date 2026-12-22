@@ -1,6 +1,6 @@
-use main.omg as backing;
+use allocator.omg as alloc;
 use bump/bump.omg;
-use {omega}/language/core/memory/allocator.omg as alloc;
+use main.omg as backing;
 
 // Container storage management over qualified `Allocation` and explicit-instance
 // `Bump` allocators.

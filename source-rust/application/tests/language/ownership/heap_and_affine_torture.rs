@@ -628,14 +628,13 @@ public machine main()
 #[test]
 fn run_slice_in_a_borrowed_record_case_uses_the_referent() {
     let main_source = r#"
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-domain<T> T::Page;
 data Row {
     count: u64;
 }
-data Storage = |run|::Run<Row in Page, Row> in |run|::Run::Live<Row in Page, Row>;
+data Storage = |pages|::PageBuffer<Row>;
 data Rows {
     case Filled(storage: Storage);
     case Empty;
@@ -663,7 +662,7 @@ machine count(
     sheet: @Sheet
 ) -> u64 {
     transition @sheet.rows {
-        Rows::Filled { storage } -> total(sheet, |run|::Run::as_slice(@storage)),
+        Rows::Filled { storage } -> total(sheet, |pages|::as_slice(@storage)),
         Rows::Empty -> 0
     }
 }
@@ -686,7 +685,7 @@ machine release(
     crashes? Trap {
     transition rows {
         Rows::Filled { storage } -> {
-            |vm|::VirtualMemoryHost::deallocate(|run|::Run::retire_plain::<Row in Page, Row>(move storage));
+            |pages|::release_plain::<Row>(move storage);
         },
         Rows::Empty -> {
             crash Trap;
@@ -698,10 +697,10 @@ public machine main()
     reaches |vm|::OsPageMemory
     crashes? Abort
     crashes? Trap {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            mutable allocated: Storage = |run|::Run::initialize_zeroed::<Row in Page, Row>(move extent);
-            populate(|run|::Run::as_mut_slice(@mutable allocated));
+    transition |pages|::allocate_zeroed::<Row>(1u64) {
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            mutable allocated: Storage = move storage;
+            populate(|pages|::as_mut_slice(@mutable allocated));
             let sheet: Sheet = Sheet { marker: 42, rows: Rows::Filled { storage: move allocated } };
             match count(@sheet) == 42 {
                 true -> {},
@@ -711,7 +710,7 @@ public machine main()
             };
             release(move sheet.rows);
         },
-        |vm|::VirtualMemoryResult::Failed { .. } -> {
+        |pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         }
     }
@@ -722,8 +721,8 @@ public machine main()
         &[("build.omg", OS_PAGE_BUILD), ("main.omg", main_source)],
     );
     let write_through_shared = main_source.replace(
-        "Run::as_slice(@storage)",
-        "Run::as_mut_slice(@mutable storage)",
+        "|pages|::as_slice(@storage)",
+        "|pages|::as_mut_slice(@mutable storage)",
     );
     assert_fails_closed(
         "run-slice-shared-mutation",
@@ -738,21 +737,18 @@ public machine main()
 #[test]
 fn os_page_memory_allocate_grow_shrink_reuse_and_oom_refusal_parity() {
     let main_source = r#"
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-domain<T> T::PageSlot;
-
 data PageBuffer [linear] {
-    storage: |run|::Run<u8 in PageSlot, u8> in |run|::Run::Live<u8 in PageSlot, u8>;
+    storage: |pages|::PageBuffer<u8>;
     length: u64;
 }
 
 data PageOutcome {
     case Ok(buffer: PageBuffer);
-    case Failed(code: i32);
+    case Failed;
 }
 
 machine alloc_page_buffer(request_bytes: u64) -> PageOutcome
@@ -760,14 +756,12 @@ machine alloc_page_buffer(request_bytes: u64) -> PageOutcome
     crashes? Trap
     crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(request_bytes) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            let actual_len: u64 = extent.length;
-            let live: |run|::Run<u8 in PageSlot, u8> in |run|::Run::Live<u8 in PageSlot, u8> =
-                |run|::Run::initialize_zeroed_bytes::<u8 in PageSlot>(move extent);
-            PageOutcome::Ok { buffer: PageBuffer { storage: move live, length: actual_len } }
+    transition |pages|::allocate_bytes(request_bytes) {
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            let actual_len: u64 = storage.byte_length;
+            PageOutcome::Ok { buffer: PageBuffer { storage: move storage, length: actual_len } }
         },
-        |vm|::VirtualMemoryResult::Failed { code } -> PageOutcome::Failed { code: code }
+        |pages|::ZeroedAllocation::Failed -> PageOutcome::Failed
     }
 }
 
@@ -776,9 +770,7 @@ machine free_page_buffer(buffer: PageBuffer)
     crashes? Trap
     crashes? Abort
 {
-    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::Run::retire_byte_run(move buffer.storage);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move buffer.storage);
 }
 
 machine fill_pattern(bytes: @mutable [u8], seed: u8, limit: u64)
@@ -825,7 +817,7 @@ requires limit <= 4096u64
 machine copy_prefix(dst: @mutable [u8], src_buf: @PageBuffer, limit: u64)
 requires limit <= 4096u64
 {
-    let src: @[u8] = |run|::Run::as_slice(@src_buf.storage);
+    let src: @[u8] = |pages|::as_slice(@src_buf.storage);
     step(dst, src, 0u64, limit)
     machine step(dst: @mutable [u8], src: @[u8], idx: u64, limit: u64)
     requires limit <= 4096u64, idx <= limit
@@ -851,16 +843,16 @@ machine resize_buffer(old_buf: PageBuffer, new_bytes: u64, keep_bytes: u64) -> P
         PageOutcome::Ok { buffer as next_buf } -> {
             mutable grown: PageBuffer = move next_buf;
             copy_prefix(
-                |run|::Run::as_mut_slice(@mutable grown.storage),
+                |pages|::as_mut_slice(@mutable grown.storage),
                 @old_buf,
                 keep_bytes
             );
             free_page_buffer(move old_buf);
             PageOutcome::Ok { buffer: move grown }
         },
-        PageOutcome::Failed { code } -> {
+        PageOutcome::Failed -> {
             free_page_buffer(move old_buf);
-            PageOutcome::Failed { code: code }
+            PageOutcome::Failed
         }
     }
 }
@@ -885,8 +877,8 @@ machine churn_rounds(remaining: u64, acc: u64) -> u64
                 PageOutcome::Ok { buffer } -> {
                     mutable buf: PageBuffer = move buffer;
                     let seed: u8 = (remaining & 255u64) as u8;
-                    fill_pattern(|run|::Run::as_mut_slice(@mutable buf.storage), seed, 64u64);
-                    let sum: u64 = checksum_prefix(|run|::Run::as_slice(@buf.storage), 64u64);
+                    fill_pattern(|pages|::as_mut_slice(@mutable buf.storage), seed, 64u64);
+                    let sum: u64 = checksum_prefix(|pages|::as_slice(@buf.storage), 64u64);
                     free_page_buffer(move buf);
                     let bounded: u64 = sum & 65535u64;
                     let next_acc: u64 = match acc <= 99000000u64 {
@@ -895,7 +887,7 @@ machine churn_rounds(remaining: u64, acc: u64) -> u64
                     };
                     churn_rounds(remaining - 1u64, next_acc)
                 },
-                PageOutcome::Failed { .. } -> 0u64
+                PageOutcome::Failed -> 0u64
             }
         }
     }
@@ -908,15 +900,15 @@ machine main()
 {
     // 1. OOM / overflow-size refusal paths must return Failed(-22) without trapping.
     let oom_max_ok: bool8 = match |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            |vm|::VirtualMemoryHost::deallocate(move extent);
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            |vm|::deallocate_zeroed(move mapping);
             false
         },
         |vm|::VirtualMemoryResult::Failed { code } -> code == -22i32,
     };
     let oom_boundary_ok: bool8 = match |vm|::VirtualMemoryHost::try_allocate(18446744073709547521u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            |vm|::VirtualMemoryHost::deallocate(move extent);
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            |vm|::deallocate_zeroed(move mapping);
             false
         },
         |vm|::VirtualMemoryResult::Failed { code } -> code == -22i32,
@@ -927,21 +919,21 @@ machine main()
 
     // 3. Allocate 4KB -> fill -> grow to 16KB -> verify -> shrink to 4KB -> verify -> free.
     let grow_shrink_ok: bool8 = match alloc_page_buffer(4096u64) {
-        PageOutcome::Failed { .. } -> false,
+        PageOutcome::Failed -> false,
         PageOutcome::Ok { buffer } -> {
             mutable initial: PageBuffer = move buffer;
-            fill_pattern(|run|::Run::as_mut_slice(@mutable initial.storage), 17u8, 128u64);
-            let expected_sum: u64 = checksum_prefix(|run|::Run::as_slice(@initial.storage), 128u64);
+            fill_pattern(|pages|::as_mut_slice(@mutable initial.storage), 17u8, 128u64);
+            let expected_sum: u64 = checksum_prefix(|pages|::as_slice(@initial.storage), 128u64);
             match resize_buffer(move initial, 16384u64, 128u64) {
-                PageOutcome::Failed { .. } -> false,
+                PageOutcome::Failed -> false,
                 PageOutcome::Ok { buffer as grown } -> {
                     let grown_ok: bool8 = grown.length >= 16384u64
-                        && checksum_prefix(|run|::Run::as_slice(@grown.storage), 128u64) == expected_sum;
+                        && checksum_prefix(|pages|::as_slice(@grown.storage), 128u64) == expected_sum;
                     match resize_buffer(move grown, 4096u64, 128u64) {
-                        PageOutcome::Failed { .. } -> false,
+                        PageOutcome::Failed -> false,
                         PageOutcome::Ok { buffer as shrunk } -> {
                             let shrunk_ok: bool8 = shrunk.length >= 4096u64
-                                && checksum_prefix(|run|::Run::as_slice(@shrunk.storage), 128u64) == expected_sum;
+                                && checksum_prefix(|pages|::as_slice(@shrunk.storage), 128u64) == expected_sum;
                             free_page_buffer(move shrunk);
                             grown_ok && shrunk_ok
                         },
@@ -968,11 +960,11 @@ machine main()
 #[test]
 fn os_page_arena_split_merge_reuse() {
     let main_source = r#"
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/run.omg as run;
+use {allocation}/extent.omg as extent;
+use {allocation}/run.omg as run;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-domain<T> T::ArenaSlot;
 
 machine fill_pattern_and_sum(bytes: @mutable [u8], seed: u8, count: u64) -> u64
 requires count <= 256u64
@@ -1031,11 +1023,12 @@ requires count <= 256u64
 }
 
 machine run_arena_rounds(
-    backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+    backing_ext: |extent|::Extent,
+    ticket: |vm|::OsPageTicket,
     remaining_rounds: u64,
     acc: u64
 ) -> u64
-requires backing.length >= 4096u64, remaining_rounds <= 16u64, acc <= 100000000u64
+requires backing_ext.length >= 4096u64, remaining_rounds <= 16u64, acc <= 100000000u64
 reaches |vm|::OsPageMemory
 crashes? Trap
 crashes? Abort
@@ -1043,14 +1036,20 @@ terminates by remaining_rounds
 {
     transition remaining_rounds == 0u64 {
         true -> {
-            |vm|::VirtualMemoryHost::deallocate(move backing);
+            let { base, length, region as r } = move backing_ext;
+            |vm|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion {
+                base: base,
+                length: length,
+                region: move r,
+                ticket: move ticket
+            });
             acc
         },
         false -> {
             // Carve two disjoint sub-extents from the OS page arena (128B + 256B + tail).
-            let part_a: |extent|::VacantExtentParts = |extent|::split_vacant_extent(move backing, 128u64);
+            let part_a: |extent|::VacantExtentParts = |extent|::split_extent(move backing_ext, 128u64);
             let |extent|::VacantExtentParts { taken as raw_a, rest as after_a } = move part_a;
-            let part_b: |extent|::VacantExtentParts = |extent|::split_vacant_extent(move after_a, 256u64);
+            let part_b: |extent|::VacantExtentParts = |extent|::split_extent(move after_a, 256u64);
             let |extent|::VacantExtentParts { taken as raw_b, rest as tail } = move part_b;
 
             // Capacity-limit refusal check: requesting more bytes than remaining tail fails closed.
@@ -1058,27 +1057,21 @@ terminates by remaining_rounds
 
             // Initialize both carved extents as live Runs, write distinct patterns, verify checksums,
             // then zero & retire both back to Vacant extents for interval-conserving reset/reuse!
-            mutable live_a: |run|::Run<u8 in ArenaSlot, u8> in |run|::Run::Live<u8 in ArenaSlot, u8> =
-                |run|::Run::initialize_zeroed_bytes::<u8 in ArenaSlot>(move raw_a);
-            mutable live_b: |run|::Run<u8 in ArenaSlot, u8> in |run|::Run::Live<u8 in ArenaSlot, u8> =
-                |run|::Run::initialize_zeroed_bytes::<u8 in ArenaSlot>(move raw_b);
+            mutable live_a: |run|::Run<u8> = |run|::zero_initialize::<u8>(move raw_a, 128u64);
+            mutable live_b: |run|::Run<u8> = |run|::zero_initialize::<u8>(move raw_b, 256u64);
 
             let seed_a: u8 = (remaining_rounds & 255u64) as u8;
             let seed_b: u8 = ((remaining_rounds + 7u64) & 255u64) as u8;
-            let sum_a: u64 = fill_pattern_and_sum(|run|::Run::as_mut_slice(@mutable live_a), seed_a, 64u64);
-            let sum_b: u64 = fill_pattern_and_sum(|run|::Run::as_mut_slice(@mutable live_b), seed_b, 128u64);
+            let sum_a: u64 = fill_pattern_and_sum(|run|::as_mut_slice(@mutable live_a), seed_a, 64u64);
+            let sum_b: u64 = fill_pattern_and_sum(|run|::as_mut_slice(@mutable live_b), seed_b, 128u64);
 
-            zero_bytes(|run|::Run::as_mut_slice(@mutable live_a), 64u64);
-            zero_bytes(|run|::Run::as_mut_slice(@mutable live_b), 128u64);
+            zero_bytes(|run|::as_mut_slice(@mutable live_a), 64u64);
+            zero_bytes(|run|::as_mut_slice(@mutable live_b), 128u64);
 
-            let vac_a: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-                |run|::Run::retire_byte_run(move live_a);
-            let vac_b: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-                |run|::Run::retire_byte_run(move live_b);
-            let merged_ab: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-                |extent|::merge_vacant_extents(move vac_a, move vac_b);
-            let rejoined: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-                |extent|::merge_vacant_extents(move merged_ab, move tail);
+            let vac_a: |extent|::Extent = |run|::retire_plain::<u8>(move live_a);
+            let vac_b: |extent|::Extent = |run|::retire_plain::<u8>(move live_b);
+            let merged_ab: |extent|::Extent = |extent|::merge_extents(move vac_a, move vac_b);
+            let rejoined: |extent|::Extent = |extent|::merge_extents(move merged_ab, move tail);
 
             let delta: u64 = match capacity_refused && sum_a <= 100000u64 && sum_b <= 100000u64 {
                 true -> (sum_a + sum_b) & 65535u64,
@@ -1088,7 +1081,7 @@ terminates by remaining_rounds
                 true -> acc + delta,
                 false -> acc,
             };
-            run_arena_rounds(move rejoined, remaining_rounds - 1u64, next_acc)
+            run_arena_rounds(move rejoined, move ticket, remaining_rounds - 1u64, next_acc)
         }
     }
 }
@@ -1100,14 +1093,22 @@ crashes? Abort
 {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Failed { .. } -> wrong(),
-        |vm|::VirtualMemoryResult::Ok { extent as page } -> {
+        |vm|::VirtualMemoryResult::Ok { mapping as page } -> {
             transition page.length >= 4096u64 {
                 false -> {
-                    |vm|::VirtualMemoryHost::deallocate(move page);
+                    |vm|::deallocate_zeroed(move page);
                     wrong()
                 },
                 true -> {
-                    let total: u64 = run_arena_rounds(move page, 8u64, 0u64);
+                    let { base, length, region as r, ticket } = move page;
+                    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
+                    let ext: |extent|::Extent = |extent|::Extent {
+                        base: base,
+                        length: length,
+                        region: move unknown
+                    };
+                    let total: u64 = run_arena_rounds(move ext, move ticket, 8u64, 0u64);
                     transition total > 0u64 {
                         true -> done(),
                         false -> wrong()
@@ -1366,7 +1367,7 @@ machine main() {}
         "main.omg",
     );
 
-    // N12: Leaked `OsPageMemory` `Extent` on one branch.
+    // N12: Leaked `OsPageMemory` `AcquiredRegion` on one branch.
     assert_fails_closed(
         "neg-leak-os-page-extent",
         &[
@@ -1381,7 +1382,7 @@ machine main()
     crashes? Abort
 {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent as _ } -> {},
+        |vm|::VirtualMemoryResult::Ok { mapping as _ } -> {},
         |vm|::VirtualMemoryResult::Failed { .. } -> {}
     }
 }
@@ -1391,7 +1392,7 @@ machine main()
         "build.omg",
     );
 
-    // N13: Double-deallocate of `OsPageMemory` `Extent`.
+    // N13: Double-deallocate of `OsPageMemory` `AcquiredRegion`.
     assert_fails_closed(
         "neg-double-deallocate-os-page",
         &[
@@ -1406,9 +1407,9 @@ machine main()
     crashes? Abort
 {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            |vm|::VirtualMemoryHost::deallocate(move extent);
-            |vm|::VirtualMemoryHost::deallocate(move extent);
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            |vm|::deallocate_zeroed(move mapping);
+            |vm|::deallocate_zeroed(move mapping);
         },
         |vm|::VirtualMemoryResult::Failed { .. } -> {}
     }
@@ -1434,8 +1435,8 @@ machine main()
     crashes? Abort
 {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            |vm|::VirtualMemoryHost::deallocate(move extent);
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            |vm|::deallocate_zeroed(move mapping);
         },
         |vm|::VirtualMemoryResult::Failed { .. } -> {}
     }
@@ -1474,14 +1475,12 @@ machine main() {
             (
                 "main.omg",
                 r#"
-use {omega}/language/core/memory/run.omg as run;
-use {omega}/language/core/memory/extent.omg as extent;
+use {allocation}/run.omg as run;
 data Parcel [linear] { id: u64; }
-domain<T> T::Cell;
-machine bad_close(live: |run|::Run<Parcel in Cell, Parcel> in |run|::Run::Live<Parcel in Cell, Parcel>) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+machine bad_close(live: |run|::Run<Parcel>)
 requires live.count == 1u64
 {
-    |run|::release_empty::<Parcel in Cell, Parcel>(move live)
+    |run|::retire_empty::<Parcel>(move live);
 }
 machine main() {}
 "#,
@@ -1498,7 +1497,9 @@ machine main() {}
             (
                 "main.omg",
                 r#"
-use {omega}/language/core/memory/extent.omg as extent;
+use {allocation}/extent.omg as extent;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 machine main()
     reaches |vm|::OsPageMemory
@@ -1507,12 +1508,21 @@ machine main()
 {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Failed { .. } -> {},
-        |vm|::VirtualMemoryResult::Ok { extent as page } -> {
-            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(move page, 8192u64);
+        |vm|::VirtualMemoryResult::Ok { mapping as page } -> {
+            let { base, length, region as r, ticket } = move page;
+            let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
+            let ext: |extent|::Extent = |extent|::Extent { base: base, length: length, region: move unknown };
+            let parts: |extent|::VacantExtentParts = |extent|::split_extent(move ext, 8192u64);
             let |extent|::VacantExtentParts { taken, rest } = move parts;
-            let whole: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-                |extent|::merge_vacant_extents(move taken, move rest);
-            |vm|::VirtualMemoryHost::deallocate(move whole);
+            let whole: |extent|::Extent = |extent|::merge_extents(move taken, move rest);
+            let { base as wb, length as wl, region as wr } = move whole;
+            |vm|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion {
+                base: wb,
+                length: wl,
+                region: move wr,
+                ticket: move ticket
+            });
         }
     }
 }

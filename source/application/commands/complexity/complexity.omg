@@ -29,8 +29,6 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
 use {source_complexity}/helper_selection.omg as helpers;
 use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
@@ -46,8 +44,6 @@ use {wire}/hashes/blake3.omg;
 
 const ARTIFACT_BUF_BYTES: u64 = 8388608u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
-
-domain ComplexityWorkspace::ComplexityMemory;
 
 data ComplexityWorkspace {
     children: |bundled|::Workspace;
@@ -582,7 +578,7 @@ machine compile_and_analyze_path(
                 true -> {
                     transition blocks? |pages|::read(@resolved_path[..end]) {
                         |pages|::Result::Loaded { buffer, length } -> {
-                            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                            let storage: @[u8] = |pages|::as_slice(@buffer);
                             let outcome: SingleAnalysisOutcome = match length <= storage.length {
                                 true -> {
                                     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
@@ -991,12 +987,12 @@ machine run_complexity_in_slots(
                     1i32
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned_stage06;
+                    mutable stage06: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned_stage06;
                     let code: i32 = blocks? run_complexity_with_workspaces(
                         inventory,
                         request,
                         @mutable slots[0u64],
-                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
+                        |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
                     );
                     |page_slabs|::release_stage06(move stage06);
                     code
@@ -1015,31 +1011,16 @@ public machine run(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let raw_size: u64 = size_of::<ComplexityWorkspace>();
-    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
-    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("omega: failed to size complexity workspace");
-            1i32
+    transition |vm_pages|::allocate_zeroed::<ComplexityWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<ComplexityWorkspace> = move owned;
+            let exit_code: i32 = blocks? run_complexity_in_slots(inventory, request, |vm_pages|::as_mut_slice::<ComplexityWorkspace>(@mutable storage));
+            |vm_pages|::release_plain::<ComplexityWorkspace>(move storage);
+            exit_code
         },
-        true -> {
-            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                |vmem|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace> in |run|::Run::Live<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace> = |run|::Run::initialize_zeroed::<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace>(move extent);
-                    let exit_code: i32 = blocks? run_complexity_in_slots(
-                        inventory,
-                        request,
-                        |run|::Run::as_mut_slice::<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace>(@mutable storage)
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace>(move storage);
-                    |vmem|::VirtualMemoryHost::deallocate(move retired);
-                    exit_code
-                },
-                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
-                    1i32
-                }
-            }
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
+            1i32
         }
     }
 }

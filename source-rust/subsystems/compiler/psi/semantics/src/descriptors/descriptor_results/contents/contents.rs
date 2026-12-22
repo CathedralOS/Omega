@@ -1342,6 +1342,21 @@ pub(crate) fn descriptor_storage_use_source_indexed(
                     source.field,
                     &select,
                 )
+                .or_else(|| {
+                    if source.field.is_some() {
+                        return None;
+                    }
+                    let prefix =
+                        super::invocation::erased_argument_runtime_prefix(types, ty, source.path)?;
+                    descriptor_contents_query_with_indexed(
+                        types,
+                        source.root,
+                        ty,
+                        prefix,
+                        None,
+                        &select,
+                    )
+                })
             }),
         ),
         StructuralStorageUse::Canonical { root, path } => (

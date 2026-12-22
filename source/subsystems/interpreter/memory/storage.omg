@@ -1,6 +1,6 @@
 // Off-stack, zero-heap execution state for the Terminal Psi (`PSITERM\0`)
 // interpreter. Caller allocates `InterpreterState` in OS virtual memory via
-// `VirtualMemoryHost` + `Run::initialize_zeroed` so execution stays well under
+// `virtual_memory/pages.omg` (`allocate_zeroed`) so execution stays well under
 // Linux's default 8 MiB stack limit.
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;

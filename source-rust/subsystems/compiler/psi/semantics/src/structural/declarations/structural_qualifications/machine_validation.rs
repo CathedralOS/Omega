@@ -270,7 +270,26 @@ pub(super) fn validate_change(
                 })
             })
         };
-        if conserved && establishment.is_some() {
+        let boundary_provider_introduction = conserved
+            && subject == DisplayedSubject::Whole
+            && !forwarded
+            && !names_projection()
+            && declared
+                .establishment_routes
+                .as_ref()
+                .zip(establishment)
+                .zip(declaration)
+                .is_some_and(|((routes, row), declaration)| {
+                    routes.get(row.route as usize).is_some_and(|route| {
+                        boundary_provider_authorizes_introduction(
+                            module,
+                            places.machine,
+                            declaration,
+                            route,
+                        )
+                    })
+                });
+        if conserved && establishment.is_some() && !boundary_provider_introduction {
             if !names_projection() {
                 return fresh();
             }
@@ -279,7 +298,7 @@ pub(super) fn validate_change(
                 "transferring conserved content cannot also introduce it",
             );
         }
-        if conserved && !forwarded {
+        if conserved && !forwarded && !boundary_provider_introduction {
             if membership != Some(true) && !names_projection() {
                 return fresh();
             }

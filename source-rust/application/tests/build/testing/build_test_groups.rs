@@ -1239,8 +1239,8 @@ crashes? Trap
 crashes? Abort
 {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
-        |vm|::VirtualMemoryResult::Ok { extent } -> {
-            |vm|::VirtualMemoryHost::deallocate(move extent);
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            |vm|::deallocate_zeroed(move mapping);
         },
         |vm|::VirtualMemoryResult::Failed { code } -> {
             let _ignored: i32 = code;

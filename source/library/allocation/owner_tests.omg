@@ -8,8 +8,8 @@ trait Checks {
 machine resident_handle_layout()
     satisfies Checks::layout
     crashes? Trap {
-    let small: u64 = size_of::<|owned|::ResidentOwner<u8, u32, u8>>();
-    let large: u64 = size_of::<|owned|::ResidentOwner<u8, u32, [u64; 128]>>();
+    let small: u64 = size_of::<|owned|::ResidentOwner<u32, u8>>();
+    let large: u64 = size_of::<|owned|::ResidentOwner<u32, [u64; 128]>>();
     // Retirement returns the payload inline, so its size must matter there.
     let retired_small: u64 = size_of::<|owned|::RetiredResident<u32, u8>>();
     let retired_large: u64 = size_of::<|owned|::RetiredResident<u32, [u64; 128]>>();

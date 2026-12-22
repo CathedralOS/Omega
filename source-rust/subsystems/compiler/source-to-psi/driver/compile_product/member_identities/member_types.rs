@@ -312,7 +312,18 @@ impl Encoder<'_> {
                             program.ast.items.type_parameters(domain.type_parameters);
                         let constraint_args = types.type_reference_handles(constraint.arguments);
                         let index_args = types.type_reference_handles(domain.index_arguments);
-                        if constraint_args.len() != index_args.len()
+                        let target_is_generic = matches!(
+                            types.type_reference(domain.target_type),
+                            TypeReferenceNode::Generic { .. }
+                        );
+                        let expected_constraint_args = if !index_args.is_empty() {
+                            index_args.len()
+                        } else if target_is_generic {
+                            0
+                        } else {
+                            domain_params.len()
+                        };
+                        if constraint_args.len() != expected_constraint_args
                             || !domain_params.iter().all(|param| {
                                 matches!(
                                     param.kind,
@@ -397,25 +408,28 @@ impl Encoder<'_> {
                         } else {
                             let mut parts = Vec::with_capacity(1 + constraint_args.len());
                             parts.push(atom(Label::Name, &domain_name));
-                            for (&index_arg, &arg) in index_args.iter().zip(constraint_args) {
-                                let param_kind = match types.type_reference(index_arg) {
-                                    TypeReferenceNode::Named(ident) => domain_params
-                                        .iter()
-                                        .find(|param| {
-                                            param.name.as_str(&program.ast)
-                                                == ident.as_str(&program.ast)
-                                        })
-                                        .map(|param| &param.kind),
-                                    _ => None,
-                                };
-                                let encoded = match param_kind {
-                                    Some(TypeParameterKind::Type) => {
-                                        self.reference(arg, depth + 1)?
+                            for (arg_index, &arg) in constraint_args.iter().enumerate() {
+                                let param = if !index_args.is_empty() {
+                                    let index_handle = index_args[arg_index];
+                                    match types.type_reference(index_handle) {
+                                        TypeReferenceNode::Named(index_name) => {
+                                            let target_name = index_name.as_str(&program.ast);
+                                            domain_params.iter().find(|candidate| {
+                                                candidate.name.as_str(&program.ast) == target_name
+                                            })
+                                        }
+                                        _ => None,
                                     }
-                                    Some(
-                                        TypeParameterKind::Const { .. }
-                                        | TypeParameterKind::Value { .. },
-                                    ) => {
+                                    .ok_or_else(|| {
+                                        "member type requires a closed declared domain".to_owned()
+                                    })?
+                                } else {
+                                    &domain_params[arg_index]
+                                };
+                                let encoded = match param.kind {
+                                    TypeParameterKind::Type => self.reference(arg, depth + 1)?,
+                                    TypeParameterKind::Const { .. }
+                                    | TypeParameterKind::Value { .. } => {
                                         if let Some(arg_type) = program.type_reference_type(arg)
                                             && let Ok(closed) =
                                                 self.closed(arg_type, true, depth + 1)
@@ -429,6 +443,13 @@ impl Encoder<'_> {
                                             && let Some(number) = literal.value_bignum()
                                         {
                                             atom(IndexForm::Integer, &number.to_string())
+                                        } else if let TypeReferenceNode::Named(param_name) =
+                                            types.type_reference(arg)
+                                        {
+                                            atom(
+                                                IndexForm::ConstName,
+                                                param_name.as_str(&program.ast),
+                                            )
                                         } else {
                                             return Err(
                                                 "member domain lost a closed const argument".into(),

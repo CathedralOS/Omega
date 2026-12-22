@@ -17,10 +17,9 @@ use {platform_custody}/capabilities/capability_and_custody.omg as cap;
 use {platform_custody}/files/record_file.omg as record;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/hashes/blake3.omg;
@@ -44,8 +43,6 @@ data Workspace {
     review_doc: [u8; REVIEW_DOC_BUFFER];
     review_rewritten: [u8; REVIEW_DOC_BUFFER];
 }
-
-domain Workspace::Pages;
 
 public data Outcome [copy] {
     case Planned(result: |planning|::Plan);
@@ -1491,26 +1488,23 @@ public machine complete(
     crashes? Trap
     crashes? Abort {
     let root: |custody|::CapabilityRoot = blocks? |custody|::capability_root_open(path);
-    let size: u64 = size_of::<Workspace>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition root.valid && rounded >= size && rounded > 0 {
+    transition root.valid {
         false -> Outcome::Unavailable,
         true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { .. } -> Outcome::Unavailable,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<Workspace in Workspace::Pages, Workspace> in |run|::Run::Live<Workspace in Workspace::Pages, Workspace> = |run|::Run::initialize_zeroed::<Workspace in Workspace::Pages, Workspace>(move extent);
+            transition |vm_pages|::allocate_zeroed::<Workspace>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> Outcome::Unavailable,
+                |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+                    mutable storage: |vm_pages|::PageBuffer<Workspace> = move owned;
                     let result: Outcome = blocks? in_slots(
                         @root,
                         request,
                         selection,
                         requested_profiles,
                         arguments,
-                        |run|::Run::as_mut_slice::<Workspace in Workspace::Pages, Workspace>(@mutable storage),
+                        |vm_pages|::as_mut_slice::<Workspace>(@mutable storage),
                         manual_proposal_out
                     );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<Workspace in Workspace::Pages, Workspace>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    |vm_pages|::release_plain::<Workspace>(move storage);
                     result
                 }
             }

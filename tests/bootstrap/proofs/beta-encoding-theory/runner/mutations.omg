@@ -9,7 +9,6 @@ use {proofs_support}/derivation_gate.omg as gate_mod;
 use {proofs_support}/wire.omg as wire_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -102,7 +101,7 @@ public machine run_mutations_self_test(
                 },
                 |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
                     mutable live_defs: |stack_mod|::ByteArena = move arena;
-                    let definitions_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live_defs.storage);
+                    let definitions_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live_defs.storage);
                     mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
                     mutable defs_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                     |identity|::build_complete_theory(@mutable catalog, definitions_buffer, @mutable defs_state);
@@ -200,9 +199,9 @@ public machine run_mutations_live(
         match prep {
             |runner_gate|::PreparedGateDynamic::Failed -> 1,
             |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
-                let eval_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@eval_path.arena.storage);
-                let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@checker.arena.storage);
-                let defs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions.arena.storage);
+                let eval_raw: @[u8] = |stack_mod|::storage_slice(@eval_path.arena.storage);
+                let chk_raw: @[u8] = |stack_mod|::storage_slice(@checker.arena.storage);
+                let defs_raw: @[u8] = |stack_mod|::storage_slice(@definitions.arena.storage);
                 transition eval_path.length <= eval_raw.length && checker.length <= chk_raw.length && definitions.length <= defs_raw.length {
                     false -> 1,
                     true ->
@@ -236,8 +235,8 @@ machine run_with_loaded_blobs(
     match blobs {
         |full_mod|::HistoricalBlobsDynamic::Failed -> 1,
         |full_mod|::HistoricalBlobsDynamic::Ok { source_buffer, tape_buffer } -> {
-            let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@source_buffer.arena.storage);
-            let tape_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tape_buffer.arena.storage);
+            let src_raw: @[u8] = |stack_mod|::storage_slice(@source_buffer.arena.storage);
+            let tape_raw: @[u8] = |stack_mod|::storage_slice(@tape_buffer.arena.storage);
             transition source_buffer.length <= src_raw.length && tape_buffer.length <= tape_raw.length {
                 false -> 1,
                 true ->
@@ -265,7 +264,7 @@ machine run_mut_with_arenas(
         |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
         |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
             mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
-            let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+            let request_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable tertiary_arena.storage);
             let sum: |full_mod|::FullSubjectSummary = |full_mod|::build_full_subject_request(catalog, defs, src, tape, request_buffer, false);
             let exit_code: i32 = blocks? dispatch_after_build(catalog, request_buffer, sum, live_mode, eval_path, checker);
             |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);
@@ -310,7 +309,7 @@ machine run_mut_with_arenas(
             |stack_mod|::SecondaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
                 mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
-                let index_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                let index_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable secondary_arena.storage);
                 let ok: bool8 = blocks? execute_mutations(catalog, request_buffer, request_length, index_buffer, live_mode, eval_path, checker);
                 |stack_mod|::release_secondary_byte_arena(move secondary_arena);
                 match ok {
@@ -620,7 +619,7 @@ machine run_mut_with_arenas(
         ) -> bool8
             requires head_buffer.length == 9
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
-            let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_out.arena.storage);
+            let out_raw: @[u8] = |stack_mod|::storage_slice(@live_out.arena.storage);
             transition ok && !timed_out && exited && exit_code == 0 && live_err.length == 0 && live_out.length == 17 && live_out.length <= out_raw.length
                     && head_ok && |gate_mod|::slices_equal(out_raw[0..9], head_buffer) {
                 false -> {

@@ -6,7 +6,6 @@ use {cli_inspection}/metrics/measurements.omg as measure;
 use {cli_inspection}/summary.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/memory/run.omg;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/stderr.omg as err;
 use {system}/filesystem/filesystem.omg as fs;
@@ -250,7 +249,7 @@ public machine read(
         _ -> {
             transition blocks? |pages|::read_prefix(@path[..path_length], |measure|::MAX_MEASUREMENT_BYTES + 1u64) {
                 |pages|::Result::Loaded { buffer, length } -> {
-                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                    let storage: @[u8] = |pages|::as_slice(@buffer);
                     let result: Outcome = match {
                         length > |measure|::MAX_MEASUREMENT_BYTES -> refuse("measurement file exceeds 4 MiB"),
                         length > storage.length -> refuse("invalid measurement file length"),

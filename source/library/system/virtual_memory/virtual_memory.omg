@@ -1,19 +1,62 @@
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/types/reflect.omg;
 
 // Authority representing operating-system anonymous virtual-memory page mapping
 // (`mmap`/`munmap` on POSIX, `VirtualAlloc`/`VirtualFree` on Windows).
 public boundary trait OsPageMemory {}
 
+public data OsPageBackingRole {}
+
+public data OsPageGrantHost {}
+
+// Zero-byte internal ticket returned by `SystemBackingAcquisition::acquire` and
+// upgraded to the linear `OsPageTicket` by `grant_zeroed_mapping` /
+// `grant_unknown_mapping`.
+public data OsPageUnit [copy] {}
+
+// Unforgeable erased token proving an `AcquiredRegion` originated from an
+// `OsPageMemory`-authorized OS page grant rather than a stack buffer or
+// unrelated supplier.
+public data OsPageToken [linear, erased] {}
+
+public domain OsPageToken::Issued access |layout|::IssuedByAny<2, [
+    |reflect|::callable(grant_zeroed_mapping),
+    |reflect|::callable(grant_unknown_mapping)
+]>;
+
+// Zero-byte linear reclamation ticket paired with every OS virtual-memory
+// mapping so callers must return mappings to `VirtualMemoryHost::deallocate`
+// (or `pages::retire`) and can never pass stack or foreign backing to `munmap`
+// / `VirtualFree`.
+public data OsPageTicket [linear] {
+    proof [erased]: OsPageToken in OsPageToken::Issued;
+}
+
+public data PageGrantRequest
+    requires self.base != 0, |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    zeroed: bool8;
+}
+
+// Plain numeric coordinates returned after `discard_mapping` retires backing
+// authority prior to an OS unmap / protection call.
+public data RawMapping [copy] {
+    base: address;
+    length: u64;
+}
+
 // Outcome of a fallible OS virtual-memory allocation request.
 public data VirtualMemoryResult {
-    case Ok(extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant);
+    case Ok(mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket>);
     case Failed(code: i32);
 }
 
 // Portable OS page-allocation contract. `system/build.omg` selects the exact
 // per-target implementation (`linux_x86_64`, `linux_arm64`, `macos_arm64`,
-// `macos_x86_64`, `windows_x86_64`, `windows_arm64`).
+// `macos_x86_64`, `windows_x86_64`, `windows_arm64`, `wasm*`).
 public boundary trait VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
@@ -21,25 +64,50 @@ public boundary trait VirtualMemoryHost {
         reaches OsPageMemory;
 
     machine deallocate(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageTicket>
     )
         reaches OsPageMemory;
+}
+
+// Zero-instruction fill attenuation on an acquired OS mapping (`ZeroFilled` ->
+// `UnknownFill`), preserving exact base, length, and reclamation ticket.
+public machine forget_zeroed(
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket>
+) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageTicket>
+    reaches none
+    ensures result.base == storage.base, result.length == storage.length {
+    let { base, length, region as r, ticket } = move storage;
+    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
+    |backing|::AcquiredRegion {
+        base: base,
+        length: length,
+        region: move unknown,
+        ticket: move ticket
+    }
+}
+
+// Convenience wrapper that deallocates a still-`ZeroFilled` OS page mapping.
+public machine deallocate_zeroed(
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket>
+)
+    reaches OsPageMemory {
+    VirtualMemoryHost::deallocate(forget_zeroed(move storage));
 }
 
 // The host reports allocation failure as data. Only a caller choosing
 // strict allocation must permit a trap. Forward the successful page claim.
 public machine allocate(
     byte_count: u64
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket>
     reaches OsPageMemory
     ensures result.length >= byte_count
     crashes? Trap {
     transition VirtualMemoryHost::try_allocate(byte_count) {
-        VirtualMemoryResult::Ok { extent as storage } -> {
+        VirtualMemoryResult::Ok { mapping as storage } -> {
             transition storage.length >= byte_count {
                 true -> move storage,
                 false -> {
-                    VirtualMemoryHost::deallocate(move storage);
+                    deallocate_zeroed(move storage);
                     crash Trap;
                 }
             }
@@ -108,59 +176,155 @@ public machine page_round_up_4k(
     }
 }
 
-public SystemOsPageExtentProvider satisfies |extent|::OsPageExtentProvider {
-    machine grant(
-        root: |extent|::Extent
-    ) -> |extent|::Extent
-        reaches none
-        requires root.base != 0, |extent|::no_wrap(root.base, root.length)
-        ensures result in |extent|::Extent::Granted, result in |extent|::Extent::Vacant, result.base == root.base, result.length == root.length {
-        root
+// Retires an `UnknownFill` OS mapping and its linear reclamation ticket,
+// returning the plain `(base, length)` coordinates for OS unmap / protection.
+public machine discard_mapping(
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageTicket>
+) -> RawMapping
+    reaches none
+    ensures result.base == storage.base, result.length == storage.length {
+    let { base, length, region as r, ticket } = move storage;
+    let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_region;
+    let { proof } = move ticket;
+    let raw_token: OsPageToken = proof as - OsPageToken::Issued;
+    let {} = raw_token;
+    RawMapping { base: base, length: length }
+}
+
+machine discard_unit_unknown(
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageUnit>
+)
+    reaches none {
+    let { base, length, region as r, ticket as _ } = move storage;
+    let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_region;
+}
+
+// Establishes a `ZeroFilled` OS mapping through the `Build`-admitted
+// `BackingAcquisition` provider slot.
+public machine grant_zeroed_mapping(
+    base: address,
+    length: u64
+) -> VirtualMemoryResult
+    reaches OsPageMemory
+    requires base != 0, |region|::no_wrap(base, length) {
+    mutable host: OsPageGrantHost = OsPageGrantHost {};
+    let request: PageGrantRequest = PageGrantRequest { base: base, length: length, zeroed: true };
+    transition |backing|::BackingAcquisition::<OsPageBackingRole, |region|::ActiveVirtual, OsPageGrantHost, PageGrantRequest, OsPageUnit, i32>::acquire(
+            @mutable host,
+            request
+        ) {
+        |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
+            let {
+                base as granted_base,
+                length as granted_length,
+                region as r,
+                ticket as _
+            } = move mapping;
+            let token: OsPageToken in OsPageToken::Issued = OsPageToken {} as + OsPageToken::Issued;
+            VirtualMemoryResult::Ok {
+                mapping: |backing|::AcquiredRegion {
+                    base: granted_base,
+                    length: granted_length,
+                    region: move r,
+                    ticket: OsPageTicket { proof: move token }
+                }
+            }
+        },
+        |backing|::BackingOutcome::Acquired { mapping } -> {
+            discard_unit_unknown(move mapping);
+            VirtualMemoryResult::Failed { code: -12i32 }
+        },
+        |backing|::BackingOutcome::Failed { reason } -> VirtualMemoryResult::Failed { code: reason }
     }
 }
 
-// Fresh OS-guaranteed demand-zero anonymous page mapping. Carrying `ZeroFilled`
-// inside the erased `Region` lets callers adopt typed slabs without touching
-// untouched pages or emitting `ZeroBytes`.
-public data ZeroedPage [linear]
-    requires |region|::no_wrap(self.base, self.length), embed(self.base) % 4096 == 0 {
-    base: address;
-    length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+// Establishes an `UnknownFill` OS mapping (used when re-committing a reserved
+// address range whose bytes are not guaranteed fresh-zeroed).
+public machine grant_unknown_mapping(
+    base: address,
+    length: u64
+) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageTicket, i32>
+    reaches OsPageMemory
+    requires base != 0, |region|::no_wrap(base, length) {
+    mutable host: OsPageGrantHost = OsPageGrantHost {};
+    let request: PageGrantRequest = PageGrantRequest { base: base, length: length, zeroed: false };
+    transition |backing|::BackingAcquisition::<OsPageBackingRole, |region|::ActiveVirtual, OsPageGrantHost, PageGrantRequest, OsPageUnit, i32>::acquire(
+            @mutable host,
+            request
+        ) {
+        |backing|::BackingOutcome::Acquired { mapping } -> {
+            let {
+                base as granted_base,
+                length as granted_length,
+                region as r,
+                ticket as _
+            } = move mapping;
+            let token: OsPageToken in OsPageToken::Issued = OsPageToken {} as + OsPageToken::Issued;
+            |backing|::BackingOutcome::Acquired {
+                mapping: |backing|::AcquiredRegion {
+                    base: granted_base,
+                    length: granted_length,
+                    region: move r,
+                    ticket: OsPageTicket { proof: move token }
+                }
+            }
+        },
+        |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
+            let {
+                base as granted_base,
+                length as granted_length,
+                region as r,
+                ticket as _
+            } = move mapping;
+            let token: OsPageToken in OsPageToken::Issued = OsPageToken {} as + OsPageToken::Issued;
+            |backing|::BackingOutcome::AcquiredZeroed {
+                mapping: |backing|::AcquiredRegion {
+                    base: granted_base,
+                    length: granted_length,
+                    region: move r,
+                    ticket: OsPageTicket { proof: move token }
+                }
+            }
+        },
+        |backing|::BackingOutcome::Failed { reason } -> |backing|::BackingOutcome::Failed { reason: reason }
+    }
 }
 
-public data ZeroedVirtualMemoryResult {
-    case Ok(page: ZeroedPage);
-    case Failed(code: i32);
-}
-
-public data VacatedPage [linear]
-    requires |region|::no_wrap(self.base, self.length) {
-    base: address;
-    length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
-}
-
-public boundary trait ZeroedVirtualMemoryHost {
-    machine try_allocate_zeroed(
-        byte_count: u64
-    ) -> ZeroedVirtualMemoryResult
-        reaches OsPageMemory;
-
-    machine deallocate_region(
-        page: VacatedPage
-    )
-        reaches OsPageMemory;
-}
-
-public SystemOsPageZeroedRegionProvider satisfies |region|::OsPageZeroedRegionProvider {
-    machine grant<base: address, length: u64>(
-        runtime_base: address,
-        runtime_length: u64
-    ) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length>
-        reaches none
-        requires runtime_base == base, runtime_length == length, base != 0, |region|::no_wrap(base, length)
-        ensures |region|::no_wrap(base, length), result in |region|::Region::Backed, result in |region|::Region::Vacant {
-        |region|::Region {}
+public SystemBackingAcquisition satisfies |backing|::BackingAcquisition<OsPageBackingRole, |region|::ActiveVirtual, OsPageGrantHost, PageGrantRequest, OsPageUnit, i32> {
+    machine acquire(
+        host: @mutable OsPageGrantHost,
+        request: PageGrantRequest
+    ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32>
+        reaches none {
+        let _host: @mutable OsPageGrantHost = host;
+        let { base, length, zeroed } = request;
+        transition zeroed {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::AcquiredZeroed {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: OsPageUnit {}
+                    }
+                }
+            },
+            false -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::Acquired {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: OsPageUnit {}
+                    }
+                }
+            }
+        }
     }
 }
