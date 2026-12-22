@@ -326,6 +326,186 @@ machine resident_result(
     }
 }
 
+machine local_binding_type_ref(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u64 {
+    let binding: u64 = symbol as u64;
+    transition binding > 0u64 && binding <= resolved.symbol_decl_index.length && binding <= resolved.symbol_kind.length && resolved.symbol_kind[binding - 1u64] == |rside|::KIND_LOCAL {
+        false -> 0u64,
+        true -> {
+            let slot: u64 = resolved.symbol_decl_index[binding - 1u64] as u64;
+            transition slot < (tables.statements.count as u64) && slot < tables.statements.statements.length {
+                false -> 0u64,
+                true ->
+                    match tables.statements.statements[slot] {
+                        |flow|::StatementNode::LocalData { value } -> value.type_reference.arena_index as u64,
+                        _ -> 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine named_source_binding(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u32 {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0u64 && id <= expressions.count && id <= expressions.nodes.length && id <= resolved.expr_syms.length {
+        false -> 0u32,
+        true ->
+            match expressions.nodes[id - 1u64] {
+                |exprs|::ExpressionNode::Name { .. } -> resolved.expr_syms[id - 1u64],
+                |exprs|::ExpressionNode::Borrow { expression } -> {
+                    let target_id: u64 = expression.target.arena_index as u64;
+                    match target_id > 0u64 && target_id <= expressions.count && target_id <= expressions.nodes.length && target_id <= resolved.expr_syms.length
+                            && expressions.nodes[target_id - 1u64] in |exprs|::ExpressionNode::Name {
+                        true -> resolved.expr_syms[target_id - 1u64],
+                        false -> 0u32
+                    }
+                },
+                _ -> 0u32
+            }
+    }
+}
+
+machine unwrap_to_generic_ref(
+    page: @|types|::TypeReferenceTable,
+    reference: u64,
+    remaining: u8
+) -> u64
+    terminates by remaining {
+    transition remaining == 0u8 || reference == 0u64 || reference > page.count || reference > page.nodes.length {
+        true -> reference,
+        false ->
+            match page.nodes[reference - 1u64] {
+                |types|::TypeReferenceNode::Reference { referee,.. } -> unwrap_to_generic_ref(page, referee.arena_index as u64, remaining - 1u8),
+                |types|::TypeReferenceNode::Constrained { base_type,.. } -> unwrap_to_generic_ref(page, base_type.arena_index as u64, remaining - 1u8),
+                _ -> reference
+            }
+    }
+}
+
+machine is_open_generic_arg(
+    page: @|types|::TypeReferenceTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    arg_ref: u64
+) -> bool8 {
+    let lowered_open: bool8 = arg_ref > 0u64 && arg_ref <= typed.type_ref_types.length && |tside|::type_kind(@typed.pool, typed.type_ref_types[arg_ref - 1u64]) == |tside|::TY_KIND_GENERIC_PARAM;
+    let named_open: bool8 = arg_ref > 0u64 && arg_ref <= page.nodes.length && arg_ref <= resolved.type_syms.length && page.nodes[arg_ref - 1u64] in |types|::TypeReferenceNode::Named
+        && |type_declarations|::lookup_symbol_kind(resolved, resolved.type_syms[arg_ref - 1u64]) == |rside|::KIND_GENERIC_PARAM;
+    lowered_open || named_open
+}
+
+machine arg_domain_symbol(
+    page: @|types|::TypeReferenceTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    arg_ref: u64
+) -> u32 {
+    transition arg_ref > 0u64 && arg_ref <= page.count && arg_ref <= page.nodes.length && arg_ref <= resolved.type_syms.length {
+        false -> 0u32,
+        true ->
+            match page.nodes[arg_ref - 1u64] {
+                |types|::TypeReferenceNode::Constrained { .. } -> resolved.type_syms[arg_ref - 1u64],
+                _ -> 0u32
+            }
+    }
+}
+
+machine check_generic_instance_binding_domains(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    carrier: u32,
+    value: |rel|::PageHandle,
+    destination: |tside|::TypeEvidence,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let peeled: u32 = |tside|::reference_carrier(@typed.pool, carrier);
+    transition |tside|::is_ok(typed) && !(destination in |tside|::TypeEvidence::None) && |tside|::type_kind(@typed.pool, peeled) == |tside|::TY_KIND_GENERIC_INSTANCE {
+        false -> {},
+        true -> {
+            let expected_ref: u64 = local_binding_type_ref(tables, resolved, symbol);
+            let source_sym: u32 = named_source_binding(@tables.expressions, resolved, value);
+            let actual_ref: u64 = local_binding_type_ref(tables, resolved, source_sym);
+            let exp_gen: u64 = unwrap_to_generic_ref(@tables.type_references, expected_ref, 16u8);
+            let act_gen: u64 = unwrap_to_generic_ref(@tables.type_references, actual_ref, 16u8);
+            transition exp_gen > 0u64 && exp_gen <= tables.type_references.nodes.length && act_gen > 0u64 && act_gen <= tables.type_references.nodes.length {
+                false -> {},
+                true ->
+                    match tables.type_references.nodes[exp_gen - 1u64] {
+                        |types|::TypeReferenceNode::Generic { arguments as exp_args,.. } ->
+                            match tables.type_references.nodes[act_gen - 1u64] {
+                                |types|::TypeReferenceNode::Generic { arguments as act_args,.. } -> {
+                                    let count: u32 = match exp_args.count <= act_args.count {
+                                        true -> exp_args.count,
+                                        false -> act_args.count
+                                    };
+                                    check_arg_pairs(tables, resolved, carrier, value, destination, exp_args, act_args, 0u32, count, typed)
+                                },
+                                _ -> {}
+                            },
+                        _ -> {}
+                    }
+            }
+        }
+    }
+
+    machine check_arg_pairs(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        carrier: u32,
+        value: |rel|::PageHandle,
+        destination: |tside|::TypeEvidence,
+        exp_args: |rel|::PageHandleSpan,
+        act_args: |rel|::PageHandleSpan,
+        offset: u32,
+        count: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count
+        terminates by count - offset {
+        transition offset < count && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let e_arg: u64 = |type_declarations|::domain_argument(@tables.type_references, exp_args, offset);
+                let a_arg: u64 = |type_declarations|::domain_argument(@tables.type_references, act_args, offset);
+                let open: bool8 = is_open_generic_arg(@tables.type_references, resolved, typed, e_arg) || is_open_generic_arg(
+                    @tables.type_references,
+                    resolved,
+                    typed,
+                    a_arg
+                );
+                let e_dom: u32 = arg_domain_symbol(@tables.type_references, resolved, e_arg);
+                let a_dom: u32 = arg_domain_symbol(@tables.type_references, resolved, a_arg);
+                transition !open && e_dom != a_dom {
+                    true -> {
+                        let supplied: u32 = |queries|::get_expr_type(typed, value);
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                            |queries|::expr_span_start(tables, value),
+                            |queries|::expr_span_end(tables, value),
+                            carrier,
+                            supplied
+                        );
+                        typed.refusal.evidence = |tside|::TypeEvidence::BindingDomain {
+                            expected: e_dom,
+                            supplied: a_dom,
+                            assigned: destination in |tside|::TypeEvidence::Assigned
+                        };
+                    },
+                    false -> check_arg_pairs(tables, resolved, carrier, value, destination, exp_args, act_args, offset + 1u32, count, typed)
+                }
+            }
+        }
+    }
+}
+
 machine check_binding_domain(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -367,7 +547,7 @@ machine check_binding_domain(
                 _ -> {}
             };
         },
-        false -> {}
+        false -> check_generic_instance_binding_domains(tables, resolved, symbol, carrier, value, destination, typed)
     }
 }
 
@@ -384,6 +564,7 @@ machine domain_carrier_matches(
         |tside|::types_compatible(pool, domain_ty, value_ty) || |tside|::types_compatible(pool, domain_ty, carrier) -> true,
         ck == |tside|::TY_KIND_UNTYPED_INT && (dk == |tside|::TY_KIND_INT || dk == |tside|::TY_KIND_MATHEMATICAL_INTEGER) -> true,
         ck == |tside|::TY_KIND_UNTYPED_FLOAT && dk == |tside|::TY_KIND_FLOAT -> true,
+        dk == |tside|::TY_KIND_GENERIC_INSTANCE && ck == |tside|::TY_KIND_GENERIC_INSTANCE -> |tside|::generic_carrier_matches(pool, domain_ty, carrier),
         (dk == |tside|::TY_KIND_DATA || dk == |tside|::TY_KIND_GENERIC_INSTANCE) && (ck == |tside|::TY_KIND_DATA || ck == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(pool, domain_ty) == |tside|::type_data_a(pool, carrier) ->
             true,
         _ -> false

@@ -3,6 +3,7 @@
 use resolved_syntax_side_table.omg as side;
 use boundary_primitives.omg as primitives;
 use {compiler_foundation}/language-core/bundled_files.omg as files;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use tables/owner_rows.omg as osr;
 use tables/source_tables.omg as st;
 use tables/indices.omg as idx;
@@ -655,22 +656,7 @@ public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
 
     // 3. Unbounded service set heapsort + dedup (> 8 services) and fail-closed capacity check.
     let raw_16: [u32; 16] = [
-        12u32,
-        3u32,
-        9u32,
-        1u32,
-        12u32,
-        7u32,
-        2u32,
-        11u32,
-        5u32,
-        3u32,
-        10u32,
-        4u32,
-        8u32,
-        6u32,
-        1u32,
-        11u32
+        12u32, 3u32, 9u32, 1u32, 12u32, 7u32, 2u32, 11u32, 5u32, 3u32, 10u32, 4u32, 8u32, 6u32, 1u32, 11u32
     ];
     mutable norm_buf: [u32; 16];
     let norm_res: |st|::ServiceSliceNormResult = |ste|::symt_service_slice_normalize_into(@raw_16[..], @mutable norm_buf[..]);
@@ -938,4 +924,237 @@ public machine test_sealed_run_primitive_bindings_and_refusals(
     require_true(|primitives|::run_kind(@bindings, 23) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
     require_true(|primitives|::run_kind(@bindings, 24) == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED);
     require_true(|primitives|::run_kind(@bindings, 25) == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN);
+}
+
+machine require_primitive_match(
+    bindings: @|primitives|::Bindings,
+    symbol: u32,
+    expected_kind: u8,
+    expected_op: u8
+)
+    crashes? Trap {
+    let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(bindings, symbol);
+    require_true(found.found && found.kind == expected_kind && found.op == expected_op);
+}
+
+machine require_no_primitive_match(
+    bindings: @|primitives|::Bindings,
+    symbol: u32
+)
+    crashes? Trap {
+    let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(bindings, symbol);
+    require_true(!found.found && found.kind == |primitives|::PRIMITIVE_KIND_NONE && found.op == 0u8);
+}
+
+public machine test_sealed_core_resident_primitives_and_intrinsic_decl(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap {
+    mutable bindings: |primitives|::Bindings;
+
+    // Negative twins: wrong bundled file, unknown name, or zero symbol never record entries.
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "initialize", 500u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "Resident", 501u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "pinned_field_mut", 502u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "unknown_resident_op", 503u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "Each", 504u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "initialize", 0u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "Resident", 0u32);
+    require_true(bindings.sealed_primitives.count == 0u64);
+    require_no_primitive_match(@bindings, 0u32);
+    require_no_primitive_match(@bindings, 500u32);
+    require_no_primitive_match(@bindings, 502u32);
+    require_no_primitive_match(@bindings, 503u32);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 0u32) == |primitives|::INTRINSIC_DECL_NONE);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 501u32) == |primitives|::INTRINSIC_DECL_NONE);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 504u32) == |primitives|::INTRINSIC_DECL_NONE);
+
+    // Intrinsic data declaration and all 16 CP_CORE_RESIDENT ops + CP_CORE_RESIDENT_PINNED_FIELD_MUT.
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "Resident", 10u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "initialize", 11u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "initialize_in", 12u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "initialize_in_place_raw", 13u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "initialize_in_place_in_raw", 14u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "move_out", 15u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "move_out_in", 16u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "destroy_take_raw", 17u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "destroy_take_in_raw", 18u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_resident", 19u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_resident_in", 20u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_resident_mut", 21u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_resident_mut_in", 22u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_pinned_mut", 23u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_pinned_mut_in", 24u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "pinned_as_ref", 25u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "pinned_field_mut", 26u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "stack_backing_open", 27u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "stack_backing_close", 28u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice", 29u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice_in", 30u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice_mut", 31u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice_mut_in", 32u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "adopt_zeroed", 33u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "zero_initialize", 34u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "zero_initialize_in", 35u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "retire_plain", 36u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "relocate", 37u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "relocate_in", 38u32);
+    // Re-indexing the same symbol updates in place without duplicating entries.
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "relocate_in", 38u32);
+
+    require_true(bindings.sealed_primitives.count == 28u64);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 10u32) == |primitives|::INTRINSIC_DECL_RESIDENT);
+    require_no_primitive_match(@bindings, 10u32);
+
+    require_primitive_match(@bindings, 11u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_INITIALIZE);
+    require_primitive_match(@bindings, 12u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_INITIALIZE);
+    require_primitive_match(@bindings, 13u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_INITIALIZE_PINNED);
+    require_primitive_match(@bindings, 14u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_INITIALIZE_PINNED);
+    require_primitive_match(@bindings, 15u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_MOVE_OUT);
+    require_primitive_match(@bindings, 16u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_MOVE_OUT);
+    require_primitive_match(@bindings, 17u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_DESTROY_TAKE);
+    require_primitive_match(@bindings, 18u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_DESTROY_TAKE);
+    require_primitive_match(@bindings, 19u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SHARED);
+    require_primitive_match(@bindings, 20u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SHARED);
+    require_primitive_match(@bindings, 21u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_MUT);
+    require_primitive_match(@bindings, 22u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_MUT);
+    require_primitive_match(@bindings, 23u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_PINNED_MUT);
+    require_primitive_match(@bindings, 24u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_PINNED_MUT);
+    require_primitive_match(@bindings, 25u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_PINNED_AS_REF);
+    require_primitive_match(@bindings, 26u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8);
+    require_primitive_match(@bindings, 27u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_STACK_BACKING_OPEN);
+    require_primitive_match(@bindings, 28u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_STACK_BACKING_CLOSE);
+    require_primitive_match(@bindings, 29u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE);
+    require_primitive_match(@bindings, 30u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE);
+    require_primitive_match(@bindings, 31u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE_MUT);
+    require_primitive_match(@bindings, 32u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE_MUT);
+    require_primitive_match(@bindings, 33u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_ADOPT_ZEROED);
+    require_primitive_match(@bindings, 34u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_ZERO_INITIALIZE);
+    require_primitive_match(@bindings, 35u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_ZERO_INITIALIZE);
+    require_primitive_match(@bindings, 36u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_RETIRE_PLAIN);
+    require_primitive_match(@bindings, 37u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_RELOCATE);
+    require_primitive_match(@bindings, 38u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_RELOCATE);
+
+    // Backwards-compatible legacy run_kind still resolves the 4 legacy resident operations.
+    require_true(|primitives|::run_kind(@bindings, 29u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
+    require_true(|primitives|::run_kind(@bindings, 30u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
+    require_true(|primitives|::run_kind(@bindings, 31u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
+    require_true(|primitives|::run_kind(@bindings, 32u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
+    require_true(|primitives|::run_kind(@bindings, 33u32) == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED);
+    require_true(|primitives|::run_kind(@bindings, 36u32) == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN);
+    require_true(|primitives|::run_kind(@bindings, 11u32) == |primitives|::SEALED_RUN_NONE);
+    require_true(|primitives|::run_kind(@bindings, 26u32) == |primitives|::SEALED_RUN_NONE);
+    require_true(|primitives|::run_kind(@bindings, 38u32) == |primitives|::SEALED_RUN_NONE);
+}
+
+public machine test_sealed_core_each_primitives_and_intrinsic_decls(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap {
+    mutable bindings: |primitives|::Bindings;
+
+    // Negative twins: wrong bundled file, unknown name, or zero symbol never record entries.
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "empty_quantity", 600u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "EachQuantity", 601u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "borrow_one_mut_at", 602u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "unknown_each_op", 603u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "empty_quantity", 0u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "SparseEachAt", 0u32);
+    require_true(bindings.sealed_primitives.count == 0u64);
+    require_no_primitive_match(@bindings, 600u32);
+    require_no_primitive_match(@bindings, 602u32);
+    require_no_primitive_match(@bindings, 603u32);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 601u32) == |primitives|::INTRINSIC_DECL_NONE);
+
+    // Intrinsic data declarations in BF_CORE_EACH.
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "EachQuantity", 100u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "Each", 101u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "EachAt", 102u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "SparseEach", 103u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "SparseEachAt", 104u32);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 100u32) == |primitives|::INTRINSIC_DECL_EACH_QUANTITY);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 101u32) == |primitives|::INTRINSIC_DECL_EACH);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 102u32) == |primitives|::INTRINSIC_DECL_EACH_AT);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 103u32) == |primitives|::INTRINSIC_DECL_SPARSE_EACH);
+    require_true(|primitives|::lookup_intrinsic_decl(@bindings, 104u32) == |primitives|::INTRINSIC_DECL_SPARSE_EACH_AT);
+    require_no_primitive_match(@bindings, 100u32);
+    require_no_primitive_match(@bindings, 104u32);
+
+    // All 44 BF_CORE_EACH sealed primitives covering all 25 CORE_EACH_* operations.
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "empty_quantity", 200u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "retire_empty_quantity", 201u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "from_one_quantity", 202u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "into_one_quantity", 203u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "split_quantity", 204u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "merge_quantity", 205u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "empty", 206u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "retire_empty", 207u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "from_one", 208u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "into_one", 209u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "split", 210u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "merge", 211u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "shift_left", 212u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "shift_right", 213u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "borrow_one", 214u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "borrow_one_mut", 215u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "empty_at", 216u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "retire_empty_at", 217u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "from_one_at", 218u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "into_one_at", 219u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "split_at", 220u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "merge_at", 221u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "shift_left_at", 222u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "shift_right_at", 223u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "borrow_one_at", 224u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "borrow_one_mut_at", 225u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_empty", 226u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_retire_empty", 227u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_from_one", 228u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_from_range", 229u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_into_range", 230u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_merge", 231u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_split_one", 232u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_borrow_one", 233u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_borrow_one_mut", 234u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_empty_at", 235u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_retire_empty_at", 236u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_from_one_at", 237u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_from_range_at", 238u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_into_range_at", 239u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_merge_at", 240u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_split_one_at", 241u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_borrow_one_at", 242u32);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_EACH, "sparse_borrow_one_mut_at", 243u32);
+
+    require_true(bindings.sealed_primitives.count == 44u64);
+    require_primitive_match(@bindings, 200u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_EMPTY_QUANTITY);
+    require_primitive_match(@bindings, 201u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_RETIRE_EMPTY_QUANTITY);
+    require_primitive_match(@bindings, 202u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_FROM_ONE_QUANTITY);
+    require_primitive_match(@bindings, 203u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_INTO_ONE_QUANTITY);
+    require_primitive_match(@bindings, 204u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPLIT_QUANTITY);
+    require_primitive_match(@bindings, 205u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_MERGE_QUANTITY);
+    require_primitive_match(@bindings, 206u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_EMPTY);
+    require_primitive_match(@bindings, 207u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_RETIRE_EMPTY);
+    require_primitive_match(@bindings, 208u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_FROM_ONE);
+    require_primitive_match(@bindings, 209u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_INTO_ONE);
+    require_primitive_match(@bindings, 210u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPLIT);
+    require_primitive_match(@bindings, 211u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_MERGE);
+    require_primitive_match(@bindings, 212u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SHIFT_LEFT);
+    require_primitive_match(@bindings, 213u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SHIFT_RIGHT);
+    require_primitive_match(@bindings, 214u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_BORROW_ONE);
+    require_primitive_match(@bindings, 215u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_BORROW_ONE_MUT);
+    require_primitive_match(@bindings, 225u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_BORROW_ONE_MUT);
+    require_primitive_match(@bindings, 226u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_EMPTY);
+    require_primitive_match(@bindings, 227u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_RETIRE_EMPTY);
+    require_primitive_match(@bindings, 228u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_FROM_ONE);
+    require_primitive_match(@bindings, 229u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_FROM_RANGE);
+    require_primitive_match(@bindings, 230u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_INTO_RANGE);
+    require_primitive_match(@bindings, 231u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_MERGE);
+    require_primitive_match(@bindings, 232u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_SPLIT_ONE);
+    require_primitive_match(@bindings, 233u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_BORROW_ONE);
+    require_primitive_match(@bindings, 234u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_BORROW_ONE_MUT);
+    require_primitive_match(@bindings, 243u32, |primitives|::PRIMITIVE_KIND_CORE_EACH, |sealed|::CORE_EACH_SPARSE_BORROW_ONE_MUT);
+    require_no_primitive_match(@bindings, 999u32);
 }

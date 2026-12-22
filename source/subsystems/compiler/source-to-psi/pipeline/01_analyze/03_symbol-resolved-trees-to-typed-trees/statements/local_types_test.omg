@@ -337,3 +337,30 @@ public machine test_record_pattern_header_and_destructured_field_domains()
     expect_true(!|lt|::should_record_destructured_field_type_ref(false, false, true));
     expect_true(!|lt|::should_record_destructured_field_type_ref(false, true, false));
 }
+
+public machine test_peel_references_generic_instance_binding_domains()
+    satisfies Stage03LocalTypesTests::run
+    crashes? Trap {
+    // 0: GenericInstance (Resident<T>), 1: @Resident<T>, 2: @@Resident<T>, 3: Int
+    let kinds: [u8; 4] = [15u8, 11u8, 11u8, 5u8];
+    let inners: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
+
+    // Positive twins: single and nested reference wrappers peel down to GenericInstance (0).
+    let peeled_single: u32 = |lt|::peel_reference_type_node(@kinds[..], @inners[..], 1u32, 11u8);
+    let peeled_nested: u32 = |lt|::peel_reference_type_node(@kinds[..], @inners[..], 2u32, 11u8);
+    expect_true(peeled_single == 0u32 && peeled_nested == 0u32);
+    expect_true(|lt|::should_check_generic_instance_binding_domains(kinds[0u64], 15u8, true));
+
+    // Negative twin: non-reference scalar stays scalar and does not trigger generic-instance domain check.
+    let peeled_scalar: u32 = |lt|::peel_reference_type_node(@kinds[..], @inners[..], 3u32, 11u8);
+    expect_true(peeled_scalar == 3u32);
+    expect_true(!|lt|::should_check_generic_instance_binding_domains(kinds[3u64], 15u8, true));
+    expect_true(!|lt|::should_check_generic_instance_binding_domains(kinds[0u64], 15u8, false));
+
+    // Domain argument comparison twins: matching domains and open params pass; mismatched domains fail.
+    expect_true(|lt|::generic_binding_argument_domains_match(false, false, 100u32, 100u32));
+    expect_true(|lt|::generic_binding_argument_domains_match(true, false, 100u32, 200u32));
+    expect_true(|lt|::generic_binding_argument_domains_match(false, true, 100u32, 200u32));
+    expect_true(!|lt|::generic_binding_argument_domains_match(false, false, 100u32, 200u32));
+    expect_true(!|lt|::generic_binding_argument_domains_match(false, false, 100u32, 0u32));
+}
