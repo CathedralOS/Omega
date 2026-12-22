@@ -1349,12 +1349,9 @@
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/storage_types.omg
 76 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/stored_views.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg
-60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/package_review/package_review.omg
 92 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/selection_publication/publication_questions/declarations.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/selection_publication/publication_questions/questions.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/selections.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/selections/source_publication.omg
-52 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/selections/symbol_rows.omg
 60 source/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.omg
 56 source/subsystems/compiler/source-to-psi/representations/lowered-program/control_flow/call_closure_and_providers/call_closure_and_providers.omg
 64 source/subsystems/compiler/source-to-psi/representations/lowered-program/control_flow/refusals.omg

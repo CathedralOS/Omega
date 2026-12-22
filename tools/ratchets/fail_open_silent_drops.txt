@@ -765,7 +765,6 @@
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/machines.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/place_uses.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg
-2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/publication_package_review/package_review.omg
 3 source/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.omg
 6 source/subsystems/compiler/source-to-psi/representations/lowered-program/proofs/propositions.omg
 2 source/subsystems/compiler/source-to-psi/representations/lowered-program/proofs/propositions_arena.omg

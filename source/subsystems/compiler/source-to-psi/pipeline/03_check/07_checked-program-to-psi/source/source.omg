@@ -4,7 +4,7 @@
 // - `source.omg`: package entry point wiring source entry metadata and selection admission.
 // - `entry.omg`: published entry metadata issuance.
 // - `selections.omg`: source selection admission rules.
-// - `package_review/`, `publication_package_review/`, `selection_publication/`, `selections/`: Stage 07 source subpackages.
+// - `selection_publication/`: selection questions and declaration tables.
 // - `source_test.omg`: Psi + native verification suite.
 
 use {psi_artifact_authorization}/authorization.omg;
