@@ -550,6 +550,8 @@ public data TypedSyntaxSideTable {
     sym_types: [u32; MAX_TYPED_SYMBOLS];
     // Copies retain their own snapshot when the source binding changes.
     index_values: [IndexValue; MAX_TYPED_SYMBOLS];
+    // First named projection since the last write to this binding.
+    receiver_captures: [u32; MAX_TYPED_SYMBOLS];
     // A scalar binding's closed domain is distinct from its storage carrier.
     binding_domains: [u32; MAX_TYPED_SYMBOLS];
     // Indexed by the alias symbol. A carrier alone cannot distinguish an
@@ -2654,6 +2656,7 @@ public machine init_typed_side_table(
             typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.binding_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.index_values = zero_value::<[IndexValue; MAX_TYPED_SYMBOLS]>();
+            typed.receiver_captures = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.provider_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.direct_provider_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
