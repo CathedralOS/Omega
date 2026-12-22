@@ -1699,17 +1699,16 @@ machine installed_target(
     }
 }
 
-machine argument_value(
+machine argument_handle(
     tables: @|trees|::SyntaxTreeTables,
     arguments: |rel|::PageHandleSpan,
-    val_map: @ExprValueMap,
     index: u32
-) -> u32 {
+) -> |rel|::PageHandle {
     let first: u64 = arguments.start.arena_index as u64;
     let at: u64 = first + (index as u64);
     transition first > 0 && index < arguments.count && at <= tables.expressions.expression_handles.length {
-        true -> get_expr_val(val_map, tables.expressions.expression_handles[at - 1]),
-        false -> |lpir|::VALUE_NONE
+        true -> tables.expressions.expression_handles[at - 1],
+        false -> |rel|::PageHandle { .. }
     }
 }
 
@@ -1718,6 +1717,8 @@ machine argument_value(
 // the complete access fits the selected view.
 machine emit_byte_word(
     tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     arguments: |rel|::PageHandleSpan,
     val_map: @ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
@@ -1733,28 +1734,29 @@ machine emit_byte_word(
         _ -> |tside|::TYPE_NONE
     };
     let store: bool8 = access == |sealed|::BYTE_WORD_STORE_U32_LE || access == |sealed|::BYTE_WORD_STORE_U64_LE;
-    let view: u32 = argument_value(tables, arguments, val_map, 0);
-    let offset: u32 = argument_value(tables, arguments, val_map, 1);
-    let value: u64 = argument_value(tables, arguments, val_map, 2) as u64;
+    let view: u32 = get_expr_val(val_map, argument_handle(tables, arguments, 0));
+    let index: |rel|::PageHandle = argument_handle(tables, arguments, 1);
+    let offset: u32 = get_expr_val(val_map, index);
+    let input: |rel|::PageHandle = argument_handle(tables, arguments, 2);
+    let value: u32 = get_expr_val(val_map, input);
     transition {
-        word != |tside|::TYPE_NONE && view != |lpir|::VALUE_NONE && offset != |lpir|::VALUE_NONE -> {
-            transition {
-                !store && arguments.count == 2 && result == word -> |lpir|::append_inst(program, block, |lpir|::OP_BYTE_WORD_READ, result, view, offset, 0),
-                store && arguments.count == 3 && result == |tside|::TYPE_UNIT && value > 0 && value <= (program.inst_count as u64) && value <= program.insts.length && program.insts[value - 1].type_id == word ->
-                    |lpir|::append_inst(program, block, |lpir|::OP_BYTE_WORD_WRITE, result, view, offset, value),
-                _ -> invalid(program, start, end)
-            }
+        word == |tside|::TYPE_NONE || view == |lpir|::VALUE_NONE || offset == |lpir|::VALUE_NONE || (store && (arguments.count != 3 || result != |tside|::TYPE_UNIT || value == |lpir|::VALUE_NONE)) || (!store && (arguments.count != 2 || result != word)) -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+            |lpir|::VALUE_NONE
         },
-        _ -> invalid(program, start, end)
-    }
-
-    machine invalid(
-        program: @mutable |lpir|::LoweredProgram,
-        start: u64,
-        end: u64
-    ) -> u32 {
-        |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
-        |lpir|::VALUE_NONE
+        _ -> {
+            _ = land_integer_destination(tables, typed, prepared, index, offset, |tside|::TYPE_U64, program);
+            let position: u32 = collection_index(program, block, val_map, index);
+            transition {
+                !store -> |lpir|::append_inst(program, block, |lpir|::OP_BYTE_WORD_READ, result, view, position, 0),
+                land_integer_destination(tables, typed, prepared, input, value, word, program) == word ->
+                    |lpir|::append_inst(program, block, |lpir|::OP_BYTE_WORD_WRITE, result, view, position, value as u64),
+                _ -> {
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+                    |lpir|::VALUE_NONE
+                }
+            }
+        }
     }
 }
 
@@ -1771,7 +1773,7 @@ machine emit_observation(
     span_end: u64
 ) -> u32 {
     let subject: u32 = match arguments.count == 1 {
-        true -> argument_value(tables, arguments, val_map, 0),
+        true -> get_expr_val(val_map, argument_handle(tables, arguments, 0)),
         false -> |lpir|::VALUE_NONE
     };
     transition subject == |lpir|::VALUE_NONE {
@@ -3182,6 +3184,8 @@ machine finish_lower_expr(
                                         |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_BYTE_WORD_ACCESS ->
                                             emit_byte_word(
                                                 tables,
+                                                typed,
+                                                prepared,
                                                 value.arguments,
                                                 val_map,
                                                 program,
