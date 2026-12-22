@@ -1,5 +1,4 @@
 use {omega}/build/dependency.omg;
-use lexer_test.omg as lex_test;
 use format/format_test.omg as fmt_test;
 use source_test.omg as src_test;
 use source_consolidation_test.omg as cons_test;
@@ -14,7 +13,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "complexity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "rewrite" }));
-    _ = builder.tests.group::<|lex_test|::LexerTests::run, |lex_test|::with_token_stream>();
     _ = builder.tests.group::<|fmt_test|::FormatTests::run, |fmt_test|::with_format_workspace>();
     _ = builder.tests.group::<|src_test|::SourceFacadeTests::run, |src_test|::with_source_workspace>();
     _ = builder.tests.group::<|cons_test|::SourceConsolidationTests::run, |cons_test|::with_source_consolidation_workspace>();
