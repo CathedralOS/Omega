@@ -5,12 +5,12 @@ const EMPTY: u32 = u32::MAX;
 const INLINE_LIMIT: usize = 16;
 
 #[derive(Default)]
-pub(super) struct IndexSlots {
+pub(crate) struct IndexSlots {
     slots: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Probe {
+pub(crate) enum Probe {
     Found(usize),
     Vacant(usize),
     Missing,
@@ -21,7 +21,7 @@ impl IndexSlots {
         self.slots.clear();
     }
 
-    pub(super) fn find<Row>(
+    pub(crate) fn find<Row>(
         &self,
         rows: &[Row],
         hash: impl FnOnce() -> usize,
@@ -49,7 +49,7 @@ impl IndexSlots {
 
     /// Publish a new row after a miss. Replacements and duplicate requests
     /// never change the index, even just below the growth threshold.
-    pub(super) fn index_append<Row>(
+    pub(crate) fn index_append<Row>(
         &mut self,
         rows: &[Row],
         location: Probe,

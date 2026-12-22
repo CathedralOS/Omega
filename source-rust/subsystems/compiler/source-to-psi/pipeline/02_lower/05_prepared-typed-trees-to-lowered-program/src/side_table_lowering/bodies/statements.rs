@@ -275,11 +275,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                 };
                 // Borrowing a binding exposes the reference cell itself, even
-                // when its initializer is a forwarded parameter.
-                let binding_is_borrowed = self
-                    .borrowed_local_names
-                    .iter()
-                    .any(|name| name == local.name.as_str(self.context.syntax));
+                // when its initializer is a forwarded parameter. Collect the
+                // state's borrowed local names lazily on the first `let`.
+                let local_name_str = local.name.as_str(self.context.syntax);
+                let borrowed = self.borrowed_local_names.get_or_insert_with(|| {
+                    collect_borrowed_local_names(self.context, self.statement_handles)
+                });
+                let binding_is_borrowed = borrowed.contains(&local_name_str);
                 let declared_referent_type = value_type;
                 let is_stored_ref_local = is_ref
                     && (local.is_mutable

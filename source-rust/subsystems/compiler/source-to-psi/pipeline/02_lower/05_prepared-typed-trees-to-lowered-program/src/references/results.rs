@@ -509,17 +509,8 @@ fn publish_retained_call_loans(
         let machine_sources = sources.get_mut(machine_id).ok_or_else(|| {
             identity(machine_id, "retained call loan lost its source coordinates")
         })?;
-        let retained_type_index =
-            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-                &module.types.structural_types,
-            );
         for insert in inserts {
-            let captured = capture_argument(
-                machine,
-                &retained_type_index,
-                machine_tables,
-                &insert.captured_arg,
-            )?;
+            let captured = capture_argument(machine, types, machine_tables, &insert.captured_arg)?;
             let obligation = machine_tables.obligations.push(ObligationRow {
                 kind: ObligationKind::Loan {
                     captured,

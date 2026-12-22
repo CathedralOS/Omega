@@ -326,17 +326,14 @@ fn finish_storage_inner(
         };
         Ok(())
     };
-    if parallel && retained_analyses.is_some() {
-        std::thread::scope(|scope| -> Checked<()> {
-            if let Some(reusable) = retained_analyses {
-                scope.spawn(move || drop(reusable));
-            }
-            finish_tail(module)
-        })?;
+    if parallel && let Some(reusable) = retained_analyses {
+        let _ = std::thread::Builder::new()
+            .name(String::from("psi-drop-analyses"))
+            .spawn(move || drop(reusable));
     } else {
         drop(retained_analyses);
-        finish_tail(module)?;
     }
+    finish_tail(module)?;
     Ok(())
 }
 

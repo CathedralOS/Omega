@@ -200,7 +200,8 @@ pub(crate) fn lower_const_initializer_body(
         names: &mut crate::MachineNames::default(),
         self_substitution: None,
         active_domains: Vec::new(),
-        borrowed_local_names: Vec::new(),
+        statement_handles: &[],
+        borrowed_local_names: Some(Vec::new()),
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement: Default::default(),
@@ -263,7 +264,6 @@ pub(crate) fn lower_open_generic_callback_body(
     scratch
         .statement_handles
         .extend_from_slice(context.syntax.items.statements(state.statements));
-    let borrowed_local_names = collect_borrowed_local_names(context, &scratch.statement_handles);
     let mut collected_calls = Vec::new();
     let mut lowerer = BodyLowerer {
         context,
@@ -285,7 +285,8 @@ pub(crate) fn lower_open_generic_callback_body(
         names,
         self_substitution: None,
         active_domains: Vec::new(),
-        borrowed_local_names,
+        statement_handles: &scratch.statement_handles,
+        borrowed_local_names: None,
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement: state.assembly_target_requirement,
@@ -423,7 +424,6 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
     scratch
         .statement_handles
         .extend_from_slice(context.syntax.items.statements(state.statements));
-    let borrowed_local_names = collect_borrowed_local_names(context, &scratch.statement_handles);
     let mut collected_calls = Vec::new();
     let mut lowerer = BodyLowerer {
         context,
@@ -445,7 +445,8 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
         names: &mut scratch.names,
         self_substitution: None,
         active_domains: Vec::new(),
-        borrowed_local_names,
+        statement_handles: &scratch.statement_handles,
+        borrowed_local_names: None,
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement: state.assembly_target_requirement,
@@ -1108,7 +1109,8 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) names: &'a mut crate::MachineNames,
     self_substitution: Option<DomainSubstitution<'ctx>>,
     active_domains: Vec<&'ctx str>, // Cycle guard (capped at depth 64) for domain membership expansion.
-    borrowed_local_names: Vec<String>, // Locals whose address or borrow is taken in this state.
+    statement_handles: &'a [StatementHandle], // Current state's statements for lazy borrow-name analysis.
+    borrowed_local_names: Option<Vec<&'ctx str>>, // Lazily collected locals whose address or borrow is taken in this state.
     active_dispatch_case: Option<usize>, // Enclosing sum case index inside a dispatch/match arm.
     active_pattern_case: Option<(ExpressionHandle, usize)>, // Case-headed `let` subject + case index.
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
@@ -1311,8 +1313,6 @@ fn lower_single_machine(
         .extend_from_slice(context.syntax.items.statements(state.statements));
     let assembly_target_requirement = state.assembly_target_requirement;
 
-    let borrowed_local_names = collect_borrowed_local_names(context, &scratch.statement_handles);
-
     let return_reference_access = match signature.result {
         Some(ValueType::Record(rec_id, _, _)) => {
             match context.records.get(rec_id).map(|r| &r.shape) {
@@ -1356,7 +1356,8 @@ fn lower_single_machine(
         names: &mut scratch.names,
         self_substitution: None,
         active_domains: Vec::new(),
-        borrowed_local_names,
+        statement_handles: &scratch.statement_handles,
+        borrowed_local_names: None,
         active_dispatch_case: None,
         active_pattern_case: None,
         assembly_target_requirement,

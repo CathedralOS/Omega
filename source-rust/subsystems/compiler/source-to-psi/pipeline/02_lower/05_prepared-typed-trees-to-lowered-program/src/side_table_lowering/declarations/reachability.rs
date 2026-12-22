@@ -1324,24 +1324,26 @@ pub(super) fn preregister_builtin_atomic_in_type_ref(
     {
         return;
     }
-    let record_id = context.records.push(RecordType {
-        declaration_identity: crate::body::RecordIdentity::Structural,
-        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        cleanup: None,
-        identity: name.to_owned(),
-        shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
-        requires: Vec::new(),
-        authored_layout: None,
-        has_erased_lifetimes: false,
-        erased: Vec::new(),
-    });
+    let record_id = context.push_derived_record(
+        RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
+            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+            cleanup: None,
+            identity: name.to_owned(),
+            shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        },
+        LoweredRecordMetadata {
+            owner: None,
+            field_names: Vec::new(),
+            case_names: Vec::new(),
+            case_field_names: Default::default(),
+        },
+    );
     context.bind_symbol_record(symbol_id, record_id);
-    context.record_metadata.push(LoweredRecordMetadata {
-        owner: None,
-        field_names: Vec::new(),
-        case_names: Vec::new(),
-        case_field_names: Default::default(),
-    });
 }
 
 pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<'_>) {

@@ -555,25 +555,27 @@ impl<'a> SideTableContext<'a> {
             if let Some(shared_id) = self.shared_byte_view_record {
                 return shared_id;
             }
-            let id = self.records.push(RecordType {
-                declaration_identity: crate::body::RecordIdentity::Structural,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                cleanup: None,
-                identity: "str".to_owned(),
-                shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                    access: Some(StructuralAccess::SharedBorrow),
-                }),
-                requires: Vec::new(),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: Vec::new(),
-            });
-            self.record_metadata.push(LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: CaseFieldNames::new(),
-            });
+            let id = self.push_derived_record(
+                RecordType {
+                    declaration_identity: crate::body::RecordIdentity::Structural,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    cleanup: None,
+                    identity: "str".to_owned(),
+                    shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::SharedBorrow),
+                    }),
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                },
+                LoweredRecordMetadata {
+                    owner: None,
+                    field_names: Vec::new(),
+                    case_names: Vec::new(),
+                    case_field_names: CaseFieldNames::new(),
+                },
+            );
             self.shared_byte_view_record = Some(id);
             return id;
         }
@@ -594,10 +596,11 @@ impl<'a> SideTableContext<'a> {
             | StructuralAccess::WriteOnlyBorrow
             | StructuralAccess::Owned => StructuralMultiplicity::Affine,
         };
-        for (existing_id, rec) in self.records.iter() {
-            if rec.shape == target_shape && rec.multiplicity == multiplicity {
-                return existing_id;
-            }
+        if let Some(key) =
+            DerivedRecordKey::from_shape_and_multiplicity(&target_shape, multiplicity)
+            && let Some(existing_id) = self.derived_records.get(key)
+        {
+            return existing_id;
         }
         let identity = if is_plain_u8 {
             format!("view#bytes#{access:?}")
@@ -608,24 +611,25 @@ impl<'a> SideTableContext<'a> {
                 self.qualification_identity_suffix(qualification),
             )
         };
-        let record_id = self.records.push(RecordType {
-            declaration_identity: crate::body::RecordIdentity::Structural,
-            multiplicity,
-            cleanup: None,
-            identity,
-            shape: target_shape,
-            requires: Vec::new(),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: Vec::new(),
-        });
-        self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
-        });
-        record_id
+        self.push_derived_record(
+            RecordType {
+                declaration_identity: crate::body::RecordIdentity::Structural,
+                multiplicity,
+                cleanup: None,
+                identity,
+                shape: target_shape,
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: CaseFieldNames::new(),
+            },
+        )
     }
 
     pub(crate) fn intern_unborrowed_slice_record(
@@ -639,35 +643,38 @@ impl<'a> SideTableContext<'a> {
             qualification,
             access: None,
         };
-        if let Some((existing_id, _)) = self
-            .records
-            .iter()
-            .find(|(_, rec)| rec.shape == shape && rec.multiplicity == multiplicity)
-        {
+        if let Some(existing_id) = self.derived_records.get(DerivedRecordKey::ElementView {
+            element,
+            qualification,
+            access: None,
+            multiplicity,
+        }) {
             return existing_id;
         }
-        let record_id = self.records.push(RecordType {
-            declaration_identity: crate::body::RecordIdentity::Structural,
-            multiplicity,
-            cleanup: None,
-            identity: format!(
-                "slice#elem#{}{}#None#{multiplicity:?}",
-                element.get(),
-                self.qualification_identity_suffix(qualification),
-            ),
-            shape,
-            requires: Vec::new(),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: Vec::new(),
-        });
-        self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
-        });
-        record_id
+        let identity = format!(
+            "slice#elem#{}{}#None#{multiplicity:?}",
+            element.get(),
+            self.qualification_identity_suffix(qualification),
+        );
+        self.push_derived_record(
+            RecordType {
+                declaration_identity: crate::body::RecordIdentity::Structural,
+                multiplicity,
+                cleanup: None,
+                identity,
+                shape,
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: CaseFieldNames::new(),
+            },
+        )
     }
 
     pub(crate) fn intern_fixed_array_record(
@@ -692,18 +699,12 @@ impl<'a> SideTableContext<'a> {
         length: ArrayExtent,
         multiplicity: StructuralMultiplicity,
     ) -> StructuralTypeId {
-        for (existing_id, record) in self.records.iter() {
-            if let StorageShape::FixedArray {
-                element: existing_elem,
-                qualification: existing_qual,
-                length: existing_len,
-            } = record.shape
-                && existing_elem == element
-                && existing_qual == qualification
-                && existing_len == length
-            {
-                return existing_id;
-            }
+        if let Some(existing_id) = self.derived_records.get(DerivedRecordKey::FixedArray {
+            element,
+            qualification,
+            length,
+        }) {
+            return existing_id;
         }
         let len_label = match length {
             ArrayExtent::Literal(n) => format!("{n}"),
@@ -715,57 +716,59 @@ impl<'a> SideTableContext<'a> {
             element.get(),
             self.qualification_identity_suffix(qualification),
         );
-        let record_id = self.records.push(RecordType {
-            declaration_identity: crate::body::RecordIdentity::Structural,
-            multiplicity,
-            cleanup: None,
-            identity,
-            shape: StorageShape::FixedArray {
-                element,
-                qualification,
-                length,
+        self.push_derived_record(
+            RecordType {
+                declaration_identity: crate::body::RecordIdentity::Structural,
+                multiplicity,
+                cleanup: None,
+                identity,
+                shape: StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    length,
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
             },
-            requires: Vec::new(),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: Vec::new(),
-        });
-        self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
-        });
-        record_id
+            LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: CaseFieldNames::new(),
+            },
+        )
     }
 
     pub(crate) fn intern_bounded_owned_bytes_record(&mut self, capacity: u64) -> StructuralTypeId {
         let target_shape =
             StorageShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity });
-        for (existing_id, record) in self.records.iter() {
-            if record.shape == target_shape && record.multiplicity == StructuralMultiplicity::Affine
-            {
-                return existing_id;
-            }
+        if let Some(existing_id) = self
+            .derived_records
+            .get(DerivedRecordKey::BoundedOwnedBytes { capacity })
+        {
+            return existing_id;
         }
-        let record_id = self.records.push(RecordType {
-            declaration_identity: crate::body::RecordIdentity::Structural,
-            multiplicity: StructuralMultiplicity::Affine,
-            cleanup: None,
-            identity: format!("activation_backing#{capacity}"),
-            shape: target_shape,
-            requires: Vec::new(),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: Vec::new(),
-        });
-        self.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
-        });
-        record_id
+        self.push_derived_record(
+            RecordType {
+                declaration_identity: crate::body::RecordIdentity::Structural,
+                multiplicity: StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: format!("activation_backing#{capacity}"),
+                shape: target_shape,
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: CaseFieldNames::new(),
+            },
+        )
     }
 
     pub(crate) fn intern_reference_record(

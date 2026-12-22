@@ -57,7 +57,7 @@ mod content_equations;
 #[path = "control/control.rs"]
 mod control;
 mod erased_fields;
-mod index_slots;
+pub(crate) mod index_slots;
 mod join_reads;
 pub(crate) mod machine_order;
 pub(crate) mod operational;
