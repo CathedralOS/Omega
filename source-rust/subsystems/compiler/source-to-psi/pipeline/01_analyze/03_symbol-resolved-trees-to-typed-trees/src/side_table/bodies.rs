@@ -73,38 +73,80 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn check_static_arithmetic(&mut self, expression: ExpressionHandle) {
+    pub(super) fn check_static_arithmetic(
+        &mut self,
+        expression: ExpressionHandle,
+        carrier: TypeId,
+    ) -> Option<u64> {
         if !matches!(
             self.ast.expressions.expression(expression),
-            ExpressionNode::Binary(_)
+            ExpressionNode::Binary(_) | ExpressionNode::Integer(_)
         ) {
-            return;
+            return self.eval_const_u64(expression, 0);
         }
-        if let Err(span) = self.fold_const_u64(expression, 0) {
-            self.record_diagnostic(
-                TypeRefusalKind::ContractMismatch,
-                span,
-                Some(TypeId::U64),
-                None,
-                "exact arithmetic in a static argument may overflow `u64`".into(),
-            );
-            return;
-        }
-        if self.unrestricted_boundary_parameters.is_empty() {
-            return;
+        let maximum = match self.typed.type_pool.row(carrier) {
+            Some(row)
+                if row.kind == TypeKind::Int
+                    && row.data_first == 0
+                    && (1..64).contains(&row.data_second) =>
+            {
+                (1u64 << row.data_second) - 1
+            }
+            _ => u64::MAX,
+        };
+        let folded = match self.fold_unsigned(expression, 0, maximum) {
+            Ok(value) => value,
+            Err(error) => {
+                let (span, message) = match error {
+                    const_eval::FoldError::ZeroDivisor(span) => (
+                        span,
+                        "division or remainder by zero in a static argument".into(),
+                    ),
+                    const_eval::FoldError::Overflow(span) => {
+                        let name = self
+                            .type_description(carrier, 0, None)
+                            .unwrap_or_else(|| "u64".into());
+                        (
+                            span,
+                            format!("exact arithmetic in a static argument may overflow `{name}`"),
+                        )
+                    }
+                };
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    Some(carrier),
+                    None,
+                    message,
+                );
+                return None;
+            }
+        };
+        if self.unrestricted_boundary_parameters.is_empty()
+            || matches!(
+                self.ast.expressions.expression(expression),
+                ExpressionNode::Integer(_)
+            )
+        {
+            return folded;
         }
         for &symbol in &self.unrestricted_boundary_parameters {
             for endpoint in [0, u64::MAX] {
                 self.active_const_param_values.push((symbol, endpoint));
                 let result = self.fold_const_u64(expression, 0);
                 self.active_const_param_values.pop();
-                if let Err(span) = result {
-                    self.record_diagnostic(TypeRefusalKind::ContractMismatch, span, Some(TypeId::U64),None,
-                        format!("exact arithmetic in a static argument may overflow `u64` when the boundary parameter is {endpoint}"));
-                    return;
+                if let Err(error) = result {
+                    let (span, problem) = match error {
+                        const_eval::FoldError::Overflow(span) => (span, "overflow `u64`"),
+                        const_eval::FoldError::ZeroDivisor(span) => (span, "divide by zero"),
+                    };
+                    self.record_diagnostic(TypeRefusalKind::ContractMismatch, span, Some(TypeId::U64), None,
+                        format!("exact arithmetic in a static argument may {problem} when the boundary parameter is {endpoint}"));
+                    return None;
                 }
             }
         }
+        folded
     }
 
     fn collect_builtin_arguments(
