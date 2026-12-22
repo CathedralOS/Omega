@@ -1,3 +1,4 @@
+use proof_evidence/signature_prefixes.omg as prefixes;
 use term/levels.omg as lv;
 use term/terms_and_whnf.omg as tw;
 use typing/inductive.omg as ind;
@@ -2172,13 +2173,25 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
             kind: |tw|::DECL_ORDINARY
         }
     ];
+    mutable verified: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
+    mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 3];
+    let ind_meta: [|prefixes|::InductiveBlockMeta; 3] = [
+        |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
+        |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
+        |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 }
+    ];
+    mutable signature_ctx: [u32; 8];
+    mutable signature_frames: [|tc|::JudgmentFrame; 32];
     let sig_ok: |evidence|::SignatureCheckResult = |evidence|::check_signature(
         @mutable terms[..],
         tlen,
         @mutable levels[..],
         llen,
         @good_decls[..],
-        |tw|::budget_default()
+        0,
+        |tw|::budget_default(),
+        @mutable signature_ctx[..],
+        @mutable signature_frames[..]
     );
     require_true(sig_ok.status == |evidence|::PROOF_EVIDENCE_OK);
     tlen = sig_ok.next_term_len;
@@ -2207,7 +2220,10 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @bad_decls[..],
-        |tw|::budget_default()
+        0,
+        |tw|::budget_default(),
+        @mutable signature_ctx[..],
+        @mutable signature_frames[..]
     );
     require_true(sig_bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && sig_bad.failed_decl == 1u64);
     tlen = sig_bad.next_term_len;
@@ -2221,7 +2237,10 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @stray_decls[..],
-        |tw|::budget_default()
+        0,
+        |tw|::budget_default(),
+        @mutable signature_ctx[..],
+        @mutable signature_frames[..]
     );
     require_true(sig_stray.status == |evidence|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE && sig_stray.failed_decl == 0u64);
 
@@ -2233,11 +2252,16 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @ind_meta[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
         0u32,
         @good_ctx[..],
         r_v0.handle,
         r_two.handle,
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable signature_ctx[..],
+        @mutable signature_frames[..]
     );
     require_true(cv_ok.status == |evidence|::PROOF_EVIDENCE_OK && cv_ok.failed_stage == |evidence|::STAGE_NONE);
     tlen = cv_ok.next_term_len;
@@ -2249,11 +2273,16 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @ind_meta[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
         0u32,
         @good_ctx[..],
         r_z0.handle,
         r_pi_tt.handle,
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable signature_ctx[..],
+        @mutable signature_frames[..]
     );
     require_true(cv_bad_term.status == |tc|::TYPE_ERR_TYPE_MISMATCH && cv_bad_term.failed_stage == |evidence|::STAGE_TERM);
     tlen = cv_bad_term.next_term_len;
@@ -2266,11 +2295,16 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable levels[..],
         llen,
         @good_decls[..],
+        @ind_meta[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
         0u32,
         @bad_ctx[..],
         r_v0.handle,
         r_two.handle,
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable signature_ctx[..],
+        @mutable signature_frames[..]
     );
     require_true(cv_bad_ctx.status == |tc|::TYPE_ERR_NOT_A_SORT && cv_bad_ctx.failed_stage == |evidence|::STAGE_CONTEXT && cv_bad_ctx.failed_index == 0u64);
     tlen = cv_bad_ctx.next_term_len;
@@ -2291,18 +2325,17 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     );
     tlen = r_id_c0.next_len;
     let empty_ctx: [u32; 0] = [];
-    let ind_meta: [|evidence|::InductiveBlockMeta; 3] = [
-        |evidence|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
-        |evidence|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 },
-        |evidence|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 }
-    ];
+    mutable pending_terms: [u32; 32];
+    mutable visited_terms: [u64; 2];
     let trim_res: |evidence|::PrefixTrimResult = |evidence|::proof_evidence_type_signature_prefix(
         @terms[..],
         tlen,
         @good_decls[..],
         @ind_meta[..],
         @empty_ctx[..],
-        r_id_c0.handle
+        r_id_c0.handle,
+        @mutable pending_terms[..],
+        @mutable visited_terms[..]
     );
     require_true(trim_res.status == |evidence|::PROOF_EVIDENCE_OK && trim_res.required_prefix == 1u64);
 
