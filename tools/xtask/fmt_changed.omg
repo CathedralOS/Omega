@@ -417,7 +417,7 @@ public machine report_rustfmt_diff(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     transition |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> false,
         |bytes|::BufferCreateOutcome::Ok { buffer as orig_buffer } ->
@@ -456,7 +456,7 @@ public machine report_rustfmt_diff(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let out_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(16384u64);
         let err_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096u64);
         transition out_alloc {
@@ -757,7 +757,7 @@ public machine git_merge_base(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     transition |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_ancestor },
         |bytes|::BufferCreateOutcome::Ok { buffer as spec_buffer } ->
@@ -818,7 +818,7 @@ public machine run_git_capture(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     transition |bytes|::buffer_allocate(1024u64) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move stdout_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as err_buffer } -> {

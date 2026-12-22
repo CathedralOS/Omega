@@ -743,7 +743,7 @@ machine run_git_output(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     transition |bytes|::buffer_allocate(1024u64) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as effort_env_buffer } -> {
@@ -886,7 +886,7 @@ machine fetch_remote_head(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let args: [@[u8]; 3] = ["ls-remote", "origin", claims_ref()];
     let empty_env: [@[u8]; 0] = [];
     mutable clean_version: |bytes|::DynamicBytes = move out_version;
@@ -1005,7 +1005,7 @@ machine snapshot_is_cached(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     transition |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> false,
         |bytes|::BufferCreateOutcome::Ok { buffer as spec_buffer } ->
@@ -1033,7 +1033,7 @@ machine snapshot_is_cached(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         transition |bytes|::buffer_allocate(64u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move ready_spec);
@@ -1223,7 +1223,7 @@ machine fetch_snapshot(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@version.run);
         let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(version.length, slice_raw_bytes_5.length)];
         let ver_s: @[u8] = slice_bytes_5;
@@ -1446,7 +1446,7 @@ machine commit_and_push_record(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let hash_args: [@[u8]; 4] = ["hash-object", "-t", "tree", "--stdin"];
     let empty_env: [@[u8]; 0] = [];
     transition |bytes|::buffer_allocate(128u64) {
@@ -1473,7 +1473,7 @@ machine commit_and_push_record(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let slice_raw_bytes_10: @[u8] = |pages|::as_slice::<u8>(@tree_ready.run);
         let slice_bytes_10: @[u8] = @slice_raw_bytes_10[0..|bytes|::min_u64(tree_ready.length, slice_raw_bytes_10.length)];
         let span_src_2: @[u8] = slice_bytes_10;
@@ -1538,7 +1538,7 @@ machine commit_and_push_record(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let ct_ok: bool8 = ct_res.succeeded && !ct_res.spawn_failed;
         let |execution|::CommandOutput {
             succeeded as _,
@@ -1594,7 +1594,7 @@ machine commit_and_push_record(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let empty_env: [@[u8]; 0] = [];
         let slice_raw_bytes_12: @[u8] = |pages|::as_slice::<u8>(@push_target.run);
         let slice_bytes_12: @[u8] = @slice_raw_bytes_12[0..|bytes|::min_u64(push_target.length, slice_raw_bytes_12.length)];
@@ -1972,7 +1972,7 @@ machine run_cli_with_repo_mode(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let gh_args: [@[u8]; 8] = [
             "pr",
             "list",
@@ -2037,7 +2037,7 @@ machine run_cli_with_repo_mode(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let gh_args: [@[u8]; 8] = [
             "pr",
             "list",
@@ -2125,7 +2125,7 @@ machine run_cli_with_repo_mode(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             mutable out_storage: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(4096u64) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     crash Trap;
@@ -2160,7 +2160,7 @@ machine run_cli_with_repo_mode(
                 terminates?
                 crashes? Trap
                 crashes? Abort
-                reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+                reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
                 transition elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
                     false -> out_storage,
                     true -> {
@@ -2194,7 +2194,7 @@ machine run_cli_with_repo_mode(
                     terminates?
                     crashes? Trap
                     crashes? Abort
-                    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+                    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
                     let paged: |bytes|::DynamicBytes = blocks? fetch_paginated_pr_files(repository, pr_number);
                     let slice_raw_bytes_20: @[u8] = |pages|::as_slice::<u8>(@paged.run);
                     let slice_bytes_20: @[u8] = @slice_raw_bytes_20[0..|bytes|::min_u64(paged.length, slice_raw_bytes_20.length)];
@@ -2225,7 +2225,7 @@ machine run_cli_with_repo_mode(
                 terminates?
                 crashes? Trap
                 crashes? Abort
-                reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+                reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
                 mutable endpoint: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(128u64) {
                     |bytes|::BufferCreateOutcome::Failed -> {
                         crash Trap;
@@ -2501,7 +2501,7 @@ machine run_cli_with_repo_mode(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let init_fin: |slist|::DynamicStringList = match |slist|::list_allocate() {
             |slist|::StringListCreateOutcome::Failed -> {
                 crash Trap;
@@ -2605,7 +2605,7 @@ machine run_cli_with_repo_mode(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             transition elem.found && elem.item_end <= claims_json.length && elem.item_start < elem.item_end {
                 false -> LinkedPrLists { checked: move checked, finished: move finished },
                 true -> {
@@ -2646,7 +2646,7 @@ machine run_cli_with_repo_mode(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let gh_args: [@[u8]; 5] = ["pr", "view", num_text, "--json", "state"];
             let gh_env: [@[u8]; 1] = ["GH_PROMPT_DISABLED=1"];
             let ob: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
@@ -2827,7 +2827,7 @@ machine run_cli_with_repo_mode(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let slice_raw_bytes_28: @[u8] = |pages|::as_slice::<u8>(@snap.record_json.run);
             let slice_bytes_28: @[u8] = @slice_raw_bytes_28[0..|bytes|::min_u64(snap.record_json.length, slice_raw_bytes_28.length)];
             let rec_slice: @[u8] = slice_bytes_28;
@@ -2893,7 +2893,7 @@ machine run_cli_with_repo_mode(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             transition include_prs {
                 true -> blocks? fetch_open_prs_kept(repository),
                 false ->
@@ -3271,7 +3271,7 @@ machine run_cli_with_repo_mode(
                 terminates?
                 crashes? Trap
                 crashes? Abort
-                reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+                reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
                 let slice_raw_bytes_45: @[u8] = |pages|::as_slice::<u8>(@record_json.run);
                 let slice_bytes_45: @[u8] = @slice_raw_bytes_45[0..|bytes|::min_u64(record_json.length, slice_raw_bytes_45.length)];
                 let rec_slice: @[u8] = slice_bytes_45;
@@ -6080,7 +6080,7 @@ machine run_cli_with_repo_mode(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let gp_args: [@[u8]; 3] = ["rev-parse", "--git-path", tickets_file_name()];
         let empty_env: [@[u8]; 0] = [];
         match |bytes|::buffer_allocate(512u64) {
@@ -7475,7 +7475,7 @@ machine run_cli_with_repo_mode(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let updated_lines: |slist|::DynamicStringList = step_held(
                 held_lines,
                 published_claims,
@@ -7742,7 +7742,7 @@ machine run_cli_with_repo_mode(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let init_list: |slist|::DynamicStringList = match |slist|::list_allocate() {
             |slist|::StringListCreateOutcome::Failed -> {
                 crash Trap;
@@ -7880,7 +7880,7 @@ machine run_cli_with_repo_mode(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let gp_args: [@[u8]; 3] = ["rev-parse", "--git-path", tickets_file_name()];
         let empty_env: [@[u8]; 0] = [];
         match |bytes|::buffer_allocate(512u64) {

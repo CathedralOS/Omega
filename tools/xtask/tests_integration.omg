@@ -435,7 +435,7 @@ machine run_git_checked(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let empty_env: [@[u8]; 0] = [];
     let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
         "git",
@@ -494,7 +494,7 @@ machine init_scratch_git_repo(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     blocks? make_dir(repo_dir);
     blocks? write_omega_workspace_markers(repo_dir, is_win);
     let init_args: [@[u8]; 3] = ["init", "-b", "main"];
@@ -717,6 +717,31 @@ machine append_json_escaped(
             }
         }
     }
+}
+
+public machine test_command_lookup_and_missing_program()
+    satisfies HostSuite::run
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let version: [@[u8]; 1] = ["--version"];
+    blocks? run_git_checked(".", @version[..]);
+
+    let empty: [@[u8]; 0] = [];
+    let result: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
+        "omega-xtask-missing-program-for-host-test",
+        @empty[..],
+        ".",
+        @empty[..],
+        30000u64,
+        allocate_bytes(1024u64),
+        allocate_bytes(1024u64)
+    );
+    let failed: bool8 = result.spawn_failed && !result.succeeded && !result.timed_out;
+    |execution|::release_command_output(move result);
+    assert_true(failed);
 }
 
 public machine test_repository_root_nested_and_refusal()

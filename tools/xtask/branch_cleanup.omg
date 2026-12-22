@@ -1225,7 +1225,7 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let out_buffer: |bytes|::DynamicBytes = alloc_set("");
         transition |bytes|::buffer_allocate(1024u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
@@ -1277,7 +1277,7 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let gh_path: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
@@ -1368,7 +1368,7 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let rem_prefix: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
@@ -1481,7 +1481,7 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let heads_args: [@[u8]; 3] = [
             "for-each-ref",
             "--format=%(refname)\t%(objectname)\t%(committerdate:unix)",
@@ -1788,7 +1788,7 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let init_linked: |slist|::DynamicStringList = match |slist|::list_allocate() {
             |slist|::StringListCreateOutcome::Failed -> {
                 crash Trap;
@@ -1835,7 +1835,7 @@ public machine run_cli(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let init_heads: |slist|::DynamicStringList = match |slist|::list_allocate() {
                 |slist|::StringListCreateOutcome::Failed -> {
                     crash Trap;
@@ -1906,7 +1906,7 @@ public machine run_cli(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let pat_init: |bytes|::DynamicBytes = alloc_set("github\\.com/");
             let pat_escaped: |bytes|::DynamicBytes = append_escaped_repo(move pat_init, repo, 0u64, repo.length);
             let pattern: |bytes|::DynamicBytes = replace_or_append(move pat_escaped, "/(tree|blob|commits|compare)/[^)\"' <>#?]+");
@@ -2266,7 +2266,7 @@ public machine run_cli(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let ep_0: |bytes|::DynamicBytes = alloc_set("repos/");
             let ep_1: |bytes|::DynamicBytes = replace_or_append(move ep_0, repo);
             let ep_2: |bytes|::DynamicBytes = replace_or_append(move ep_1, "/pulls?state=all&per_page=100&page=");
@@ -2396,7 +2396,7 @@ public machine run_cli(
                 terminates?
                 crashes? Trap
                 crashes? Abort
-                reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+                reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
                 let slice_raw_bytes_31: @[u8] = |pages|::as_slice::<u8>(@page_buffer.run);
                 let slice_bytes_31: @[u8] = @slice_raw_bytes_31[0..|bytes|::min_u64(page_buffer.length, slice_raw_bytes_31.length)];
                 let byte_array: @[u8] = slice_bytes_31;
@@ -2658,7 +2658,7 @@ public machine run_cli(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let count: u64 = |bytes|::max_u64(names.count, 1u64);
             let rows_init: BranchTable = row_table_allocate(count);
             let doomed_init: DoomedTable = doomed_table_allocate(count);
@@ -3738,7 +3738,7 @@ public machine run_cli(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let cap_limit: u64 = match total_doomed < doomed.count {
                 true -> total_doomed,
                 false -> doomed.count
@@ -3829,7 +3829,7 @@ public machine run_cli(
                 terminates?
                 crashes? Trap
                 crashes? Abort
-                reaches |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+                reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
                 let buffer_step_0: |slist|::DynamicStringList = match |slist|::list_allocate() {
                     |slist|::StringListCreateOutcome::Failed -> {
                         crash Trap;

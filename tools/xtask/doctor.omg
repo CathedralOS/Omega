@@ -573,7 +573,7 @@ machine run_doctor_cmd(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let out_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096u64);
     let err_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096u64);
     transition out_alloc {
@@ -671,7 +671,7 @@ machine check_git_repository(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let head_args: [@[u8]; 3] = ["rev-parse", "--verify", "HEAD"];
     let capture: CmdCapture = blocks? run_doctor_cmd("git", @head_args[..], repository_root);
     let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@capture.stdout.run);
@@ -770,7 +770,7 @@ machine check_rust_toolchain(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let channel_buffer: |bytes|::DynamicBytes = blocks? read_toolchain_channel(repository_root);
     let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@channel_buffer.run);
     let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(channel_buffer.length, slice_raw_bytes_6.length)];
@@ -1171,7 +1171,7 @@ machine check_rust_link_probe(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let src_path: |bytes|::DynamicBytes = join_scratch_path(scratch_dir, "probe.rs", is_win);
         let bin_name: @[u8] = match is_win {
             true -> "probe.exe",
@@ -1350,7 +1350,7 @@ machine check_mbx(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let args: [@[u8]; 1] = ["--version"];
     let capture: CmdCapture = blocks? run_doctor_cmd("mbx", @args[..], repository_root);
     let install_fix: @[u8] = mbx_install_fix();
@@ -1434,7 +1434,7 @@ machine check_nextest(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let args: [@[u8]; 2] = ["nextest", "--version"];
     let capture: CmdCapture = blocks? run_doctor_cmd("mbx", @args[..], repository_root);
     let install_fix: @[u8] = nextest_install_fix();
@@ -1552,7 +1552,7 @@ machine check_claims_remote(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let url_args: [@[u8]; 5] = ["remote", "get-url", "--push", "--all", "origin"];
     let url_cap: CmdCapture = blocks? run_doctor_cmd("git", @url_args[..], repository_root);
     let slice_raw_bytes_38: @[u8] = |pages|::as_slice::<u8>(@url_cap.stdout.run);

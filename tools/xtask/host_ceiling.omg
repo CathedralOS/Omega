@@ -415,7 +415,7 @@ machine read_mbx_setting_count(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |fs_auth|::FilesystemMetadataQuery + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let from_env: OptionalCount = read_env_count(env_name);
     transition from_env.has_value {
         true -> from_env,
