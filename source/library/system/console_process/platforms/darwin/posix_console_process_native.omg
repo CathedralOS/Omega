@@ -3,8 +3,10 @@
 // `_execv`, `_execve`, `_waitpid`, `_kill`, `_read`, `_write`, `_close`, `__exit`,
 // `_memmove`).
 //
-// Process-group containment: both child and parent execute `_setpgid` so the
-// child owns its own process group before `spawn_raw` returns, and
+// Process-group containment: only the child calls `_setpgid`, before exec. The
+// parent waits on the status pipe for exec or an error, so the child owns its
+// process group before `spawn_raw` returns a pid. A second call from the parent
+// would add nothing and could overlap the child's own call or its exec.
 // `kill_group_raw` signals `-pgid` to tear down the entire child tree.
 // Exec/chdir errors report their exact negated Darwin `errno` back over an
 // `FD_CLOEXEC` status pipe so `spawn_raw` fails cleanly and reaps the child.
@@ -586,15 +588,18 @@ machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
     }
 }
 
+// End of file means exec, or process death, closed the child's write end. A failed or short read
+// proves neither exec nor process-group setup, so it is an error.
 machine read_status_pipe<const Io: DarwinPosixConsoleProcessIo>(
     read_fd: i32
 ) -> i32
     reaches none {
     mutable buf: [u8; 4];
-    let n: i64 = Io::read(read_fd, @mutable buf[..]);
-    transition n >= 4 {
-        true -> decode_neg_errno_le(@buf),
-        false -> 0
+    let byte_count: i64 = Io::read(read_fd, @mutable buf[..]);
+    transition {
+        byte_count == 0 -> 0,
+        byte_count == 4 -> decode_neg_errno_le(@buf),
+        _ -> -5
     }
 }
 
@@ -772,7 +777,6 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
             false ->
                 match pid > 0 {
                     true -> {
-                        _ = Io::setpgid(pid, pid);
                         close_if_open::<Io>(status_pipe[1]);
                         close_if_open::<Io>(in_pipe[0]);
                         close_if_open::<Io>(out_pipe[1]);
@@ -790,6 +794,8 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
                                 close_if_open::<Io>(in_pipe[1]);
                                 close_if_open::<Io>(out_pipe[0]);
                                 close_if_open::<Io>(err_pipe[0]);
+                                // After an unreadable status the child may still be running.
+                                _ = Io::kill(pid, 9);
                                 mutable dummy_status: i32 = 0;
                                 _ = Io::waitpid(pid, @mutable dummy_status, 0);
                                 fail_spawn(exec_err)
