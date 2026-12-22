@@ -720,38 +720,40 @@ public machine test_proof_combinators_shifting_and_structural_equality(
         |tw|::Declaration {
             level_arity: 0u32,
             ty: unknown_tag_term,
-            has_body: false,
-            body: 0u32,
-            kind: |tw|::DeclarationKind::Inductive {
-                block: |tw|::Inductive {
-                    num_mutual: 1,
-                    mutual_index: 0,
-                    num_params: 0,
-                    num_constructors: 2
-                }
-            }
+            has_body: true,
+            body: zero_int,
+            kind: |tw|::DeclarationKind::Ordinary
         }
     );
     require_true(reachable_assumptions(buffers, bad_tag_decl) == |tw|::ASSUMPTION_CLOSURE_ERR);
 
     let bad_sig_report: |ico|::VerificationReport = check_signature(buffers);
     require_true(bad_sig_report.status == |ico|::ARITH_STATUS_INVALID_HANDLE && bad_sig_report.failing_declaration == bad_tag_decl);
-    // A constructor cannot carry a definition body.
-    let malformed: u64 = bad_tag_decl as u64;
-    match malformed < buffers.decls.length {
+    // An incomplete block fails at its head even when the type is valid.
+    let last: u64 = bad_tag_decl as u64;
+    let ctor: u64 = core_table.nat_zero as u64;
+    transition last < buffers.decls.length && ctor < buffers.decls.length {
         false -> {
             crash Trap;
         },
         true -> {
-            buffers.decls[malformed].ty = int_term;
-            buffers.decls[malformed].kind = |tw|::DeclarationKind::Constructor {
-                slot: |tw|::Constructor { inductive: core_table.int_type, constructor_index: 0 }
+            buffers.decls[last] = |tw|::Declaration {
+                ty: int_term,
+                kind: |tw|::DeclarationKind::Inductive {
+                    block: |tw|::Inductive { num_mutual: 1, num_constructors: 2, .. }
+                },
+                ..
             };
-            buffers.decls[malformed].has_body = true;
-            buffers.decls[malformed].body = int_term;
-            require_true(!matches_type(buffers, bad_tag_decl, int_term, 512));
+            let partial: |ico|::VerificationReport = check_signature(buffers);
+            require_true(partial.status == |ico|::ARITH_STATUS_SHAPE_MISMATCH && partial.failing_declaration == bad_tag_decl);
+            buffers.arena.declaration_count = last;
+
+            // A constructor in an otherwise complete block cannot carry a body.
+            buffers.decls[ctor].has_body = true;
+            buffers.decls[ctor].body = int_term;
+            require_true(!matches_type(buffers, core_table.nat_zero, buffers.decls[ctor].ty, 512));
             let invalid: |ico|::VerificationReport = check_signature(buffers);
-            require_true(invalid.status == |ico|::ARITH_STATUS_SHAPE_MISMATCH && invalid.failing_declaration == bad_tag_decl);
+            require_true(invalid.status == |ico|::ARITH_STATUS_SHAPE_MISMATCH && invalid.failing_declaration == core_table.nat_zero);
         }
     }
 }

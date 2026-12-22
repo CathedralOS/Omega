@@ -1457,3 +1457,73 @@ public machine instantiate_nested_level_arguments()
     require_true(terms[4].tag == |tw|::TERM_CONSTANT && terms[4].payload == 9 && terms[4].c0 == 6 && terms[4].c1 == 2);
     require_true(levels[6].payload == 2 && levels[7].payload == 8);
 }
+
+public machine check_mutual_declaration_scope()
+    satisfies TermRemapTests::run
+    crashes? Trap {
+    let terms: [|tw|::TermNode; 4] = [
+        |tw|::TermNode { tag: |tw|::TERM_TWO, .. },
+        |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. },
+        |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, .. },
+        |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 2, .. }
+    ];
+    mutable scratch: [|tw|::TermSummary; 4];
+    mutable rows: [|tw|::Declaration; 6];
+    rows[0] = |tw|::Declaration {
+        ty: 0,
+        kind: |tw|::DeclarationKind::Inductive {
+            block: |tw|::Inductive { num_mutual: 2, mutual_index: 0, num_constructors: 2, .. }
+        },
+        ..
+    };
+    rows[1] = |tw|::Declaration {
+        ty: 0,
+        kind: |tw|::DeclarationKind::Inductive {
+            block: |tw|::Inductive { num_mutual: 2, mutual_index: 1, num_constructors: 2, .. }
+        },
+        ..
+    };
+    rows[2] = |tw|::Declaration {
+        ty: 2,
+        kind: |tw|::DeclarationKind::Constructor {
+            slot: |tw|::Constructor { inductive: 1, constructor_index: 0 }
+        },
+        ..
+    };
+    rows[3] = |tw|::Declaration {
+        ty: 1,
+        kind: |tw|::DeclarationKind::Constructor {
+            slot: |tw|::Constructor { inductive: 0, constructor_index: 1 }
+        },
+        ..
+    };
+    rows[4] = |tw|::Declaration {
+        ty: 3,
+        level_arity: 1,
+        kind: |tw|::DeclarationKind::Recursor { inductive: 0 },
+        ..
+    };
+    rows[5] = |tw|::Declaration {
+        ty: 3,
+        level_arity: 1,
+        kind: |tw|::DeclarationKind::Recursor { inductive: 1 },
+        ..
+    };
+    // Scope alone is checked here. Heads and constructors do not see peers in their own section.
+    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_OK);
+    require_true(|summary|::check_declarations(@terms[..], @rows[..5], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_INDUCTIVE);
+    rows[1].ty = 1;
+    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
+    rows[1].ty = 0;
+    rows[3].ty = 3;
+    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
+    rows[3].ty = 1;
+    rows[3].kind = |tw|::DeclarationKind::Constructor {
+        slot: |tw|::Constructor { inductive: 0, constructor_index: 0 }
+    };
+    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_INDUCTIVE);
+    rows[3].kind = |tw|::DeclarationKind::Constructor {
+        slot: |tw|::Constructor { inductive: 2, constructor_index: 1 }
+    };
+    require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_INDUCTIVE);
+}

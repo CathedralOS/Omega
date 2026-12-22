@@ -1,0 +1,147 @@
+// A signature is a sequence of single declarations or atomic blocks
+// [mutual heads..., constructors..., recursors...]. These ranges describe
+// the declaration layout. Type checking and positivity are separate.
+use terms_and_whnf.omg as tw;
+use levels.omg as lv;
+
+public data Group [copy] {
+    valid: bool8;
+    failed_decl: u64;
+    first: u64;
+    constructors: u64;
+    recursors: u64;
+    end: u64;
+}
+
+// Heads see the preceding signature. Constructors also see the heads,
+// and recursor types may additionally refer to the constructors.
+public machine scope(
+    group: Group,
+    index: u64
+) -> u64 {
+    match {
+        index < group.constructors -> group.first,
+        index < group.recursors -> group.constructors,
+        _ -> group.recursors
+    }
+}
+
+public machine containing(
+    decls: @[|tw|::Declaration],
+    index: u64
+) -> Group {
+    let invalid: Group = Group { failed_decl: index, .. };
+    transition {
+        index >= decls.length || index >= (|lv|::U32_MAX as u64) -> invalid,
+        _ -> {
+            let row: |tw|::Declaration = decls[index];
+            match row.kind {
+                |tw|::DeclarationKind::Ordinary -> Group {
+                        valid: true,
+                        first: index,
+                        constructors: index + 1,
+                        recursors: index + 1,
+                        end: index + 1,
+                        ..
+                    },
+                |tw|::DeclarationKind::Inductive { .. } -> from_head(decls, index, index),
+                |tw|::DeclarationKind::Constructor { slot } -> from_head(decls, index, slot.inductive as u64),
+                |tw|::DeclarationKind::Recursor { inductive } -> from_head(decls, index, inductive as u64)
+            }
+        }
+    }
+
+    machine from_head(
+        decls: @[|tw|::Declaration],
+        index: u64,
+        owner: u64
+    ) -> Group {
+        let invalid: Group = Group { failed_decl: index, .. };
+        transition {
+            owner >= decls.length || owner > index -> invalid,
+            _ -> {
+                let anchor: |tw|::Declaration = decls[owner];
+                match anchor.kind {
+                    |tw|::DeclarationKind::Inductive { block } -> {
+                        let offset: u64 = block.mutual_index as u64;
+                        let n: u64 = block.num_mutual as u64;
+                        let k: u64 = block.num_constructors as u64;
+                        transition {
+                            offset > owner || offset >= n || owner >= (|lv|::U32_MAX as u64) -> invalid,
+                            _ -> {
+                                let first: u64 = owner - offset;
+                                let end: u64 = first + n + k + n;
+                                transition {
+                                    end > decls.length || end >(|lv|::U32_MAX as u64) || index >= end || first >= decls.length -> invalid,
+                                    _ -> {
+                                        let group: Group = Group {
+                                            valid: true,
+                                            first: first,
+                                            constructors: first + n,
+                                            recursors: first + n + k,
+                                            end: end,
+                                            ..
+                                        };
+                                        validate(decls, group, block, decls[first].level_arity, first)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> invalid
+                }
+            }
+        }
+    }
+
+    machine validate(
+        decls: @[|tw|::Declaration],
+        group: Group,
+        shape: |tw|::Inductive,
+        arity: u32,
+        i: u64
+    ) -> Group
+        requires i <= group.end
+        terminates by group.end - i {
+        let bad: Group = Group { failed_decl: i, .. };
+        transition {
+            i == group.end -> group,
+            i >= decls.length || i >= (|lv|::U32_MAX as u64) || i < group.first || arity == |lv|::U32_MAX -> bad,
+            _ -> {
+                let row: |tw|::Declaration = decls[i];
+                let valid: bool8 = match {
+                    row.has_body -> false,
+                    i < group.constructors ->
+                        row.level_arity == arity && |tw|::same_kind(
+                            row.kind,
+                            |tw|::DeclarationKind::Inductive {
+                                block: |tw|::Inductive {
+                                    num_mutual: shape.num_mutual,
+                                    num_params: shape.num_params,
+                                    num_constructors: shape.num_constructors,
+                                    mutual_index: (i - group.first) as u32
+                                }
+                            }
+                        ),
+                    i < group.recursors ->
+                        match row.kind {
+                            |tw|::DeclarationKind::Constructor { slot } ->
+                                row.level_arity == arity && (slot.inductive as u64) >= group.first && (slot.inductive as u64) < group.constructors
+                                    && (slot.constructor_index as u64) == i - group.constructors,
+                            _ -> false
+                        },
+                    _ ->
+                        match row.kind {
+                            |tw|::DeclarationKind::Recursor { inductive } ->
+                                row.level_arity == arity + 1 && (inductive as u64) >= group.first && (inductive as u64) - group.first == i - group.recursors,
+                            _ -> false
+                        }
+                };
+                transition valid {
+                    true -> validate(decls, group, shape, arity, i + 1),
+                    false -> bad
+                }
+            }
+        }
+    }
+}
