@@ -1,3 +1,4 @@
+use {omega}/build/dependency.omg;
 use binary_numerals_test.omg as numerals;
 use binary_and_div_laws_test.omg as badltest;
 
@@ -5,6 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_mathematical_binary_arithmetic" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../term/arena" }));
     _ = builder.tests.group::<|numerals|::BinaryNumeralsTests::run>();
     _ = builder.tests.group::<|badltest|::BinaryAndDivLawsTests::run>();
 }
