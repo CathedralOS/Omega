@@ -89,7 +89,8 @@ fn main() -> ExitCode {
         | command @ Invocation::RewriteSource(_)
         | command @ Invocation::InspectTerminal(_)
         | command @ Invocation::Package { .. }
-        | command @ Invocation::AuditPackages(_) => {
+        | command @ Invocation::AuditPackages(_)
+        | command @ Invocation::PackageGraph(_) => {
             return run_on_execution_budget(command, output);
         }
     }
@@ -129,6 +130,7 @@ fn run_on_execution_budget(
                 accept_all,
             } => commands::packages::run(command, options, accept_all, output),
             Invocation::AuditPackages(request) => commands::packages::run_audit(request),
+            Invocation::PackageGraph(request) => commands::packages::run_graph(request),
             Invocation::Run(_)
             | Invocation::Help(_)
             | Invocation::RewriteHelp

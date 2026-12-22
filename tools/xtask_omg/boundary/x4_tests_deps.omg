@@ -1,0 +1,1545 @@
+// Phase X4 dependency-rule, reader, facade, and cargo-metadata JSON tests (`DepsSuite::run`).
+
+use dependencies.omg;
+use dependency_rules.omg;
+use native_stages.omg;
+use paths.omg;
+use representations.omg;
+use runtime.omg;
+use x4_tests_helpers.omg;
+
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait DepsSuite {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory;
+}
+
+machine check_forbidden_case(
+    owner: @[u8],
+    dependency: @[u8],
+    is_dev: bool8,
+    is_build: bool8,
+    expected_permitted: bool8
+)
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let metadata: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_single_package_metadata(
+        "arbitrary_consumer_name",
+        owner,
+        "innocent_alias",
+        dependency,
+        is_dev,
+        is_build
+    );
+    let init_outcome: |dependencies|::ViolationCreateOutcome = |dependencies|::violations_create();
+    transition init_outcome {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } -> {
+            let violations: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependency_rules|::forbidden_dependency_violations(
+                @metadata,
+                move list
+            ));
+            let is_clean: bool8 = violations.entries.count == 0u64;
+            |dependencies|::violations_release(move violations);
+            |dependencies|::metadata_release(move metadata);
+            |x4_tests_helpers|::require_true(is_clean == expected_permitted);
+        }
+    }
+}
+
+public machine test_deps_facade_boundaries()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    check_facade_triplet(|paths|::cli_application(), |paths|::frontend_at(0u64), |paths|::build_coordinator());
+    check_facade_triplet(|paths|::build_coordinator(), |paths|::native_stage_at(0u64), |paths|::product_coordinator());
+    check_facade_triplet(|paths|::product_coordinator(), |paths|::frontend_at(0u64), |paths|::psi_facade());
+    check_facade_triplet("samples/scientific-driver", |paths|::native_stage_at(0u64), |paths|::build_coordinator());
+
+    machine check_facade_triplet(
+        owner: @[u8],
+        stage: @[u8],
+        facade: @[u8]
+    )
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory {
+        check_forbidden_case(owner, stage, false, false, false);
+        check_forbidden_case(owner, stage, false, true, false);
+        check_forbidden_case(owner, stage, true, false, true);
+        check_forbidden_case(owner, facade, false, false, true);
+    }
+}
+
+public machine test_deps_native_driver_stages()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    check_forbidden_case(|native_stages|::driver(), |paths|::native_stage_at(3u64), false, false, true);
+    check_forbidden_case(|native_stages|::image_emission(), |native_stages|::encoding_and_layout(), false, false, false);
+    check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(3u64), false, false, false);
+    check_forbidden_case(|paths|::psi_stage_at(7u64), |paths|::source_provider_publication(), false, false, true);
+    check_forbidden_case(|paths|::native_provider_demand(), |paths|::source_provider_publication(), false, false, true);
+    check_forbidden_case(|paths|::package_manager(), |paths|::source_provider_publication(), false, false, false);
+    check_forbidden_case(|paths|::native_stage_at(0u64), |paths|::source_provider_publication(), false, false, false);
+    check_forbidden_case(
+        "source-rust/subsystems/compiler/psi/execution-inputs/providers",
+        "source-rust/subsystems/compiler/build/evaluation/receipts",
+        false,
+        false,
+        false
+    );
+    check_forbidden_case("source-rust/subsystems/compiler/build/inputs", |paths|::psi_stage_at(7u64), false, false, false);
+    check_forbidden_case("source-rust/subsystems/compiler/build/inputs", |paths|::native_stage_at(0u64), false, false, false);
+    check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(1u64), false, false, false);
+    check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(1u64), false, true, false);
+    check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(1u64), true, false, true);
+    check_forbidden_case(|paths|::package_manager(), |paths|::native_stage_at(0u64), false, false, false);
+    check_forbidden_case(|paths|::package_manager(), |paths|::product_coordinator(), false, false, false);
+    check_forbidden_case(|paths|::package_manager(), |native_stages|::driver(), false, false, false);
+    check_forbidden_case(|paths|::package_manager(), |paths|::source_driver(), false, false, false);
+    check_forbidden_case(|paths|::package_manager(), |paths|::text_reader(), false, false, true);
+    check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(0u64), false, false, false);
+    check_forbidden_case(|native_stages|::encoding_and_layout(), |paths|::native_stage_at(3u64), false, false, false);
+    check_forbidden_case(|native_stages|::image_emission(), |paths|::native_stage_at(1u64), false, false, false);
+    check_forbidden_case(|native_stages|::product_publication(), |native_stages|::native_artifact(), false, false, true);
+    check_forbidden_case(|native_stages|::product_publication(), |native_stages|::image_emission(), false, false, false);
+    check_forbidden_case("source-rust/subsystems/compiler/psi-to-code/other-driver", |paths|::native_stage_at(0u64), false, false, false);
+}
+
+public machine test_deps_shared_receipt_and_opt_input()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    check_forbidden_case(|native_stages|::target_lowering(), |paths|::native_stage_at(0u64), false, false, false);
+    check_forbidden_case(|native_stages|::instruction_selection(), |paths|::native_stage_at(0u64), false, false, false);
+    check_forbidden_case(|native_stages|::instruction_selection(), |native_stages|::target_lowering(), false, false, false);
+    check_forbidden_case(|paths|::native_stage_at(2u64), |paths|::native_stage_at(0u64), false, false, false);
+    check_forbidden_case(|paths|::native_stage_at(0u64), |paths|::verified_optimization_input(), false, false, true);
+    check_forbidden_case(|native_stages|::target_lowering(), |paths|::verified_optimization_input(), false, false, true);
+    check_forbidden_case(|native_stages|::object_replay(), |paths|::verified_optimization_input(), false, false, false);
+    check_forbidden_case(|native_stages|::instruction_selection(), |paths|::verified_optimization_input(), false, false, false);
+    check_forbidden_case(|paths|::published_runtime_input(), |paths|::verified_optimization_input(), false, false, false);
+    check_forbidden_case(|native_stages|::image_emission(), |paths|::verified_optimization_input(), false, false, false);
+    check_forbidden_case(|native_stages|::native_artifact(), |paths|::verified_optimization_input(), false, false, false);
+    check_forbidden_case(|native_stages|::product_publication(), |paths|::verified_optimization_input(), false, false, false);
+    check_forbidden_case(|native_stages|::driver(), |paths|::verified_optimization_input(), false, false, false);
+}
+
+public machine test_deps_stale_allowances()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let empty_metadata: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let empty_matched: bool8 = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move empty_metadata);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list as stale_initial } -> {
+            let stale_violations: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependency_rules|::stale_allowance_violations(
+                @empty_metadata,
+                move stale_initial
+            ));
+            let matched: bool8 = stale_violations.entries.count == |dependency_rules|::RULE_ALLOWANCE_COUNT && |x4_tests_helpers|::violations_count_matching(
+                @stale_violations,
+                "allowance names an edge no rule forbids"
+            ) == 0u64 && |x4_tests_helpers|::violations_count_matching(@stale_violations, "edge removed; remove the obsolete allowance") == |dependency_rules|::RULE_ALLOWANCE_COUNT;
+            |dependencies|::violations_release(move stale_violations);
+            matched
+        }
+    };
+    let with_one_edge: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move empty_metadata,
+        "allowance-owner",
+        |dependency_rules|::allowance_owner_at(0u64),
+        "allowance-dep",
+        |dependency_rules|::allowance_dependency_at(0u64),
+        false,
+        false
+    );
+    match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move with_one_edge);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list as one_initial } -> {
+            let single_violations: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependency_rules|::stale_allowance_violations(
+                @with_one_edge,
+                move one_initial
+            ));
+            let single_matched: bool8 = single_violations.entries.count +| 1u64 == |dependency_rules|::RULE_ALLOWANCE_COUNT;
+            |dependencies|::violations_release(move single_violations);
+            |dependencies|::metadata_release(move with_one_edge);
+            |x4_tests_helpers|::require_true(empty_matched && single_matched);
+        }
+    }
+}
+
+public machine run_external_source_reader_test()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let metadata_initial: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_after_package_manager: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_initial,
+            "package-manager",
+            |paths|::package_manager()
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata_zero } -> {
+            |dependencies|::metadata_release(move failed_metadata_zero);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_zero, package_index as package_manager_index } -> {
+            let package_manager_with_reader: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move metadata_step_zero,
+                package_manager_index,
+                "read-text",
+                |paths|::text_reader(),
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(
+                move package_manager_with_reader,
+                package_manager_index,
+                "run-parser",
+                |paths|::psi_stage_at(1u64),
+                false,
+                false
+            )
+        }
+    };
+    let metadata_after_cli: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_after_package_manager,
+            "omega",
+            |paths|::cli_application()
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata_one } -> {
+            |dependencies|::metadata_release(move failed_metadata_one);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_one, package_index as cli_index } -> {
+            let cli_with_source: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move metadata_step_one,
+                cli_index,
+                "source",
+                |paths|::source_operations(),
+                false,
+                false
+            );
+            let cli_with_bypass: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move cli_with_source,
+                cli_index,
+                "bypass-source",
+                |paths|::text_reader(),
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move cli_with_bypass, cli_index, "run-parser", |paths|::psi_stage_at(1u64), false, false)
+        }
+    };
+    let metadata_after_source: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_after_cli,
+            "omega-source",
+            |paths|::source_operations()
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata_two } -> {
+            |dependencies|::metadata_release(move failed_metadata_two);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_two, package_index as source_index } -> {
+            let source_with_parse: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move metadata_step_two,
+                source_index,
+                "parse-file",
+                |paths|::text_reader(),
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move source_with_parse, source_index, "run-parser", |paths|::psi_stage_at(1u64), false, false)
+        }
+    };
+    let metadata_after_syntax: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_after_source,
+            "source-syntax",
+            |paths|::text_reader()
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata_three } -> {
+            |dependencies|::metadata_release(move failed_metadata_three);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_three, package_index as syntax_index } -> {
+            let syntax_with_lexer: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move metadata_step_three,
+                syntax_index,
+                "run-lexer",
+                |paths|::psi_stage_at(0u64),
+                false,
+                false
+            );
+            let syntax_with_parser: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move syntax_with_lexer,
+                syntax_index,
+                "run-parser",
+                |paths|::psi_stage_at(1u64),
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move syntax_with_parser, syntax_index, "run-checker", |paths|::psi_stage_at(6u64), false, false)
+        }
+    };
+    let metadata_after_neighbor: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_after_syntax,
+            "neighbor",
+            "source-rust/subsystems/package-manager/helper"
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata_four } -> {
+            |dependencies|::metadata_release(move failed_metadata_four);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_four, package_index as neighbor_index } ->
+            |x4_tests_helpers|::add_dependency_checked(move metadata_step_four, neighbor_index, "read-text", |paths|::text_reader(), false, true)
+    };
+    let metadata_after_driver: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_after_neighbor,
+            "source-driver",
+            |paths|::source_driver()
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata_five } -> {
+            |dependencies|::metadata_release(move failed_metadata_five);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_five, package_index as driver_index } ->
+            |x4_tests_helpers|::add_dependency_checked(move metadata_step_five, driver_index, "lower", |paths|::psi_stage_at(5u64), false, false)
+    };
+    let metadata_complete: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_after_driver,
+            "source-record",
+            |paths|::frontend_at(3u64)
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata_six } -> {
+            |dependencies|::metadata_release(move failed_metadata_six);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_six, package_index as record_index } ->
+            |x4_tests_helpers|::add_dependency_checked(move metadata_step_six, record_index, "lower", |paths|::psi_stage_at(5u64), false, false)
+    };
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_complete);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } -> {
+            let violations: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependency_rules|::forbidden_dependency_violations(
+                @metadata_complete,
+                move list
+            ));
+            let has_all: bool8 = |x4_tests_helpers|::violations_count_matching(@violations, "source stages are consumed") == 7u64 && |x4_tests_helpers|::violations_count_matching(
+                @violations,
+                "omega -> source-syntax"
+            ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "omega -> 01_tokens-to-syntax-trees") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                @violations,
+                "omega-source -> 01_tokens-to-syntax-trees"
+            ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "package-manager -> 01_tokens-to-syntax-trees") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                @violations,
+                "neighbor -> source-syntax"
+            ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "source-syntax -> 06_lowered-program-to-checked-program") == 1u64
+                && |x4_tests_helpers|::violations_count_matching(@violations, "source-record -> 05_prepared-typed-trees-to-lowered-program") == 1u64;
+            |dependencies|::violations_release(move violations);
+            |dependencies|::metadata_release(move metadata_complete);
+            |x4_tests_helpers|::require_true(has_all);
+        }
+    }
+}
+
+machine test_selection_earlier_forms(
+    is_dev: bool8,
+    expected_count: u64
+)
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let plan: @[u8] = |representations|::prepared_execution_plan();
+    let helper: @[u8] = "omega-rust/omega/compilation/backend/helper";
+    let unit: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit";
+    let metadata_initial: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_step_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_initial,
+        "legalized-operations",
+        plan,
+        "helper",
+        helper,
+        false,
+        false
+    );
+    let metadata_step_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_step_one,
+        "helper",
+        helper,
+        "optimization-unit",
+        unit,
+        is_dev,
+        false
+    );
+    let metadata_complete: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_step_two, "optimization-unit", unit);
+    let roots: [@[u8]; 1] = [plan];
+    transition |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_complete);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } -> {
+            let violations: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_forbidden_violations(
+                @metadata_complete,
+                @roots[..],
+                |representations|::earlier_program_forms(),
+                "no",
+                move list
+            ));
+            let count_matched: bool8 = violations.entries.count == expected_count && (expected_count == 0u64 || |x4_tests_helpers|::violations_count_matching(
+                @violations,
+                "legalized-operations -> helper -> optimization-unit: no"
+            ) == 1u64);
+            |dependencies|::violations_release(move violations);
+            |dependencies|::metadata_release(move metadata_complete);
+            |x4_tests_helpers|::require_true(count_matched);
+        }
+    }
+}
+
+public machine test_missing_production_package()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let metadata_initial: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_step_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_initial,
+        "entry",
+        "entry",
+        "helper",
+        "helper",
+        false,
+        false
+    );
+    let metadata_with_missing_leaf: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_step_one,
+        "helper",
+        "helper",
+        "leaf",
+        "leaf",
+        false,
+        false
+    );
+    let roots: [@[u8]; 1] = ["entry"];
+    let missing_outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_with_missing_leaf);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |dependency_rules|::transitive_exact_violations(@metadata_with_missing_leaf, @roots[..], "unrelated", "forbidden", move list)
+    };
+    let missing_matched: bool8 = match move missing_outcome {
+        |dependencies|::ViolationListOutcome::Ok { list } -> {
+            |dependencies|::violations_release(move list);
+            false
+        },
+        |dependencies|::ViolationListOutcome::Failed { list } -> {
+            let has_message: bool8 = |x4_tests_helpers|::violations_count_matching(
+                @list,
+                "entry -> helper -> leaf: path dependency is not a workspace member: leaf"
+            ) == 1u64;
+            |dependencies|::violations_release(move list);
+            has_message
+        }
+    };
+    let exact_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_with_missing_leaf);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(
+                @metadata_with_missing_leaf,
+                @roots[..],
+                "leaf",
+                "forbidden",
+                move list
+            ))
+    };
+    let exact_matched: bool8 = exact_violations.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @exact_violations,
+        "entry -> helper -> leaf: forbidden"
+    ) == 1u64;
+    |dependencies|::violations_release(move exact_violations);
+    let metadata_complete: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_with_missing_leaf, "leaf", "leaf");
+    let complete_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_complete);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(
+                @metadata_complete,
+                @roots[..],
+                "unrelated",
+                "forbidden",
+                move list
+            ))
+    };
+    let complete_matched: bool8 = complete_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move complete_violations);
+    |dependencies|::metadata_release(move metadata_complete);
+    |x4_tests_helpers|::require_true(missing_matched && exact_matched && complete_matched);
+}
+
+public machine test_nested_package_isolation()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let form: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/machine-code";
+    let working: @[u8] = |representations|::stage_02_working_form();
+    let vocabulary: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary";
+    let roots: [@[u8]; 1] = [form];
+
+    let metadata_clean_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_clean_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_clean_zero,
+        "machine-code",
+        form,
+        "dependency",
+        vocabulary,
+        false,
+        false
+    );
+    let metadata_clean_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_clean_one, "target-operations", working);
+    let metadata_clean_three: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_clean_two, "target-vocabulary", vocabulary);
+    let clean_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_clean_three);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(
+                @metadata_clean_three,
+                @roots[..],
+                working,
+                "no",
+                move list
+            ))
+    };
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+    |dependencies|::metadata_release(move metadata_clean_three);
+
+    let metadata_bad_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_bad_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_bad_zero,
+        "machine-code",
+        form,
+        "dependency",
+        working,
+        false,
+        false
+    );
+    let metadata_bad_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_bad_one, "target-operations", working);
+    let bad_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_bad_two);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(@metadata_bad_two, @roots[..], working, "no", move list))
+    };
+    let bad_matched: bool8 = bad_violations.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @bad_violations,
+        "machine-code -> target-operations: no"
+    ) == 1u64;
+    |dependencies|::violations_release(move bad_violations);
+    |dependencies|::metadata_release(move metadata_bad_two);
+    |x4_tests_helpers|::require_true(clean_matched && bad_matched);
+}
+
+public machine test_every_later_form()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    step(0u64, |representations|::AFTER_SELECTION_COUNT);
+
+    machine step(
+        form_index: u64,
+        total: u64
+    )
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates? {
+        transition form_index < total {
+            false -> {},
+            true -> {
+                let form: @[u8] = |representations|::after_selection_at(form_index);
+                let helper: @[u8] = "omega-rust/omega/compilation/backend/helper";
+                let prepared_plan: @[u8] = |representations|::prepared_execution_plan();
+                let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+                let metadata_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+                    move metadata_zero,
+                    "later-form",
+                    form,
+                    "helper",
+                    helper,
+                    false,
+                    false
+                );
+                let metadata_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+                    move metadata_one,
+                    "helper",
+                    helper,
+                    "legalized-operations",
+                    prepared_plan,
+                    false,
+                    true
+                );
+                let metadata_three: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_two, "legalized-operations", prepared_plan);
+                let roots: [@[u8]; 1] = [form];
+                let violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+                    |dependencies|::ViolationCreateOutcome::Failed -> {
+                        |dependencies|::metadata_release(move metadata_three);
+                        crash Trap;
+                    },
+                    |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                        |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(
+                            @metadata_three,
+                            @roots[..],
+                            prepared_plan,
+                            "no",
+                            move list
+                        ))
+                };
+                let matched: bool8 = violations.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                    @violations,
+                    "later-form -> helper -> legalized-operations: no"
+                ) == 1u64;
+                |dependencies|::violations_release(move violations);
+                |dependencies|::metadata_release(move metadata_three);
+                |x4_tests_helpers|::require_true(matched);
+                step(form_index +| 1u64, total)
+            }
+        }
+    }
+}
+
+machine make_sealed_graph(
+    plan: @[u8],
+    helper: @[u8],
+    wire: @[u8],
+    sealed: @[u8],
+    helper_target: @[u8],
+    helper_is_dev: bool8
+) -> |dependencies|::CargoMetadata
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_zero,
+        "legalized-operations",
+        plan,
+        "helper",
+        helper,
+        false,
+        false
+    );
+    let metadata_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_one,
+        "helper",
+        helper,
+        "dependency",
+        helper_target,
+        helper_is_dev,
+        false
+    );
+    let metadata_three: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_two, "terminal-wire", wire);
+    |x4_tests_helpers|::insert_package_with_dependency(move metadata_three, "terminal-codec", sealed, "terminal-wire", wire, false, false)
+}
+
+public machine test_native_forms_sealed_module()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let plan: @[u8] = |representations|::prepared_execution_plan();
+    let helper: @[u8] = "omega-rust/omega/compilation/backend/helper";
+    let wire: @[u8] = "source-rust/subsystems/compiler/psi/artifact/wire";
+    let sealed: @[u8] = |representations|::sealed_terminal_module();
+    let roots: [@[u8]; 1] = [plan];
+
+    let metadata_wire: |dependencies|::CargoMetadata = make_sealed_graph(plan, helper, wire, sealed, wire, false);
+    let violations_wire: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_wire);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(@metadata_wire, @roots[..], sealed, "no", move list))
+    };
+    let wire_matched: bool8 = violations_wire.entries.count == 0u64;
+    |dependencies|::violations_release(move violations_wire);
+    |dependencies|::metadata_release(move metadata_wire);
+
+    let metadata_bad: |dependencies|::CargoMetadata = make_sealed_graph(plan, helper, wire, sealed, sealed, false);
+    let violations_bad: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_bad);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(@metadata_bad, @roots[..], sealed, "no", move list))
+    };
+    let bad_matched: bool8 = violations_bad.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @violations_bad,
+        "legalized-operations -> helper -> terminal-codec: no"
+    ) == 1u64;
+    |dependencies|::violations_release(move violations_bad);
+    |dependencies|::metadata_release(move metadata_bad);
+
+    let metadata_dev: |dependencies|::CargoMetadata = make_sealed_graph(plan, helper, wire, sealed, sealed, true);
+    let violations_dev: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_dev);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::transitive_exact_violations(@metadata_dev, @roots[..], sealed, "no", move list))
+    };
+    let dev_matched: bool8 = violations_dev.entries.count == 0u64;
+    |dependencies|::violations_release(move violations_dev);
+    |dependencies|::metadata_release(move metadata_dev);
+    |x4_tests_helpers|::require_true(wire_matched && bad_matched && dev_matched);
+}
+
+public machine test_exact_facade_runtime()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_one: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(
+            move metadata_zero,
+            "compiler",
+            |paths|::product_coordinator()
+        ) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+            |dependencies|::metadata_release(move failed_metadata);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+            let with_interpreter: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move prepared_metadata,
+                package_index,
+                "terminal-interpreter",
+                |paths|::interpreter(),
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move with_interpreter, package_index, "terminal-runtime", |paths|::runtime_root(), false, false)
+        }
+    };
+    let metadata_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_one,
+        "subcrate",
+        "source-rust/subsystems/compiler/source-to-psi",
+        "terminal-interpreter",
+        |paths|::interpreter(),
+        false,
+        false
+    );
+    let forbidden: [@[u8]; 2] = [|paths|::interpreter(), |paths|::runtime_root()];
+    let violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_two);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::exact_package_forbidden_dependencies(
+                @metadata_two,
+                |paths|::product_coordinator(),
+                @forbidden[..],
+                "compiler facade does not own runtime",
+                move list
+            ))
+    };
+    let matched: bool8 = violations.entries.count == 2u64;
+    |dependencies|::violations_release(move violations);
+    |dependencies|::metadata_release(move metadata_two);
+    |x4_tests_helpers|::require_true(matched);
+}
+
+public machine test_rejects_source_tree_behind_native()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let evidence: @[u8] = "source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence";
+    let typed_trees: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees";
+    let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_zero,
+        "native-compiler",
+        |paths|::native_root(),
+        "effects",
+        evidence,
+        false,
+        false
+    );
+    let metadata_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_one,
+        "effects",
+        evidence,
+        "typed-trees",
+        typed_trees,
+        false,
+        false
+    );
+    let metadata_three: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_two, "typed-trees", typed_trees);
+    let permitted_owners: [@[u8]; 13] = [
+        |paths|::permitted_owner_at(0u64),
+        |paths|::permitted_owner_at(1u64),
+        |paths|::permitted_owner_at(2u64),
+        |paths|::permitted_owner_at(3u64),
+        |paths|::permitted_owner_at(4u64),
+        |paths|::permitted_owner_at(5u64),
+        |paths|::permitted_owner_at(6u64),
+        |paths|::permitted_owner_at(7u64),
+        |paths|::permitted_owner_at(8u64),
+        |paths|::permitted_owner_at(9u64),
+        |paths|::permitted_owner_at(10u64),
+        |paths|::permitted_owner_at(11u64),
+        |paths|::permitted_owner_at(12u64)
+    ];
+    let violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_three);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::dependency_violations(
+                @metadata_three,
+                |paths|::native_root(),
+                @permitted_owners[..],
+                move list
+            ))
+    };
+    let matched: bool8 = violations.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @violations,
+        "native-compiler -> effects -> typed-trees"
+    ) == 1u64;
+    |dependencies|::violations_release(move violations);
+    |dependencies|::metadata_release(move metadata_three);
+    |x4_tests_helpers|::require_true(matched);
+}
+
+public machine test_neither_pipeline_reenters()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let source_root: @[u8] = |paths|::source_compiler();
+    let psi_root: @[u8] = |paths|::psi_records();
+    let native_root: @[u8] = |native_stages|::driver();
+    let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_zero,
+        "source",
+        source_root,
+        "shared",
+        "shared/source",
+        false,
+        true
+    );
+    let metadata_two: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(move metadata_one, "psi", psi_root) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+            |dependencies|::metadata_release(move failed_metadata);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+            let with_shared: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move prepared_metadata,
+                package_index,
+                "shared",
+                "shared/psi",
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move with_shared, package_index, "native", native_root, true, false)
+        }
+    };
+    let metadata_three: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(move metadata_two, "native", native_root) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+            |dependencies|::metadata_release(move failed_metadata);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+            let with_shared: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move prepared_metadata,
+                package_index,
+                "shared",
+                "shared/native",
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move with_shared, package_index, "source", source_root, true, false)
+        }
+    };
+    let metadata_four: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_three,
+        "from-source",
+        "shared/source",
+        "native",
+        native_root,
+        false,
+        false
+    );
+    let metadata_five: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_four,
+        "from-psi",
+        "shared/psi",
+        "source",
+        source_root,
+        false,
+        false
+    );
+    let metadata_six: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_five,
+        "from-native",
+        "shared/native",
+        "source",
+        source_root,
+        false,
+        false
+    );
+    let violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_six);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::pipeline_dependency_violations(@metadata_six, move list))
+    };
+    let matched: bool8 = violations.entries.count == 4u64 && |x4_tests_helpers|::violations_count_matching(@violations, "source -> from-source -> native") == 1u64
+        && |x4_tests_helpers|::violations_count_matching(@violations, "psi -> from-psi -> source") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @violations,
+        "native -> from-native -> source"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "psi -> native: a source or Psi test") == 1u64;
+    |dependencies|::violations_release(move violations);
+    |dependencies|::metadata_release(move metadata_six);
+    |x4_tests_helpers|::require_true(matched);
+}
+
+public machine test_published_providers()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_zero, "source", |paths|::source_compiler());
+    let metadata_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_one, "psi", |paths|::psi_records());
+    let metadata_three: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_two,
+        "demand",
+        |paths|::native_provider_demand(),
+        "published",
+        |paths|::source_provider_publication(),
+        false,
+        false
+    );
+    let metadata_four: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(
+        move metadata_three,
+        "published",
+        |paths|::source_provider_publication()
+    );
+    let clean_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_four);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::pipeline_dependency_violations(@metadata_four, move list))
+    };
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let metadata_five: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+        move metadata_four,
+        3u64,
+        "source",
+        |paths|::source_compiler(),
+        false,
+        false
+    );
+    let bad_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_five);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::pipeline_dependency_violations(@metadata_five, move list))
+    };
+    let bad_matched: bool8 = bad_violations.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+        @bad_violations,
+        "demand -> published -> source"
+    ) == 1u64;
+    |dependencies|::violations_release(move bad_violations);
+    |dependencies|::metadata_release(move metadata_five);
+    |x4_tests_helpers|::require_true(clean_matched && bad_matched);
+}
+
+public machine test_psi_record_readers()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let owners: [@[u8]; 4] = [
+        "source-rust/subsystems/compiler/psi/artifact/codec",
+        "source-rust/subsystems/compiler/psi/execution-inputs/providers",
+        "source-rust/subsystems/compiler/psi/semantics/closed-predicates",
+        |paths|::numerics()
+    ];
+    step(0u64, @owners[..]);
+
+    machine step(
+        owner_index: u64,
+        owners: @[@[u8]]
+    )
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+        terminates? {
+        transition owner_index < owners.length {
+            false -> {},
+            true -> {
+                let owner: @[u8] = owners[owner_index];
+                let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+                let metadata_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_zero, "psi", |paths|::psi_records());
+                let metadata_two: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(move metadata_one, "reader", owner) {
+                    |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+                        |dependencies|::metadata_release(move failed_metadata);
+                        crash Trap;
+                    },
+                    |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+                        let with_helper: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                            move prepared_metadata,
+                            package_index,
+                            "helper",
+                            "shared/helper",
+                            false,
+                            false
+                        );
+                        |x4_tests_helpers|::add_dependency_checked(move with_helper, package_index, "native", |native_stages|::driver(), true, false)
+                    }
+                };
+                let metadata_three: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(move metadata_two, "helper", "shared/helper") {
+                    |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+                        |dependencies|::metadata_release(move failed_metadata);
+                        crash Trap;
+                    },
+                    |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+                        let metadata_with_facade: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                            move prepared_metadata,
+                            package_index,
+                            "facade",
+                            |paths|::product_coordinator(),
+                            false,
+                            false
+                        );
+                        let metadata_with_receipts: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                            move metadata_with_facade,
+                            package_index,
+                            "receipts",
+                            "source-rust/subsystems/compiler/build/model",
+                            false,
+                            true
+                        );
+                        |x4_tests_helpers|::add_dependency_checked(
+                            move metadata_with_receipts,
+                            package_index,
+                            "source",
+                            |paths|::source_compiler(),
+                            false,
+                            false
+                        )
+                    }
+                };
+                let metadata_four: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(
+                    move metadata_three,
+                    "facade",
+                    |paths|::product_coordinator()
+                );
+                let metadata_five: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(
+                    move metadata_four,
+                    "receipts",
+                    "source-rust/subsystems/compiler/build/model"
+                );
+                let metadata_six: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_five, "source", |paths|::source_compiler());
+                let metadata_seven: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_six, "native", |native_stages|::driver());
+                let violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+                    |dependencies|::ViolationCreateOutcome::Failed -> {
+                        |dependencies|::metadata_release(move metadata_seven);
+                        crash Trap;
+                    },
+                    |dependencies|::ViolationCreateOutcome::Ok { list } ->
+                        |x4_tests_helpers|::require_ok_violations(|dependency_rules|::pipeline_dependency_violations(@metadata_seven, move list))
+                };
+                let matched: bool8 = violations.entries.count == 4u64 && |x4_tests_helpers|::violations_count_matching(
+                    @violations,
+                    "reader -> helper -> facade"
+                ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "reader -> helper -> receipts") == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                    @violations,
+                    "reader -> helper -> source"
+                ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@violations, "reader -> native: a source or Psi test") == 1u64;
+                |dependencies|::violations_release(move violations);
+                |dependencies|::metadata_release(move metadata_seven);
+                |x4_tests_helpers|::require_true(matched);
+                step(owner_index +| 1u64, owners)
+            }
+        }
+    }
+}
+
+public machine test_psi_program_records()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory {
+    let codec: @[u8] = "source-rust/subsystems/compiler/psi/artifact/codec";
+    let entry: @[u8] = "source-rust/subsystems/compiler/psi/execution-inputs/entry-memory";
+    let metadata_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let metadata_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_zero, "psi", |paths|::psi_records());
+    let metadata_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_one,
+        "codec",
+        codec,
+        "psi",
+        |paths|::psi_records(),
+        false,
+        false
+    );
+    let metadata_three: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(move metadata_two, "entry-memory", entry) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+            |dependencies|::metadata_release(move failed_metadata);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+            let with_psi_dependency: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move prepared_metadata,
+                package_index,
+                "psi",
+                |paths|::psi_records(),
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move with_psi_dependency, package_index, "codec", codec, false, false)
+        }
+    };
+    let metadata_four_base: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move metadata_three,
+        "helper",
+        "shared/helper",
+        "codec",
+        codec,
+        false,
+        false
+    );
+    let metadata_four_source: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_four_base, "source", |paths|::source_compiler());
+    let metadata_four: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_four_source, "native", |native_stages|::driver());
+    let clean_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_four);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::pipeline_dependency_violations(@metadata_four, move list))
+    };
+    let clean_matched: bool8 = clean_violations.entries.count == 0u64;
+    |dependencies|::violations_release(move clean_violations);
+
+    let metadata_five_helper: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+        move metadata_four,
+        0u64,
+        "helper",
+        "shared/helper",
+        false,
+        false
+    );
+    let metadata_five: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+        move metadata_five_helper,
+        0u64,
+        "entry-memory",
+        entry,
+        true,
+        false
+    );
+    let bad_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move metadata_five);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::pipeline_dependency_violations(@metadata_five, move list))
+    };
+    let bad_matched: bool8 = bad_violations.entries.count == 2u64 && |x4_tests_helpers|::violations_count_matching(@bad_violations, "psi -> helper -> codec") == 1u64
+        && |x4_tests_helpers|::violations_count_matching(@bad_violations, "psi -> entry-memory") == 1u64;
+    |dependencies|::violations_release(move bad_violations);
+    |dependencies|::metadata_release(move metadata_five);
+
+    let records: @[u8] = "source-rust/subsystems/compiler/psi/records/types/reflection";
+    let predicates: @[u8] = "source-rust/subsystems/compiler/psi/semantics/closed-predicates";
+    let reflection_zero: |dependencies|::CargoMetadata = |x4_tests_helpers|::create_repository_metadata();
+    let reflection_one: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move reflection_zero, "psi", |paths|::psi_records());
+    let reflection_two: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move reflection_one,
+        "codec",
+        codec,
+        "psi",
+        |paths|::psi_records(),
+        false,
+        false
+    );
+    let reflection_three: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(move reflection_two, "entry-memory", entry) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+            |dependencies|::metadata_release(move failed_metadata);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+            let with_psi_dependency: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move prepared_metadata,
+                package_index,
+                "psi",
+                |paths|::psi_records(),
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move with_psi_dependency, package_index, "codec", codec, false, false)
+        }
+    };
+    let reflection_four: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move reflection_three,
+        "helper",
+        "shared/helper",
+        "codec",
+        codec,
+        false,
+        false
+    );
+    let reflection_five: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move reflection_four, "source", |paths|::source_compiler());
+    let reflection_six: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move reflection_five, "native", |native_stages|::driver());
+    let reflection_seven: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package_with_dependency(
+        move reflection_six,
+        "predicates",
+        predicates,
+        "psi",
+        |paths|::psi_records(),
+        false,
+        false
+    );
+    let reflection_eight: |dependencies|::CargoMetadata = match |x4_tests_helpers|::add_package_checked(move reflection_seven, "reflection", records) {
+        |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
+            |dependencies|::metadata_release(move failed_metadata);
+            crash Trap;
+        },
+        |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } -> {
+            let with_codec_dependency: |dependencies|::CargoMetadata = |x4_tests_helpers|::add_dependency_checked(
+                move prepared_metadata,
+                package_index,
+                "codec",
+                codec,
+                false,
+                false
+            );
+            |x4_tests_helpers|::add_dependency_checked(move with_codec_dependency, package_index, "predicates", predicates, false, false)
+        }
+    };
+    let reflection_violations: |dependencies|::ViolationList = match |dependencies|::violations_create() {
+        |dependencies|::ViolationCreateOutcome::Failed -> {
+            |dependencies|::metadata_release(move reflection_eight);
+            crash Trap;
+        },
+        |dependencies|::ViolationCreateOutcome::Ok { list } ->
+            |x4_tests_helpers|::require_ok_violations(|dependency_rules|::pipeline_dependency_violations(@reflection_eight, move list))
+    };
+    let reflection_matched: bool8 = reflection_violations.entries.count == 2u64 && |x4_tests_helpers|::violations_count_matching(
+        @reflection_violations,
+        "reflection -> codec"
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@reflection_violations, "reflection -> predicates") == 1u64;
+    |dependencies|::violations_release(move reflection_violations);
+    |dependencies|::metadata_release(move reflection_eight);
+    |x4_tests_helpers|::require_true(clean_matched && bad_matched && reflection_matched);
+}
+
+public machine test_cargo_metadata_json_parse()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
+    let json_payload: @[u8] = "{\"workspace_root\":\"/repo\",\"packages\":[{\"name\":\"omega-interpreter\",\"manifest_path\":\"/repo/source-rust/subsystems/interpreter/Cargo.toml\",\"dependencies\":[{\"name\":\"terminal-runtime\",\"kind\":null,\"path\":\"/repo/source-rust/subsystems/interpreter/host\"}]},{\"name\":\"terminal-runtime\",\"manifest_path\":\"/repo/source-rust/subsystems/interpreter/host/Cargo.toml\",\"dependencies\":[{\"name\":\"provider-admission\",\"kind\":\"build\",\"path\":\"/repo/source-rust/subsystems/compiler/psi-to-code/verification/provider-admission\"}]},{\"name\":\"provider-admission\",\"manifest_path\":\"/repo/source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/Cargo.toml\",\"dependencies\":[]}]}";
+    let missing_member_json: @[u8] = "{\"workspace_root\":\"/repo\",\"packages\":[{\"name\":\"omega-interpreter\",\"manifest_path\":\"/repo/source-rust/subsystems/interpreter/Cargo.toml\",\"dependencies\":[{\"name\":\"terminal-runtime\",\"kind\":null,\"path\":\"/repo/source-rust/subsystems/interpreter/host\"}]},{\"name\":\"terminal-runtime\",\"manifest_path\":\"/repo/source-rust/subsystems/interpreter/host/Cargo.toml\",\"dependencies\":[{\"name\":\"provider-admission\",\"kind\":\"build\",\"path\":\"/repo/source-rust/subsystems/compiler/psi-to-code/verification/provider-admission\"}]}]}";
+    let missing_member_rejected: bool8 = match |dependencies|::parse_cargo_metadata_json(missing_member_json) {
+        |dependencies|::CargoMetadataCreateOutcome::Failed -> false,
+        |dependencies|::CargoMetadataCreateOutcome::Ok { metadata as incomplete_metadata } ->
+            match |dependencies|::violations_create() {
+                |dependencies|::ViolationCreateOutcome::Failed -> {
+                    |dependencies|::metadata_release(move incomplete_metadata);
+                    false
+                },
+                |dependencies|::ViolationCreateOutcome::Ok { list as empty_list } -> {
+                    let check_owners: [@[u8]; 1] = ["source-rust/subsystems/interpreter"];
+                    let outcome: |dependencies|::ViolationListOutcome = |dependency_rules|::dependency_violations(
+                        @incomplete_metadata,
+                        "source-rust/subsystems/interpreter",
+                        @check_owners[..],
+                        move empty_list
+                    );
+                    |dependencies|::metadata_release(move incomplete_metadata);
+                    match outcome {
+                        |dependencies|::ViolationListOutcome::Failed { list as failed_list } -> {
+                            |dependencies|::violations_release(move failed_list);
+                            true
+                        },
+                        |dependencies|::ViolationListOutcome::Ok { list as ok_list } -> {
+                            |dependencies|::violations_release(move ok_list);
+                            false
+                        }
+                    }
+                }
+            }
+    };
+    transition |dependencies|::parse_cargo_metadata_json(json_payload) {
+        |dependencies|::CargoMetadataCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dependencies|::CargoMetadataCreateOutcome::Ok { metadata } ->
+            match |dependencies|::violations_create() {
+                |dependencies|::ViolationCreateOutcome::Failed -> {
+                    |dependencies|::metadata_release(move metadata);
+                    crash Trap;
+                },
+                |dependencies|::ViolationCreateOutcome::Ok { list } -> {
+                    let root_preserved: bool8 = |runtime|::arena_equal_slice(@metadata.arena, metadata.workspace_root, "/repo");
+                    let manifest_preserved: bool8 = |runtime|::arena_equal_slice(
+                        @metadata.arena,
+                        |dependencies|::metadata_package_manifest_span(@metadata, 0u64),
+                        "/repo/source-rust/subsystems/interpreter/Cargo.toml"
+                    );
+                    let directory_stripped: bool8 = |runtime|::arena_equal_slice(
+                        @metadata.arena,
+                        |dependencies|::metadata_package_dir_span(@metadata, 0u64),
+                        "source-rust/subsystems/interpreter"
+                    );
+                    let permitted_owners: [@[u8]; 1] = ["source-rust/subsystems/interpreter"];
+                    let violations: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependency_rules|::dependency_violations(
+                        @metadata,
+                        "source-rust/subsystems/interpreter",
+                        @permitted_owners[..],
+                        move list
+                    ));
+                    let matched: bool8 = missing_member_rejected && root_preserved && manifest_preserved && directory_stripped && metadata.packages.count == 3u64
+                        && metadata.dependencies.count == 2u64 && violations.entries.count == 1u64 && |x4_tests_helpers|::violations_count_matching(
+                        @violations,
+                        "omega-interpreter -> terminal-runtime -> provider-admission"
+                    ) == 1u64;
+                    |dependencies|::violations_release(move violations);
+                    |dependencies|::metadata_release(move metadata);
+                    |x4_tests_helpers|::require_true(matched);
+                }
+            }
+    }
+}
+
+public machine test_cargo_metadata_json_regressions()
+    satisfies DepsSuite::run
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
+    let windows_verbatim_json: @[u8] = "{\"workspace_root\":\"\\\\\\\\?\\\\C:\\\\repo\",\"packages\":[{\"name\":\"omega-interpreter\",\"manifest_path\":\"\\\\\\\\?\\\\C:\\\\repo\\\\source-rust\\\\subsystems\\\\interpreter\\\\Cargo.toml\",\"dependencies\":[{\"name\":\"terminal-runtime\",\"kind\":null,\"path\":\"\\\\\\\\?\\\\C:\\\\repo\\\\source-rust\\\\subsystems\\\\interpreter\\\\host\"}]},{\"name\":\"terminal-runtime\",\"manifest_path\":\"\\\\\\\\?\\\\C:\\\\repo\\\\source-rust\\\\subsystems\\\\interpreter\\\\host\\\\Cargo.toml\",\"dependencies\":[]}]}";
+    let windows_matched: bool8 = match |dependencies|::parse_cargo_metadata_json(windows_verbatim_json) {
+        |dependencies|::CargoMetadataCreateOutcome::Failed -> false,
+        |dependencies|::CargoMetadataCreateOutcome::Ok { metadata } -> {
+            let root_ok: bool8 = |runtime|::arena_equal_slice(@metadata.arena, metadata.workspace_root, "C:/repo");
+            let directory_ok: bool8 = |runtime|::arena_equal_slice(
+                @metadata.arena,
+                |dependencies|::metadata_package_dir_span(@metadata, 0u64),
+                "source-rust/subsystems/interpreter"
+            );
+            let dependency_ok: bool8 = |runtime|::arena_equal_slice(
+                @metadata.arena,
+                |dependencies|::metadata_dep_rel_span(@metadata, 0u64),
+                "source-rust/subsystems/interpreter/host"
+            );
+            |dependencies|::metadata_release(move metadata);
+            root_ok && directory_ok && dependency_ok
+        }
+    };
+
+    let missing_packages_json: @[u8] = "{\"workspace_root\":\"/repo\"}";
+    let missing_packages_rejected: bool8 = expect_json_parse_failure(missing_packages_json);
+
+    let truncated_json: @[u8] = "{\"workspace_root\":\"/repo\",\"packages\":[{\"name\":\"broken\"";
+    let truncated_rejected: bool8 = expect_json_parse_failure(truncated_json);
+
+    let truncated_features_json: @[u8] = "{\"workspace_root\":\"/repo\",\"packages\":[{\"name\":\"broken\",\"manifest_path\":\"/repo/a/Cargo.toml\",\"features\":{\"default\":[\"x\"}";
+    let truncated_features_rejected: bool8 = expect_json_parse_failure(truncated_features_json);
+
+    let escapes_json: @[u8] = "{\"workspace_root\":\"/repo\",\"packages\":[{\"name\":\"pkg\\u0041\\b\\f\",\"manifest_path\":\"/repo/a/Cargo.toml\",\"features\":{\"default\":[]},\"dependencies\":[]}]}";
+    let escapes_matched: bool8 = match |dependencies|::parse_cargo_metadata_json(escapes_json) {
+        |dependencies|::CargoMetadataCreateOutcome::Failed -> false,
+        |dependencies|::CargoMetadataCreateOutcome::Ok { metadata } -> {
+            let expected_name: [u8; 6] = [112u8, 107u8, 103u8, 65u8, 8u8, 12u8];
+            let name_ok: bool8 = |runtime|::arena_equal_slice(@metadata.arena, |dependencies|::metadata_package_name_span(@metadata, 0u64), @expected_name[..]);
+            |dependencies|::metadata_release(move metadata);
+            name_ok
+        }
+    };
+
+    |x4_tests_helpers|::require_true(windows_matched && missing_packages_rejected && truncated_rejected && truncated_features_rejected && escapes_matched);
+
+    machine expect_json_parse_failure(
+        json_payload: @[u8]
+    ) -> bool8
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
+        transition |dependencies|::parse_cargo_metadata_json(json_payload) {
+            |dependencies|::CargoMetadataCreateOutcome::Failed -> true,
+            |dependencies|::CargoMetadataCreateOutcome::Ok { metadata } -> {
+                |dependencies|::metadata_release(move metadata);
+                false
+            }
+        }
+    }
+}
+
+public machine test_deps_selection_earlier_forms()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    test_selection_earlier_forms(false, 1u64);
+    test_selection_earlier_forms(true, 0u64);
+}
+
+public machine test_deps_selection_and_frontend_forbidden()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    check_forbidden_case(|native_stages|::instruction_selection(), |representations|::earlier_program_forms(), false, false, false);
+    check_forbidden_case(
+        |native_stages|::instruction_selection(),
+        "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit",
+        false,
+        false,
+        false
+    );
+    check_forbidden_case(|native_stages|::instruction_selection(), "source-rust/subsystems/compiler/psi/artifact/codec", false, false, false);
+    check_forbidden_case(|native_stages|::instruction_selection(), |representations|::earlier_program_forms(), true, false, true);
+    check_forbidden_case(|native_stages|::instruction_selection(), |representations|::prepared_execution_plan(), false, false, true);
+    check_forbidden_case(
+        |native_stages|::instruction_selection(),
+        "source-rust/subsystems/compiler/psi-to-code/representations/operation-operands",
+        false,
+        false,
+        true
+    );
+    check_forbidden_case(|paths|::frontend_operation_at(0u64), |paths|::frontend_at(2u64), false, false, true);
+    check_forbidden_case(|paths|::frontend_operation_at(0u64), |paths|::frontend_operation_at(1u64), false, false, false);
+    check_forbidden_case(|paths|::frontend_operation_at(1u64), |paths|::frontend_operation_at(0u64), true, false, true);
+    check_forbidden_case(
+        "source-rust/subsystems/compiler/source-to-psi/representations/lowered-program",
+        "source-rust/subsystems/compiler/foundation/semantic-records",
+        false,
+        false,
+        true
+    );
+    check_forbidden_case("source-rust/subsystems/compiler/source-to-psi/representations/lowered-program", |paths|::psi_facade(), false, false, false);
+}
+
+public machine test_deps_runtime_forbidden_cases()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    check_forbidden_case(|paths|::cli_application(), |paths|::interpreter(), false, false, false);
+    check_forbidden_case(|paths|::cli_application(), |paths|::interpreter(), true, false, true);
+    check_forbidden_case(|paths|::cli_application(), |paths|::runtime_root(), false, false, true);
+    check_forbidden_case(|paths|::runtime_root(), |paths|::product_coordinator(), false, false, false);
+    check_forbidden_case(|paths|::runtime_root(), |paths|::provider_admission(), false, false, false);
+}
+
+public machine test_native_consumers_build_accounting()
+    satisfies DepsSuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory {
+    let evaluation: @[u8] = "source-rust/subsystems/compiler/build/evaluation";
+    let permitted_owners: [@[u8]; 13] = [
+        |paths|::permitted_owner_at(0u64),
+        |paths|::permitted_owner_at(1u64),
+        |paths|::permitted_owner_at(2u64),
+        |paths|::permitted_owner_at(3u64),
+        |paths|::permitted_owner_at(4u64),
+        |paths|::permitted_owner_at(5u64),
+        |paths|::permitted_owner_at(6u64),
+        |paths|::permitted_owner_at(7u64),
+        |paths|::permitted_owner_at(8u64),
+        |paths|::permitted_owner_at(9u64),
+        |paths|::permitted_owner_at(10u64),
+        |paths|::permitted_owner_at(11u64),
+        |paths|::permitted_owner_at(12u64)
+    ];
+    let allowed_model: bool8 = |runtime|::under_any("source-rust/subsystems/compiler/build/model", @permitted_owners[..]);
+    let blocked_eval: bool8 = !|runtime|::under_any(evaluation, @permitted_owners[..]);
+    let blocked_result: bool8 = !|runtime|::under_any("source-rust/subsystems/compiler/build/evaluation/result", @permitted_owners[..]);
+    |x4_tests_helpers|::require_true(allowed_model && blocked_eval && blocked_result);
+}

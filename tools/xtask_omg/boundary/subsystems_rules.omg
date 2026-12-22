@@ -1,0 +1,356 @@
+// Static subsystem dependency rules and build-only registrations
+// shared cleanly by `source_packages` and `subsystems`.
+
+use byte_buffers.omg;
+use runtime.omg;
+
+public const RULE_COUNT: u64 = 20u64;
+
+public machine rule_owner(
+    rule_index: u64
+) -> @[u8]
+    reaches none {
+    transition rule_index {
+        0u64 -> "source/subsystems/compiler/facade",
+        1u64 -> "source/subsystems/compiler/build",
+        2u64 -> "source/subsystems/source",
+        3u64 -> "source/subsystems/compiler/foundation",
+        4u64 -> "source/subsystems/compiler/math-kernel",
+        5u64 -> "source/subsystems/compiler/psi/artifact/wire",
+        6u64 -> "source/subsystems/compiler/psi/artifact/codec",
+        7u64 -> "source/subsystems/compiler/psi/access/capabilities",
+        8u64 -> "source/subsystems/compiler/psi/semantics/descriptors/lifetimes/regions",
+        9u64 -> "source/subsystems/compiler/psi/semantics/references/views",
+        10u64 -> "source/subsystems/compiler/psi/semantics/references/resident-references",
+        11u64 -> "source/subsystems/compiler/psi/semantics/structural/projections",
+        12u64 -> "source/subsystems/compiler/psi/machines/calls",
+        13u64 -> "source/subsystems/compiler/psi/semantics/descriptors/results-core",
+        14u64 -> "source/subsystems/compiler/psi/semantics/access/ram",
+        15u64 -> "source/subsystems/compiler/psi/semantics/storage/synchronization/adapter",
+        16u64 -> "source/subsystems/compiler/psi/semantics/storage/synchronization/linear",
+        17u64 -> "source/subsystems/compiler/psi/artifact/callable-encoding",
+        18u64 -> "source/subsystems/compiler/psi/artifact/declaration-encoding",
+        19u64 -> "source/subsystems/compiler/psi/identities/applications",
+        _ -> ""
+    }
+}
+
+// Remaining 7 rules (indices 20..26, total 27 rules).
+public const TOTAL_SUBSYSTEM_RULES: u64 = 27u64;
+
+public machine subsystem_rule_owner(
+    rule_index: u64
+) -> @[u8]
+    reaches none {
+    transition rule_index < 20u64 {
+        true -> rule_owner(rule_index),
+        false ->
+            match rule_index {
+                20u64 -> "source/subsystems/compiler/psi",
+                21u64 -> "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
+                22u64 -> "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+                23u64 -> "source/subsystems/compiler/source-to-psi",
+                24u64 -> "source/subsystems/compiler/psi-to-code",
+                25u64 -> "source/subsystems/interpreter",
+                26u64 -> "source/subsystems/package-manager",
+                _ -> ""
+            }
+    }
+}
+
+public machine subsystem_rule_reason(
+    rule_index: u64
+) -> @[u8]
+    reaches none {
+    transition rule_index {
+        0u64 ->
+            "the compiler facade orchestrates build planning, Psi inspection, and native compilation without depending on the interpreter or package manager",
+        1u64 -> "Build may depend on Build packages, foundation data and declared input contracts",
+        2u64 -> "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
+        3u64 -> "compiler_foundation must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
+        4u64 -> "compiler_math_kernel may only depend on omega and compiler_foundation",
+        5u64 -> "artifact wire may only read portable wire, selection, encoding and registered schema inputs",
+        6u64 -> "the artifact codec must stay below its source and execution consumers",
+        7u64 -> "access capabilities must remain independent of their analysis consumers",
+        8u64 -> "descriptor regions may only depend on omega and access capabilities",
+        9u64 -> "reference views may only depend on omega and access capabilities",
+        10u64 -> "resident references may only depend on omega and access capabilities",
+        11u64 -> "structural projections may only depend on omega, compiler foundation and access capabilities",
+        12u64 -> "machine calls must remain independent of their analysis consumers",
+        13u64 -> "descriptor results may only depend on omega and machine calls",
+        14u64 -> "access RAM may only depend on omega and machine calls",
+        15u64 -> "the synchronization adapter may only depend on omega and the portable protocol model",
+        16u64 -> "the linear synchronization verifier may only depend on omega and the portable protocol model",
+        17u64 -> "callable-encoding may only depend on omega, wire, and its own child subpackages",
+        18u64 -> "declaration-encoding may only depend on omega, wire, and its own child subpackages",
+        19u64 -> "application identities may only depend on omega, wire, and its own child subpackages",
+        20u64 -> "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
+        21u64 -> "the parse batch driver requires its declared source inputs, syntax trees, store, wire, advisories or diagnostics",
+        22u64 -> "checked publication consumes checked Psi and the portable artifact writer",
+        23u64 -> "compiler_source_to_psi must not depend on psi-to-code or interpreter",
+        24u64 -> "compiler_psi_to_code must not depend on omega_source, compiler_source_to_psi, or interpreter",
+        25u64 -> "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_code",
+        26u64 -> "omega_package_manager must not depend on compiler pipelines or interpreter",
+        _ -> ""
+    }
+}
+
+machine rule_allows_first_half(
+    rule_index: u64,
+    package_name: @[u8]
+) -> bool8
+    reaches none {
+    transition rule_index {
+        0u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "compiler_build_manifest_planner"
+            ) || |byte_buffers|::slice_equal(package_name, "build_inputs") || |byte_buffers|::slice_equal(package_name, "psi_artifact_codec")
+                || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire") || |byte_buffers|::slice_equal(package_name, "psi_publication_records")
+                || |byte_buffers|::slice_equal(package_name, "backend_target") || |byte_buffers|::slice_equal(package_name, "native_driver_saved_psi_to_native"),
+        1u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "omega_record_storage"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(package_name, "compiler_foundation"),
+        2u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(
+                package_name,
+                "wire"
+            ),
+        3u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "compiler_checked_output"
+            ) || |byte_buffers|::slice_equal(package_name, "compiler_hash_table"),
+        4u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "compiler_foundation"),
+        5u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_optimization_selections"
+            ) || |byte_buffers|::slice_equal(package_name, "psi_callable_encoding") || |byte_buffers|::slice_equal(package_name, "psi_declaration_encoding"),
+        6u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "omega_source_text"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_record_storage") || |byte_buffers|::slice_equal(package_name, "psi_application_identity")
+                || |byte_buffers|::slice_equal(package_name, "psi_effect_contracts") || |byte_buffers|::slice_equal(package_name, "psi_publication_records")
+                || |byte_buffers|::slice_equal(package_name, "psi_callable_encoding") || |byte_buffers|::slice_equal(package_name, "psi_declaration_encoding")
+                || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire"),
+        7u64 -> |byte_buffers|::slice_equal(package_name, "omega"),
+        8u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "psi_access_capabilities"),
+        9u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "psi_access_capabilities"),
+        10u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "psi_access_capabilities"),
+        11u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "compiler_foundation") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_access_capabilities"
+            ),
+        12u64 -> |byte_buffers|::slice_equal(package_name, "omega"),
+        13u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "psi_machine_calls"),
+        14u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "psi_machine_calls"),
+        15u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "sync_model"),
+        16u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "sync_model"),
+        17u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_callable_encoding_catalogs"
+            ) || |byte_buffers|::slice_equal(package_name, "psi_callable_encoding_evidence_signatures") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_callable_encoding_reach_and_proof_declarations"
+            ),
+        18u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_declaration_encoding_order_and_domains"
+            ) || |byte_buffers|::slice_equal(package_name, "psi_declaration_encoding_term_tables_and_access"),
+        19u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_application_identity_const_and_framing"
+            ) || |byte_buffers|::slice_equal(package_name, "psi_application_identity_display_and_package_apps") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_application_identity_type_identity_grammar"
+            ) || |byte_buffers|::slice_equal(package_name, "psi_application_identity_type_identity_index"),
+        _ -> false
+    }
+}
+
+machine rule_allows_second_half(
+    rule_index: u64,
+    package_name: @[u8]
+) -> bool8
+    reaches none {
+    transition rule_index {
+        20u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "omega_arena"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(
+                package_name,
+                "omega_record_storage"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_diagnostics") || |byte_buffers|::slice_equal(package_name, "compiler_foundation")
+                || |byte_buffers|::slice_equal(package_name, "psi_default_integer_layouts") || |byte_buffers|::slice_equal(
+                package_name,
+                "psi_semantics_module_analyses"
+            ),
+        21u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "compiler_driver_advisories") || |byte_buffers|::slice_equal(
+                package_name,
+                "compiler_driver_parsed_files"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_diagnostics") || |byte_buffers|::slice_equal(package_name, "syntax_trees_text")
+                || |byte_buffers|::slice_equal(package_name, "wire"),
+        22u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "compiler_foundation") || |byte_buffers|::slice_equal(
+                package_name,
+                "compiler_psi"
+            ) || |byte_buffers|::slice_equal(package_name, "source_admission") || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire")
+                || |byte_buffers|::slice_equal(package_name, "psi_artifact_codec"),
+        23u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
+                package_name,
+                "hardware"
+            ) || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(
+                package_name,
+                "omega_source"
+            ) || |byte_buffers|::slice_equal(package_name, "compiler_foundation") || |byte_buffers|::slice_equal(package_name, "compiler_math_kernel")
+                || |byte_buffers|::slice_equal(package_name, "compiler_compile_time_fixed_layouts_reflection") || |byte_buffers|::slice_equal(
+                package_name,
+                "compiler_compile_time_fixed_layouts_schema"
+            ) || |byte_buffers|::slice_equal(package_name, "compiler_psi") || |byte_buffers|::slice_equal(package_name, "sync_model") || |byte_buffers|::slice_equal(
+                package_name,
+                "stage06_proof_arithmetic"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(package_name, "source_admission") || |byte_buffers|::slice_equal(
+                package_name,
+                "source_declarations"
+            ) || |byte_buffers|::slice_equal(package_name, "psi_tokens") || |byte_buffers|::slice_equal(package_name, "syntax_trees_text"),
+        24u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "omega_arena"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(
+                package_name,
+                "omega_record_storage"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_diagnostics") || |byte_buffers|::slice_equal(package_name, "compiler_foundation")
+                || |byte_buffers|::slice_equal(package_name, "compiler_psi") || |byte_buffers|::slice_equal(package_name, "psi_program_identity")
+                || |byte_buffers|::slice_equal(package_name, "backend_target") || |byte_buffers|::slice_equal(package_name, "backend_register_model")
+                || |byte_buffers|::slice_equal(package_name, "backend_calling_conventions") || |byte_buffers|::slice_equal(
+                package_name,
+                "backend_target_x86_64"
+            ) || |byte_buffers|::slice_equal(package_name, "backend_target_aarch64") || |byte_buffers|::slice_equal(package_name, "backend_x86_64_encoding")
+                || |byte_buffers|::slice_equal(package_name, "backend_isa_x86_64") || |byte_buffers|::slice_equal(package_name, "backend_isa_aarch64")
+                || |byte_buffers|::slice_equal(package_name, "backend_isa_alpha") || |byte_buffers|::slice_equal(package_name, "native_selected_instructions")
+                || |byte_buffers|::slice_equal(package_name, "bound_framed_machine") || |byte_buffers|::slice_equal(
+                package_name,
+                "selected_instruction_operations"
+            ) || |byte_buffers|::slice_equal(package_name, "selected_aegraph_dp_extract") || |byte_buffers|::slice_equal(package_name, "allocate_ipra")
+                || |byte_buffers|::slice_equal(package_name, "frame_admission") || |byte_buffers|::slice_equal(package_name, "native_encoding_admission")
+                || |byte_buffers|::slice_equal(package_name, "backend_target_abi_driver") || |byte_buffers|::slice_equal(package_name, "backend_target_layout")
+                || |byte_buffers|::slice_equal(package_name, "native_intrinsics") || |byte_buffers|::slice_equal(package_name, "optimization_core")
+                || |byte_buffers|::slice_equal(package_name, "operation_evidence") || |byte_buffers|::slice_equal(package_name, "image_macho")
+                || |byte_buffers|::slice_equal(package_name, "image_pe") || |byte_buffers|::slice_equal(package_name, "native_image") || |byte_buffers|::slice_equal(
+                package_name,
+                "native_image_elf"
+            ) || |byte_buffers|::slice_equal(package_name, "backend_wasm"),
+        25u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "compiler_foundation"
+            ) || |byte_buffers|::slice_equal(package_name, "compiler_psi") || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(
+                package_name,
+                "interpreter_byte_sequences"
+            ) || |byte_buffers|::slice_equal(package_name, "interpreter_memory_extents") || |byte_buffers|::slice_equal(
+                package_name,
+                "interpreter_storage_access"
+            ) || |byte_buffers|::slice_equal(package_name, "interpreter_host_numerics") || |byte_buffers|::slice_equal(
+                package_name,
+                "interpreter_numeric_imports"
+            ) || |byte_buffers|::slice_equal(package_name, "interpreter_atomics_and_call_args"),
+        26u64 ->
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+                package_name,
+                "compiler_foundation"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_source") || |byte_buffers|::slice_equal(
+                package_name,
+                "package_manager_local_capture_policy_and_identity"
+            ) || |byte_buffers|::slice_equal(package_name, "package_manager_lockfile_primitives") || |byte_buffers|::slice_equal(
+                package_name,
+                "package_manager_review_build_session"
+            ) || |byte_buffers|::slice_equal(package_name, "package_manager_review_compare") || |byte_buffers|::slice_equal(
+                package_name,
+                "package_manager_review_inspect"
+            ) || |byte_buffers|::slice_equal(package_name, "package_manager_subject_text_framing") || |byte_buffers|::slice_equal(
+                package_name,
+                "package_manager_transaction_review_and_state"
+            ) || |byte_buffers|::slice_equal(package_name, "package_review_decision") || |byte_buffers|::slice_equal(
+                package_name,
+                "pm_dependency_declarations_edit"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_dependency_graph_reconcile") || |byte_buffers|::slice_equal(
+                package_name,
+                "pm_lockfile_compilation_text"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_lockfile_decisions") || |byte_buffers|::slice_equal(
+                package_name,
+                "pm_lockfile_target_and_acceptance"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_lockfile_text_and_framing") || |byte_buffers|::slice_equal(
+                package_name,
+                "pm_project_services_and_command_state"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_publication_transaction") || |byte_buffers|::slice_equal(
+                package_name,
+                "source_acquisition_selection"
+            ),
+        _ -> false
+    }
+}
+
+public machine subsystem_rule_allows(
+    rule_index: u64,
+    package_name: @[u8]
+) -> bool8
+    reaches none {
+    transition rule_index < 20u64 {
+        true -> rule_allows_first_half(rule_index, package_name),
+        false -> rule_allows_second_half(rule_index, package_name)
+    }
+}
+
+public machine find_subsystem_rule_index(
+    file: @[u8]
+) -> i64
+    reaches none {
+    scan_rules(file, 0u64, TOTAL_SUBSYSTEM_RULES)
+
+    machine scan_rules(
+        file: @[u8],
+        rule_index: u64,
+        remaining: u64
+    ) -> i64
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 && rule_index < TOTAL_SUBSYSTEM_RULES {
+            false -> -1i64,
+            true ->
+                match |runtime|::under(file, subsystem_rule_owner(rule_index)) {
+                    true -> rule_index as i64,
+                    false -> scan_rules(file, rule_index +| 1u64, remaining - 1u64)
+                }
+        }
+    }
+}
+
+public machine is_build_only_registration(
+    build_file: @[u8],
+    directory: @[u8]
+) -> bool8
+    reaches none {
+    (|byte_buffers|::slice_equal(build_file, "source/subsystems/compiler/source-to-psi/build.omg") && (|byte_buffers|::slice_equal(
+        directory,
+        "source/subsystems/compiler/psi/artifact/wire"
+    ) || |byte_buffers|::slice_equal(directory, "source/subsystems/compiler/psi/artifact/codec") || |byte_buffers|::slice_equal(
+        directory,
+        "source/subsystems/source/lexer-literals"
+    ) || |byte_buffers|::slice_equal(
+        directory,
+        "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/integer_bounds_and_open_terms"
+    ))) || (|byte_buffers|::slice_equal(build_file, "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg")
+        && |byte_buffers|::slice_equal(directory, "source/foundation/wire"))
+}

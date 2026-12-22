@@ -1,0 +1,328 @@
+// Path and stage anchors for Rust compiler/runtime boundary checks.
+// Mirrors `tools/xtask/src/boundary/paths.rs` plus shared stage anchors from
+// `linear_pipeline.rs` and `native_stages.rs`.
+
+public machine driver(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code"
+}
+
+public machine native_root(
+) -> @[u8]
+    reaches none {
+    driver()
+}
+
+public machine provider_selection_root(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence"
+}
+
+public machine runtime_root(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/interpreter/host"
+}
+
+public machine native_provider_runtime_root(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/interpreter/host/native-worker"
+}
+
+public machine provider_admission(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/verification/provider-admission"
+}
+
+public machine provider_cohorts(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts"
+}
+
+public machine program_entry_contracts(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/program-entry-contracts"
+}
+
+public machine target_bound_program(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program"
+}
+
+public machine verified_optimization_input(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input"
+}
+
+public machine published_runtime_input(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/verification/runtime-publication"
+}
+
+public machine installation_binding(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning"
+}
+
+public machine psi_records(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi"
+}
+
+public machine psi_source_relative_path(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi/psi.rs"
+}
+
+public machine psi_artifact(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi/artifact"
+}
+
+public machine psi_execution_inputs(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi/execution-inputs"
+}
+
+public machine psi_semantics(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi/semantics"
+}
+
+public machine numerics(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/foundation/numerics"
+}
+
+public machine interpreter(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/interpreter"
+}
+
+public const SHARED_PSI_COUNT: u64 = 2u64;
+
+public machine shared_psi_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> psi_records(),
+        1u64 -> numerics(),
+        _ -> ""
+    }
+}
+
+public const PSI_CONSUMERS_COUNT: u64 = 4u64;
+
+public machine psi_consumer_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> psi_artifact(),
+        1u64 -> psi_execution_inputs(),
+        2u64 -> psi_semantics(),
+        3u64 -> interpreter(),
+        _ -> ""
+    }
+}
+
+public const PERMITTED_OWNERS_COUNT: u64 = 13u64;
+
+public machine permitted_owner_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> native_root(),
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/verification",
+        3u64 -> "source-rust/subsystems/compiler/psi-to-code/targets",
+        4u64 -> "source-rust/subsystems/compiler/psi-to-code/representations",
+        5u64 -> psi_records(),
+        6u64 -> "source-rust/subsystems/compiler/foundation",
+        7u64 -> "source-rust/foundation",
+        8u64 -> "source-rust/subsystems/compiler/build/model",
+        9u64 -> "source-rust/subsystems/compiler/build/build-time",
+        10u64 -> "source-rust/subsystems/compiler/build/evaluation/authority",
+        11u64 -> "source-rust/subsystems/compiler/build/providers",
+        12u64 -> interpreter(),
+        _ -> ""
+    }
+}
+
+public machine source_compiler(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/source-to-psi"
+}
+
+public machine source_driver(
+) -> @[u8]
+    reaches none {
+    source_compiler()
+}
+
+public machine package_manager(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/package-manager"
+}
+
+public machine product_coordinator(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler"
+}
+
+public machine build_coordinator(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/build"
+}
+
+public machine source_operations(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/source"
+}
+
+public machine cli_application(
+) -> @[u8]
+    reaches none {
+    "source-rust/application"
+}
+
+public machine review_evidence(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/package-manager/review/evidence"
+}
+
+public machine psi_facade(
+) -> @[u8]
+    reaches none {
+    source_driver()
+}
+
+public machine source_provider_publication(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers"
+}
+
+public machine native_provider_demand(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/provider-demand"
+}
+
+public machine earlier_program_forms(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations"
+}
+
+public machine stage_02_working_form(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations"
+}
+
+public machine sealed_terminal_module(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi/artifact/codec"
+}
+
+public machine prepared_execution_plan(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations"
+}
+
+public machine text_reader(
+) -> @[u8]
+    reaches none {
+    "source-rust/subsystems/compiler/source-to-psi/source-syntax"
+}
+
+public const PSI_STAGES_COUNT: u64 = 8u64;
+
+public machine psi_stage_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> frontend_at(0u64),
+        1u64 -> frontend_at(1u64),
+        2u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+        3u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+        4u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+        5u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+        6u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
+        7u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        _ -> ""
+    }
+}
+
+public const NATIVE_STAGES_COUNT: u64 = 5u64;
+
+public machine native_stage_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations",
+        1u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions",
+        2u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+        3u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+        4u64 -> "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
+        _ -> ""
+    }
+}
+
+public const FRONTEND_COUNT: u64 = 4u64;
+
+public machine frontend_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens",
+        1u64 -> "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
+        2u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/tokens",
+        3u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees",
+        _ -> ""
+    }
+}
+
+public const FRONTEND_OPERATIONS_COUNT: u64 = 2u64;
+
+public machine frontend_operation_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> frontend_at(0u64),
+        1u64 -> frontend_at(1u64),
+        _ -> ""
+    }
+}

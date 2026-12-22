@@ -1,0 +1,293 @@
+// Canonical (directory, reserved_package_name) catalog for Omega-written packages.
+// Mirrors tools/xtask/src/boundary/package_dirs.rs.
+
+use byte_buffers.omg;
+
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 96u64;
+
+public machine source_package_dir_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "source/library/system",
+        1u64 -> "source/library/hardware",
+        2u64 -> "source/subsystems/source",
+        3u64 -> "source/subsystems/compiler/foundation",
+        4u64 -> "source/subsystems/compiler/math-kernel",
+        5u64 -> "source/subsystems/compiler/psi",
+        6u64 -> "source/subsystems/compiler/psi/access/capabilities",
+        7u64 -> "source/subsystems/compiler/psi/semantics/descriptors/lifetimes/regions",
+        8u64 -> "source/subsystems/compiler/psi/semantics/references/views",
+        9u64 -> "source/subsystems/compiler/psi/semantics/references/resident-references",
+        10u64 -> "source/subsystems/compiler/psi/semantics/structural/projections",
+        11u64 -> "source/subsystems/compiler/psi/machines/calls",
+        12u64 -> "source/subsystems/compiler/psi/semantics/descriptors/results-core",
+        13u64 -> "source/subsystems/compiler/psi/semantics/access/ram",
+        14u64 -> "source/subsystems/compiler/psi/identities/applications",
+        15u64 -> "source/subsystems/compiler/psi/machines/effect-contracts",
+        16u64 -> "source/subsystems/compiler/psi/semantics/default-integer-layouts",
+        17u64 -> "source/subsystems/compiler/psi/semantics/storage/synchronization/model",
+        18u64 -> "source/subsystems/compiler/psi/identities/program",
+        19u64 -> "source/subsystems/compiler/psi/artifact/authorization",
+        20u64 -> "source/subsystems/compiler/psi/artifact/callable-encoding",
+        21u64 -> "source/subsystems/compiler/psi/artifact/declaration-encoding",
+        22u64 -> "source/subsystems/compiler/psi/artifact/wire",
+        23u64 -> "source/subsystems/compiler/psi/artifact/codec",
+        24u64 -> "source/subsystems/compiler/psi/artifact/optimization-selections",
+        25u64 -> "source/subsystems/compiler/psi/artifact/publication",
+        26u64 -> "source/subsystems/compiler/psi/types/reflection",
+        27u64 -> "source/subsystems/compiler/source-to-psi",
+        28u64 -> "source/subsystems/compiler/source-to-psi/driver/advisories",
+        29u64 -> "source/subsystems/compiler/source-to-psi/representations/tokens",
+        30u64 -> "source/subsystems/compiler/source-to-psi/representations/syntax-trees",
+        31u64 -> "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
+        32u64 -> "source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations",
+        33u64 -> "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic",
+        34u64 -> "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations",
+        35u64 -> "source/subsystems/compiler/source-to-psi/representations/retained-product-selections",
+        36u64 -> "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection",
+        37u64 -> "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema",
+        38u64 -> "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
+        39u64 -> "source/subsystems/compiler/source-to-psi/representations/checked-program",
+        40u64 -> "source/subsystems/compiler/source-to-psi/representations/published-target-program",
+        41u64 -> "source/subsystems/compiler/psi-to-code",
+        42u64 -> "source/subsystems/compiler/psi-to-code/representations/operation-evidence",
+        43u64 -> "source/subsystems/compiler/psi-to-code/representations/optimization-records",
+        44u64 -> "source/subsystems/compiler/psi-to-code/representations/register-homes",
+        45u64 -> "source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission",
+        46u64 -> "source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission",
+        47u64 -> "source/subsystems/compiler/psi-to-code/targets/target",
+        48u64 -> "source/subsystems/compiler/psi-to-code/targets/intrinsics",
+        49u64 -> "source/subsystems/compiler/psi-to-code/targets/register-model",
+        50u64 -> "source/subsystems/compiler/psi-to-code/targets/calling-conventions",
+        51u64 -> "source/subsystems/compiler/psi-to-code/targets/target-x86_64",
+        52u64 -> "source/subsystems/compiler/psi-to-code/targets/target-aarch64",
+        53u64 -> "source/subsystems/compiler/psi-to-code/targets/x86_64-encoding",
+        54u64 -> "source/subsystems/compiler/psi-to-code/targets/isa-x86_64",
+        55u64 -> "source/subsystems/compiler/psi-to-code/targets/isa-aarch64",
+        56u64 -> "source/subsystems/compiler/psi-to-code/targets/isa-alpha",
+        57u64 -> "source/subsystems/compiler/psi-to-code/representations/selected-instructions",
+        58u64 -> "source/subsystems/compiler/psi-to-code/representations/bound-framed-machine",
+        59u64 -> "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol",
+        60u64 -> "source/subsystems/compiler/psi-to-code/targets/layout",
+        61u64 -> "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra",
+        62u64 -> "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image",
+        63u64 -> "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf",
+        64u64 -> "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho",
+        65u64 -> "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe",
+        66u64 -> "source/subsystems/compiler/psi-to-code/targets/wasm",
+        67u64 -> "source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions",
+        68u64 -> "source/subsystems/compiler/psi-to-code/verification/provider-admission/authority",
+        69u64 -> "source/subsystems/interpreter",
+        70u64 -> "source/subsystems/interpreter/instructions/structural/byte-sequences",
+        71u64 -> "source/subsystems/interpreter/memory/memory-extents",
+        72u64 -> "source/subsystems/interpreter/memory/storage-access",
+        73u64 -> "source/subsystems/interpreter/host/numerics",
+        74u64 -> "source/subsystems/interpreter/numeric-imports",
+        75u64 -> "source/subsystems/interpreter/instructions/execution/atomics-and-call-args",
+        76u64 -> "source/subsystems/package-manager",
+        77u64 -> "source/subsystems/package-manager/dependencies/declarations-edit",
+        78u64 -> "source/subsystems/package-manager/dependencies/graph-reconcile",
+        79u64 -> "source/subsystems/package-manager/dependencies/subject-text-framing",
+        80u64 -> "source/subsystems/package-manager/source-acquisition/local/capture-policy-and-identity",
+        81u64 -> "source/subsystems/package-manager/lockfile",
+        82u64 -> "source/subsystems/package-manager/project/services-and-command-state",
+        83u64 -> "source/subsystems/package-manager/lockfile/publication-transaction",
+        84u64 -> "source/subsystems/package-manager/review/build_session",
+        85u64 -> "source/subsystems/package-manager/review/compare",
+        86u64 -> "source/subsystems/package-manager/review/decision",
+        87u64 -> "source/subsystems/package-manager/source-acquisition",
+        88u64 -> "source/subsystems/package-manager/transaction/review-and-state",
+        89u64 -> "source/subsystems/package-manager/review/evidence",
+        90u64 -> "source/foundation/bignum",
+        91u64 -> "source/foundation/source-text",
+        92u64 -> "source/foundation/wire",
+        93u64 -> "source/foundation/record-storage",
+        94u64 -> "source/foundation/diagnostics",
+        95u64 -> "source/foundation/arena",
+        _ -> ""
+    }
+}
+
+public machine source_package_name_at(
+    index: u64
+) -> @[u8]
+    reaches none {
+    transition index {
+        0u64 -> "system",
+        1u64 -> "hardware",
+        2u64 -> "omega_source",
+        3u64 -> "compiler_foundation",
+        4u64 -> "compiler_math_kernel",
+        5u64 -> "compiler_psi",
+        6u64 -> "psi_access_capabilities",
+        7u64 -> "descriptor_regions",
+        8u64 -> "psi_semantics_reference_views",
+        9u64 -> "psi_semantics_resident_references",
+        10u64 -> "psi_semantics_structural_projections",
+        11u64 -> "psi_machine_calls",
+        12u64 -> "descriptor_results_core",
+        13u64 -> "psi_semantics_access_ram",
+        14u64 -> "psi_application_identity",
+        15u64 -> "psi_effect_contracts",
+        16u64 -> "psi_default_integer_layouts",
+        17u64 -> "sync_model",
+        18u64 -> "psi_program_identity",
+        19u64 -> "psi_artifact_authorization",
+        20u64 -> "psi_callable_encoding",
+        21u64 -> "psi_declaration_encoding",
+        22u64 -> "psi_artifact_wire",
+        23u64 -> "psi_artifact_codec",
+        24u64 -> "psi_optimization_selections",
+        25u64 -> "psi_publication_records",
+        26u64 -> "psi_schema_reflection",
+        27u64 -> "compiler_source_to_psi",
+        28u64 -> "compiler_driver_advisories",
+        29u64 -> "psi_tokens",
+        30u64 -> "syntax_trees_text",
+        31u64 -> "source_admission",
+        32u64 -> "bundled_declarations",
+        33u64 -> "stage06_proof_arithmetic",
+        34u64 -> "source_declarations",
+        35u64 -> "retained_product_selections",
+        36u64 -> "compiler_compile_time_fixed_layouts_reflection",
+        37u64 -> "compiler_compile_time_fixed_layouts_schema",
+        38u64 -> "provider_choice_inputs",
+        39u64 -> "checked_program",
+        40u64 -> "published_target_program",
+        41u64 -> "compiler_psi_to_code",
+        42u64 -> "operation_evidence",
+        43u64 -> "optimization_core",
+        44u64 -> "register_homes",
+        45u64 -> "native_encoding_admission",
+        46u64 -> "frame_admission",
+        47u64 -> "backend_target",
+        48u64 -> "native_intrinsics",
+        49u64 -> "backend_register_model",
+        50u64 -> "backend_calling_conventions",
+        51u64 -> "backend_target_x86_64",
+        52u64 -> "backend_target_aarch64",
+        53u64 -> "backend_x86_64_encoding",
+        54u64 -> "backend_isa_x86_64",
+        55u64 -> "backend_isa_aarch64",
+        56u64 -> "backend_isa_alpha",
+        57u64 -> "native_selected_instructions",
+        58u64 -> "bound_framed_machine",
+        59u64 -> "native_stage03_frame_protocol",
+        60u64 -> "backend_target_layout",
+        61u64 -> "allocate_ipra",
+        62u64 -> "native_image",
+        63u64 -> "native_image_elf",
+        64u64 -> "image_macho",
+        65u64 -> "image_pe",
+        66u64 -> "backend_wasm",
+        67u64 -> "installation_conditions",
+        68u64 -> "terminal_authority_receipts",
+        69u64 -> "omega_interpreter",
+        70u64 -> "interpreter_byte_sequences",
+        71u64 -> "interpreter_memory_extents",
+        72u64 -> "interpreter_storage_access",
+        73u64 -> "interpreter_host_numerics",
+        74u64 -> "interpreter_numeric_imports",
+        75u64 -> "interpreter_atomics_and_call_args",
+        76u64 -> "omega_package_manager",
+        77u64 -> "pm_dependency_declarations_edit",
+        78u64 -> "pm_dependency_graph_reconcile",
+        79u64 -> "package_manager_subject_text_framing",
+        80u64 -> "package_manager_local_capture_policy_and_identity",
+        81u64 -> "package_manager_lockfile_primitives",
+        82u64 -> "pm_project_services_and_command_state",
+        83u64 -> "pm_publication_transaction",
+        84u64 -> "package_manager_review_build_session",
+        85u64 -> "package_manager_review_compare",
+        86u64 -> "package_review_decision",
+        87u64 -> "source_acquisition_selection",
+        88u64 -> "package_manager_transaction_review_and_state",
+        89u64 -> "review_evidence",
+        90u64 -> "omega_bignum",
+        91u64 -> "omega_source_text",
+        92u64 -> "wire",
+        93u64 -> "omega_record_storage",
+        94u64 -> "omega_diagnostics",
+        95u64 -> "omega_arena",
+        _ -> ""
+    }
+}
+
+public machine catalog_name(
+    directory: @[u8]
+) -> @[u8]
+    reaches none {
+    scan(directory, 0u64, SOURCE_PACKAGE_DIRS_COUNT)
+
+    machine scan(
+        directory: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> @[u8]
+        requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> "",
+            true ->
+                match |byte_buffers|::slice_equal(source_package_dir_at(index), directory) {
+                    true -> source_package_name_at(index),
+                    false -> scan(directory, index + 1u64, remaining - 1u64)
+                }
+        }
+    }
+}
+
+public machine owner_directory_for_name(
+    name: @[u8]
+) -> @[u8]
+    reaches none {
+    scan(name, 0u64, SOURCE_PACKAGE_DIRS_COUNT)
+
+    machine scan(
+        name: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> @[u8]
+        requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> "",
+            true ->
+                match |byte_buffers|::slice_equal(source_package_name_at(index), name) {
+                    true -> source_package_dir_at(index),
+                    false -> scan(name, index + 1u64, remaining - 1u64)
+                }
+        }
+    }
+}
+
+public machine contains_pair(
+    directory: @[u8],
+    name: @[u8]
+) -> bool8
+    reaches none {
+    scan(directory, name, 0u64, SOURCE_PACKAGE_DIRS_COUNT)
+
+    machine scan(
+        directory: @[u8],
+        name: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> false,
+            true ->
+                match |byte_buffers|::slice_equal(source_package_dir_at(index), directory) && |byte_buffers|::slice_equal(source_package_name_at(index), name) {
+                    true -> true,
+                    false -> scan(directory, name, index + 1u64, remaining - 1u64)
+                }
+        }
+    }
+}

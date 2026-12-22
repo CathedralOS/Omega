@@ -26,6 +26,8 @@
 
 use crate::arguments::USAGE_ERROR_EXIT;
 use crate::arguments::audit::SourceArguments;
+mod graph;
+pub(crate) use graph::run_graph;
 mod transaction;
 use build_consent::source_acquisition::PrimaryGitChoices;
 use package_manager::operations::PackageInspectionOptions;
