@@ -29,6 +29,8 @@ machine require_true(
 public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     satisfies SignaturePrefixTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable normal_params: [|lv|::NormalParameter; 128];
     mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -164,6 +166,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -199,6 +202,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -234,6 +238,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -270,6 +275,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -302,6 +308,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -337,6 +344,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -374,6 +382,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -476,7 +485,7 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
         |tw|::Rule::Definition { value } -> {
             require_true(value == 7);
         },
-        |tw|::Rule::Opaque -> {
+        _ -> {
             crash Trap;
         }
     };

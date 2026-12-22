@@ -1,9 +1,4 @@
-// Native inductive type checking helpers, strict positivity check, head-first
-// constructor matching, and 1-step iota-reduction over the flat `TermNode`
-// arena.
-// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
-// inductive/inductive.rs` 1:1 with zero heap allocation.
-
+// Structural positivity and inductive head checks for signature admission.
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
 use {psi_mathematical_term_arena}/levels.omg as lv;
@@ -13,27 +8,7 @@ public const IND_OK: u8 = 0u8;
 public const IND_ERR_WRONG_HEAD: u8 = 1u8;
 public const IND_ERR_PARAM_MISMATCH: u8 = 2u8;
 public const IND_ERR_NON_STRICTLY_POSITIVE: u8 = 3u8;
-public const IND_ERR_ARENA_FULL: u8 = 4u8;
-public const IND_ERR_STACK_OVERFLOW: u8 = 5u8;
 public const IND_ERR_KERNEL: u8 = 6u8;
-
-public data ConstructorInfo [copy] {
-    decl_id: u32;
-    inductive: u32;
-    constructor_index: u32;
-    num_params: u32;
-    num_fields: u32;
-}
-
-public data RecursorInfo [copy] {
-    inductive: u32;
-    block_base: u32;
-    num_mutual: u32;
-    inductive_level_arity: u32;
-    num_params: u32;
-    num_indices: u32;
-    num_minors: u32;
-}
 
 public data UnwindResult [copy] {
     ok: bool8;
@@ -46,19 +21,6 @@ public data HeadCheckResult [copy] {
     status: u8;
     mutual_index: u32;
     index_count: u64;
-}
-
-public data MatchCtorResult [copy] {
-    matched: bool8;
-    constructor_index: u32;
-    field_count: u64;
-}
-
-// Total argument count expected before iota-reduction triggers.
-public machine recursor_total_args(
-    rec: RecursorInfo
-) -> u64 {
-    (rec.num_params as u64) + (rec.num_mutual as u64) + (rec.num_minors as u64) + (rec.num_indices as u64) + 1u64
 }
 
 machine zero_seen_prefix(
@@ -316,6 +278,7 @@ public machine check_inductive_head(
     normal_params: @mutable [|lv|::NormalParameter],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64
 ) -> HeadCheckResult {
     let len: u32 = $arena_len;
@@ -374,6 +337,7 @@ public machine check_inductive_head(
                                         level_visits,
                                         slots,
                                         work,
+                                        reduction_args,
                                         steps
                                     );
                                     transition {
@@ -404,6 +368,7 @@ public machine check_inductive_head(
         level_visits: @mutable [|lv|::LevelVisit],
         slots: @mutable [|rm|::RemapSlot],
         work: @mutable [|tw|::RemapFrame],
+        reduction_args: @mutable [u32],
         steps: u64
     ) -> HeadCheckResult
         requires i <= args.length && args.length <= 4294967295u64
@@ -423,6 +388,7 @@ public machine check_inductive_head(
                     $budget,
                     slots,
                     work,
+                    reduction_args,
                     steps
                 );
                 $budget = result.budget;
@@ -432,7 +398,7 @@ public machine check_inductive_head(
                     result.status != |tw|::KERNEL_OK -> HeadCheckResult { status: IND_ERR_KERNEL, kernel_status: result.status, .. },
                     h >= arena.length || arena[h].tag != |tw|::TERM_VARIABLE || (arena[h].payload as u64) != expected ->
                         HeadCheckResult { status: IND_ERR_PARAM_MISMATCH, .. },
-                    _ -> check_params(arena, arena_len, levels, level_len, decls, head, args, i + 1, budget, level_visits, slots, work, steps)
+                    _ -> check_params(arena, arena_len, levels, level_len, decls, head, args, i + 1, budget, level_visits, slots, work, reduction_args, steps)
                 }
             }
         }
@@ -466,317 +432,6 @@ public machine check_inductive_head(
                 }
             },
             false -> true
-        }
-    }
-}
-
-// Head-first constructor matching with zero allocation on neutral misses and
-// nullary constructors: walks the application spine once to check the head and
-// arity before extracting only the `num_fields` payload arguments.
-public machine match_constructor(
-    arena: @[|tw|::TermNode],
-    arena_len: u32,
-    ctors: @[ConstructorInfo],
-    recursor: RecursorInfo,
-    major_whnf: u32,
-    out_fields: @mutable [u32]
-) -> MatchCtorResult
-    ensures result.field_count <= out_fields.length {
-    let eff_len: u64 = arena_len as u64;
-    match eff_len > arena.length {
-        true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
-        _ -> find_head(arena, eff_len, ctors, recursor, major_whnf, major_whnf, 0u64, out_fields)
-    }
-
-    machine lookup_ctor(
-        ctors: @[ConstructorInfo],
-        decl_id: u32,
-        ctor_pos: u64
-    ) -> u64
-        requires ctor_pos <= ctors.length
-        ensures result <= ctors.length
-        terminates by ctors.length - ctor_pos {
-        transition ctor_pos < ctors.length {
-            true ->
-                match ctors[ctor_pos].decl_id == decl_id {
-                    true -> ctor_pos,
-                    _ -> lookup_ctor(ctors, decl_id, ctor_pos + 1u64)
-                },
-            _ -> ctors.length
-        }
-    }
-
-    machine extract_fields(
-        arena: @[|tw|::TermNode],
-        eff_len: u64,
-        cur: u32,
-        out_fields: @mutable [u32],
-        remaining: u64
-    ) -> bool8
-        requires eff_len <= arena.length
-        requires remaining <= out_fields.length
-        terminates by remaining {
-        let h: u64 = cur as u64;
-        transition {
-            remaining == 0 -> true,
-            h >= eff_len || h >= arena.length -> false,
-            _ -> {
-                let node: |tw|::TermNode = arena[h];
-                transition node.tag == |tw|::TERM_APPLY && (node.c1 as u64) < eff_len {
-                    true -> {
-                        let pos: u64 = remaining - 1;
-                        out_fields[pos] = node.c1;
-                        extract_fields(arena, eff_len, node.c0, out_fields, pos)
-                    },
-                    false -> false
-                }
-            }
-        }
-    }
-
-    machine find_head(
-        arena: @[|tw|::TermNode],
-        eff_len: u64,
-        ctors: @[ConstructorInfo],
-        recursor: RecursorInfo,
-        root: u32,
-        cur: u32,
-        arg_count: u64,
-        out_fields: @mutable [u32]
-    ) -> MatchCtorResult
-        requires eff_len <= arena.length
-        requires arg_count <= eff_len
-        ensures result.field_count <= out_fields.length
-        terminates by eff_len - arg_count {
-        let h: u64 = cur as u64;
-        match h >= eff_len || h >= arena.length || arg_count == eff_len {
-            true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
-            _ -> {
-                let node: |tw|::TermNode = arena[h];
-                match node.tag == |tw|::TERM_APPLY {
-                    true -> find_head(arena, eff_len, ctors, recursor, root, node.c0, arg_count + 1u64, out_fields),
-                    _ ->
-                        match node.tag != |tw|::TERM_CONSTANT {
-                            true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
-                            _ -> {
-                                let ci: u64 = lookup_ctor(ctors, node.payload, 0u64);
-                                match ci >= ctors.length {
-                                    true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
-                                    _ -> {
-                                        let info: ConstructorInfo = ctors[ci];
-                                        let expected_args: u64 = (info.num_params as u64) + (info.num_fields as u64);
-                                        let nf: u64 = info.num_fields as u64;
-                                        match info.inductive != recursor.inductive || arg_count != expected_args || nf > out_fields.length || !extract_fields(
-                                                arena,
-                                                eff_len,
-                                                root,
-                                                out_fields,
-                                                nf
-                                            ) {
-                                            true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
-                                            _ -> {
-                                                MatchCtorResult {
-                                                    matched: true,
-                                                    constructor_index: info.constructor_index,
-                                                    field_count: nf
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-}
-
-// 1-step iota-reduction for first-order non-indexed inductives (e.g. `Nat`,
-// `List`, `Tree`): reduces `rec_prefix (C_k fields...)` to
-// `minor_k fields... (rec_prefix field_j)...` directly in the flat `TermNode`
-// arena with zero heap allocation.
-public machine reduce_recursor_first_order(
-    arena: @mutable [|tw|::TermNode],
-    arena_len: u32,
-    minors: @[u32],
-    rec_prefix: u32,
-    ctor_index: u32,
-    ctor_fields: @[u32],
-    rec_field_indices: @[u32]
-) -> |tw|::TermOpResult {
-    let ci: u64 = ctor_index as u64;
-    match (arena_len as u64) > arena.length || ci >= minors.length || rec_prefix >= arena_len {
-        true ->
-            |tw|::TermOpResult {
-                status: |tw|::KERNEL_ERR_INVALID_HANDLE,
-                handle: 0u32,
-                next_len: arena_len,
-                budget: |tw|::Budget { remaining_steps: 0u32 }
-            },
-        _ ->
-            match minors[ci] >= arena_len {
-                true ->
-                    |tw|::TermOpResult {
-                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
-                        handle: 0u32,
-                        next_len: arena_len,
-                        budget: |tw|::Budget { remaining_steps: 0u32 }
-                    },
-                _ -> apply_fields(arena, arena_len, minors[ci], rec_prefix, ctor_fields, rec_field_indices, 0u64)
-            }
-    }
-
-    machine apply_fields(
-        arena: @mutable [|tw|::TermNode],
-        len: u32,
-        acc: u32,
-        rec_prefix: u32,
-        ctor_fields: @[u32],
-        rec_field_indices: @[u32],
-        field_pos: u64
-    ) -> |tw|::TermOpResult
-        requires (len as u64) <= arena.length
-        requires field_pos <= ctor_fields.length
-        terminates by ctor_fields.length - field_pos {
-        transition field_pos < ctor_fields.length {
-            true ->
-                match ctor_fields[field_pos] >= len {
-                    true ->
-                        |tw|::TermOpResult {
-                            status: |tw|::KERNEL_ERR_INVALID_HANDLE,
-                            handle: 0u32,
-                            next_len: len,
-                            budget: |tw|::Budget { remaining_steps: 0u32 }
-                        },
-                    _ -> {
-                        let res: |tw|::TermOpResult = |tw|::term_push(
-                            arena,
-                            len,
-                            |tw|::TermNode {
-                                tag: |tw|::TERM_APPLY,
-                                payload: 0u32,
-                                c0: acc,
-                                c1: ctor_fields[field_pos],
-                                c2: 0u32,
-                                c3: 0u32
-                            }
-                        );
-                        match res.status != |tw|::KERNEL_OK {
-                            true -> res,
-                            _ ->
-                                match (res.next_len as u64) <= arena.length {
-                                    true -> apply_fields(arena, res.next_len, res.handle, rec_prefix, ctor_fields, rec_field_indices, field_pos + 1u64),
-                                    _ ->
-                                        |tw|::TermOpResult {
-                                            status: |tw|::KERNEL_ERR_ARENA_FULL,
-                                            handle: 0u32,
-                                            next_len: len,
-                                            budget: |tw|::Budget { remaining_steps: 0u32 }
-                                        }
-                                }
-                        }
-                    }
-                },
-            _ -> apply_ihs(arena, len, acc, rec_prefix, ctor_fields, rec_field_indices, 0u64)
-        }
-    }
-
-    machine apply_ihs(
-        arena: @mutable [|tw|::TermNode],
-        len: u32,
-        acc: u32,
-        rec_prefix: u32,
-        ctor_fields: @[u32],
-        rec_field_indices: @[u32],
-        ih_pos: u64
-    ) -> |tw|::TermOpResult
-        requires (len as u64) <= arena.length
-        requires ih_pos <= rec_field_indices.length
-        terminates by rec_field_indices.length - ih_pos {
-        transition ih_pos < rec_field_indices.length {
-            true -> {
-                let fidx: u64 = rec_field_indices[ih_pos] as u64;
-                match fidx >= ctor_fields.length {
-                    true ->
-                        |tw|::TermOpResult {
-                            status: |tw|::KERNEL_ERR_INVALID_HANDLE,
-                            handle: 0u32,
-                            next_len: len,
-                            budget: |tw|::Budget { remaining_steps: 0u32 }
-                        },
-                    _ -> {
-                        let ih: |tw|::TermOpResult = |tw|::term_push(
-                            arena,
-                            len,
-                            |tw|::TermNode {
-                                tag: |tw|::TERM_APPLY,
-                                payload: 0u32,
-                                c0: rec_prefix,
-                                c1: ctor_fields[fidx],
-                                c2: 0u32,
-                                c3: 0u32
-                            }
-                        );
-                        match ih.status != |tw|::KERNEL_OK {
-                            true -> ih,
-                            _ ->
-                                match (ih.next_len as u64) > arena.length {
-                                    true ->
-                                        |tw|::TermOpResult {
-                                            status: |tw|::KERNEL_ERR_ARENA_FULL,
-                                            handle: 0u32,
-                                            next_len: len,
-                                            budget: |tw|::Budget { remaining_steps: 0u32 }
-                                        },
-                                    _ -> {
-                                        let applied: |tw|::TermOpResult = |tw|::term_push(
-                                            arena,
-                                            ih.next_len,
-                                            |tw|::TermNode {
-                                                tag: |tw|::TERM_APPLY,
-                                                payload: 0u32,
-                                                c0: acc,
-                                                c1: ih.handle,
-                                                c2: 0u32,
-                                                c3: 0u32
-                                            }
-                                        );
-                                        match applied.status != |tw|::KERNEL_OK {
-                                            true -> applied,
-                                            _ ->
-                                                match (applied.next_len as u64) > arena.length {
-                                                    true ->
-                                                        |tw|::TermOpResult {
-                                                            status: |tw|::KERNEL_ERR_ARENA_FULL,
-                                                            handle: 0u32,
-                                                            next_len: ih.next_len,
-                                                            budget: |tw|::Budget { remaining_steps: 0u32 }
-                                                        },
-                                                    _ ->
-                                                        apply_ihs(
-                                                            arena,
-                                                            applied.next_len,
-                                                            applied.handle,
-                                                            rec_prefix,
-                                                            ctor_fields,
-                                                            rec_field_indices,
-                                                            ih_pos + 1u64
-                                                        )
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            },
-            _ -> |tw|::TermOpResult {
-                    status: |tw|::KERNEL_OK,
-                    handle: acc,
-                    next_len: len,
-                    budget: |tw|::Budget { remaining_steps: 0u32 }
-                }
         }
     }
 }

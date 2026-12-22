@@ -42,6 +42,9 @@ public const QUOTIENT_UNIQUE: u32 = 18u32;
 public const QUOTIENT_LIFT_BETA: u32 = 19u32;
 
 public data SignatureCheckResult [copy] {
+    // Only terms retained by checked computation rules survive admission.
+    term_len: u32;
+    level_len: u32;
     status: u8;
     failed_decl: u64;
     budget: |tw|::Budget;
@@ -101,13 +104,17 @@ public machine check_signature(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal_params: @mutable [|lv|::NormalParameter]
 ) -> SignatureCheckResult
     requires start_pos <= decls.length {
     transition |tw|::introduce(decls, signature, start_pos) {
-        false -> SignatureCheckResult {
+        false ->
+            SignatureCheckResult {
+                term_len: term_len,
+                level_len: level_len,
                 status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                 failed_decl: start_pos,
                 budget: budget
@@ -120,6 +127,7 @@ public machine check_signature(
                 level_len,
                 decls,
                 signature,
+                |seq_eq|::Comparison::Derived { input_terms: term_len, input_levels: level_len },
                 start_pos,
                 budget,
                 block_members,
@@ -135,6 +143,7 @@ public machine check_signature(
                 visits,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps,
                 level_visits,
                 normal_params
@@ -148,6 +157,7 @@ public machine check_signature(
         level_len: u32,
         decls: @[|tw|::Declaration],
         signature: @mutable [|tw|::SignatureEntry],
+        comparison: |seq_eq|::Comparison,
         pos: u64,
         budget: |tw|::Budget,
         block_members: @mutable [|rules|::Member],
@@ -163,6 +173,7 @@ public machine check_signature(
         visits: @mutable [|seq_eq|::PairVisit],
         remap_slots: @mutable [|rm|::RemapSlot],
         remap_frames: @mutable [|tw|::RemapFrame],
+        reduction_args: @mutable [u32],
         remap_steps: u64,
         level_visits: @mutable [|lv|::LevelVisit],
         normal_params: @mutable [|lv|::NormalParameter]
@@ -170,7 +181,10 @@ public machine check_signature(
         requires pos <= decls.length
         terminates by decls.length - pos {
         transition {
-            pos > signature.length -> SignatureCheckResult {
+            pos > signature.length ->
+                SignatureCheckResult {
+                    term_len: term_len,
+                    level_len: level_len,
                     status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                     failed_decl: pos,
                     budget: budget
@@ -180,13 +194,19 @@ public machine check_signature(
                 mutable next: u64 = pos + 1;
                 let step: SignatureCheckResult = match d.kind in |tw|::DeclarationKind::Ordinary {
                     false -> {
-                        mutable state: |blocks|::State = |blocks|::State { term_len: term_len, level_len: level_len, budget: budget, .. };
+                        mutable state: |blocks|::State = |blocks|::State {
+                            comparison: comparison,
+                            term_len: term_len,
+                            level_len: level_len,
+                            budget: budget,
+                            ..
+                        };
                         let status: u8 = |blocks|::check(
                             @mutable state,
                             terms,
                             levels,
                             decls,
-                            @signature[..],
+                            signature,
                             pos,
                             block_members,
                             block_constructors,
@@ -201,12 +221,15 @@ public machine check_signature(
                             visits,
                             remap_slots,
                             remap_frames,
+                            reduction_args,
                             remap_steps,
                             level_visits,
                             normal_params
                         );
                         next = state.group.end;
                         SignatureCheckResult {
+                            term_len: state.term_len,
+                            level_len: state.level_len,
                             status: status,
                             failed_decl: state.declaration,
                             budget: state.budget
@@ -231,13 +254,20 @@ public machine check_signature(
                             visits,
                             remap_slots,
                             remap_frames,
+                            reduction_args,
                             remap_steps,
                             level_visits,
                             normal_params
                         );
 
                         match sr.status != |tc|::TYPE_OK || !d.has_body {
-                            true -> SignatureCheckResult { status: sr.status, failed_decl: pos, budget: sr.budget },
+                            true -> SignatureCheckResult {
+                                    term_len: term_len,
+                                    level_len: level_len,
+                                    status: sr.status,
+                                    failed_decl: pos,
+                                    budget: sr.budget
+                                },
                             false -> {
                                 let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
                                     terms,
@@ -255,23 +285,32 @@ public machine check_signature(
                                     visits,
                                     remap_slots,
                                     remap_frames,
+                                    reduction_args,
                                     remap_steps,
                                     level_visits,
                                     normal_params
                                 );
 
-                                SignatureCheckResult { status: chk.status, failed_decl: pos, budget: chk.budget }
+                                SignatureCheckResult {
+                                    term_len: term_len,
+                                    level_len: level_len,
+                                    status: chk.status,
+                                    failed_decl: pos,
+                                    budget: chk.budget
+                                }
                             }
                         }
                     }
                 };
-                // Signature checking publishes no terms. Reuse the suffix for each
-                // declaration, so no later declaration can refer to generated scratch.
+                // Ordinary derivations discard their scratch. A checked inductive
+                // block contributes the terms used by its computation rules.
                 let end: u64 = next;
                 transition {
                     step.status != PROOF_EVIDENCE_OK -> step,
                     end <= pos || end > decls.length ->
                         SignatureCheckResult {
+                            term_len: term_len,
+                            level_len: level_len,
                             status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE,
                             failed_decl: pos,
                             budget: step.budget
@@ -279,11 +318,12 @@ public machine check_signature(
                     _ ->
                         walk(
                             terms,
-                            term_len,
+                            step.term_len,
                             levels,
-                            level_len,
+                            step.level_len,
                             decls,
                             signature,
+                            comparison,
                             end,
                             step.budget,
                             block_members,
@@ -299,13 +339,20 @@ public machine check_signature(
                             visits,
                             remap_slots,
                             remap_frames,
+                            reduction_args,
                             remap_steps,
                             level_visits,
                             normal_params
                         )
                 }
             },
-            _ -> SignatureCheckResult { status: PROOF_EVIDENCE_OK, failed_decl: 0, budget: budget }
+            _ -> SignatureCheckResult {
+                    term_len: term_len,
+                    level_len: level_len,
+                    status: PROOF_EVIDENCE_OK,
+                    failed_decl: 0,
+                    budget: budget
+                }
         }
     }
 }
@@ -339,6 +386,7 @@ public machine verify_mathematical_proof_evidence(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal_params: @mutable [|lv|::NormalParameter]
@@ -366,6 +414,7 @@ public machine verify_mathematical_proof_evidence(
         visits,
         remap_slots,
         remap_frames,
+        reduction_args,
         remap_steps,
         level_visits,
         normal_params
@@ -383,9 +432,9 @@ public machine verify_mathematical_proof_evidence(
         false ->
             check_ctx(
                 terms,
-                term_len,
+                sig.term_len,
                 levels,
-                level_len,
+                sig.level_len,
                 @signature[..decls.length],
                 level_arity,
                 ctx,
@@ -399,6 +448,7 @@ public machine verify_mathematical_proof_evidence(
                 visits,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps,
                 level_visits,
                 normal_params
@@ -433,6 +483,7 @@ public machine verify_mathematical_proof_evidence(
         visits: @mutable [|seq_eq|::PairVisit],
         remap_slots: @mutable [|rm|::RemapSlot],
         remap_frames: @mutable [|tw|::RemapFrame],
+        reduction_args: @mutable [u32],
         remap_steps: u64,
         level_visits: @mutable [|lv|::LevelVisit],
         normal_params: @mutable [|lv|::NormalParameter]
@@ -458,6 +509,7 @@ public machine verify_mathematical_proof_evidence(
                     visits,
                     remap_slots,
                     remap_frames,
+                    reduction_args,
                     remap_steps,
                     level_visits,
                     normal_params
@@ -491,6 +543,7 @@ public machine verify_mathematical_proof_evidence(
                             visits,
                             remap_slots,
                             remap_frames,
+                            reduction_args,
                             remap_steps,
                             level_visits,
                             normal_params
@@ -516,6 +569,7 @@ public machine verify_mathematical_proof_evidence(
                     visits,
                     remap_slots,
                     remap_frames,
+                    reduction_args,
                     remap_steps,
                     level_visits,
                     normal_params
@@ -547,6 +601,7 @@ public machine verify_mathematical_proof_evidence(
                             visits,
                             remap_slots,
                             remap_frames,
+                            reduction_args,
                             remap_steps,
                             level_visits,
                             normal_params

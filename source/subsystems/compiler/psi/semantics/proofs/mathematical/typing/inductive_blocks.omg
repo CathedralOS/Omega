@@ -33,6 +33,80 @@ data Telescope [copy] {
     result: u32;
 }
 
+public machine check(
+    state: @mutable State,
+    terms: @mutable [|tw|::TermNode],
+    levels: @mutable [|lv|::LevelNode],
+    decls: @[|tw|::Declaration],
+    signature: @mutable [|tw|::SignatureEntry],
+    position: u64,
+    members: @mutable [|rules|::Member],
+    constructors: @mutable [|rules|::Constructor],
+    storage: @mutable [u32],
+    recursive: @mutable [|rules|::RecursiveField],
+    args: @mutable [u32],
+    seen: @mutable [bool8],
+    pending: @mutable [u32],
+    ctx: @mutable [u32],
+    frames: @mutable [|tc|::JudgmentFrame],
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq|::PairVisit],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
+    steps: u64,
+    level_visits: @mutable [|lv|::LevelVisit],
+    normal: @mutable [|lv|::NormalParameter]
+) -> u8 {
+    let status: u8 = analyze(
+        state,
+        terms,
+        levels,
+        decls,
+        @signature[..],
+        position,
+        members,
+        constructors,
+        storage,
+        recursive,
+        args,
+        seen,
+        pending,
+        ctx,
+        frames,
+        applications,
+        visits,
+        slots,
+        work,
+        reduction_args,
+        steps,
+        level_visits,
+        normal
+    );
+    match status == |tc|::TYPE_OK {
+        false -> status,
+        true ->
+            verify_recursors(
+                state,
+                terms,
+                levels,
+                decls,
+                signature,
+                state.group,
+                @members[..],
+                @constructors[..],
+                @recursive[..],
+                @storage[..],
+                visits,
+                slots,
+                work,
+                steps,
+                level_visits,
+                normal
+            )
+    }
+}
+
 // Do not inspect raw Pi tags. The next binder can be behind a definition,
 // projection or application. A cyclic spine cannot consume unbounded storage.
 machine telescope(
@@ -45,6 +119,7 @@ machine telescope(
     first: u64,
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64,
     level_visits: @mutable [|lv|::LevelVisit]
 ) -> Telescope
@@ -61,6 +136,7 @@ machine telescope(
         state.budget,
         slots,
         work,
+        reduction_args,
         steps
     );
     state.term_len = reduced.next_len;
@@ -80,7 +156,7 @@ machine telescope(
             let binder: |tw|::TermNode = terms[h];
             storage[cursor] = binder.c0;
             state.used = cursor + 1;
-            telescope(state, terms, levels, signature, storage, binder.c1, first, slots, work, steps, level_visits)
+            telescope(state, terms, levels, signature, storage, binder.c1, first, slots, work, reduction_args, steps, level_visits)
         }
     }
 }
@@ -100,6 +176,7 @@ machine uniform_parameters(
     visits: @mutable [|seq|::PairVisit],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal: @mutable [|lv|::NormalParameter]
@@ -125,6 +202,7 @@ machine uniform_parameters(
                 visits,
                 slots,
                 work,
+                reduction_args,
                 steps,
                 level_visits,
                 normal
@@ -163,6 +241,7 @@ machine uniform_parameters(
                                 visits,
                                 slots,
                                 work,
+                                reduction_args,
                                 steps,
                                 level_visits,
                                 normal
@@ -189,6 +268,7 @@ machine uniform_parameters(
                                         visits,
                                         slots,
                                         work,
+                                        reduction_args,
                                         steps,
                                         level_visits,
                                         normal
@@ -217,6 +297,7 @@ machine check_members(
     visits: @mutable [|seq|::PairVisit],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal: @mutable [|lv|::NormalParameter]
@@ -247,6 +328,7 @@ machine check_members(
                         visits,
                         slots,
                         work,
+                        reduction_args,
                         steps,
                         level_visits,
                         normal
@@ -274,6 +356,7 @@ machine check_members(
         visits: @mutable [|seq|::PairVisit],
         slots: @mutable [|rm|::RemapSlot],
         work: @mutable [|tw|::RemapFrame],
+        reduction_args: @mutable [u32],
         steps: u64,
         level_visits: @mutable [|lv|::LevelVisit],
         normal: @mutable [|lv|::NormalParameter]
@@ -305,6 +388,7 @@ machine check_members(
                     visits,
                     slots,
                     work,
+                    reduction_args,
                     steps,
                     level_visits,
                     normal
@@ -315,7 +399,20 @@ machine check_members(
                     sort.status != |tc|::TYPE_OK -> sort.status,
                     _ -> {
                         let first: u64 = state.used;
-                        let spine: Telescope = telescope(state, terms, levels, @signature[..base], storage, row.ty, first, slots, work, steps, level_visits);
+                        let spine: Telescope = telescope(
+                            state,
+                            terms,
+                            levels,
+                            @signature[..base],
+                            storage,
+                            row.ty,
+                            first,
+                            slots,
+                            work,
+                            reduction_args,
+                            steps,
+                            level_visits
+                        );
                         let end: u64 = spine.domains.end;
                         let h: u64 = spine.result as u64;
                         let m: u64 = i - base;
@@ -347,6 +444,7 @@ machine check_members(
                                             visits,
                                             slots,
                                             work,
+                                            reduction_args,
                                             steps,
                                             level_visits,
                                             normal
@@ -374,6 +472,7 @@ machine check_members(
                                             visits,
                                             slots,
                                             work,
+                                            reduction_args,
                                             steps,
                                             level_visits,
                                             normal
@@ -437,6 +536,7 @@ machine occurrence(
     normal: @mutable [|lv|::NormalParameter],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64
 ) -> u8 {
     let start: u64 = state.used;
@@ -469,6 +569,7 @@ machine occurrence(
                 normal,
                 slots,
                 work,
+                reduction_args,
                 steps
             );
             transition {
@@ -526,6 +627,7 @@ machine recursive_field(
     visits: @mutable [|seq|::PairVisit],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal: @mutable [|lv|::NormalParameter],
@@ -539,7 +641,7 @@ machine recursive_field(
     transition {
         first > storage.length || r >= recursive.length || index >(|lv|::U32_MAX as u64) -> |tc|::TYPE_ERR_STACK_OVERFLOW,
         _ -> {
-            let field: Telescope = telescope(state, terms, levels, signature, storage, domain, first, slots, work, steps, level_visits);
+            let field: Telescope = telescope(state, terms, levels, signature, storage, domain, first, slots, work, reduction_args, steps, level_visits);
             let end: u64 = field.domains.end;
             transition {
                 field.status != |tc|::TYPE_OK -> field.status,
@@ -566,6 +668,7 @@ machine recursive_field(
                         normal,
                         slots,
                         work,
+                        reduction_args,
                         steps
                     );
                     let m: u64 = member as u64;
@@ -612,6 +715,7 @@ machine fields(
     visits: @mutable [|seq|::PairVisit],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal: @mutable [|lv|::NormalParameter],
@@ -645,6 +749,7 @@ machine fields(
                 visits,
                 slots,
                 work,
+                reduction_args,
                 steps,
                 level_visits,
                 normal
@@ -685,6 +790,7 @@ machine fields(
                                         visits,
                                         slots,
                                         work,
+                                        reduction_args,
                                         steps,
                                         level_visits,
                                         normal,
@@ -715,6 +821,7 @@ machine fields(
                                         visits,
                                         slots,
                                         work,
+                                        reduction_args,
                                         steps,
                                         level_visits,
                                         normal,
@@ -751,6 +858,7 @@ machine constructor(
     visits: @mutable [|seq|::PairVisit],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal: @mutable [|lv|::NormalParameter],
@@ -786,6 +894,7 @@ machine constructor(
                         visits,
                         slots,
                         work,
+                        reduction_args,
                         steps,
                         level_visits,
                         normal
@@ -795,7 +904,20 @@ machine constructor(
                     transition {
                         sort.status != |tc|::TYPE_OK -> sort.status,
                         _ -> {
-                            let spine: Telescope = telescope(state, terms, levels, signature, storage, row.ty, start, slots, work, steps, level_visits);
+                            let spine: Telescope = telescope(
+                                state,
+                                terms,
+                                levels,
+                                signature,
+                                storage,
+                                row.ty,
+                                start,
+                                slots,
+                                work,
+                                reduction_args,
+                                steps,
+                                level_visits
+                            );
                             let end: u64 = spine.domains.end;
                             transition {
                                 spine.status != |tc|::TYPE_OK -> spine.status,
@@ -818,6 +940,7 @@ machine constructor(
                                         visits,
                                         slots,
                                         work,
+                                        reduction_args,
                                         steps,
                                         level_visits,
                                         normal
@@ -844,6 +967,7 @@ machine constructor(
                                                 visits,
                                                 slots,
                                                 work,
+                                                reduction_args,
                                                 steps,
                                                 level_visits,
                                                 normal,
@@ -878,6 +1002,7 @@ machine constructor(
                                                         normal,
                                                         slots,
                                                         work,
+                                                        reduction_args,
                                                         steps
                                                     );
                                                     transition status == |tc|::TYPE_OK {
@@ -907,78 +1032,6 @@ machine constructor(
     }
 }
 
-public machine check(
-    state: @mutable State,
-    terms: @mutable [|tw|::TermNode],
-    levels: @mutable [|lv|::LevelNode],
-    decls: @[|tw|::Declaration],
-    signature: @[|tw|::SignatureEntry],
-    position: u64,
-    members: @mutable [|rules|::Member],
-    constructors: @mutable [|rules|::Constructor],
-    storage: @mutable [u32],
-    recursive: @mutable [|rules|::RecursiveField],
-    args: @mutable [u32],
-    seen: @mutable [bool8],
-    pending: @mutable [u32],
-    ctx: @mutable [u32],
-    frames: @mutable [|tc|::JudgmentFrame],
-    applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq|::PairVisit],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    steps: u64,
-    level_visits: @mutable [|lv|::LevelVisit],
-    normal: @mutable [|lv|::NormalParameter]
-) -> u8 {
-    state.comparison = |seq|::Comparison::Derived { input_terms: state.term_len, input_levels: state.level_len };
-    let status: u8 = analyze(
-        state,
-        terms,
-        levels,
-        decls,
-        signature,
-        position,
-        members,
-        constructors,
-        storage,
-        recursive,
-        args,
-        seen,
-        pending,
-        ctx,
-        frames,
-        applications,
-        visits,
-        slots,
-        work,
-        steps,
-        level_visits,
-        normal
-    );
-    match status == |tc|::TYPE_OK {
-        false -> status,
-        true ->
-            verify_recursors(
-                state,
-                terms,
-                levels,
-                decls,
-                state.group,
-                @members[..],
-                @constructors[..],
-                @recursive[..],
-                @storage[..],
-                visits,
-                slots,
-                work,
-                steps,
-                level_visits,
-                normal
-            )
-    }
-}
-
 public machine analyze(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
@@ -999,6 +1052,7 @@ public machine analyze(
     visits: @mutable [|seq|::PairVisit],
     slots: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
+    reduction_args: @mutable [u32],
     steps: u64,
     level_visits: @mutable [|lv|::LevelVisit],
     normal: @mutable [|lv|::NormalParameter]
@@ -1040,6 +1094,7 @@ public machine analyze(
                         visits,
                         slots,
                         work,
+                        reduction_args,
                         steps,
                         level_visits,
                         normal
@@ -1069,6 +1124,7 @@ public machine analyze(
                                 visits,
                                 slots,
                                 work,
+                                reduction_args,
                                 steps,
                                 level_visits,
                                 normal
@@ -1102,6 +1158,7 @@ public machine analyze(
         visits: @mutable [|seq|::PairVisit],
         slots: @mutable [|rm|::RemapSlot],
         work: @mutable [|tw|::RemapFrame],
+        reduction_args: @mutable [u32],
         steps: u64,
         level_visits: @mutable [|lv|::LevelVisit],
         normal: @mutable [|lv|::NormalParameter]
@@ -1136,6 +1193,7 @@ public machine analyze(
                             visits,
                             slots,
                             work,
+                            reduction_args,
                             steps,
                             level_visits,
                             normal,
@@ -1169,6 +1227,7 @@ public machine analyze(
                                     visits,
                                     slots,
                                     work,
+                                    reduction_args,
                                     steps,
                                     level_visits,
                                     normal
@@ -1182,14 +1241,15 @@ public machine analyze(
     }
 }
 
-// Derivation is temporary. Only the analyzed domains and recursive
-// field descriptions survive a comparison. Reuse that same free suffix
-// for every recursor in the mutual block.
+// Compare every recursor before publishing any rules. The canonical
+// types reuse a temporary suffix which the retained branch terms then
+// overwrite. No proof-supplied term can point into that suffix.
 machine verify_recursors(
     state: @mutable State,
     terms: @mutable [|tw|::TermNode],
     levels: @mutable [|lv|::LevelNode],
     decls: @[|tw|::Declaration],
+    signature: @mutable [|tw|::SignatureEntry],
     group: |groups|::Group,
     members: @[|rules|::Member],
     constructors: @[|rules|::Constructor],
@@ -1229,7 +1289,7 @@ machine verify_recursors(
                                 levels: |lv|::Arguments { first: first, count: row.level_arity },
                                 motive_sort: sort
                             };
-                            walk(
+                            let verified: u8 = walk(
                                 state,
                                 terms,
                                 @levels[..],
@@ -1250,7 +1310,41 @@ machine verify_recursors(
                                 steps,
                                 level_visits,
                                 normal
-                            )
+                            );
+                            transition {
+                                verified != |tc|::TYPE_OK -> verified,
+                                group.constructors > group.recursors || group.recursors > group.end || group.end > signature.length -> INVALID_BLOCK,
+                                _ -> {
+                                    // The comparison's temporary terms can be overwritten here. Its
+                                    // identity levels are shared by all branches of this block.
+                                    arena.term_count = state.term_len as u64;
+                                    let result: u8 = publish(
+                                        state,
+                                        @mutable arena,
+                                        terms,
+                                        signature,
+                                        slots,
+                                        work,
+                                        steps,
+                                        layout,
+                                        group,
+                                        @members[..nm],
+                                        @constructors[..nc],
+                                        @recursive[..nr],
+                                        @storage[..used],
+                                        group.constructors
+                                    );
+                                    transition {
+                                        result != |tc|::TYPE_OK -> result,
+                                        arena.term_count >(|lv|::U32_MAX as u64) -> |tc|::TYPE_ERR_ARENA_FULL,
+                                        _ -> {
+                                            state.term_len = arena.term_count as u32;
+                                            state.level_len = motive.next_len;
+                                            |tc|::TYPE_OK
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
@@ -1336,6 +1430,115 @@ machine verify_recursors(
                             level_visits,
                             normal
                         )
+                }
+            }
+        }
+    }
+}
+
+machine publish(
+    state: @mutable State,
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    signature: @mutable [|tw|::SignatureEntry],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    layout: |rec|::Layout,
+    group: |groups|::Group,
+    members: @[|rules|::Member],
+    constructors: @[|rules|::Constructor],
+    recursive: @[|rules|::RecursiveField],
+    storage: @[u32],
+    i: u64
+) -> u8
+    requires i <= group.end
+    terminates by group.end - i {
+    transition {
+        i == group.end -> |tc|::TYPE_OK,
+        i < group.constructors || i >= signature.length -> INVALID_BLOCK,
+        _ -> {
+            state.declaration = i;
+            let status: u8 = publish_one(arena, terms, signature, slots, work, steps, layout, group, members, constructors, recursive, storage, i);
+            transition status == |tc|::TYPE_OK {
+                false -> status,
+                true -> publish(state, arena, terms, signature, slots, work, steps, layout, group, members, constructors, recursive, storage, i + 1)
+            }
+        }
+    }
+}
+
+machine publish_one(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    signature: @mutable [|tw|::SignatureEntry],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    layout: |rec|::Layout,
+    group: |groups|::Group,
+    members: @[|rules|::Member],
+    constructors: @[|rules|::Constructor],
+    recursive: @[|rules|::RecursiveField],
+    storage: @[u32],
+    i: u64
+) -> u8
+    requires i < group.end && i >= group.constructors && i < signature.length {
+    match i < group.recursors {
+        true -> {
+            let c: u64 = i - group.constructors;
+            transition c >= constructors.length {
+                true -> INVALID_BLOCK,
+                false -> {
+                    let ctor: |rules|::Constructor = constructors[c];
+                    let owner: u64 = (layout.base as u64) + (ctor.member as u64);
+                    let a: u64 = ctor.recursive.start;
+                    let b: u64 = ctor.recursive.end;
+                    let first: u64 = ctor.fields.start;
+                    let end: u64 = ctor.fields.end;
+                    transition {
+                        a > b || b > recursive.length || first > end || end >(|lv|::U32_MAX as u64) || owner >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
+                        _ -> {
+                            let fields: u64 = end - first;
+                            let term: u32 = |rec|::branch(arena, terms, slots, work, steps, layout, storage, @recursive[a..b], c, constructors.length, fields);
+                            transition arena.status == |tw|::KERNEL_OK {
+                                false -> |tc|::map_kernel_error(arena.status),
+                                true -> {
+                                    let branch: |rules|::Branch = |rules|::Branch {
+                                        owner: owner as u32,
+                                        params: layout.params,
+                                        fields: fields as u32,
+                                        term: term
+                                    };
+                                    signature[i].rule = |tw|::Rule::Constructor { branch: branch };
+                                    |tc|::TYPE_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let m: u64 = i - group.recursors;
+            let prefix: u64 = (layout.params as u64) +| members.length +| constructors.length;
+            let owner: u64 = (layout.base as u64) +| m;
+            transition {
+                m >= members.length || prefix >(|lv|::U32_MAX as u64) || owner >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
+                _ -> {
+                    let span: |rules|::Span = members[m].indices;
+                    transition span.start > span.end || span.end >(|lv|::U32_MAX as u64) {
+                        true -> INVALID_BLOCK,
+                        false -> {
+                            let info: |rules|::Eliminator = |rules|::Eliminator {
+                                owner: owner as u32,
+                                prefix: prefix as u32,
+                                indices: (span.end - span.start) as u32
+                            };
+                            signature[i].rule = |tw|::Rule::Recursor { eliminator: info };
+                            |tc|::TYPE_OK
+                        }
+                    }
                 }
             }
         }

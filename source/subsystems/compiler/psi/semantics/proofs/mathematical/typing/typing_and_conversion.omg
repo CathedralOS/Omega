@@ -282,6 +282,7 @@ public machine check_inferred_sort(
     budget: |terms_mod|::Budget,
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64
 ) -> SortCheckResult {
     let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
@@ -295,6 +296,7 @@ public machine check_inferred_sort(
         budget,
         remap_slots,
         remap_frames,
+        reduction_args,
         remap_steps
     );
     match whnf_result.status != |terms_mod|::KERNEL_OK {
@@ -621,6 +623,7 @@ machine enter_heads_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
@@ -792,6 +795,7 @@ machine enter_heads_once(
                                         budget,
                                         remap_slots,
                                         remap_frames,
+                                        reduction_args,
                                         remap_steps
                                     );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
@@ -853,6 +857,7 @@ machine enter_heads_once(
                                         budget,
                                         remap_slots,
                                         remap_frames,
+                                        reduction_args,
                                         remap_steps
                                     );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
@@ -992,6 +997,7 @@ machine enter_heads_once(
                                         budget,
                                         remap_slots,
                                         remap_frames,
+                                        reduction_args,
                                         remap_steps
                                     );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
@@ -1066,6 +1072,7 @@ machine enter_heads_once(
                                         budget,
                                         remap_slots,
                                         remap_frames,
+                                        reduction_args,
                                         remap_steps
                                     );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
@@ -1118,6 +1125,7 @@ machine enter_heads_once(
                                         budget,
                                         remap_slots,
                                         remap_frames,
+                                        reduction_args,
                                         remap_steps
                                     );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
@@ -1263,6 +1271,7 @@ machine enter_heads_once(
                                                 budget,
                                                 remap_slots,
                                                 remap_frames,
+                                                reduction_args,
                                                 remap_steps
                                             );
                                             match whnf_type.status != |terms_mod|::KERNEL_OK {
@@ -1414,6 +1423,7 @@ machine start_non_strict_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
@@ -1453,6 +1463,7 @@ machine start_non_strict_once(
                         delta_result.budget,
                         remap_slots,
                         remap_frames,
+                        reduction_args,
                         remap_steps
                     );
                     match whnf_left.status != |terms_mod|::KERNEL_OK {
@@ -1469,6 +1480,7 @@ machine start_non_strict_once(
                                 whnf_left.budget,
                                 remap_slots,
                                 remap_frames,
+                                reduction_args,
                                 remap_steps
                             );
                             match whnf_right.status != |terms_mod|::KERNEL_OK {
@@ -1491,6 +1503,7 @@ machine start_non_strict_once(
                                         visits,
                                         remap_slots,
                                         remap_frames,
+                                        reduction_args,
                                         remap_steps,
                                         level_visits,
                                         normal_params
@@ -1522,6 +1535,7 @@ machine step_op_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
@@ -1856,6 +1870,7 @@ machine step_op_once(
                                 budget,
                                 remap_slots,
                                 remap_frames,
+                                reduction_args,
                                 remap_steps
                             );
                             match whnf_expected.status != |terms_mod|::KERNEL_OK {
@@ -1930,6 +1945,7 @@ machine step_op_once(
                                         budget,
                                         remap_slots,
                                         remap_frames,
+                                        reduction_args,
                                         remap_steps
                                     );
                                     match whnf_expected.status != |terms_mod|::KERNEL_OK {
@@ -2053,6 +2069,7 @@ machine step_op_once(
                                 visits,
                                 remap_slots,
                                 remap_frames,
+                                reduction_args,
                                 remap_steps,
                                 level_visits,
                                 normal_params
@@ -2099,6 +2116,7 @@ machine resume_inferred_once(
     budget: |terms_mod|::Budget,
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> DriverStep
@@ -2118,6 +2136,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match domain_sort.status != TYPE_OK {
@@ -2161,6 +2180,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match codomain_sort.status != TYPE_OK {
@@ -2212,6 +2232,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match domain_sort.status != TYPE_OK {
@@ -2281,6 +2302,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match domain_sort.status != TYPE_OK {
@@ -2415,6 +2437,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
@@ -2489,6 +2512,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
@@ -2581,6 +2605,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match domain_sort.status != TYPE_OK {
@@ -2704,6 +2729,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match domain_sort.status != TYPE_OK {
@@ -2779,6 +2805,7 @@ machine resume_inferred_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match domain_sort.status != TYPE_OK {
@@ -2884,6 +2911,7 @@ machine resume_conv_once(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
@@ -2940,6 +2968,7 @@ machine resume_conv_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match shared_sort.status != TYPE_OK {
@@ -2974,6 +3003,7 @@ machine resume_conv_once(
                                 visits,
                                 remap_slots,
                                 remap_frames,
+                                reduction_args,
                                 remap_steps,
                                 level_visits,
                                 normal_params
@@ -3075,6 +3105,7 @@ machine resume_conv_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
@@ -3128,6 +3159,7 @@ machine resume_conv_once(
                 budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
@@ -3208,6 +3240,7 @@ public machine infer_sort(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
@@ -3228,6 +3261,7 @@ public machine infer_sort(
         visits,
         remap_slots,
         remap_frames,
+        reduction_args,
         remap_steps,
         level_visits,
         normal_params
@@ -3246,6 +3280,7 @@ public machine infer_sort(
                 inferred.budget,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps
             ),
         false -> SortCheckResult {
@@ -3273,6 +3308,7 @@ public machine drive_judgment(
     visits: @mutable [|seq_eq|::PairVisit],
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
@@ -3298,6 +3334,7 @@ public machine drive_judgment(
                 visits,
                 remap_slots,
                 remap_frames,
+                reduction_args,
                 remap_steps,
                 level_visits,
                 normal_params
@@ -3338,6 +3375,7 @@ public machine drive_judgment(
         visits: @mutable [|seq_eq|::PairVisit],
         remap_slots: @mutable [|rm|::RemapSlot],
         remap_frames: @mutable [|terms_mod|::RemapFrame],
+        reduction_args: @mutable [u32],
         remap_steps: u64,
         level_visits: @mutable [|levels_mod|::LevelVisit],
         normal_params: @mutable [|levels_mod|::NormalParameter]
@@ -3368,6 +3406,7 @@ public machine drive_judgment(
                             visits,
                             remap_slots,
                             remap_frames,
+                            reduction_args,
                             remap_steps,
                             level_visits,
                             normal_params
@@ -3395,6 +3434,7 @@ public machine drive_judgment(
                                             step_budget,
                                             remap_slots,
                                             remap_frames,
+                                            reduction_args,
                                             remap_steps,
                                             level_visits
                                         ),
@@ -3416,6 +3456,7 @@ public machine drive_judgment(
                                             visits,
                                             remap_slots,
                                             remap_frames,
+                                            reduction_args,
                                             remap_steps,
                                             level_visits,
                                             normal_params
@@ -3459,6 +3500,7 @@ public machine drive_judgment(
                                     visits,
                                     remap_slots,
                                     remap_frames,
+                                    reduction_args,
                                     remap_steps,
                                     level_visits,
                                     normal_params

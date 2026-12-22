@@ -1,3 +1,4 @@
+use inductive_rules.omg as rules;
 // Mathematical-kernel flat Term arena, de Bruijn shifting/substitution/relocation,
 // weak-head normalization, signature declarations,
 // assumption-closure traversal, and context binding positions.
@@ -145,6 +146,8 @@ public data SignatureEntry [copy] {
 public data Rule [copy] {
     case Opaque;
     case Definition(value: u32);
+    case Constructor(branch: |rules|::Branch);
+    case Recursor(eliminator: |rules|::Eliminator);
 }
 
 // Used after checking an ordinary declaration or introducing a family
@@ -894,6 +897,262 @@ machine remap_graph(
     }
 }
 
+// The ordinary focus stack also suspends eliminations. Slots 0..3 are
+// children of a term. A pending major waits for the scrutinee's head.
+const PENDING_MAJOR: u64 = 4;
+
+data Major [copy] {
+    found: bool8;
+    term: u32;
+}
+
+machine major_premise(
+    nodes: @[TermNode],
+    len: u32,
+    frames: @[RemapFrame],
+    needed: u64
+) -> Major
+    terminates by needed {
+    transition {
+        needed == 0 || needed > frames.length || frames.length == 0 -> Major { .. },
+        _ -> {
+            let last: u64 = frames.length - 1;
+            let frame: RemapFrame = frames[last];
+            let h: u64 = frame.term as u64;
+            transition {
+                frame.next != 0 || frame.term >= len || h >= nodes.length || nodes[h].tag != TERM_APPLY -> Major { .. },
+                needed == 1 -> Major { found: true, term: nodes[h].c1 },
+                _ -> major_premise(nodes, len, @frames[..last], needed - 1)
+            }
+        }
+    }
+}
+
+data ConstructorMatch [copy] {
+    status: u8;
+    found: bool8;
+    branch: |rules|::Branch;
+}
+
+// The scrutinee is in weak head normal form. Only the exact saturated
+// constructor of this family can fire its computation rule.
+machine match_constructor(
+    nodes: @[TermNode],
+    len: u32,
+    signature: @[SignatureEntry],
+    owner: u32,
+    current: u32,
+    count: u64,
+    remaining: u32
+) -> ConstructorMatch
+    terminates by remaining {
+    let h: u64 = current as u64;
+    transition {
+        remaining == 0 || current >= len || h >= nodes.length -> ConstructorMatch { status: KERNEL_ERR_INVALID_HANDLE, .. },
+        _ -> {
+            let node: TermNode = nodes[h];
+            let id: u64 = node.payload as u64;
+            transition {
+                node.tag == TERM_APPLY -> match_constructor(nodes, len, signature, owner, node.c0, count +| 1, remaining - 1),
+                node.tag != TERM_CONSTANT || id >= signature.length -> ConstructorMatch { .. },
+                _ -> {
+                    let row: SignatureEntry = signature[id];
+                    match row.rule {
+                        Rule::Constructor { branch } ->
+                            ConstructorMatch {
+                                found: branch.owner == owner && count == (branch.params as u64) + (branch.fields as u64),
+                                branch: branch,
+                                ..
+                            },
+                        _ -> ConstructorMatch { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Parameter, motive and branch arguments come from the eliminator spine.
+// Constructor fields follow, excluding its repeated uniform parameters.
+machine collect_arguments(
+    nodes: @[TermNode],
+    len: u32,
+    frames: @[RemapFrame],
+    args: @mutable [u32],
+    prefix: u64,
+    major: u32
+) -> u8 {
+    transition {
+        prefix > args.length || prefix > frames.length -> KERNEL_ERR_STACK_OVERFLOW,
+        _ -> {
+            let status: u8 = copy_prefix(nodes, len, frames, @mutable args[..prefix], 0);
+            transition status == KERNEL_OK {
+                false -> status,
+                true -> copy_fields(nodes, len, @mutable args[prefix..], major)
+            }
+        }
+    }
+
+    machine copy_prefix(
+        nodes: @[TermNode],
+        len: u32,
+        frames: @[RemapFrame],
+        args: @mutable [u32],
+        i: u64
+    ) -> u8
+        requires i <= args.length && args.length <= frames.length
+        terminates by args.length - i {
+        transition i < args.length {
+            false -> KERNEL_OK,
+            true -> {
+                let h: u64 = frames[frames.length - i - 1].term as u64;
+                transition {
+                    h >= (len as u64) || h >= nodes.length || nodes[h].tag != TERM_APPLY || nodes[h].c1 >= len -> KERNEL_ERR_INVALID_HANDLE,
+                    _ -> {
+                        args[i] = nodes[h].c1;
+                        copy_prefix(nodes, len, frames, args, i + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_fields(
+        nodes: @[TermNode],
+        len: u32,
+        args: @mutable [u32],
+        major: u32
+    ) -> u8
+        terminates by args.length {
+        let h: u64 = major as u64;
+        transition {
+            args.length == 0 -> KERNEL_OK,
+            major >= len || h >= nodes.length || nodes[h].tag != TERM_APPLY || nodes[h].c1 >= len -> KERNEL_ERR_INVALID_HANDLE,
+            _ -> {
+                let i: u64 = args.length - 1;
+                args[i] = nodes[h].c1;
+                copy_fields(nodes, len, @mutable args[..i], nodes[h].c0)
+            }
+        }
+    }
+}
+
+data Iota [copy] {
+    applied: bool8;
+    parents: u64;
+    result: TermOpResult;
+}
+
+machine iota_error(
+    status: u8,
+    len: u32,
+    budget: Budget
+) -> Iota {
+    Iota {
+        result: TermOpResult { status: status, next_len: len, budget: budget, .. },
+        ..
+    }
+}
+
+machine reduce_recursor(
+    nodes: @mutable [TermNode],
+    len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: @mutable u32,
+    level_visits: @mutable [|lv|::LevelVisit],
+    signature: @[SignatureEntry],
+    recursor: TermNode,
+    major: u32,
+    budget: Budget,
+    frames: @mutable [RemapFrame],
+    depth: u64,
+    slots: @mutable [|remap|::RemapSlot],
+    args: @mutable [u32],
+    steps: u64
+) -> Iota
+    requires depth <= frames.length {
+    let id: u64 = recursor.payload as u64;
+    transition recursor.tag == TERM_CONSTANT && id < signature.length {
+        false -> iota_error(KERNEL_ERR_INVALID_HANDLE, len, budget),
+        true -> {
+            let row: SignatureEntry = signature[id];
+            match row.rule {
+                Rule::Recursor { eliminator } -> {
+                    let hit: ConstructorMatch = match_constructor(@nodes[..], len, signature, eliminator.owner, major, 0, len);
+                    let prefix: u64 = eliminator.prefix as u64;
+                    let needed: u64 = prefix + (eliminator.indices as u64) + 1;
+                    let count: u64 = prefix + (hit.branch.fields as u64);
+                    transition {
+                        hit.status != KERNEL_OK -> iota_error(hit.status, len, budget),
+                        !hit.found -> Iota {
+                                result: TermOpResult { status: KERNEL_OK, next_len: len, budget: budget, .. },
+                                ..
+                            },
+                        budget.remaining_steps == 0 -> iota_error(KERNEL_ERR_STEP_CEILING, len, budget),
+                        needed > depth || count > args.length -> iota_error(KERNEL_ERR_STACK_OVERFLOW, len, budget),
+                        _ -> {
+                            let parents: u64 = depth - needed;
+                            let status: u8 = collect_arguments(@nodes[..], len, @frames[..depth], @mutable args[..count], prefix, major);
+                            transition status == KERNEL_OK {
+                                false -> iota_error(status, len, budget),
+                                true -> {
+                                    mutable next: u32 = $level_len;
+                                    let leveled: TermOpResult = instantiate_levels(
+                                        @NO_SUMMARIES[..],
+                                        nodes,
+                                        len,
+                                        hit.branch.term,
+                                        levels,
+                                        @mutable next,
+                                        constant_arguments(recursor),
+                                        level_visits,
+                                        slots,
+                                        @mutable frames[parents..],
+                                        steps
+                                    );
+                                    transition leveled.status == KERNEL_OK {
+                                        false -> iota_error(leveled.status, len, budget),
+                                        true -> {
+                                            let body: TermOpResult = instantiate(
+                                                @NO_SUMMARIES[..],
+                                                nodes,
+                                                leveled.next_len,
+                                                leveled.handle,
+                                                @args[..count],
+                                                slots,
+                                                @mutable frames[parents..],
+                                                steps
+                                            );
+                                            transition body.status == KERNEL_OK {
+                                                false -> iota_error(body.status, len, budget),
+                                                true -> {
+                                                    $level_len = next;
+                                                    let charged: Budget = Budget { remaining_steps: budget.remaining_steps - 1 };
+                                                    Iota {
+                                                        applied: true,
+                                                        parents: parents,
+                                                        result: TermOpResult {
+                                                            status: KERNEL_OK,
+                                                            handle: body.handle,
+                                                            next_len: body.next_len,
+                                                            budget: charged
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> iota_error(KERNEL_ERR_INVALID_HANDLE, len, budget)
+            }
+        }
+    }
+}
+
 data HeadFocus [copy] {
     case None;
     case Child(slot: u64);
@@ -924,12 +1183,15 @@ public machine weak_head_normalize(
     budget: Budget,
     slots: @mutable [|remap|::RemapSlot],
     work: @mutable [RemapFrame],
+    reduction_args: @mutable [u32],
     max_subst_steps: u64
 ) -> TermOpResult {
     let steps_p1: u64 = (budget.remaining_steps as u64) + 1u64;
-    let per_step: u64 = (work.length *| 2) +| 2;
+    // A frame is entered and unwound once per head step. A recursor
+    // can also suspend its spine while normalizing the major premise.
+    let per_step: u64 = (work.length *| 3) +| 2;
     let work_budget: u64 = steps_p1 *| per_step;
-    focus_loop(nodes, len, levels, level_len, level_visits, decls, root, budget, 0u64, slots, work, max_subst_steps, work_budget)
+    focus_loop(nodes, len, levels, level_len, level_visits, decls, root, budget, 0u64, slots, work, reduction_args, max_subst_steps, work_budget)
 
     machine focus_loop(
         nodes: @mutable [TermNode],
@@ -943,6 +1205,7 @@ public machine weak_head_normalize(
         fsp: u64,
         slots: @mutable [|remap|::RemapSlot],
         work: @mutable [RemapFrame],
+        reduction_args: @mutable [u32],
         max_subst_steps: u64,
         remaining_work: u64
     ) -> TermOpResult
@@ -989,22 +1252,6 @@ public machine weak_head_normalize(
                                                 },
                                             _ ->
                                                 match d.rule {
-                                                    Rule::Opaque ->
-                                                        unwind_loop(
-                                                            nodes,
-                                                            len,
-                                                            levels,
-                                                            level_len,
-                                                            level_visits,
-                                                            decls,
-                                                            cur,
-                                                            budget,
-                                                            fsp,
-                                                            slots,
-                                                            work,
-                                                            max_subst_steps,
-                                                            remaining_work - 1u64
-                                                        ),
                                                     Rule::Definition { value } -> {
                                                         transition {
                                                             budget.remaining_steps == 0 ->
@@ -1044,6 +1291,7 @@ public machine weak_head_normalize(
                                                                             fsp,
                                                                             slots,
                                                                             work,
+                                                                            reduction_args,
                                                                             max_subst_steps,
                                                                             remaining_work - 1
                                                                         ),
@@ -1051,7 +1299,74 @@ public machine weak_head_normalize(
                                                                 }
                                                             }
                                                         }
-                                                    }
+                                                    },
+                                                    Rule::Recursor { eliminator } -> {
+                                                        let needed: u64 = (eliminator.prefix as u64) + (eliminator.indices as u64) + 1;
+                                                        let major: Major = major_premise(@nodes[..], len, @work[..fsp], needed);
+                                                        transition {
+                                                            !major.found ->
+                                                                unwind_loop(
+                                                                    nodes,
+                                                                    len,
+                                                                    levels,
+                                                                    level_len,
+                                                                    level_visits,
+                                                                    decls,
+                                                                    cur,
+                                                                    budget,
+                                                                    fsp,
+                                                                    slots,
+                                                                    work,
+                                                                    reduction_args,
+                                                                    max_subst_steps,
+                                                                    remaining_work - 1
+                                                                ),
+                                                            fsp >= work.length ->
+                                                                TermOpResult {
+                                                                    status: KERNEL_ERR_STACK_OVERFLOW,
+                                                                    next_len: len,
+                                                                    budget: budget,
+                                                                    ..
+                                                                },
+                                                            _ -> {
+                                                                work[fsp].term = cur;
+                                                                work[fsp].next = PENDING_MAJOR;
+                                                                focus_loop(
+                                                                    nodes,
+                                                                    len,
+                                                                    levels,
+                                                                    level_len,
+                                                                    level_visits,
+                                                                    decls,
+                                                                    major.term,
+                                                                    budget,
+                                                                    fsp + 1,
+                                                                    slots,
+                                                                    work,
+                                                                    reduction_args,
+                                                                    max_subst_steps,
+                                                                    remaining_work - 1
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        unwind_loop(
+                                                            nodes,
+                                                            len,
+                                                            levels,
+                                                            level_len,
+                                                            level_visits,
+                                                            decls,
+                                                            cur,
+                                                            budget,
+                                                            fsp,
+                                                            slots,
+                                                            work,
+                                                            reduction_args,
+                                                            max_subst_steps,
+                                                            remaining_work - 1u64
+                                                        )
                                                 }
                                         }
                                     },
@@ -1082,6 +1397,7 @@ public machine weak_head_normalize(
                                                     fsp + 1u64,
                                                     slots,
                                                     work,
+                                                    reduction_args,
                                                     max_subst_steps,
                                                     remaining_work - 1u64
                                                 )
@@ -1106,6 +1422,7 @@ public machine weak_head_normalize(
                                             fsp,
                                             slots,
                                             work,
+                                            reduction_args,
                                             max_subst_steps,
                                             remaining_work - 1u64
                                         )
@@ -1136,6 +1453,7 @@ public machine weak_head_normalize(
         fsp: u64,
         slots: @mutable [|remap|::RemapSlot],
         work: @mutable [RemapFrame],
+        reduction_args: @mutable [u32],
         max_subst_steps: u64,
         remaining_work: u64
     ) -> TermOpResult
@@ -1160,8 +1478,70 @@ public machine weak_head_normalize(
                                 let p: TermNode = nodes[pi];
                                 let slot: u64 = work[nfsp].next;
                                 let c: TermNode = nodes[ci];
-                                match p.tag == TERM_APPLY && c.tag == TERM_LAMBDA {
-                                    true ->
+                                transition {
+                                    slot == PENDING_MAJOR -> {
+                                        let step: Iota = reduce_recursor(
+                                            nodes,
+                                            len,
+                                            levels,
+                                            level_len,
+                                            level_visits,
+                                            decls,
+                                            p,
+                                            cur,
+                                            budget,
+                                            work,
+                                            nfsp,
+                                            slots,
+                                            reduction_args,
+                                            max_subst_steps
+                                        );
+                                        let parents: u64 = step.parents;
+                                        transition {
+                                            step.result.status != KERNEL_OK -> step.result,
+                                            !step.applied ->
+                                                unwind_loop(
+                                                    nodes,
+                                                    len,
+                                                    levels,
+                                                    level_len,
+                                                    level_visits,
+                                                    decls,
+                                                    ph,
+                                                    budget,
+                                                    nfsp,
+                                                    slots,
+                                                    work,
+                                                    reduction_args,
+                                                    max_subst_steps,
+                                                    remaining_work - 1
+                                                ),
+                                            parents > work.length -> TermOpResult {
+                                                    status: KERNEL_ERR_STACK_OVERFLOW,
+                                                    next_len: len,
+                                                    budget: budget,
+                                                    ..
+                                                },
+                                            _ ->
+                                                focus_loop(
+                                                    nodes,
+                                                    step.result.next_len,
+                                                    levels,
+                                                    level_len,
+                                                    level_visits,
+                                                    decls,
+                                                    step.result.handle,
+                                                    step.result.budget,
+                                                    parents,
+                                                    slots,
+                                                    work,
+                                                    reduction_args,
+                                                    max_subst_steps,
+                                                    remaining_work - 1
+                                                )
+                                        }
+                                    },
+                                    p.tag == TERM_APPLY && c.tag == TERM_LAMBDA ->
                                         match budget.remaining_steps == 0u32 {
                                             true -> TermOpResult {
                                                     status: KERNEL_ERR_STEP_CEILING,
@@ -1201,6 +1581,7 @@ public machine weak_head_normalize(
                                                             nfsp,
                                                             slots,
                                                             work,
+                                                            reduction_args,
                                                             max_subst_steps,
                                                             remaining_work - 1u64
                                                         )
@@ -1244,6 +1625,7 @@ public machine weak_head_normalize(
                                                             nfsp,
                                                             slots,
                                                             work,
+                                                            reduction_args,
                                                             max_subst_steps,
                                                             remaining_work - 1u64
                                                         )
@@ -1295,6 +1677,7 @@ public machine weak_head_normalize(
                                                                             nfsp,
                                                                             slots,
                                                                             work,
+                                                                            reduction_args,
                                                                             max_subst_steps,
                                                                             remaining_work - 1u64
                                                                         )
@@ -1317,6 +1700,7 @@ public machine weak_head_normalize(
                                                                     nfsp,
                                                                     slots,
                                                                     work,
+                                                                    reduction_args,
                                                                     max_subst_steps,
                                                                     remaining_work - 1u64
                                                                 ),
@@ -1343,6 +1727,7 @@ public machine weak_head_normalize(
                                                                             nfsp,
                                                                             slots,
                                                                             work,
+                                                                            reduction_args,
                                                                             max_subst_steps,
                                                                             remaining_work - 1u64
                                                                         )

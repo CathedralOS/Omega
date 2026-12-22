@@ -126,6 +126,11 @@ machine lift(
     shift(arena, terms, slots, work, steps, outer, local, insertion.gap)
 }
 
+data Binder [copy] {
+    case Pi;
+    case Lambda;
+}
+
 machine bind(
     arena: @mutable |shape|::State,
     terms: @mutable [|tw|::TermNode],
@@ -134,6 +139,7 @@ machine bind(
     steps: u64,
     domains: @[u32],
     insertion: Insertion,
+    binder: Binder,
     body: u32
 ) -> u32
     terminates by domains.length {
@@ -142,8 +148,11 @@ machine bind(
         _ -> {
             let i: u64 = domains.length - 1;
             let domain: u32 = lift(arena, terms, slots, work, steps, domains[i], i, insertion);
-            let next: u32 = |build|::pi(arena, terms, domain, body);
-            bind(arena, terms, slots, work, steps, @domains[..i], insertion, next)
+            let next: u32 = match binder {
+                Binder::Pi -> |build|::pi(arena, terms, domain, body),
+                Binder::Lambda -> |build|::lambda(arena, terms, domain, body)
+            };
+            bind(arena, terms, slots, work, steps, @domains[..i], insertion, binder, next)
         }
     }
 }
@@ -188,8 +197,74 @@ machine motive(
 
 data Minor [copy] {
     layout: Layout;
-    number: u64;
+    preceding_minors: u64;
     fields: u64;
+}
+
+machine recursive_prefix(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    minor: Minor,
+    field: |rules|::RecursiveField,
+    r: u64,
+    nf: u64
+) -> u32 {
+    let prefix: u64 = (minor.layout.members as u64) +| minor.preceding_minors;
+    let target: u64 = (minor.layout.base as u64) +| prefix +| (field.member as u64);
+    transition target >= (|lv|::U32_MAX as u64) || minor.layout.levels.count == |lv|::U32_MAX {
+        true -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+        false -> {
+            let args: |lv|::Arguments = |lv|::Arguments {
+                first: minor.layout.levels.first,
+                count: minor.layout.levels.count + 1
+            };
+            let recursor: u32 = |build|::constant_with_levels(arena, terms, target as u32, args);
+            variables(arena, terms, recursor, prefix +| (minor.layout.params as u64), r +| nf)
+        }
+    }
+}
+
+// The same recursive child occurs in a branch's type and computation.
+// Its arguments and indices are lifted through exactly the same gaps.
+machine hypothesis(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    minor: Minor,
+    storage: @[u32],
+    field: |rules|::RecursiveField,
+    q: u64,
+    binder: Binder
+) -> u32 {
+    let j: u64 = field.field as u64;
+    let a: u64 = field.arguments.start;
+    let b: u64 = field.arguments.end;
+    let lo: u64 = field.indices.start;
+    let hi: u64 = field.indices.end;
+    let nf: u64 = minor.fields;
+    transition {
+        j >= nf || a > b || b > storage.length || lo > hi || hi > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+        _ -> {
+            let r: u64 = b - a;
+            let gap: u64 = (nf - j) +| q;
+            let insertion: Insertion = Insertion {
+                extra: (minor.layout.members as u64) +| minor.preceding_minors,
+                earlier: j,
+                gap: gap
+            };
+            let p: u32 = match binder {
+                Binder::Pi -> motive(arena, terms, minor.layout, field.member, r +| q +| nf +| minor.preceding_minors),
+                Binder::Lambda -> recursive_prefix(arena, terms, minor, field, r, nf)
+            };
+            let indexed: u32 = apply_indices(arena, terms, slots, work, steps, @storage[lo..hi], insertion, r, p, 0);
+            let f: u32 = variable(arena, terms, r +| q +| (nf - 1 - j));
+            let applied: u32 = variables(arena, terms, f, r, 0);
+            let result: u32 = |build|::apply(arena, terms, indexed, applied);
+            bind(arena, terms, slots, work, steps, @storage[a..b], insertion, binder, result)
+        }
+    }
 }
 
 machine hypotheses(
@@ -211,32 +286,9 @@ machine hypotheses(
         _ -> {
             let q: u64 = count - 1;
             let field: |rules|::RecursiveField = recursive[q];
-            let j: u64 = field.field as u64;
-            let a: u64 = field.arguments.start;
-            let b: u64 = field.arguments.end;
-            let lo: u64 = field.indices.start;
-            let hi: u64 = field.indices.end;
-            let nf: u64 = minor.fields;
-            transition {
-                j >= nf || a > b || b > storage.length || lo > hi || hi > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
-                _ -> {
-                    let r: u64 = b - a;
-                    let gap: u64 = (nf - j) +| q;
-                    let insertion: Insertion = Insertion {
-                        extra: (minor.layout.members as u64) +| minor.number,
-                        earlier: j,
-                        gap: gap
-                    };
-                    let p: u32 = motive(arena, terms, minor.layout, field.member, r +| q +| nf +| minor.number);
-                    let indexed: u32 = apply_indices(arena, terms, slots, work, steps, @storage[lo..hi], insertion, r, p, 0);
-                    let f: u32 = variable(arena, terms, r +| q +| (nf - 1 - j));
-                    let applied: u32 = variables(arena, terms, f, r, 0);
-                    let result: u32 = |build|::apply(arena, terms, indexed, applied);
-                    let domain: u32 = bind(arena, terms, slots, work, steps, @storage[a..b], insertion, result);
-                    let next: u32 = |build|::pi(arena, terms, domain, body);
-                    hypotheses(arena, terms, slots, work, steps, minor, storage, recursive, next, q)
-                }
-            }
+            let domain: u32 = hypothesis(arena, terms, slots, work, steps, minor, storage, field, q, Binder::Pi);
+            let next: u32 = |build|::pi(arena, terms, domain, body);
+            hypotheses(arena, terms, slots, work, steps, minor, storage, recursive, next, q)
         }
     }
 }
@@ -279,9 +331,9 @@ machine minors(
                     let indexed: u32 = apply_indices(arena, terms, slots, work, steps, @storage[lo..hi], insertion, 0, p, 0);
                     let applied: u32 = instance(arena, terms, layout, extra, extra, nf, nr);
                     let result: u32 = |build|::apply(arena, terms, indexed, applied);
-                    let minor: Minor = Minor { layout: layout, number: c, fields: nf };
+                    let minor: Minor = Minor { layout: layout, preceding_minors: c, fields: nf };
                     let ihs: u32 = hypotheses(arena, terms, slots, work, steps, minor, storage, @recursive[start..end], result, nr);
-                    let domain: u32 = bind(arena, terms, slots, work, steps, @storage[a..b], Insertion { extra: extra,.. }, ihs);
+                    let domain: u32 = bind(arena, terms, slots, work, steps, @storage[a..b], Insertion { extra: extra,.. }, Binder::Pi, ihs);
                     let next: u32 = |build|::pi(arena, terms, domain, body);
                     minors(arena, terms, slots, work, steps, layout, constructors, recursive, storage, next, c)
                 }
@@ -306,7 +358,7 @@ machine major(
 ) -> u32 {
     let domain: u32 = instance(arena, terms, layout, member, between, indices.length, 0);
     let tail: u32 = |build|::pi(arena, terms, domain, result);
-    bind(arena, terms, slots, work, steps, indices, Insertion { extra: between,.. }, tail)
+    bind(arena, terms, slots, work, steps, indices, Insertion { extra: between,.. }, Binder::Pi, tail)
 }
 
 machine motives(
@@ -374,8 +426,59 @@ public machine derive(
                     let tail: u32 = major(arena, terms, slots, work, steps, layout, m, @storage[a..b], nm +| nc, result);
                     let cases: u32 = minors(arena, terms, slots, work, steps, layout, constructors, recursive, storage, tail, nc);
                     let rest: u32 = motives(arena, terms, slots, work, steps, layout, members, storage, cases, nm);
-                    bind(arena, terms, slots, work, steps, @storage[..np], Insertion { .. }, rest)
+                    bind(arena, terms, slots, work, steps, @storage[..np], Insertion { .. }, Binder::Pi, rest)
                 }
+            }
+        }
+    }
+}
+
+// Derive an open branch under [parameters, motives, minors, fields].
+// Instantiation at an elimination site supplies these variables together.
+// Recursive calls name the child's recursor, including across a mutual block.
+public machine branch(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    slots: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    steps: u64,
+    layout: Layout,
+    storage: @[u32],
+    recursive: @[|rules|::RecursiveField],
+    number: u64,
+    count: u64,
+    fields: u64
+) -> u32 {
+    transition number < count {
+        false -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+        true -> {
+            let head: u32 = variable(arena, terms, fields +| (count - 1 - number));
+            let applied: u32 = variables(arena, terms, head, fields, 0);
+            let minor: Minor = Minor { layout: layout, preceding_minors: count, fields: fields };
+            append(arena, terms, slots, work, steps, minor, storage, recursive, applied, 0)
+        }
+    }
+
+    machine append(
+        arena: @mutable |shape|::State,
+        terms: @mutable [|tw|::TermNode],
+        slots: @mutable [|rm|::RemapSlot],
+        work: @mutable [|tw|::RemapFrame],
+        steps: u64,
+        minor: Minor,
+        storage: @[u32],
+        recursive: @[|rules|::RecursiveField],
+        body: u32,
+        i: u64
+    ) -> u32
+        requires i <= recursive.length
+        terminates by recursive.length - i {
+        transition {
+            i == recursive.length || arena.status != |tw|::KERNEL_OK -> body,
+            _ -> {
+                let ih: u32 = hypothesis(arena, terms, slots, work, steps, minor, storage, recursive[i], 0, Binder::Lambda);
+                let next: u32 = |build|::apply(arena, terms, body, ih);
+                append(arena, terms, slots, work, steps, minor, storage, recursive, next, i + 1)
             }
         }
     }

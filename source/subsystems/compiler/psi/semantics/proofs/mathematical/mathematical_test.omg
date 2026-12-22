@@ -260,6 +260,8 @@ machine zero_terms(
 public machine test_term_substitution_and_whnf_reductions()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -406,6 +408,7 @@ public machine test_term_substitution_and_whnf_reductions()
         |tw|::Budget { remaining_steps: 10u32 },
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536
     );
     require_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == o.handle && whnf.budget.remaining_steps == 7u32);
@@ -423,6 +426,7 @@ public machine test_term_substitution_and_whnf_reductions()
         |tw|::Budget { remaining_steps: 2u32 },
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536
     );
     require_true(exhausted.status == |tw|::KERNEL_ERR_STEP_CEILING);
@@ -431,6 +435,8 @@ public machine test_term_substitution_and_whnf_reductions()
 public machine test_assumption_closure_and_binding_position()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -557,6 +563,7 @@ public machine test_assumption_closure_and_binding_position()
         |tw|::budget_default(),
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536
     );
     require_true(whnf_c1.status == |tw|::KERNEL_OK && whnf_c1.handle == c0.handle);
@@ -613,9 +620,11 @@ public machine test_assumption_closure_and_binding_position()
     require_true(!|tw|::context_binding_position(4u64, 4u32).found);
 }
 
-public machine test_inductive_head_match_and_iota_reduction()
+public machine test_inductive_head_and_index_positivity()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -634,71 +643,6 @@ public machine test_inductive_head_match_and_iota_reduction()
         }
     );
     len = list_ty.next_len;
-    let nil_c: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_CONSTANT,
-            payload: 11u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = nil_c.next_len;
-    let cons_c: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_CONSTANT,
-            payload: 12u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = cons_c.next_len;
-    let two: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_TWO,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = two.next_len;
-    let z: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_TWO_ZERO,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = z.next_len;
-    let o: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_TWO_ONE,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = o.next_len;
     let v2: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
         len,
@@ -765,6 +709,7 @@ public machine test_inductive_head_match_and_iota_reduction()
         @mutable head_params[..],
         @mutable head_slots[..],
         @mutable head_work[..],
+        @mutable reduction_args[..],
         256
     );
     require_true(ok_head.status == |ind|::IND_OK && ok_head.mutual_index == 0u32 && ok_head.index_count == 0u64);
@@ -809,166 +754,11 @@ public machine test_inductive_head_match_and_iota_reduction()
         @mutable head_params[..],
         @mutable head_slots[..],
         @mutable head_work[..],
+        @mutable reduction_args[..],
         256
     );
     require_true(bad_head.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
     require_true(|ind|::contains_any_inductive_into(@arena[..], len, 63u32, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
-
-    // Head-first constructor matching: `cons Two TwoZero (nil Two)` -> ctor 1 with fields `[TwoZero, nil Two]`.
-    let nil_two: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_APPLY,
-            payload: 0u32,
-            c0: nil_c.handle,
-            c1: two.handle,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = nil_two.next_len;
-    let cons_1: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_APPLY,
-            payload: 0u32,
-            c0: cons_c.handle,
-            c1: two.handle,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = cons_1.next_len;
-    let cons_2: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_APPLY,
-            payload: 0u32,
-            c0: cons_1.handle,
-            c1: z.handle,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = cons_2.next_len;
-    let cons_3: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_APPLY,
-            payload: 0u32,
-            c0: cons_2.handle,
-            c1: nil_two.handle,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = cons_3.next_len;
-
-    let ctors: [|ind|::ConstructorInfo; 2] = [
-        |ind|::ConstructorInfo {
-            decl_id: 11u32,
-            inductive: 10u32,
-            constructor_index: 0u32,
-            num_params: 1u32,
-            num_fields: 0u32
-        },
-        |ind|::ConstructorInfo {
-            decl_id: 12u32,
-            inductive: 10u32,
-            constructor_index: 1u32,
-            num_params: 1u32,
-            num_fields: 2u32
-        }
-    ];
-    let rec_info: |ind|::RecursorInfo = |ind|::RecursorInfo {
-        inductive: 10u32,
-        block_base: 10u32,
-        num_mutual: 1u32,
-        inductive_level_arity: 0u32,
-        num_params: 1u32,
-        num_indices: 0u32,
-        num_minors: 2u32
-    };
-    require_true(|ind|::recursor_total_args(rec_info) == 5u64);
-
-    mutable fields: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let m_nil: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec_info, nil_two.handle, @mutable fields[..]);
-    require_true(m_nil.matched && m_nil.constructor_index == 0u32 && m_nil.field_count == 0u64);
-
-    let m_cons: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec_info, cons_3.handle, @mutable fields[..]);
-    require_true(m_cons.matched && m_cons.constructor_index == 1u32 && m_cons.field_count == 2u64);
-    require_true(fields[0] == z.handle && fields[1] == nil_two.handle);
-
-    // Neutral term does not match any constructor.
-    require_true(!|ind|::match_constructor(@arena[..], len, @ctors[..], rec_info, v2.handle, @mutable fields[..]).matched);
-
-    // 1-step iota reduction on `cons`: `minor_cons z (nil Two) (rec_prefix (nil Two))`.
-    let minor_nil: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_CONSTANT,
-            payload: 20u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = minor_nil.next_len;
-    let minor_cons: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_CONSTANT,
-            payload: 21u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = minor_cons.next_len;
-    let rec_prefix: |tw|::TermOpResult = |tw|::term_push(
-        @mutable arena[..],
-        len,
-        |tw|::TermNode {
-            tag: |tw|::TERM_CONSTANT,
-            payload: 22u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    len = rec_prefix.next_len;
-
-    let minors: [u32; 2] = [minor_nil.handle, minor_cons.handle];
-    let rec_fields_cons: [u32; 1] = [1u32];
-    let red: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
-        @mutable arena[..],
-        len,
-        @minors[..],
-        rec_prefix.handle,
-        1u32,
-        @fields[0u64..2u64],
-        @rec_fields_cons[..]
-    );
-    require_true(red.status == |tw|::KERNEL_OK);
-    len = red.next_len;
-
-    mutable red_args: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let unw_red: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], len, red.handle, @mutable red_args[..]);
-    require_true(unw_red.ok && unw_red.head == minor_cons.handle && unw_red.arg_count == 3u64);
-    require_true(red_args[0] == z.handle && red_args[1] == nil_two.handle);
-    // 3rd argument is `rec_prefix (nil Two)`.
-    let ih_h: u64 = red_args[2] as u64;
-    require_true(ih_h < 64u64 && arena[ih_h].tag == |tw|::TERM_APPLY && arena[ih_h].c0 == rec_prefix.handle && arena[ih_h].c1 == nil_two.handle);
-    require_true(o.handle != z.handle);
 }
 
 public machine test_strict_proof_evidence_lift()
@@ -1331,6 +1121,8 @@ public machine test_batch_sharing_import_and_abstraction()
 public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable normal_params: [|lv|::NormalParameter; 128];
     mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -1766,6 +1558,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -1787,6 +1580,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -1810,6 +1604,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -1832,6 +1627,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -1854,6 +1650,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -1891,6 +1688,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -1928,6 +1726,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -1966,6 +1765,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2003,6 +1803,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2025,6 +1826,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2062,6 +1864,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2084,6 +1887,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2107,6 +1911,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2144,6 +1949,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2171,6 +1977,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2199,6 +2006,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2228,6 +2036,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2326,6 +2135,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2394,6 +2204,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2404,6 +2215,8 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable normal_params: [|lv|::NormalParameter; 128];
     mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -2598,6 +2411,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2643,6 +2457,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2673,6 +2488,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2708,6 +2524,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2743,6 +2560,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2778,6 +2596,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2814,6 +2633,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -2868,6 +2688,8 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
 public machine test_levels_structural_eq_and_conversion_fail_closed()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable normal_params: [|lv|::NormalParameter; 32];
     mutable level_visits: [|lv|::LevelVisit; 16];
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -3107,6 +2929,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         |tw|::budget_default(),
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536
     );
     require_true(sc_bad.status == |tc|::TYPE_ERR_INVALID_HANDLE);
@@ -3151,6 +2974,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -3173,6 +2997,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -3199,6 +3024,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -3225,6 +3051,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -3251,6 +3078,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -3488,7 +3316,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(ci_dummy.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_dummy.independent);
     let ci_bad_tag: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_bad_tag.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_bad_tag.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_bad_tag.independent);
-    // 6. `contains_any_inductive`, `unwind_app`, and `reduce_recursor_first_order` fail closed on dummy, unknown tags, and OOB handles.
+    // 6. Reject dummy and unknown tags in occurrences and application spines.
     mutable visited: [bool8; 32];
     mutable pending: [u32; 32];
     require_true(|ind|::contains_any_inductive_into(@arena[..], len, r_dummy.handle, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
@@ -3496,41 +3324,6 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     mutable unw_args: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     require_true(!|ind|::unwind_app(@arena[..], len, r_dummy.handle, @mutable unw_args[..]).ok);
     require_true(!|ind|::unwind_app(@arena[..], len, r_bad_tag.handle, @mutable unw_args[..]).ok);
-
-    let oob_minors: [u32; 1] = [29u32];
-    let ok_minors: [u32; 1] = [r_two.handle];
-    let oob_fields: [u32; 1] = [29u32];
-    let empty_rec: [u32; 0] = [];
-    let red_oob_minor: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
-        @mutable arena[..],
-        len,
-        @oob_minors[..],
-        r_two.handle,
-        0u32,
-        @empty_rec[..],
-        @empty_rec[..]
-    );
-    require_true(red_oob_minor.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
-    let red_oob_prefix: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
-        @mutable arena[..],
-        len,
-        @ok_minors[..],
-        29u32,
-        0u32,
-        @empty_rec[..],
-        @empty_rec[..]
-    );
-    require_true(red_oob_prefix.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
-    let red_oob_field: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
-        @mutable arena[..],
-        len,
-        @ok_minors[..],
-        r_two.handle,
-        0u32,
-        @oob_fields[..],
-        @empty_rec[..]
-    );
-    require_true(red_oob_field.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 }
 
 public machine test_arithmetic_and_term_operations()
@@ -3585,7 +3378,7 @@ public machine test_arithmetic_and_term_operations()
     let ic: |plain_idx|::PlainIndexResult = |plain_idx|::indexed_constructor_decl(10u32, 1u32, 2u32);
     require_true(ic.ok && ic.index == 12u32);
 
-    // 9. term_syntax_table, inductive, strict_and_conversion
+    // 9. term_syntax_table and strict_and_conversion
     require_true(|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 2u32,.. }, 3u32));
     require_true(!|tw|::bindings_preserved(|tw|::TermSummary { req_bind: 4u32,.. }, 3u32));
     let n_two: |tw|::TermNode = |tw|::TermNode {
@@ -3606,16 +3399,6 @@ public machine test_arithmetic_and_term_operations()
     };
     require_true(|tst|::tst_nodes_eq(n_two, n_two));
     require_true(!|tst|::tst_nodes_eq(n_two, n_zero));
-    let rec_info: |ind|::RecursorInfo = |ind|::RecursorInfo {
-        inductive: 10u32,
-        block_base: 10u32,
-        num_mutual: 1u32,
-        inductive_level_arity: 0u32,
-        num_params: 2u32,
-        num_indices: 1u32,
-        num_minors: 3u32
-    };
-    require_true(|ind|::recursor_total_args(rec_info) == 8u64);
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 1u64) == 1u32);
     require_true(|tw|::term_child_binders(|tw|::TERM_PI, 0u64) == 0u32);
 
@@ -4559,6 +4342,8 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
 public machine test_levels_unbounded_slices()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     // Build two 72-parameter universe level maxima:
     // - fwd_root: left-nested max of succ(u_0), succ(u_1), ..., succ(u_71)
     // - rev_root: left-nested max of succ(u_71), succ(u_70), ..., succ(u_0)
@@ -4667,6 +4452,7 @@ public machine test_levels_unbounded_slices()
         @mutable visits[..],
         @mutable slots[..],
         @mutable remap[..],
+        @mutable reduction_args[..],
         32,
         @mutable level_visits[..],
         @mutable normal_params[..143]
@@ -4688,6 +4474,7 @@ public machine test_levels_unbounded_slices()
         @mutable visits[..],
         @mutable slots[..],
         @mutable remap[..],
+        @mutable reduction_args[..],
         32,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -4832,6 +4619,8 @@ public machine test_levels_unbounded_slices()
 public machine test_sort_check_through_deep_projections()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable remap_slots: [|rm|::RemapSlot; 80];
     mutable remap_frames: [|tw|::RemapFrame; 80];
 
@@ -4853,6 +4642,7 @@ public machine test_sort_check_through_deep_projections()
         |tw|::budget_default(),
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536
     );
     require_true(sort.status == |tc|::TYPE_OK && sort.sort_kind == |lv|::SORT_TYPE);
@@ -4867,6 +4657,7 @@ public machine test_sort_check_through_deep_projections()
         |tw|::budget_default(),
         @mutable remap_slots[..],
         @mutable remap_frames[..79],
+        @mutable reduction_args[..],
         65536
     );
     require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
@@ -4894,6 +4685,8 @@ public machine test_sort_check_through_deep_projections()
 public machine test_unbounded_typing_and_conversion_slices()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable normal_params: [|lv|::NormalParameter; 1024];
     mutable level_visits: [|lv|::LevelVisit; 512];
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -5144,6 +4937,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -5165,6 +4959,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -5186,6 +4981,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -5211,6 +5007,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -5232,6 +5029,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -5254,6 +5052,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable visits[..],
         @mutable remap_slots[..],
         @mutable remap_frames[..],
+        @mutable reduction_args[..],
         65536,
         @mutable level_visits[..],
         @mutable normal_params[..]
@@ -5352,7 +5151,9 @@ public machine test_unbounded_typing_and_conversion_slices()
 public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
-    mutable arena: [|tw|::TermNode; 320] = zero_value::<[|tw|::TermNode; 320]>();
+    mutable reduction_args: [u32; 72];
+
+    mutable arena: [|tw|::TermNode; 352] = zero_value::<[|tw|::TermNode; 352]>();
     mutable len: u32 = 0u32;
 
     // 0: Two (neutral leaf), 1: Constant(10) (inductive head), 2: Constant(20) (constructor head)
@@ -5496,6 +5297,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable head_params[..],
         @mutable head_slots[..],
         @mutable head_work[..],
+        @mutable reduction_args[..],
         256
     );
     require_true(ok_res.status == |ind|::IND_OK && ok_res.mutual_index == 0u32 && ok_res.index_count == 40u64);
@@ -5545,6 +5347,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable head_params[..],
         @mutable head_slots[..],
         @mutable head_work[..],
+        @mutable reduction_args[..],
         256
     );
     require_true(bad_pos_res.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
@@ -5576,6 +5379,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable head_params[..],
         @mutable head_slots[..],
         @mutable head_work[..],
+        @mutable reduction_args[..],
         256
     );
     require_true(short_args_res.status == |ind|::IND_ERR_WRONG_HEAD);
@@ -5605,11 +5409,12 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable head_params[..],
         @mutable head_slots[..],
         @mutable head_work[..],
+        @mutable reduction_args[..],
         256
     );
     require_true(short_seen_res.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
 
-    // 3. `match_constructor` on a 70-arg constructor (`10 params + 60 fields > 64!`).
+    // A constructor with 10 parameters and 60 fields. The branch returns the first and last field.
     let r_ctor_params: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, ctor_h, two_h, 10u64);
     require_true(r_ctor_params.status == |tw|::KERNEL_OK);
     len = r_ctor_params.next_len;
@@ -5645,41 +5450,113 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(r_ctor_last.status == |tw|::KERNEL_OK);
     len = r_ctor_last.next_len;
 
-    let ctors: [|ind|::ConstructorInfo; 1] = [|ind|::ConstructorInfo { decl_id: 20u32, inductive: 10u32, constructor_index: 3u32, num_params: 10u32, num_fields: 60u32 }];
-    let rec: |ind|::RecursorInfo = |ind|::RecursorInfo {
-        inductive: 10u32,
-        block_base: 10u32,
-        num_mutual: 1u32,
-        inductive_level_arity: 0u32,
-        num_params: 10u32,
-        num_indices: 0u32,
-        num_minors: 1u32
-    };
-    mutable out_fields: [u32; 60] = zero_value::<[u32; 60]>();
-    let invalid_field: |tw|::TermOpResult = |tw|::term_push(
+    require_true(!|ind|::unwind_app(@arena[..], |lv|::U32_MAX, ok_head_term, @mutable unw_args[..]).ok);
+    require_true(|ind|::contains_any_inductive_into(@arena[..], |lv|::U32_MAX, clean_root, 10, 1, @mutable seen[..], @mutable pending[..]));
+
+    // Serialized declarations have no field for a branch or an eliminator.
+    // Supply the evaluator entries directly to stress the application spine.
+    let first: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], len, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 59,.. });
+    let last: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], first.next_len, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0,.. });
+    let pair: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        last.next_len,
+        |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: first.handle, c1: last.handle, .. }
+    );
+    let rec: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], pair.next_len, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 21, c1: 1,.. });
+    let prefix: |tw|::TermOpResult = build_const_apps(@mutable arena[..], rec.next_len, rec.handle, two_h, 12);
+    let full: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        prefix.next_len,
         |tw|::TermNode {
             tag: |tw|::TERM_APPLY,
-            c0: r_ctor_mid.handle,
-            c1: |lv|::U32_MAX,
+            c0: prefix.handle,
+            c1: r_ctor_last.handle,
             ..
         }
     );
-    require_true(invalid_field.status == |tw|::KERNEL_OK);
-    require_true(!|ind|::match_constructor(@arena[..], invalid_field.next_len, @ctors[..], rec, invalid_field.handle, @mutable out_fields[..]).matched);
-    // An invalid declared prefix cannot be clamped into a valid spine.
-    require_true(!|ind|::match_constructor(@arena[..], |lv|::U32_MAX, @ctors[..], rec, r_ctor_last.handle, @mutable out_fields[..]).matched);
-    require_true(!|ind|::unwind_app(@arena[..], |lv|::U32_MAX, ok_head_term, @mutable unw_args[..]).ok);
-    require_true(|ind|::contains_any_inductive_into(@arena[..], |lv|::U32_MAX, clean_root, 10, 1, @mutable seen[..], @mutable pending[..]));
-    let matched_ok: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec, r_ctor_last.handle, @mutable out_fields[..]);
-    require_true(matched_ok.matched && matched_ok.constructor_index == 3u32 && matched_ok.field_count == 60u64);
-    require_true(out_fields[0u64] == clean_root && out_fields[59u64] == dirty_root);
-
-    // Negative twin: 59-slot `out_fields` fails closed (`matched == false`).
-    mutable short_fields: [u32; 59] = zero_value::<[u32; 59]>();
-    let matched_short: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec, r_ctor_last.handle, @mutable short_fields[..]);
-    require_true(!matched_short.matched && matched_short.field_count == 0u64);
+    require_true(full.status == |tw|::KERNEL_OK);
+    mutable evaluated: [|tw|::SignatureEntry; 22];
+    evaluated[20] = |tw|::SignatureEntry {
+        rule: |tw|::Rule::Constructor {
+            branch: |rules|::Branch { owner: 10, params: 10, fields: 60, term: pair.handle }
+        },
+        ..
+    };
+    evaluated[21] = |tw|::SignatureEntry {
+        level_arity: 1,
+        rule: |tw|::Rule::Recursor {
+            eliminator: |rules|::Eliminator { owner: 10, prefix: 12, indices: 0 }
+        },
+        ..
+    };
+    mutable work: [|tw|::RemapFrame; 96];
+    mutable slots: [|rm|::RemapSlot; 96];
+    mutable lv_nodes: [|lv|::LevelNode; 1];
+    lv_nodes[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, .. };
+    mutable lv_n: u32 = 1;
+    mutable level_work: [|lv|::LevelVisit; 8];
+    let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable arena[..],
+        full.next_len,
+        @mutable lv_nodes[..],
+        @mutable lv_n,
+        @mutable level_work[..],
+        @evaluated[..],
+        full.handle,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable reduction_args[..71],
+        4096
+    );
+    require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    let reduced: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable arena[..],
+        full.next_len,
+        @mutable lv_nodes[..],
+        @mutable lv_n,
+        @mutable level_work[..],
+        @evaluated[..],
+        full.handle,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable reduction_args[..72],
+        4096
+    );
+    let h: u64 = reduced.handle as u64;
+    match reduced.status == |tw|::KERNEL_OK && h < arena.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(arena[h].tag == |tw|::TERM_PAIR && arena[h].c0 == clean_root && arena[h].c1 == dirty_root);
+        }
+    };
+    let bad: u64 = r_ctor_last.handle as u64;
+    transition bad < arena.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            arena[bad].c1 = full.next_len;
+            let refused: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                @mutable arena[..],
+                full.next_len,
+                @mutable lv_nodes[..],
+                @mutable lv_n,
+                @mutable level_work[..],
+                @evaluated[..],
+                full.handle,
+                |tw|::budget_default(),
+                @mutable slots[..],
+                @mutable work[..],
+                @mutable reduction_args[..72],
+                4096
+            );
+            require_true(refused.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+        }
+    }
 
     machine build_pi_chain_ind(
         terms: @mutable [|tw|::TermNode],
@@ -5993,6 +5870,8 @@ public machine test_weak_head_focus_and_rebuild()
         root: u32,
         steps: u32
     ) -> |tw|::TermOpResult {
+        mutable reduction_args: [u32; 0];
+
         mutable slots: [|rm|::RemapSlot; 3];
         mutable work: [|tw|::RemapFrame; 3];
         mutable whnf_levels: [|lv|::LevelNode; 0];
@@ -6010,6 +5889,7 @@ public machine test_weak_head_focus_and_rebuild()
             |tw|::Budget { remaining_steps: steps },
             @mutable slots[..],
             @mutable work[..],
+            @mutable reduction_args[..],
             256
         )
     }
@@ -6141,6 +6021,8 @@ public machine test_infer_instantiated_constant()
 public machine test_neutral_constant_universes()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable levels: [|lv|::LevelNode; 16];
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
     levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 1, .. };
@@ -6192,6 +6074,7 @@ public machine test_neutral_constant_universes()
         @mutable visits[..],
         @mutable slots[..],
         @mutable work[..],
+        @mutable reduction_args[..],
         256,
         @mutable level_visits[..],
         @mutable params[..]
@@ -6213,6 +6096,7 @@ public machine test_neutral_constant_universes()
         @mutable visits[..],
         @mutable slots[..],
         @mutable work[..],
+        @mutable reduction_args[..],
         256,
         @mutable level_visits[..],
         @mutable params[..]
@@ -6229,6 +6113,8 @@ public machine test_neutral_constant_universes()
 public machine test_unfold_instantiates_before_projection()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     mutable levels: [|lv|::LevelNode; 12];
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
     levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_SUCCESSOR, left: 0, .. };
@@ -6256,6 +6142,7 @@ public machine test_unfold_instantiates_before_projection()
         |tw|::budget_default(),
         @mutable slots[..],
         @mutable work[..],
+        @mutable reduction_args[..],
         128
     );
     require_true(bad.status == |tc|::TYPE_ERR_ARITY_MISMATCH && len == 3);
@@ -6270,6 +6157,7 @@ public machine test_unfold_instantiates_before_projection()
         |tw|::budget_default(),
         @mutable slots[..],
         @mutable work[..2],
+        @mutable reduction_args[..],
         128
     );
     require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && len == 3);
@@ -6284,6 +6172,7 @@ public machine test_unfold_instantiates_before_projection()
         |tw|::Budget { remaining_steps: 2 },
         @mutable slots[..],
         @mutable work[..],
+        @mutable reduction_args[..],
         128
     );
     require_true(result.status == |tc|::TYPE_OK && result.budget.remaining_steps == 0);
@@ -6293,6 +6182,8 @@ public machine test_unfold_instantiates_before_projection()
 public machine test_check_signature_through_universe_alias()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable reduction_args: [u32; 0];
+
     // A.{u} : Type u, T.{u} : Type (u+1) := Type u, a : T.{6} := A.{6}.
     mutable levels: [|lv|::LevelNode; 32];
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
@@ -6365,6 +6256,7 @@ public machine test_check_signature_through_universe_alias()
         @mutable visits[..],
         @mutable slots[..],
         @mutable work[..],
+        @mutable reduction_args[..],
         512,
         @mutable level_visits[..],
         @mutable params[..]
@@ -6393,6 +6285,7 @@ public machine test_check_signature_through_universe_alias()
         @mutable visits[..],
         @mutable slots[..],
         @mutable work[..],
+        @mutable reduction_args[..],
         512,
         @mutable level_visits[..],
         @mutable params[..]
@@ -6439,6 +6332,8 @@ public machine test_head_instantiation_and_uniform_parameters()
         levels: @mutable [|lv|::LevelNode],
         budget: @mutable |tw|::Budget
     ) -> |ind|::HeadCheckResult {
+        mutable reduction_args: [u32; 0];
+
         mutable len: u32 = 7;
         mutable level_len: u32 = 4;
         let counts: [|rules|::Member; 2] = [|rules|::Member { .. }, |rules|::Member { .. }];
@@ -6476,6 +6371,7 @@ public machine test_head_instantiation_and_uniform_parameters()
             @mutable params[..],
             @mutable slots[..],
             @mutable work[..],
+            @mutable reduction_args[..],
             128
         )
     }
