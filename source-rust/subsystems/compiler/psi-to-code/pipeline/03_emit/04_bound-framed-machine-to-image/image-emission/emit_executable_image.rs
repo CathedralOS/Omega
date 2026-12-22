@@ -578,16 +578,20 @@ fn emit_foreign_shared_library_image(
 }
 
 pub(super) fn macho_stack_size(artifact: &ObjectArtifact) -> Result<u64, Diagnostic> {
-    let frames = artifact
-        .hosted_entry
-        .as_ref()
-        .filter(|entry| {
-            matches!(
-                entry.context().backing,
-                physical_recipes::hosted_program::HostedStackBacking::Loader
-            )
-        })
-        .map_or(0, |entry| entry.context().demand.known_stack_bytes());
+    let frames = if let Some(dispatch) = &artifact.cohort_dispatch {
+        dispatch.max_known_stack_bytes
+    } else {
+        artifact
+            .hosted_entry
+            .as_ref()
+            .filter(|entry| {
+                matches!(
+                    entry.context().backing,
+                    physical_recipes::hosted_program::HostedStackBacking::Loader
+                )
+            })
+            .map_or(0, |entry| entry.context().demand.known_stack_bytes())
+    };
     let platform = artifact
         .profile
         .and_then(target::TargetProfile::macho_platform)
@@ -604,6 +608,16 @@ pub(super) fn macho_stack_size(artifact: &ObjectArtifact) -> Result<u64, Diagnos
 /// A hosted entry on the loader's stack gets a reserve that fits its
 /// checked frames; any other entry runs on its own stack.
 fn pe_stack_reserve(artifact: &ObjectArtifact) -> Result<u64, Diagnostic> {
+    if let Some(dispatch) = &artifact.cohort_dispatch {
+        return artifact
+            .target
+            .loader_stack_supply_bytes(dispatch.max_known_stack_bytes)
+            .ok_or_else(|| {
+                Diagnostic::error("hosted cohort entry: stack reserve overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            });
+    }
     let Some(entry) = artifact.hosted_entry.as_ref() else {
         return Ok(target::WINDOWS_LOADER_STACK_RESERVE_BYTES);
     };

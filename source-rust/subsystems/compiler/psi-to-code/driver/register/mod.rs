@@ -42,7 +42,7 @@ pub(super) fn produce(
     image_request: target::ExecutableImageEmissionRequest,
     components: image::components::Emission<'_>,
     observation: NativePipelineObservation,
-    cohort: Option<Cohort<'_, '_>>,
+    cohort: Option<Cohort<'_>>,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let clock = planning.clock;
     // Keep the canonical declarations available to the independent call
@@ -105,8 +105,8 @@ pub(super) fn produce(
         .with_behavior_exclusion_receipt(realization.admitted.behavior_exclusion_receipt.clone()),
         components.products,
     );
-    if let Some((cohort_entries, on_image)) = cohort {
-        let (image, hosted_entries) = image::prepare_cohort_program_image(
+    if let Some(cohort_entries) = cohort {
+        let (image, cohort_dispatch) = image::prepare_cohort_program_image(
             realization,
             planning,
             image_request,
@@ -115,17 +115,17 @@ pub(super) fn produce(
         )?;
         observation.enter(NativePipelineStage::ImageEmission);
         let emit_start = std::env::var_os("OMEGA_TEST_TIMINGS").map(|_| std::time::Instant::now());
-        let entry_count = hosted_entries.len();
-        let (terminal, runtime) = archive.publish_cohort(image, hosted_entries, on_image)?;
+        let entry_count = cohort_dispatch.entries.len();
+        let emitted = archive.publish_cohort(image, cohort_dispatch)?;
         if let Some(started) = emit_start {
             eprintln!(
-                "OMEGA_TEST_TIMINGS cohort_emit_images count={} elapsed={:.3}s",
+                "OMEGA_TEST_TIMINGS cohort_emit_images count=1 entries={} elapsed={:.3}s",
                 entry_count,
                 started.elapsed().as_secs_f64()
             );
         }
         observation.complete();
-        return Ok(Produced::Cohort(terminal, runtime));
+        return Ok(Produced::Cohort(emitted));
     }
     let (image, stage_inputs) =
         image::prepare_program_image(realization, planning, image_request, &observation)?;

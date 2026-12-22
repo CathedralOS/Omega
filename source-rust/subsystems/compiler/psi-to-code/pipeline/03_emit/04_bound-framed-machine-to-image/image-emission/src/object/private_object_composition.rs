@@ -920,6 +920,7 @@ fn matches_composed_artifact(
         windows_internet,
         projected,
         hosted_entry: _,
+        cohort_dispatch: _,
         physical_entry: _,
         retained_entry_storage,
         fragment_replay,
@@ -947,6 +948,7 @@ fn matches_composed_artifact(
     } = actual;
 
     expected.hosted_entry.is_none()
+        && expected.cohort_dispatch.is_none()
         && *expected_physical_entry == expected.physical_entry
         && *psi == expected.psi
         && *target == expected.target
@@ -999,7 +1001,14 @@ pub(crate) fn validate_composition(artifact: &ObjectArtifact) -> Result<(), Erro
             inbound_ordinals: private.inbound_ordinals.clone(),
         });
     }
-    let expected = compose_private_function_objects(source.as_ref().clone(), &inputs)?;
+    let mut expected = compose_private_function_objects(source.as_ref().clone(), &inputs)?;
+    if let Some(dispatch) = &artifact.cohort_dispatch
+        && let Some(windows_imports) = &dispatch.windows_imports
+    {
+        Arc::make_mut(&mut expected.imports)
+            .join(windows_imports)
+            .map_err(Error::Mismatch)?;
+    }
     if !matches_composed_artifact(artifact, &expected, &source.physical_entry) {
         return Err(Error::Mismatch(
             "private object composition differs from its artifact-local sources",

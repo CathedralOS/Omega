@@ -344,30 +344,19 @@ impl PlannedTest {
             let (program, entries) =
                 compile_test_program(stage, &cohort, assumptions, &roots, preparation.timings)?;
             preparation.stats.cohort_source_to_psi += started.elapsed();
-            let mut natives: Vec<_> = (0..entries.len()).map(|_| None).collect();
             let started = Instant::now();
             let mut layouts = None;
             let invalid = |reason: &str| vec![Diagnostic::error(reason.to_owned())];
-            let (bindings, retained) = if compile_native {
-                let retained = compiler::compile_native_cohort(
-                    program,
-                    &entries,
-                    preparation.timings,
-                    |index, product| {
-                        if run_psi && layouts.is_none() {
-                            layouts = Some(super::psi::prepare_layouts(&product, target));
-                        }
-                        natives[index] = Some(super::native::stage(product, Some(entries[index])));
-                        Ok(())
-                    },
-                )?;
-                if natives.iter().any(Option::is_none) {
-                    return Err(invalid("missing native cohort image"));
+            let (bindings, retained, natives) = if compile_native {
+                let product =
+                    compiler::compile_native_cohort(program, &entries, preparation.timings)?;
+                if run_psi {
+                    layouts = Some(super::psi::prepare_layouts(&product, target));
                 }
-                (
-                    bindings::describe_retained(&retained).map_err(invalid)?,
-                    Some(retained),
-                )
+                let bindings = bindings::describe(&product).map_err(invalid)?;
+                let retained = product.retain_psi_program();
+                let staged = super::native::stage_cohort(product, &entries);
+                (bindings, retained, staged)
             } else {
                 let report =
                     compiler::compile_runtime_cohort(program, &entries, preparation.timings)?;
@@ -375,6 +364,7 @@ impl PlannedTest {
                 (
                     bindings::describe(&report).map_err(invalid)?,
                     report.into_retained_psi_program(),
+                    (0..entries.len()).map(|_| None).collect(),
                 )
             };
             preparation.stats.cohort_native_compile += started.elapsed();

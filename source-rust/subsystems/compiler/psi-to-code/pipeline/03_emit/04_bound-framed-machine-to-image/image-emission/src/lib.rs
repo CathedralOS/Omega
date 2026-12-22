@@ -122,10 +122,13 @@ pub(crate) use object_artifact::{
 
 pub use function_fragments::prepare_object_for_image;
 
+#[path = "entries/hosted/hosted_cohort.rs"]
+mod hosted_cohort;
 #[path = "entries/hosted/hosted_loader.rs"]
 mod hosted_loader;
 #[path = "entries/hosted/hosted_program.rs"]
 mod hosted_program;
+pub use hosted_cohort::{HostedCohortDispatch, bind_hosted_cohort_dispatch};
 pub use hosted_program::{EncodedHostedProgramEntry, bind_hosted_program_entry};
 pub use image::dynamic_elf::{RequestedDynamicElfImage, validate_requested_dynamic_elf_image};
 pub use image::final_image_validation::native_code_layouts::{

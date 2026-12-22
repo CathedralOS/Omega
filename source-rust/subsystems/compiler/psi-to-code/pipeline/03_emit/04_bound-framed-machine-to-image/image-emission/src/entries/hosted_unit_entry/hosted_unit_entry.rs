@@ -42,6 +42,7 @@ pub(crate) enum EntrySurface {
     WindowsArm64Unit,
     LinuxUnit,
     LinuxArm64Unit,
+    HostedCohort,
 }
 
 impl EntrySurface {
@@ -107,8 +108,8 @@ pub(crate) fn prepared_parts<'a>(
 pub(crate) struct UnitEntryForm {
     pub(crate) name: &'static str,
     pub(crate) surface: EntrySurface,
-    header_check: fn(&image::EmittedImageOutput, usize, &[u8]) -> bool,
-    header_error: &'static str,
+    pub(crate) header_check: fn(&image::EmittedImageOutput, usize, &[u8]) -> bool,
+    pub(crate) header_error: &'static str,
 }
 
 pub(crate) fn unit_entry_form(target: target::NativeTarget) -> Option<UnitEntryForm> {
@@ -204,6 +205,9 @@ pub(crate) fn prepare(
     )?;
     if artifact.physical_entry_binding().is_some() {
         return crate::entries::physical_entry::prepare(artifact).map(Some);
+    }
+    if artifact.cohort_dispatch.is_some() {
+        return crate::hosted_cohort::prepare(artifact);
     }
     crate::hosted_program::prepare(artifact)
 }

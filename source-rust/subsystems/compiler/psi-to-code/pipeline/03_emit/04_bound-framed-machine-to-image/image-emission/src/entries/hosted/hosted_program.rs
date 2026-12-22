@@ -16,6 +16,9 @@ impl crate::ObjectArtifact {
     /// Additional virtual address space reserved at process entry, including
     /// the guard. Read the selected backing so launchers never recompute WCSU.
     pub fn entry_stack_mapping_bytes(&self) -> u64 {
+        if let Some(dispatch) = &self.cohort_dispatch {
+            return dispatch.linux_stack_mapping_bytes();
+        }
         use physical_recipes::hosted_program::HostedStackBacking;
         match self
             .hosted_entry
@@ -36,6 +39,7 @@ pub fn bind_hosted_program_entry(
     encoded: EncodedHostedProgramEntry,
 ) -> Result<(), Diagnostic> {
     if artifact.hosted_entry.is_some()
+        || artifact.cohort_dispatch.is_some()
         || artifact.physical_entry.is_some()
         || artifact.psi != encoded.context().demand.psi()
         || artifact.entry != encoded.context().demand.entry()

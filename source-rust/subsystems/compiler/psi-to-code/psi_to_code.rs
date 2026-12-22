@@ -40,6 +40,7 @@ pub use driver::inputs::published_application::{
     prepare_source_cohort_program_with_timings, review_source_providers,
 };
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
+pub const COHORT_ENTRY_ENV_KEY: &str = machine_code::hosted_entry::COHORT_ENTRY_ENV_KEY;
 pub use native_artifact::AdmittedRuntimeProgram;
 pub use provider_admission::ExecutionEngine;
 pub use provider_realization::{
@@ -167,20 +168,10 @@ impl NativeProgram {
         cohort_entries: &[semantic_vocabulary::MachineId],
         entry_memory: &[PrivateEntryRamInitialization],
         timings: &mut artifacts::compile_timings::CompileTimings,
-        mut on_image: impl FnMut(
-            usize,
-            native_artifact::FinishedNativeImage,
-        ) -> Result<(), Vec<Diagnostic>>,
-    ) -> Result<
-        (
-            std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-            Option<native_artifact::TerminalRuntimeProvisions>,
-        ),
-        Vec<Diagnostic>,
-    > {
+    ) -> Result<native_artifact::FinishedNativeImage, Vec<Diagnostic>> {
         let clock = driver::observations::NativeTimings::for_request(timings);
         let result = self.finish(entry_memory, &mut Vec::new(), false, |terminal, request| {
-            driver::compile_cohort(&terminal, request, cohort_entries, &clock, &mut on_image)
+            driver::compile_cohort(&terminal, request, cohort_entries, &clock)
         });
         clock.report(timings);
         result

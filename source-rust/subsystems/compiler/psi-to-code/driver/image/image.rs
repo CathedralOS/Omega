@@ -103,10 +103,7 @@ pub(super) fn prepare_cohort_program_image(
 ) -> Result<
     (
         native_artifact::CohortImageInput,
-        Vec<(
-            semantic_vocabulary::MachineId,
-            Option<image_emission::EncodedHostedProgramEntry>,
-        )>,
+        image_emission::HostedCohortDispatch,
     ),
     Vec<Diagnostic>,
 > {
@@ -151,7 +148,7 @@ pub(super) fn prepare_cohort_program_image(
             image: image_request,
             elf_interpreter: planning.proposal.application().elf_interpreter.clone(),
         },
-        emitted.hosted_entries,
+        emitted.cohort_dispatch,
     ))
 }
 

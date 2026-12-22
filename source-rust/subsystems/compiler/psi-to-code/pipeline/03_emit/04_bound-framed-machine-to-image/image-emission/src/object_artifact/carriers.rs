@@ -21,8 +21,9 @@ pub struct ObjectArtifact {
     pub(crate) imports: std::sync::Arc<machine_code::import_code::EncodedImportProgram>,
     pub(crate) windows_internet: Option<std::sync::Arc<machine_code::WindowsInternetProviderCode>>,
     pub(crate) projected: crate::function_fragments::ProjectedObject,
-    pub(crate) hosted_entry: Option<crate::hosted_program::EncodedHostedProgramEntry>, // Mutually exclusive with `physical_entry`.
-    pub(crate) physical_entry: Option<crate::PhysicalEntryBinding>, // Mutually exclusive with `hosted_entry`.
+    pub(crate) hosted_entry: Option<crate::hosted_program::EncodedHostedProgramEntry>, // Mutually exclusive with `physical_entry` and `cohort_dispatch`.
+    pub(crate) cohort_dispatch: Option<crate::hosted_cohort::HostedCohortDispatch>, // Mutually exclusive with `hosted_entry` and `physical_entry`.
+    pub(crate) physical_entry: Option<crate::PhysicalEntryBinding>, // Mutually exclusive with `hosted_entry` and `cohort_dispatch`.
     pub(crate) retained_entry_storage: ObjectSymbolHandle, // Invalid handle unless the body uses shared image-residence storage.
     pub(crate) fragment_replay: Option<crate::function_fragments::replay::FragmentReplay>,
     pub(crate) composition_source: Option<std::sync::Arc<ObjectArtifact>>, // Pre-composition root snapshot when `private_functions` were linked with retention.
@@ -83,7 +84,14 @@ impl ObjectArtifact {
     }
 
     pub(crate) fn has_free_unit_entry(&self) -> Result<bool, diagnostics::Diagnostic> {
-        let (function, _) = self.entry_facts()?;
+        self.is_free_unit_machine(self.entry)
+    }
+
+    pub(crate) fn is_free_unit_machine(
+        &self,
+        machine: MachineId,
+    ) -> Result<bool, diagnostics::Diagnostic> {
+        let (function, _) = self.machine_entry_facts(machine)?;
         Ok(matches!(
             function.result,
             operation_operands::values::AbstractFunctionResult::Unit
@@ -108,21 +116,34 @@ impl ObjectArtifact {
         ),
         diagnostics::Diagnostic,
     > {
+        self.machine_entry_facts(self.entry)
+    }
+
+    fn machine_entry_facts(
+        &self,
+        machine: MachineId,
+    ) -> Result<
+        (
+            &target_vocabulary::publication::EmissionFunctionFacts,
+            &target_vocabulary::LegalizedFunctionAbi,
+        ),
+        diagnostics::Diagnostic,
+    > {
         let absent = || {
             diagnostics::Diagnostic::error("entry has no current function or calling contract")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
         };
         let functions = &self.emission_facts().program.functions;
-        let function = usize::try_from(self.entry.get().saturating_sub(1))
+        let function = usize::try_from(machine.get().saturating_sub(1))
             .ok()
             .and_then(|index| functions.get(index))
-            .filter(|row| row.machine == self.entry)
-            .or_else(|| functions.iter().find(|row| row.machine == self.entry))
+            .filter(|row| row.machine == machine)
+            .or_else(|| functions.iter().find(|row| row.machine == machine))
             .ok_or_else(absent)?;
         let abi = self
             .physical_facts()
             .contracts
-            .function_abi(self.entry)
+            .function_abi(machine)
             .ok_or_else(absent)?;
         Ok((function, abi))
     }
@@ -283,6 +304,7 @@ impl ObjectArtifact {
         };
         if self.physical_entry.is_some()
             || self.hosted_entry.is_some()
+            || self.cohort_dispatch.is_some()
             || self.function_on_machine(entry).is_none()
         {
             return Err(invalid(
