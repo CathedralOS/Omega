@@ -16,6 +16,7 @@ machine find_service_by_id_top(
     ensures result <= input.service_count
     terminates by input.service_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.service_count && input.services[target -1u64].id == target -> target -1u64,
         idx == input.service_count -> input.service_count,
         target != 0u64 && input.services[idx].id == target -> idx,
         _ -> find_service_by_id_top(input, target, idx + 1u64)
@@ -46,6 +47,7 @@ machine find_structural_type_slot_top(
     ensures result <= input.structural_type_count
     terminates by input.structural_type_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.structural_type_count && input.structural_types[target -1u64].id == target -> target -1u64,
         idx == input.structural_type_count -> input.structural_type_count,
         target != 0u64 && input.structural_types[idx].id == target -> idx,
         _ -> find_structural_type_slot_top(input, target, idx + 1u64)
@@ -61,6 +63,7 @@ machine find_structural_case_slot_top(
     ensures result <= input.structural_case_count
     terminates by input.structural_case_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.structural_case_count && input.structural_cases[target -1u64].id == target -> target -1u64,
         idx == input.structural_case_count -> input.structural_case_count,
         target != 0u64 && input.structural_cases[idx].id == target -> idx,
         _ -> find_structural_case_slot_top(input, target, idx + 1u64)
@@ -76,6 +79,7 @@ machine find_domain_by_id_top(
     ensures result <= input.structural_domain_count
     terminates by input.structural_domain_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.structural_domain_count && input.structural_domains[target -1u64].id == target -> target -1u64,
         idx == input.structural_domain_count -> input.structural_domain_count,
         target != 0u64 && input.structural_domains[idx].id == target -> idx,
         _ -> find_domain_by_id_top(input, target, idx + 1u64)
@@ -91,13 +95,14 @@ machine find_boundary_by_id_top(
     ensures result <= input.boundary_machine_count
     terminates by input.boundary_machine_count - idx {
     transition {
+        idx == 0u64 && target > 0u64 && target <= input.boundary_machine_count && input.boundary_machines[target -1u64].id == target -> target -1u64,
         idx == input.boundary_machine_count -> input.boundary_machine_count,
         target != 0u64 && input.boundary_machines[idx].id == target -> idx,
         _ -> find_boundary_by_id_top(input, target, idx + 1u64)
     }
 }
 
-machine find_machine_block_by_id_top(
+machine find_machine_block_by_id_scan(
     input: @|canon|::CanonicalPublishInput,
     first_block: u64,
     block_count: u64,
@@ -114,7 +119,33 @@ machine find_machine_block_by_id_top(
     transition {
         idx == block_count -> block_count,
         target_id != 0u64 && input.blocks.rows[first_block + idx].id == target_id -> idx,
-        _ -> find_machine_block_by_id_top(input, first_block, block_count, target_id, idx + 1u64)
+        _ -> find_machine_block_by_id_scan(input, first_block, block_count, target_id, idx + 1u64)
+    }
+}
+
+machine find_machine_block_by_id_top(
+    input: @|canon|::CanonicalPublishInput,
+    first_block: u64,
+    block_count: u64,
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= block_count, first_block <= input.
+    blocks.count, block_count <= input.
+    blocks.count - first_block
+    requires input.
+    blocks.count <= |scalar|::MAX_BLOCKS
+    ensures result <= block_count {
+    transition idx == 0u64 && target_id > 0u64 && target_id <= block_count {
+        true -> {
+            let slot: u64 = target_id - 1u64;
+            let row_idx: u64 = first_block + slot;
+            match row_idx < input.blocks.rows.length && input.blocks.rows[row_idx].id == target_id {
+                true -> slot,
+                false -> find_machine_block_by_id_scan(input, first_block, block_count, target_id, 0u64)
+            }
+        },
+        false -> find_machine_block_by_id_scan(input, first_block, block_count, target_id, idx)
     }
 }
 

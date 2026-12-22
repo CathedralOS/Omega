@@ -177,6 +177,8 @@ machine find_machine_index_by_id(
     requires index <= input.machine_count
     terminates by input.machine_count - index {
     transition {
+        index == 0u64 && target_id > 0u64 && target_id <= input.machine_count && target_id <= |canon|::CANONICAL_MAX_MACHINES && input.machines[target_id - 1u64].id == target_id ->
+            target_id - 1u64,
         index == input.machine_count || index >= |canon|::CANONICAL_MAX_MACHINES -> |canon|::CANONICAL_MAX_MACHINES,
         input.machines[index].id == target_id -> index,
         _ -> find_machine_index_by_id(input, target_id, index + 1u64)
@@ -187,10 +189,7 @@ machine lookup_machine_index_fast(
     input: @|canon|::CanonicalPublishInput,
     target_id: u64
 ) -> u64 {
-    match target_id > 0u64 && target_id <= input.machine_count && target_id <= |canon|::CANONICAL_MAX_MACHINES && input.machines[target_id - 1u64].id == target_id {
-        true -> target_id - 1u64,
-        false -> find_machine_index_by_id(input, target_id, 0u64)
-    }
+    find_machine_index_by_id(input, target_id, 0u64)
 }
 
 machine clear_bfs_visited_prefix(
@@ -543,16 +542,14 @@ machine eval_block_ops_intervals(
                         },
                         op.kind == |scalar|::SCALAR_CALL -> {
                             let callee_idx: u64 = find_machine_index_by_id(input, op.callee, 0u64);
-                            match callee_idx < input.machine_count && callee_idx < |canon|::CANONICAL_MAX_MACHINES && !call_graph_reaches_machine(
-                                    input,
-                                    scratch,
-                                    callee_idx,
-                                    m_idx
-                                ) {
+                            match callee_idx < input.machine_count && callee_idx < |canon|::CANONICAL_MAX_MACHINES {
                                 false -> full,
                                 true -> {
                                     let callee: |canon|::PublishedMachineSpec = input.machines[callee_idx];
-                                    match callee.param_count == op.argument_count && |scalar|::same_type(callee.result.scalar_type, res_ty) && call_args_satisfy_callee_requires(
+                                    match callee.contract_ensure_count > 0u32 && callee.param_count == op.argument_count && |scalar|::same_type(
+                                            callee.result.scalar_type,
+                                            res_ty
+                                        ) && call_args_satisfy_callee_requires(
                                             input,
                                             spec,
                                             callee,
@@ -561,7 +558,7 @@ machine eval_block_ops_intervals(
                                             env,
                                             callee.contract_require_count as u64,
                                             0u64
-                                        ) {
+                                        ) && !call_graph_reaches_machine(input, scratch, callee_idx, m_idx) {
                                         true -> apply_callee_ensures_to_result(input, callee, full, callee.contract_ensure_count as u64, 0u64),
                                         false -> full
                                     }
