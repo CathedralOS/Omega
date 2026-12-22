@@ -1,0 +1,9 @@
+public data Token [linear, erased] {}
+public domain Token::Issued requires false;
+
+public data Ticket [linear] {
+    proof [erased]: Token in Token::Issued;
+    key: u64;
+}
+
+machine main() -> u8 { 42 }
