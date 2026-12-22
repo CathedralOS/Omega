@@ -883,7 +883,13 @@ machine OmegaScalarCompiler::prove_word_place(
     machine demorgan_ceiling() {
         transition self.prove_place_demorgan_word_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth) {
             1 -> 1
-            _ -> self.prove_sat_sub_match_word_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth)
+            _ -> sat_sub_ceiling()
+        }
+    }
+    machine sat_sub_ceiling() {
+        transition self.prove_sat_sub_match_word_ceiling(source, state_index, before, root, offset, maximum, cap_high, guard, truth) {
+            1 -> 1
+            _ -> self.prove_bool_split_word_ceiling(source, state_index, before, root, offset, field, kind, maximum, cap_high)
         }
     }
     machine bound(index: i32, row: OmegaEntryBound) {
@@ -4775,6 +4781,145 @@ machine OmegaScalarCompiler::enclosing_trans_word_ceiling(
 // and one side is known true (resp. false) from active/operand/enclosing guards,
 // then the other side's negation (resp. affirmation) holds and may prove
 // `place(root, offset) < hi` (or `<= hi`) where `hi` fits in `(maximum, cap_high)`.
+// Exhaustive one-level case split over a pure, stable bool8 predicate found
+// as a leading operand of an active negated conjunction or positive disjunction.
+// Proves `place(root, offset) <= (maximum, cap_high)` when both `flag == 0` and
+// `flag == 1` independently satisfy `prove_word_place` under all live facts.
+machine OmegaScalarCompiler::prove_bool_split_word_ceiling(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, offset: i32, field: i32, kind: i32, maximum: i32, cap_high: i32
+) -> i32 {
+    transition (self.derived_order_depth < 1) && (self.operand_fact_count < 511) &&
+        ((self.value_guard.condition >= 0) || (self.operand_fact_count > self.first_operand_fact)) {
+        true -> fact_step(self.operand_fact_count, self.value_guard.condition, self.value_guard.truth)
+        _ -> 0
+    }
+    // `next_idx == operand_fact_count` tests value_guard first; smaller values scan operand_facts downward.
+    machine fact_step(next_idx: i32, cond: i32, truth: i32) {
+        transition (cond >= 0) && (self.pure_value(cond) == 1) {
+            true -> unwrap_not(next_idx, cond, truth, 4)
+            _ -> advance_fact(next_idx)
+        }
+    }
+    machine advance_fact(next_idx: i32) {
+        transition next_idx > self.first_operand_fact {
+            true -> load_fact(next_idx - 1, self.operand_facts[next_idx - 1])
+            _ -> 0
+        }
+    }
+    machine load_fact(next_idx: i32, fact: OmegaBranchFact) {
+        transition true { true -> fact_step(next_idx, fact.condition, fact.truth) }
+    }
+    machine unwrap_not(next_idx: i32, expr: i32, truth: i32, budget: i32) {
+        transition (expr >= 0) && (budget > 0) {
+            true -> expr_kind(next_idx, expr, truth, budget)
+            _ -> advance_fact(next_idx)
+        }
+    }
+    machine expr_kind(next_idx: i32, expr: i32, truth: i32, budget: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::LogicalNot -> unwrap_not(next_idx, self.value_payloads[expr], 1 - truth, budget - 1)
+            OmegaCheckedValueKind::BooleanBinary -> expr_bin(next_idx, self.parser.binary_expressions[self.value_payloads[expr]], truth)
+            _ -> advance_fact(next_idx)
+        }
+    }
+    machine expr_bin(next_idx: i32, brow: OmegaBinaryExpressionSyntax, truth: i32) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And -> and_check(next_idx, brow, truth)
+            OmegaBinaryOperatorKind::Or -> or_check(next_idx, brow, truth)
+            _ -> advance_fact(next_idx)
+        }
+    }
+    machine and_check(next_idx: i32, brow: OmegaBinaryExpressionSyntax, truth: i32) {
+        transition truth {
+            0 -> try_flag(next_idx, brow.left, brow.right, 0, 4)
+            _ -> advance_fact(next_idx)
+        }
+    }
+    machine or_check(next_idx: i32, brow: OmegaBinaryExpressionSyntax, truth: i32) {
+        transition truth {
+            1 -> try_flag(next_idx, brow.left, brow.right, 0, 4)
+            _ -> advance_fact(next_idx)
+        }
+    }
+    machine try_flag(next_idx: i32, cand: i32, alt: i32, tried_alt: i32, budget: i32) {
+        transition (cand >= 0) && (budget > 0) {
+            true -> flag_kind(next_idx, cand, alt, tried_alt, budget)
+            _ -> next_cand(next_idx, alt, tried_alt)
+        }
+    }
+    machine next_cand(next_idx: i32, alt: i32, tried_alt: i32) {
+        transition tried_alt {
+            0 -> try_flag(next_idx, alt, -1, 1, 4)
+            _ -> advance_fact(next_idx)
+        }
+    }
+    machine flag_kind(next_idx: i32, cand: i32, alt: i32, tried_alt: i32, budget: i32) {
+        transition self.value_kinds[cand] {
+            OmegaCheckedValueKind::LogicalNot -> try_flag(next_idx, self.value_payloads[cand], alt, tried_alt, budget - 1)
+            OmegaCheckedValueKind::Place -> flag_check(next_idx, cand, alt, tried_alt)
+            _ -> next_cand(next_idx, alt, tried_alt)
+        }
+    }
+    machine flag_check(next_idx: i32, flag: i32, alt: i32, tried_alt: i32) {
+        transition (self.cell_types[294912 + flag] == 1) &&
+            (self.pure_value(flag) == 1) &&
+            (self.stable_predicate(state_index, flag) == 1) {
+            true -> split_on(next_idx, flag, alt, tried_alt, self.value_guard, self.first_operand_fact, self.operand_fact_count)
+            _ -> next_cand(next_idx, alt, tried_alt)
+        }
+    }
+    machine split_on(next_idx: i32, flag: i32, alt: i32, tried_alt: i32,
+        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32) {
+        transition saved_guard.condition >= 0 {
+            true -> split_push(next_idx, flag, alt, tried_alt, saved_guard, saved_first, saved_count)
+            _ -> split_run(next_idx, flag, alt, tried_alt, saved_guard, saved_first, saved_count)
+        }
+    }
+    machine split_push(next_idx: i32, flag: i32, alt: i32, tried_alt: i32,
+        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32) {
+        self.operand_facts[saved_count] = saved_guard;
+        self.operand_fact_count = saved_count + 1;
+        transition true { true -> split_run(next_idx, flag, alt, tried_alt, saved_guard, saved_first, saved_count) }
+    }
+    machine split_run(next_idx: i32, flag: i32, alt: i32, tried_alt: i32,
+        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        self.value_guard.condition = flag;
+        self.value_guard.truth = 0;
+        let ok0: i32 = self.prove_word_place(source, state_index, before, root, offset, field, kind, maximum, cap_high, flag, 0);
+        transition ok0 {
+            1 -> split_one(next_idx, flag, alt, tried_alt, saved_guard, saved_first, saved_count)
+            _ -> split_retry(next_idx, alt, tried_alt, saved_guard, saved_first, saved_count)
+        }
+    }
+    machine split_one(next_idx: i32, flag: i32, alt: i32, tried_alt: i32,
+        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32) {
+        self.value_guard.condition = flag;
+        self.value_guard.truth = 1;
+        let ok1: i32 = self.prove_word_place(source, state_index, before, root, offset, field, kind, maximum, cap_high, flag, 1);
+        transition ok1 {
+            1 -> split_win(saved_guard, saved_first, saved_count)
+            _ -> split_retry(next_idx, alt, tried_alt, saved_guard, saved_first, saved_count)
+        }
+    }
+    machine split_win(saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32) {
+        self.value_guard = saved_guard;
+        self.first_operand_fact = saved_first;
+        self.operand_fact_count = saved_count;
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return 1;
+    }
+    machine split_retry(next_idx: i32, alt: i32, tried_alt: i32,
+        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32) {
+        self.value_guard = saved_guard;
+        self.first_operand_fact = saved_first;
+        self.operand_fact_count = saved_count;
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition true { true -> next_cand(next_idx, alt, tried_alt) }
+    }
+}
+
 machine OmegaScalarCompiler::prove_place_demorgan_word_ceiling(
     @mutable self, source: @[u8], state_index: i32, before: i32, root: i32, offset: i32,
     maximum: i32, cap_high: i32, guard: i32, truth: i32
