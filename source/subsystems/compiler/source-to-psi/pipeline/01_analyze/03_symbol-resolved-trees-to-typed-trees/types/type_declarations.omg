@@ -1797,7 +1797,7 @@ machine scalar_alias_target(
         definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> 0,
         definition.authored_expansion.arena_index != definition.expansion.arena_index || definition.authored_expansion.generation != definition.expansion.generation ->
             0,
-        ty != |tside|::TYPE_BOOL && |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> 0,
+        !|tside|::is_boolean_type(@typed.pool, ty) && |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> 0,
         id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> 0,
         _ -> {
             let target: u32 = resolved.type_syms[id - 1];

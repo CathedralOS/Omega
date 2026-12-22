@@ -1111,6 +1111,31 @@ machine bump_symbol_epoch(
     };
 }
 
+// Follow only names resolved on the declaring page. A constrained alias
+// can share a carrier with its expansion without naming the same subject.
+// A chain longer than the symbol table must repeat a declaration.
+public machine named_declaration(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    follow(resolved, symbol, resolved.symbol_count)
+
+    machine follow(
+        resolved: @ResolvedSyntaxSideTable,
+        symbol: u32,
+        remaining: u32
+    ) -> u32
+        terminates by remaining {
+        let id: u64 = symbol as u64;
+        transition {
+            remaining == 0 || id == 0 || symbol > resolved.symbol_count || id > resolved.symbol_kind.length -> SYMBOL_NONE,
+            resolved.symbol_kind[id - 1] != KIND_TYPE_ALIAS -> symbol,
+            id > resolved.alias_targets.length -> SYMBOL_NONE,
+            _ -> follow(resolved, resolved.alias_targets[id - 1].named_symbol, remaining - 1)
+        }
+    }
+}
+
 public machine child_list_ready(
     resolved: @ResolvedSyntaxSideTable
 ) -> bool8 {

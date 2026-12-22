@@ -19,28 +19,6 @@ machine has_kind(
     id > 0 && symbol <= table.symbol_count && id <= |symbols|::MAX_SYMBOLS && table.symbol_kind[id - 1] == kind
 }
 
-// Follow only exact declaration edges. A constrained alias can share a
-// carrier type with its expansion without naming the same subject.
-machine subject_declaration(
-    table: @|symbols|::ResolvedSyntaxSideTable,
-    symbol: u32
-) -> u32 {
-    follow(table, symbol, |symbols|::MAX_WALK_DEPTH)
-
-    machine follow(
-        table: @|symbols|::ResolvedSyntaxSideTable,
-        symbol: u32,
-        remaining: u64
-    ) -> u32
-        terminates by remaining {
-        transition {
-            !has_kind(table, symbol, |symbols|::KIND_TYPE_ALIAS) -> symbol,
-            remaining == 0 || symbol == 0 || (symbol as u64) > table.alias_targets.length -> 0,
-            _ -> follow(table, table.alias_targets[(symbol - 1) as u64].named_symbol, remaining - 1)
-        }
-    }
-}
-
 // Resolve each subject under its own declaration. Positions are one-based.
 // A fixed subject has no provider parameter to substitute.
 data Requirement [copy] {
@@ -80,7 +58,7 @@ machine requirement(
                     Requirement {
                         position: |symbols|::type_parameter_position(table, owner, bound.subject_name),
                         provider_position: |symbols|::type_parameter_position(table, provider, actual.subject_name),
-                        subject: subject_declaration(table, |symbols|::lookup_lexical(table, provider, actual.subject_name, |symbols|::NS_TYPE)),
+                        subject: |symbols|::named_declaration(table, |symbols|::lookup_lexical(table, provider, actual.subject_name, |symbols|::NS_TYPE)),
                         selected: bound.selected_trait,
                         unindexed: false
                     }
@@ -149,7 +127,7 @@ machine subject_at(
     transition {
         first == 0 || inputs.start.generation != tables.text.sources[0].generation || position == 0 || position > inputs.count -> 0,
         slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> 0,
-        _ -> subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[slot]))
+        _ -> |symbols|::named_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[slot]))
     }
 }
 
@@ -307,8 +285,8 @@ public machine prepare(
         arguments.start.generation != tables.text.sources[0].generation -> {},
         first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> {},
         arguments.count == 1 && has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && id > 0 && id <= resolved.alias_targets.length && resolved.alias_targets[id - 1].fixed_subject != 0 -> {
-            let fixed: u32 = subject_declaration(resolved, resolved.alias_targets[id - 1].fixed_subject);
-            let subject: u32 = subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[first - 1]));
+            let fixed: u32 = |symbols|::named_declaration(resolved, resolved.alias_targets[id - 1].fixed_subject);
+            let subject: u32 = |symbols|::named_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[first - 1]));
             match subject != fixed && closed_declaration(resolved, fixed, typed) && closed_declaration(resolved, subject, typed) {
                 true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, fixed, subject),
                 false -> {}
@@ -473,7 +451,7 @@ public machine closed_subject(
     argument: |spans|::PageHandle,
     typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
-    let symbol: u32 = subject_declaration(resolved, named_symbol(tables, resolved, argument));
+    let symbol: u32 = |symbols|::named_declaration(resolved, named_symbol(tables, resolved, argument));
     let ty: u32 = closed_record(resolved, symbol, typed);
     let at: u64 = argument.arena_index as u64;
     transition at > 0 && at <= typed.type_ref_types.length && typed.type_ref_types[at - 1] == ty {
