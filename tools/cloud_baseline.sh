@@ -53,7 +53,7 @@ fi
 # Install outside PATH shared by other checkouts. The installer verifies its
 # recipe-keyed cache before copying the executable, including on repeat runs.
 bin="$(git rev-parse --absolute-git-dir)/omega-bin"
-bash tools/xtask/bootstrap-mbx.sh --install-dir "$bin" >&2
+bash tools/xtask/mbx/bootstrap-mbx.sh --install-dir "$bin" >&2
 export PATH="$bin:$PATH"
 expected=$(tr -d '[:space:]' < tools/mbx-version)
 actual=$(mbx --version)

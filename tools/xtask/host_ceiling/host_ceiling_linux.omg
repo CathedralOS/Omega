@@ -2,9 +2,9 @@
 // `/proc/self/stat`, and `{system}/cpu_topology`).
 // Mirrors `tools/xtask/src/host_ceiling.rs` (`mod platform` on Linux).
 
-use bytes.omg;
-use filesystem_helpers.omg as fs_helpers;
-use host_ceiling.omg;
+use foundation/bytes.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use host_ceiling/host_ceiling.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as topology;

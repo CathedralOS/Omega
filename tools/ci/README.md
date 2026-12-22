@@ -18,7 +18,7 @@ fixtures for retired selectors.
 when started by hand (Actions, Branch cleanup, Run workflow) and by default
 only reports. Uncheck `dry_run` to delete. It exists because cloud agent
 sessions cannot delete refs. `./target/release/xtask branch-cleanup`
-(`tools/xtask/branch_cleanup.omg`) holds the rules: it
+(`tools/xtask/worktree/branch_cleanup.omg`) holds the rules: it
 keeps protected branches, branches with an open pull request and branches
 newer than `min_age_hours`, and deletes a branch whose merged or closed pull
 request still ends at its tip, or whose tip is already in main. Branches with

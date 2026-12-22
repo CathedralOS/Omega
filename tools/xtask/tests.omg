@@ -1,24 +1,24 @@
 // Registered unit tests for `tools/xtask` (`omega run --tests --exclude-tag host tools/xtask/build.omg`).
 
-use branch_cleanup.omg;
-use bytes.omg;
-use claims.omg;
-use codex_run.omg;
+use worktree/branch_cleanup.omg;
+use foundation/bytes.omg;
+use worktree/claims.omg;
+use worktree/codex_run.omg;
 use doctor.omg;
-use execution.omg;
-use fmt.omg;
-use fmt_changed.omg as changed;
-use gamma_invoke.omg;
-use host_ceiling.omg;
-use host_ceiling_linux.omg as hc_linux;
-use json.omg;
+use foundation/execution.omg;
+use fmt/fmt.omg;
+use fmt/fmt_changed.omg as changed;
+use bootstrap_tools/gamma_invoke.omg;
+use host_ceiling/host_ceiling.omg;
+use host_ceiling/host_ceiling_linux.omg as hc_linux;
+use foundation/json.omg;
 use main.omg as app;
-use producer.omg as prod;
-use provenance.omg;
-use rust_producer_omission.omg as omission;
-use source_closure.omg as closure;
-use string_list.omg as slist;
-use worktree.omg;
+use bootstrap_tools/producer.omg as prod;
+use worktree/provenance.omg;
+use bootstrap_tools/rust_producer_omission.omg as omission;
+use bootstrap_tools/source_closure.omg as closure;
+use foundation/string_list.omg as slist;
+use worktree/worktree.omg;
 
 public trait Suite {
     machine run()

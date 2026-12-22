@@ -1,12 +1,12 @@
 // Lexical audit of bootstrap source manifests and shell step lists (`rust-producer-omission`).
 // Mirrors `tools/xtask/src/rust_producer_omission.rs`.
 
-use bytes.omg;
-use filesystem_helpers.omg as fs_helpers;
-use json.omg;
-use platform.omg as host_platform;
-use repository.omg;
-use string_list.omg as slist;
+use foundation/bytes.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/json.omg;
+use foundation/platform.omg as host_platform;
+use foundation/repository.omg;
+use foundation/string_list.omg as slist;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;

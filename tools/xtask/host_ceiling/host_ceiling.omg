@@ -2,9 +2,9 @@
 // Target providers live in `host_ceiling_{windows,linux,darwin}.omg`.
 // Mirrors `tools/xtask/src/host_ceiling.rs`.
 
-use bytes.omg;
-use execution.omg;
-use filesystem_helpers.omg as fs_helpers;
+use foundation/bytes.omg;
+use foundation/execution.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -178,7 +178,7 @@ public machine evaluate_entry(
             match has_applied {
                 false -> {
                     let buffer_opt: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(512u64);
-                    let fix_msg: @[u8] = "run doctor under the pinned mbx (`mbx reserve --cpus <N> -- ./target/release/xtask doctor`), which applies the ceiling; install mbx with tools/xtask/bootstrap-mbx.sh";
+                    let fix_msg: @[u8] = "run doctor under the pinned mbx (`mbx reserve --cpus <N> -- ./target/release/xtask doctor`), which applies the ceiling; install mbx with tools/xtask/mbx/bootstrap-mbx.sh";
                     match buffer_opt {
                         |bytes|::BufferCreateOutcome::Failed -> build_check_entry("host-ceiling", "warn", observed_detail, true, fix_msg),
                         |bytes|::BufferCreateOutcome::Ok { buffer as msg_buffer } -> {

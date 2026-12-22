@@ -2,15 +2,15 @@
 // Mirrors `tools/xtask/tests/repository_root.rs`, `worktree_ownership.rs`,
 // and `provenance.rs`. Registered as a `"host"`-tagged test group in `build.omg`.
 
-use bytes.omg;
-use claims.omg;
-use execution.omg;
-use filesystem_helpers.omg as fs_helpers;
-use platform.omg as host_platform;
-use provenance.omg;
-use rust_producer_omission.omg as omission;
-use string_list.omg as slist;
-use worktree.omg;
+use foundation/bytes.omg;
+use worktree/claims.omg;
+use foundation/execution.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/platform.omg as host_platform;
+use worktree/provenance.omg;
+use bootstrap_tools/rust_producer_omission.omg as omission;
+use foundation/string_list.omg as slist;
+use worktree/worktree.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;

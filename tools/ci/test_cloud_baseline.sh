@@ -12,14 +12,14 @@ git init -q -b main upstream
 cd upstream
 git config user.name Test
 git config user.email test@example.org
-mkdir -p tools/xtask
+mkdir -p tools/xtask/mbx
 echo 1.21.0 > tools/mbx-version
 git add tools && git commit -qm snapshot
 cd ..
 git clone -q --single-branch --branch main upstream 'old snapshot'
 cd upstream
 echo 1.29.2-omega.3 > tools/mbx-version
-cat > tools/xtask/bootstrap-mbx.sh <<'INSTALL'
+cat > tools/xtask/mbx/bootstrap-mbx.sh <<'INSTALL'
 set -eu
 [[ $1 == --install-dir ]]
 mkdir -p "$2"

@@ -605,14 +605,14 @@ starts watching another file or directory. On filesystems without a reliable
 change token, mbx checks the bytes before accepting a cached digest.
 
 `tools/mbx-version` pins the qualified build. Both `tools/agent_setup.sh` and
-warm-build containers run `tools/xtask/bootstrap-mbx.sh`, verifying the bootstrap
+warm-build containers run `tools/xtask/mbx/bootstrap-mbx.sh`, verifying the bootstrap
 release SHA-256, checking out upstream `7fa83b28d239bd39d1079127ffd2f8b0f92df00a`,
-and applying `tools/xtask/mbx-checksum.patch` (preserving the flag, dep-info
+and applying `tools/xtask/mbx/mbx-checksum.patch` (preserving the flag, dep-info
 checksums, build-script watch checks, and bypassing shared caching on weak
-filesystems like Linux NFS) followed by `tools/xtask/mbx-host-ceiling.patch`
+filesystems like Linux NFS) followed by `tools/xtask/mbx/mbx-host-ceiling.patch`
 (enforcing the host CPU ceiling in
 [host build budget](build_slot.md#the-host-cpu-ceiling)), then
-`tools/xtask/mbx-stable.patch` for stable Cargo content tracking.
+`tools/xtask/mbx/mbx-stable.patch` for stable Cargo content tracking.
 
 The installer builds with opt-level 3, no LTO, 16 codegen units, unwind, and
 stripped symbols, caching the binary under
@@ -629,7 +629,7 @@ identity and warns on unqualified newer versions. Verify checksum caching on a
 host with:
 
 ```sh
-bash tools/xtask/check-mbx-checksum.sh /absolute/path/to/mbx NEW_OUTPUT_DIRECTORY
+bash tools/xtask/mbx/check-mbx-checksum.sh /absolute/path/to/mbx NEW_OUTPUT_DIRECTORY
 ```
 
 It primes an isolated store, deletes probe outputs to force a cache hit,

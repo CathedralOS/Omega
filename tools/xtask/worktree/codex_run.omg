@@ -1,13 +1,13 @@
 // Isolated `codex exec` launcher (`omega-xtask codex-run`).
 // Mirrors `tools/xtask/src/codex_run.rs`.
 
-use bytes.omg;
-use execution.omg;
-use filesystem_helpers.omg as fs_helpers;
-use string_list.omg as slist;
-use platform.omg as host_platform;
-use repository.omg as repo;
-use worktree.omg;
+use foundation/bytes.omg;
+use foundation/execution.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/string_list.omg as slist;
+use foundation/platform.omg as host_platform;
+use foundation/repository.omg as repo;
+use worktree/worktree.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;

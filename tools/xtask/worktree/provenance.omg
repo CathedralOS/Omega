@@ -1,12 +1,12 @@
 // Session model-audit provenance from local agent transcripts (`omega-xtask provenance`).
 // Mirrors `tools/xtask/src/provenance.rs` and `tools/xtask/src/provenance/transcript.rs`.
 
-use bytes.omg;
-use filesystem_helpers.omg as fs_helpers;
-use json.omg;
-use platform.omg as host_platform;
-use repository.omg as repo;
-use work_interval.omg;
+use foundation/bytes.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/json.omg;
+use foundation/platform.omg as host_platform;
+use foundation/repository.omg as repo;
+use worktree/work_interval.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
@@ -267,7 +267,7 @@ public machine parse_iso_epoch(
     }
 }
 
-use string_list.omg as slist;
+use foundation/string_list.omg as slist;
 
 public data TranscriptFormat [copy] {
     case Unknown;

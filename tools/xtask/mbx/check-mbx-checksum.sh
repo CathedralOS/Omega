@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end verification probe for `mbx` content-checksum caching.
-# Usage: bash tools/xtask/check-mbx-checksum.sh /absolute/path/to/mbx NEW_OUTPUT_DIR
+# Usage: bash tools/xtask/mbx/check-mbx-checksum.sh /absolute/path/to/mbx NEW_OUTPUT_DIR
 #
 # In a fresh scratch crate (`checksum_probe`) that `include!`s `src/value.rs`,
 # we run four builds against an isolated `MBX_CACHE_DIR`:

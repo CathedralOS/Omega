@@ -20,7 +20,7 @@
 # it as the bootstrap builder; on macOS x86-64 (empty `asset`), we fall back to
 # `cargo`.
 set -euo pipefail
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 version=$(tr -d '[:space:]' < "$repo/tools/mbx-version")
 # Patches apply in this order: checksum caching, host CPU ceiling and stable Cargo freshness.
 patches=(mbx-checksum.patch mbx-host-ceiling.patch mbx-stable.patch)
@@ -35,16 +35,16 @@ if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 
 hash_file() { "${hash[@]}" "$1" | awk '{print $1}'; }
 patches_digest() {
   local name
-  for name in "${patches[@]}"; do hash_file "$repo/tools/xtask/$name"; done |
+  for name in "${patches[@]}"; do hash_file "$repo/tools/xtask/mbx/$name"; done |
     "${hash[@]}" | awk '{print $1}'
 }
 patch_digest=$(patches_digest)
 toolchain_digest=$(hash_file "$repo/rust-toolchain.toml")
-installer_digest=$(hash_file "$repo/tools/xtask/bootstrap-mbx.sh")
+installer_digest=$(hash_file "$repo/tools/xtask/mbx/bootstrap-mbx.sh")
 recipe_unchanged() {
   if [ "$(patches_digest)" != "$patch_digest" ] ||
      [ "$(hash_file "$repo/rust-toolchain.toml")" != "$toolchain_digest" ] ||
-     [ "$(hash_file "$repo/tools/xtask/bootstrap-mbx.sh")" != "$installer_digest" ] ||
+     [ "$(hash_file "$repo/tools/xtask/mbx/bootstrap-mbx.sh")" != "$installer_digest" ] ||
      [ "$(tr -d '[:space:]' < "$repo/tools/mbx-version")" != "$version" ]; then
     echo 'mbx setup inputs changed while installing; rerun setup' >&2
     return 1
@@ -122,7 +122,7 @@ if ! valid_artifact; then
   # and acquiring the shared build workspace.
   if ! valid_artifact; then
     scratch=$(mktemp -d "$cache/.download.XXXXXX")
-    for name in "${patches[@]}"; do cp "$repo/tools/xtask/$name" "$scratch/$name"; done
+    for name in "${patches[@]}"; do cp "$repo/tools/xtask/mbx/$name" "$scratch/$name"; done
     [ "$(for name in "${patches[@]}"; do hash_file "$scratch/$name"; done |
       "${hash[@]}" | awk '{print $1}')" = "$patch_digest" ]
     recipe_unchanged

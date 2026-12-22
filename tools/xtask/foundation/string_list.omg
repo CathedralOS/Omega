@@ -3,7 +3,7 @@
 // in `spans`, avoiding stack limits across `fmt`, `claims`, `branch-cleanup`,
 // `worktree`, and `provenance`.
 
-use bytes.omg;
+use foundation/bytes.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
