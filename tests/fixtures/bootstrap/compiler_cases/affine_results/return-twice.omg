@@ -1,0 +1,26 @@
+data Item {
+    value: u8;
+}
+trait Factory {
+    machine make(
+    ) -> Item;
+}
+Producer satisfies Factory {
+    machine make(
+    ) -> Item {
+        Item { value: 42 }
+    }
+}
+
+machine read(
+    left: Item,
+    right: Item
+) -> u8 {
+    left.value | right.value
+}
+
+machine main(
+) -> u8 {
+    let item: Item = Producer::make();
+    read(item, item)
+}
