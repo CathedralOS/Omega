@@ -2,7 +2,7 @@ use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Wire packet construction, declaration extraction, and v2 Build ownership
@@ -112,7 +112,7 @@ public machine push_wire_caller_source(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as word_buffer } -> {
-                    let word_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@word_buffer.run);
+                    let word_raw: @[u8] = |pages|::as_slice::<u8>(@word_buffer.run);
                     match word_buffer.length <= word_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move word_buffer);
@@ -167,7 +167,7 @@ public machine build_byte_writer_packet(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as writer_init } -> {
-                            let codec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@codec_buffer.run);
+                            let codec_raw: @[u8] = |pages|::as_slice::<u8>(@codec_buffer.run);
                             match codec_buffer.length <= codec_raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move writer_init);
@@ -238,8 +238,8 @@ public machine build_byte_writer_packet(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let cases_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@cases_buffer.run);
-        let writer_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@writer_buffer.run);
+        let cases_raw: @[u8] = |pages|::as_slice::<u8>(@cases_buffer.run);
+        let writer_raw: @[u8] = |pages|::as_slice::<u8>(@writer_buffer.run);
         transition cases_buffer.length <= cases_raw.length && writer_buffer.length <= writer_raw.length {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             true -> encode_single_pkg_two_units(@cases_raw[0..cases_buffer.length], @writer_raw[0..writer_buffer.length], move output)
@@ -296,7 +296,7 @@ public machine finish_encoder(
             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
         },
         |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-            let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.packet.run);
+            let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
             match ready.packet.length <= pkt_raw.length {
                 false -> {
                     |wire|::encoder_close(move ready);
@@ -387,7 +387,7 @@ public machine build_signed_mask_packet(
                         |wire|::AddRowOutcome::Failed { encoder: move encoder }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as file_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@file_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
                         match file_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move file_buffer);
@@ -429,7 +429,7 @@ public machine build_core_low_bytes_packet(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as source_init } -> {
-                            let core_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@core_buffer.run);
+                            let core_raw: @[u8] = |pages|::as_slice::<u8>(@core_buffer.run);
                             match core_buffer.length <= core_raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move source_init);
@@ -501,7 +501,7 @@ public machine build_core_low_bytes_packet(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_buffer.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         transition source_buffer.length <= raw.length {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             true ->
@@ -568,7 +568,7 @@ public machine build_v2_ownership_base_wire(
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_buffer } -> {
-                                        let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arena_buffer.run);
+                                        let arena_raw: @[u8] = |pages|::as_slice::<u8>(@arena_buffer.run);
                                         let def_src_start: u64 = 105u64;
                                         let def_src_end: u64 = def_src_start +| default_build_bytes.length;
                                         let def_path_end: u64 = def_src_end +| def_build_path.length;

@@ -1,5 +1,5 @@
 use buffer.omg as buf;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -259,7 +259,7 @@ public machine parsed_record_get(
     slot: u64
 ) -> PackageJsonRecord
     reaches none {
-    let raw_in: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@parsed.records.run);
+    let raw_in: @[u8] = |pages|::as_slice::<u8>(@parsed.records.run);
     transition slot <= 1000000000u64 && parsed.records.length <= raw_in.length {
         false ->
             PackageJsonRecord {
@@ -325,7 +325,7 @@ public machine parsed_use_get(
     slot: u64
 ) -> PackageUseItem
     reaches none {
-    let raw_in: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@parsed.uses.run);
+    let raw_in: @[u8] = |pages|::as_slice::<u8>(@parsed.uses.run);
     let max_slots: u64 = 18446744073709551615u64 / PKG_USE_STRIDE;
     transition slot <= max_slots && parsed.uses.length <= raw_in.length {
         false -> PackageUseItem {
@@ -361,7 +361,7 @@ public machine parsed_file_get(
     slot: u64
 ) -> PackageFileItem
     reaches none {
-    let raw_in: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@parsed.files.run);
+    let raw_in: @[u8] = |pages|::as_slice::<u8>(@parsed.files.run);
     let max_slots: u64 = 18446744073709551615u64 / PKG_FILE_STRIDE;
     transition slot <= max_slots && parsed.files.length <= raw_in.length {
         false -> PackageFileItem { path_start: 0u64, path_len: 0u64 },
@@ -923,7 +923,7 @@ public machine parse_all_packages(
                             false -> JsonCursor { ok: false, pos: colon_pos, parsed: move parsed_step1 },
                             true -> {
                                 let value_pos: u64 = skip_ws(json, colon_pos + 1u64);
-                                let strs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@parsed_step1.strs.run);
+                                let strs_raw: @[u8] = |pages|::as_slice::<u8>(@parsed_step1.strs.run);
                                 transition parsed_step1.strs.length <= strs_raw.length && key_start <= parsed_step1.strs.length && key_len <= parsed_step1.strs.length - key_start {
                                     false -> JsonCursor { ok: false, pos: value_pos, parsed: move parsed_step1 },
                                     true -> {
@@ -1373,7 +1373,7 @@ public machine parse_all_packages(
                                         number_value as _,
                                         str_buf as strs_after_value
                                     } = move value_token;
-                                    let raw_strs: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@strs_after_value.run);
+                                    let raw_strs: @[u8] = |pages|::as_slice::<u8>(@strs_after_value.run);
                                     transition strs_after_value.length <= raw_strs.length && key_start <= strs_after_value.length && key_len <= strs_after_value.length - key_start {
                                         false ->
                                             TokenCursor {
@@ -1585,7 +1585,7 @@ public machine validate_parsed_packages(
     let pkg_count: u64 = parsed_record_count(parsed);
     let uses_total: u64 = parsed_uses_count(parsed);
     let files_total: u64 = parsed_files_count(parsed);
-    let strs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@parsed.strs.run);
+    let strs_raw: @[u8] = |pages|::as_slice::<u8>(@parsed.strs.run);
     transition pkg_count > 0u64 && files_total > 0u64 && parsed.strs.length <= strs_raw.length {
         false -> false,
         true -> validate_package_at(parsed, @strs_raw[0..parsed.strs.length], 0u64, pkg_count, uses_total, files_total)

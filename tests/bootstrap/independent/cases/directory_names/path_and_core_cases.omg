@@ -4,7 +4,7 @@ use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Core roles, directory path components, framing limits, and nested declaration cases.
@@ -271,7 +271,7 @@ public machine populate_path_and_core(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
             transition src_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -386,7 +386,7 @@ public machine populate_path_and_core(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ord_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@ord_buf.run);
             transition ord_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -692,7 +692,7 @@ public machine populate_path_and_core(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
                 transition p_buf.length <= raw.length {
                     false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                     true -> {
@@ -748,7 +748,7 @@ public machine populate_path_and_core(
                     reaches |vm|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+                    let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
                     transition ready.packet.length <= pkt_raw.length && (!drop_last_byte || ready.packet.length >= 1u64) {
                         false -> |run|::StoreAddOutcome::Failed { store: move store },
                         true -> {
@@ -860,7 +860,7 @@ public machine populate_path_and_core(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@frm_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@frm_buf.run);
             transition frm_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -934,7 +934,7 @@ public machine populate_path_and_core(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@full_buf.run);
             transition full_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->

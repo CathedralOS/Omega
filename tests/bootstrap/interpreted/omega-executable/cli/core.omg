@@ -4,7 +4,7 @@ use {gate_lib}/ocreq.omg;
 use {omega_executable}/literal.omg as literal_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {gate_lib}/snapshot.omg;
 
@@ -42,7 +42,7 @@ public machine build_core_deployment(
                             blocks? fail_deployment_blocking()
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as lib_dir } -> {
-                            let lib_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lib_dir.run);
+                            let lib_raw: @[u8] = |pages|::as_slice::<u8>(@lib_dir.run);
                             let res: CoreDeploymentOutcome = match lib_dir.length <= lib_raw.length {
                                 false -> blocks? fail_deployment_blocking(),
                                 true -> blocks? load_and_build_deployment(@lib_raw[0..lib_dir.length], entry_bytes, hook)
@@ -92,7 +92,7 @@ public machine build_core_deployment(
         transition |snapshot|::project_prefixed_tree(library, "core/", true) {
             |snapshot|::LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
             |snapshot|::LibraryTreeOutcome::Ok { tree as core_tree } -> {
-                let core_data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@core_tree.data_buffer.run);
+                let core_data_raw: @[u8] = |pages|::as_slice::<u8>(@core_tree.data_buffer.run);
                 mutable def_start: [u64; 1] = [0u64];
                 mutable def_len: [u64; 1] = [0u64];
                 let has_default: bool8 = |snapshot|::find_entry_bytes(@core_tree, "defaults/build.omg", @mutable def_start, @mutable def_len);
@@ -124,8 +124,8 @@ public machine build_core_deployment(
                                         CoreDeploymentOutcome::Failed
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as catalog_buffer } -> {
-                                        let img_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@image_buffer.run);
-                                        let cat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@catalog_buffer.run);
+                                        let img_raw: @[u8] = |pages|::as_slice::<u8>(@image_buffer.run);
+                                        let cat_raw: @[u8] = |pages|::as_slice::<u8>(@catalog_buffer.run);
                                         match image_buffer.length <= img_raw.length && image_buffer.length <= 2147483647u64 && catalog_buffer.length <= cat_raw.length {
                                             false -> {
                                                 |byte_buffer|::buffer_close(move catalog_buffer);
@@ -218,7 +218,7 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let lib_data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@library.data_buffer.run);
+        let lib_data_raw: @[u8] = |pages|::as_slice::<u8>(@library.data_buffer.run);
         mutable tsv_start: [u64; 1] = [0u64];
         mutable tsv_len: [u64; 1] = [0u64];
         let found_tsv: bool8 = |snapshot|::find_entry_bytes(library, "packages.tsv", @mutable tsv_start, @mutable tsv_len);
@@ -265,7 +265,7 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let lib_data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@library.data_buffer.run);
+        let lib_data_raw: @[u8] = |pages|::as_slice::<u8>(@library.data_buffer.run);
         transition limit <= lib_data_raw.length {
             false -> CatalogLineOutcome { ok: false, next_offset: limit, catalog: move catalog },
             true -> {
@@ -396,7 +396,7 @@ public machine build_core_deployment(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move catalog }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as pfx_buffer } -> {
-                        let pfx_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pfx_buffer.run);
+                        let pfx_raw: @[u8] = |pages|::as_slice::<u8>(@pfx_buffer.run);
                         match pfx_buffer.length <= pfx_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move pfx_buffer);
@@ -427,7 +427,7 @@ public machine build_core_deployment(
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move catalog }
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as row_buffer } -> {
-                                                let row_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@row_buffer.run);
+                                                let row_raw: @[u8] = |pages|::as_slice::<u8>(@row_buffer.run);
                                                 match row_buffer.length <= row_raw.length && row_buffer.length <= 4294967295u64 {
                                                     false -> {
                                                         |byte_buffer|::buffer_close(move row_buffer);
@@ -481,7 +481,7 @@ public machine build_core_deployment(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as lineage_buffer } -> {
-                                let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lineage_buffer.run);
+                                let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lineage_buffer.run);
                                 match lineage_buffer.length <= lin_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move lineage_buffer);
@@ -635,7 +635,7 @@ public machine build_core_deployment(
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as call_buffer } -> {
-                                                        let call_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@call_buffer.run);
+                                                        let call_raw: @[u8] = |pages|::as_slice::<u8>(@call_buffer.run);
                                                         match call_buffer.length <= call_raw.length {
                                                             false -> {
                                                                 |byte_buffer|::buffer_close(move call_buffer);

@@ -4,7 +4,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -101,7 +101,7 @@ machine encode_core_pair(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
         transition ready.packet.length <= pkt_raw.length {
             false -> |run|::StoreAddOutcome::Failed { store: move store },
             true ->
@@ -368,7 +368,7 @@ machine add_checks_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@drv_buf.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@drv_buf.run);
         transition drv_buf.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
@@ -965,7 +965,7 @@ machine populate_all(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@data_buf.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@data_buf.run);
         let edge: @[u8] = match role == 0u32 {
             true -> "dep",
             false -> ""
@@ -1026,7 +1026,7 @@ machine populate_all(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@edited_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@edited_buf.run);
             transition edited_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -1075,7 +1075,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
         transition root_buf.length <= root_raw.length {
             false -> 1i32,
             true -> {
@@ -1125,8 +1125,8 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        let cat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@cat_buf.run);
-        let int_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@int_buf.run);
+        let cat_raw: @[u8] = |pages|::as_slice::<u8>(@cat_buf.run);
+        let int_raw: @[u8] = |pages|::as_slice::<u8>(@int_buf.run);
         transition cat_buf.length <= cat_raw.length && int_buf.length <= int_raw.length {
             false -> 1i32,
             true ->

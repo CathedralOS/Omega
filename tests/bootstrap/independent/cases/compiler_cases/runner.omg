@@ -5,7 +5,7 @@ use wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
@@ -368,7 +368,7 @@ public machine case_store_add_single_exit(
     transition |wire|::encode_single_application(move encoder, source, 0u32) {
         |wire|::EncodeOutcome::Failed { encoder as kept } -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept },
         |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-            let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+            let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
             transition ready.packet.length <= pkt_raw.length {
                 false -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
                 true -> {
@@ -396,7 +396,7 @@ public machine case_store_add_single_refuse(
     transition |wire|::encode_single_application(move encoder, source, 0u32) {
         |wire|::EncodeOutcome::Failed { encoder as kept } -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept },
         |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-            let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+            let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
             transition ready.packet.length <= pkt_raw.length {
                 false -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
                 true -> {
@@ -416,7 +416,7 @@ public machine case_store_view(
     case_index: u64
 ) -> CaseView
     reaches none {
-    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.records.run);
+    let rec_raw: @[u8] = |pages|::as_slice::<u8>(@store.records.run);
     transition store.records.length <= rec_raw.length && case_index <= 384307168202282325u64 && case_index < store.count {
         false ->
             CaseView {
@@ -893,7 +893,7 @@ public machine filter_all_exist_in_store(
     transition filter_bytes.length == 0u64 {
         true -> true,
         false -> {
-            let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
+            let names_raw: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
             transition store.names.length <= names_raw.length {
                 false -> false,
                 true -> check_filter_entry(store, @names_raw[0..store.names.length], filter_bytes, 0u64)
@@ -1185,8 +1185,8 @@ public machine emit_manifest(
                                                     false
                                                 },
                                                 |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                                                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
-                                                    let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_manifest.run);
+                                                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
+                                                    let man_raw: @[u8] = |pages|::as_slice::<u8>(@ready_manifest.run);
                                                     let res: bool8 = match full_path.length <= path_raw.length && ready_manifest.length <= man_raw.length {
                                                         true ->
                                                             blocks? |src|::write_host_file(@path_raw[0..full_path.length], @man_raw[0..ready_manifest.length]),
@@ -1229,8 +1229,8 @@ public machine emit_manifest(
                 transition view.ok {
                     false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
                     true -> {
-                        let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
-                        let pkts_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.packets.run);
+                        let names_raw: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
+                        let pkts_raw: @[u8] = |pages|::as_slice::<u8>(@store.packets.run);
                         let valid_slices: bool8 = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
                             && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
                         transition valid_slices {
@@ -1430,7 +1430,7 @@ machine write_case_file(
                     false
                 },
                 |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     let ok: bool8 = match full_path.length <= path_raw.length {
                         true -> blocks? |src|::write_host_file(@path_raw[0..full_path.length], bytes),
                         false -> false
@@ -1519,8 +1519,8 @@ public machine execute_case_store(
                         false
                     },
                     true -> {
-                        let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
-                        let pkts_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.packets.run);
+                        let names_raw: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
+                        let pkts_raw: @[u8] = |pages|::as_slice::<u8>(@store.packets.run);
                         let valid_slices: bool8 = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
                             && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
                         transition valid_slices {
@@ -1619,7 +1619,7 @@ public machine execute_case_store(
                                         match |buf|::buffer_push_slice(move line_step3, " refusals") {
                                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::buffer_close(move kept_buffer),
                                             |buf|::BufferGrowOutcome::Ok { buffer as line_done } -> {
-                                                let line_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@line_done.run);
+                                                let line_raw: @[u8] = |pages|::as_slice::<u8>(@line_done.run);
                                                 match line_done.length <= line_raw.length {
                                                     true -> |console|::Console::write_line(@line_raw[0..line_done.length]),
                                                     false -> {}
@@ -1663,7 +1663,7 @@ public machine execute_case_store(
                     stdout_buf,
                     stderr_buf
                 } = move proc_res;
-                let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@stdout_buf.run);
+                let obs_raw: @[u8] = |pages|::as_slice::<u8>(@stdout_buf.run);
                 transition stdout_buf.length <= obs_raw.length {
                     false -> {
                         |buf|::buffer_close(move stdout_buf);
@@ -1807,7 +1807,7 @@ public machine execute_case_store(
                         |stamp_mod|::StampOutcome::Failed { cache: move cache }
                     },
                     |buf|::BufferGrowOutcome::Ok { buffer as img_path } -> {
-                        let img_raw1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@img_path.run);
+                        let img_raw1: @[u8] = |pages|::as_slice::<u8>(@img_path.run);
                         transition img_path.length <= img_raw1.length {
                             false -> {
                                 |buf|::buffer_close(move img_path);
@@ -1903,7 +1903,7 @@ public machine dispatch_runner_cli(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let filters_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_filters.run);
+        let filters_raw: @[u8] = |pages|::as_slice::<u8>(@ready_filters.run);
         transition ready_filters.length <= filters_raw.length {
             false -> 1i32,
             true -> {
@@ -1976,7 +1976,7 @@ public machine dispatch_runner_cli(
                         false
                     },
                     |buf|::BufferGrowOutcome::Ok { buffer as base_dir } -> {
-                        let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@base_dir.run);
+                        let base_raw: @[u8] = |pages|::as_slice::<u8>(@base_dir.run);
                         let parent_ok: bool8 = match base_dir.length <= base_raw.length {
                             true -> blocks? |src|::host_ensure_dir_all(@base_raw[0..base_dir.length]),
                             false -> false
@@ -1999,7 +1999,7 @@ public machine dispatch_runner_cli(
                                                 false
                                             },
                                             |buf|::BufferGrowOutcome::Ok { buffer as run_dir } -> {
-                                                let rd_raw1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@run_dir.run);
+                                                let rd_raw1: @[u8] = |pages|::as_slice::<u8>(@run_dir.run);
                                                 let ok: bool8 = match run_dir.length <= rd_raw1.length {
                                                     true -> {
                                                         let res: bool8 = blocks? execute_case_store(

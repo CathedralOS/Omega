@@ -8,7 +8,7 @@ use gamma.omg as gamma_vec;
 use ocreq.omg;
 use ocreq_cases.omg;
 use vectors.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait ConformanceVectorsTests {
@@ -50,7 +50,7 @@ machine verify_ocreq_framing(
             true -> true,
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.data_buffer.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
                 let bounds_ok: bool8 = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
                 transition bounds_ok {
                     false -> false,

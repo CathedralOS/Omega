@@ -1,6 +1,6 @@
 use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Pure-Omega reference packed Alpha tape validator and expander matching
@@ -344,7 +344,7 @@ public machine inspect(
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as sized } -> {
                                 mutable out_buffer: |buffer_lib|::ByteBuffer = move sized;
                                 let out_capacity: u64 = out_buffer.run.count;
-                                let out_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable out_buffer.run);
+                                let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable out_buffer.run);
                                 mutable row: [u8; 11] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
                                 mutable state: [u64; 4] = [0u64, 0u64, 1u64, 0u64];
                                 expand_stream(
@@ -758,7 +758,7 @@ public machine inspect(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let expanded_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expanded_bytes.run);
+        let expanded_storage: @[u8] = |pages|::as_slice::<u8>(@expanded_bytes.run);
         transition expanded_bytes.length <= expanded_storage.length {
             false -> fail_inspection(move expanded_bytes, ERR_STREAM_LENGTH),
             true -> {

@@ -1,6 +1,6 @@
 use lib.omg as char_lib;
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 public trait CharacterLiteralsTests {
     machine run()
@@ -32,9 +32,9 @@ public machine test_character_programs()
             crash Trap;
         },
         |char_lib|::CharacterProgramsOutcome::Ok { quoted_program, decimal_program, expected_bytes } -> {
-            let quoted_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@quoted_program.run);
-            let decimal_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decimal_program.run);
-            let expected_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_bytes.run);
+            let quoted_raw: @[u8] = |pages|::as_slice::<u8>(@quoted_program.run);
+            let decimal_raw: @[u8] = |pages|::as_slice::<u8>(@decimal_program.run);
+            let expected_raw: @[u8] = |pages|::as_slice::<u8>(@expected_bytes.run);
             let lengths_ok: bool8 = quoted_program.length <= quoted_raw.length && decimal_program.length <= decimal_raw.length && expected_bytes.length == |char_lib|::EXPECTED_CHAR_BYTES_LEN
                 && expected_bytes.length <= expected_raw.length;
             transition lengths_ok {
@@ -89,7 +89,7 @@ public machine test_invalid_characters()
                         crash Trap;
                     },
                     |char_lib|::InvalidCharacterOutcome::Ok { source, code, offset } -> {
-                        let source_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source.run);
+                        let source_raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
                         transition source.length <= source_raw.length && offset < source.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move source);

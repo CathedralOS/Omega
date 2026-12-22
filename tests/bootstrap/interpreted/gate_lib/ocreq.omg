@@ -7,7 +7,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fs_paths;
@@ -154,7 +154,7 @@ public machine wrap_ocreq_subject(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as invocation_buffer } -> {
-                            let inv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@invocation_buffer.run);
+                            let inv_raw: @[u8] = |pages|::as_slice::<u8>(@invocation_buffer.run);
                             match invocation_buffer.length <= inv_raw.length && invocation_buffer.length <= OCREQ_INVOCATION_LIMIT {
                                 false -> {
                                     |byte_buffer|::buffer_close(move invocation_buffer);
@@ -230,7 +230,7 @@ public machine push_ocreq_request(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as subj_init } -> {
-                            let lineage_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lineage_buffer.run);
+                            let lineage_raw: @[u8] = |pages|::as_slice::<u8>(@lineage_buffer.run);
                             match lineage_buffer.length <= lineage_raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move subj_init);
@@ -251,7 +251,7 @@ public machine push_ocreq_request(
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                         },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as subject_buffer } -> {
-                                            let subj_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_buffer.run);
+                                            let subj_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
                                             match subject_buffer.length <= subj_raw.length {
                                                 false -> {
                                                     |byte_buffer|::buffer_close(move subject_buffer);
@@ -304,7 +304,7 @@ public machine push_ocreq_request(
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as payload_buffer } -> {
-                                        let pay_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@payload_buffer.run);
+                                        let pay_raw: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
                                         match payload_buffer.length <= pay_raw.length {
                                             false -> {
                                                 |byte_buffer|::buffer_close(move payload_buffer);
@@ -365,7 +365,7 @@ public machine push_ocreq_request(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as filled } -> {
-                        let fill_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@filled.run);
+                        let fill_raw: @[u8] = |pages|::as_slice::<u8>(@filled.run);
                         match filled.length == 64u64 && filled.length <= fill_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move filled);
@@ -945,7 +945,7 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compile_req.run);
+        let req_raw: @[u8] = |pages|::as_slice::<u8>(@compile_req.run);
         transition compile_req.length <= req_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move compile_req);
@@ -1009,7 +1009,7 @@ public machine prepare_gamma_program(
                 blocks? fail_gamma_blocking()
             },
             true -> {
-                let art_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_bytes.run);
+                let art_raw: @[u8] = |pages|::as_slice::<u8>(@artifact_bytes.run);
                 match artifact_bytes.length <= art_raw.length {
                     false -> {
                         |byte_buffer|::buffer_close(move artifact_bytes);
@@ -1081,8 +1081,8 @@ public machine prepare_gamma_program(
                 blocks? fail_gamma_blocking()
             },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as vm_path_buffer } -> {
-                let vm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@vm_path_buffer.run);
-                let art_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_bytes.run);
+                let vm_raw: @[u8] = |pages|::as_slice::<u8>(@vm_path_buffer.run);
+                let art_raw: @[u8] = |pages|::as_slice::<u8>(@artifact_bytes.run);
                 match vm_path_buffer.length <= vm_raw.length {
                     false -> {
                         |byte_buffer|::buffer_close(move vm_path_buffer);

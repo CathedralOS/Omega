@@ -15,7 +15,7 @@ use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -151,7 +151,7 @@ machine build_minimal_v2_packet(
                                                         },
                                                         |wire_v2|::EncoderStepResult::Ok { encoder as done_enc } -> {
                                                             let out_init: |buffer_lib|::ByteBuffer = open_text("");
-                                                            let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@done_enc.packet_buffer.run);
+                                                            let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@done_enc.packet_buffer.run);
                                                             let pkt_len: u64 = done_enc.packet_buffer.length;
                                                             transition pkt_len <= pkt_storage.length {
                                                                 false -> {
@@ -214,7 +214,7 @@ machine test_literal_parser_and_malformed_packets(
         crashes? Trap
         crashes? Abort {
         let valid_packet: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
-        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@valid_packet.run);
+        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@valid_packet.run);
         let pkt_cap: u64 = pkt_storage.length;
         let pkt_len: u64 = valid_packet.length;
         transition pkt_len <= pkt_cap {
@@ -285,7 +285,7 @@ machine test_literal_parser_and_malformed_packets(
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as mut_buffer } -> {
                 mutable writable: |buffer_lib|::ByteBuffer = move mut_buffer;
                 let wrote: bool8 = |buffer_lib|::buffer_write_u32_le_at(@mutable writable, word_offset, new_word);
-                let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@writable.run);
+                let storage: @[u8] = |pages|::as_slice::<u8>(@writable.run);
                 let storage_cap: u64 = storage.length;
                 let writable_length: u64 = writable.length;
                 transition wrote && writable_length <= storage_cap {
@@ -462,7 +462,7 @@ machine test_scale_ceiling_packet(
                         fail_with("scale test: encoder_encode failed at full 16384-unit ceiling")
                     },
                     |wire_v2|::EncoderStepResult::Ok { encoder as finished } -> {
-                        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@finished.packet_buffer.run);
+                        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@finished.packet_buffer.run);
                         let pkt_len: u64 = finished.packet_buffer.length;
                         transition pkt_len <= pkt_storage.length {
                             false -> {
@@ -500,7 +500,7 @@ machine test_repository_capture_and_verify(
             fail_with("repo test: cannot locate repo root")
         },
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-            let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+            let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
             let root_len: u64 = root_buffer.length;
             transition root_len <= root_storage.length {
                 false -> {
@@ -533,7 +533,7 @@ machine test_repository_capture_and_verify(
                         fail_with("repo test: failed reading hosted-imports.sources")
                     },
                     |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
-                        let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                        let imp_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
                         let imp_len: u64 = imports_buffer.length;
                         transition imp_len <= imp_storage.length {
                             false -> {
@@ -582,7 +582,7 @@ machine test_repository_capture_and_verify(
             },
             |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused } -> {
                 |buffer_lib|::buffer_close(move unused);
-                let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+                let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet.run);
                 let pkt_len: u64 = packet.length;
                 transition pkt_len <= pkt_storage.length {
                     false -> {
@@ -846,7 +846,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
         transition path_buffer.length <= storage.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
             true -> blocks? read_sized_file(@storage[0..path_buffer.length])
@@ -887,7 +887,7 @@ machine test_repository_capture_and_verify(
         view: |verify_lib|::PacketView
     ) -> bool8
         reaches |process_auth|::StandardError {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pins_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@pins_buffer.run);
         transition pins_buffer.length <= storage.length {
             false -> fail_with("installed_core check: pins_buffer length exceeds storage"),
             true -> {
@@ -915,7 +915,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pins_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@pins_buffer.run);
         transition pins_buffer.length <= storage.length {
             false -> fail_with("installed_core check: pins_buffer length exceeds storage"),
             true -> {
@@ -1026,8 +1026,8 @@ machine test_repository_capture_and_verify(
             false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move entries },
             true -> {
                 let next_offset: u64 = row_offset + 40u64;
-                let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_rows.run);
-                let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+                let rows_storage: @[u8] = |pages|::as_slice::<u8>(@source_rows.run);
+                let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
                 transition source_rows.length <= rows_storage.length && paths_arena.length <= paths_storage.length && row_offset <= source_rows.length - 32u64 {
                     false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move entries },
                     true -> {
@@ -1151,8 +1151,8 @@ machine test_repository_capture_and_verify(
             right_offset: u64
         ) -> i32
             reaches none {
-            let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entries.run);
-            let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+            let rows_storage: @[u8] = |pages|::as_slice::<u8>(@entries.run);
+            let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
             transition entries.length <= rows_storage.length && paths_arena.length <= paths_storage.length && entries.length >= 40u64 && left_offset <= entries.length - 40u64
                     && right_offset <= entries.length - 40u64 {
                 false -> 0i32,
@@ -1194,7 +1194,7 @@ machine test_repository_capture_and_verify(
             right_offset: u64
         )
             reaches none {
-            let rows_storage: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable entries.run);
+            let rows_storage: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable entries.run);
             swap_40_bytes(rows_storage, left_offset, right_offset, 0u64)
         }
 
@@ -1233,9 +1233,9 @@ machine test_repository_capture_and_verify(
         out_digest: @mutable [u8; 32]
     ) -> bool8
         reaches none {
-        let entries_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entries.run);
-        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
-        let contents_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@contents_arena.run);
+        let entries_storage: @[u8] = |pages|::as_slice::<u8>(@entries.run);
+        let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
+        let contents_storage: @[u8] = |pages|::as_slice::<u8>(@contents_arena.run);
         transition entries.length <= entries_storage.length && paths_arena.length <= paths_storage.length && contents_arena.length <= contents_storage.length {
             false -> false,
             true -> {
@@ -1526,7 +1526,7 @@ machine test_repository_capture_and_verify(
             target_package: u32
         ) -> bool8
             reaches none {
-            let pairs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pairs_buffer.run);
+            let pairs_storage: @[u8] = |pages|::as_slice::<u8>(@pairs_buffer.run);
             transition pairs_buffer.length <= pairs_storage.length {
                 false -> false,
                 true -> search_pairs(@pairs_storage[0..pairs_buffer.length], owner_package, target_package, 0u64)
@@ -1604,7 +1604,7 @@ machine test_repository_capture_and_verify(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as alias_buffer } -> {
-                                let alias_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alias_buffer.run);
+                                let alias_storage: @[u8] = |pages|::as_slice::<u8>(@alias_buffer.run);
                                 let ok: bool8 = edge_owner[0] == owner_package && edge_target[0] == target_package && alias_buffer.length <= alias_storage.length
                                     && |buffer_lib|::bytes_equal(@alias_storage[0..alias_buffer.length], expected_alias);
                                 |buffer_lib|::buffer_close(move alias_buffer);
@@ -1750,7 +1750,7 @@ machine test_repository_capture_and_verify(
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as name_buffer } -> {
-                                    let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@name_buffer.run);
+                                    let name_storage: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
                                     let eq: bool8 = name_buffer.length <= name_storage.length && |buffer_lib|::bytes_equal(
                                         @name_storage[0..name_buffer.length],
                                         target_name
@@ -1788,7 +1788,7 @@ machine test_repository_capture_and_verify(
                             false
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_buffer } -> {
-                            let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+                            let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
                             let eq: bool8 = root_buffer.length <= root_storage.length && |buffer_lib|::bytes_equal(
                                 @root_storage[0..root_buffer.length],
                                 target_root
@@ -1869,7 +1869,7 @@ machine test_repository_capture_and_verify(
                             fail_edge_sets(move after_bundled)
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as owner_root_buffer } -> {
-                            let owner_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@owner_root_buffer.run);
+                            let owner_root_storage: @[u8] = |pages|::as_slice::<u8>(@owner_root_buffer.run);
                             let after_paths: DeclaredEdgeSets = match owner_root_buffer.length <= owner_root_storage.length {
                                 false -> fail_edge_sets(move after_bundled),
                                 true ->
@@ -2344,7 +2344,7 @@ machine test_repository_capture_and_verify(
                         fail_edge_sets(move edge_sets)
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as target_root_buffer } -> {
-                        let target_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@target_root_buffer.run);
+                        let target_root_storage: @[u8] = |pages|::as_slice::<u8>(@target_root_buffer.run);
                         let pkg_count: u64 = |hosted_graph|::hosted_graph_package_count(active_graph);
                         let target_idx: i64 = match target_root_buffer.length <= target_root_storage.length {
                             false -> -1i64,
@@ -2367,7 +2367,7 @@ machine test_repository_capture_and_verify(
                                         fail_edge_sets(move edge_sets)
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as target_name_buffer } -> {
-                                        let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@target_name_buffer.run);
+                                        let name_storage: @[u8] = |pages|::as_slice::<u8>(@target_name_buffer.run);
                                         let edge_ok: bool8 = target_name_buffer.length <= name_storage.length && graph_has_exact_edge(
                                             active_graph,
                                             preparing,
@@ -2488,7 +2488,7 @@ machine test_repository_capture_and_verify(
                 ) -> |buffer_lib|::BufferGrowOutcome
                     reaches none {
                     mutable writable_output: |buffer_lib|::ByteBuffer = move output_buffer;
-                    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@writable_output.run);
+                    let storage: @[u8] = |pages|::as_slice::<u8>(@writable_output.run);
                     transition writable_output.length <= storage.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move writable_output },
                         true -> {
@@ -2712,7 +2712,7 @@ machine test_temporary_git_revision_roundtrip(
             fail_with("git test: cannot resolve repo root")
         },
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-            let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+            let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
             let root_len: u64 = root_buffer.length;
             transition root_len <= root_storage.length {
                 false -> {
@@ -2725,7 +2725,7 @@ machine test_temporary_git_revision_roundtrip(
                     match move checked {
                         |git_ops|::BytesOutcome::Failed -> fail_with("git test: resolve_revision HEAD failed"),
                         |git_ops|::BytesOutcome::Ok { bytes as sha_buffer } -> {
-                            let sha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@sha_buffer.run);
+                            let sha_storage: @[u8] = |pages|::as_slice::<u8>(@sha_buffer.run);
                             let sha_len: u64 = sha_buffer.length;
                             transition sha_len <= sha_storage.length {
                                 false -> {
@@ -2796,7 +2796,7 @@ machine test_observed_product_graph_validation(
             fail_with("observed_graph test: unexpected historical classification for HOSTED_INPUTS")
         },
         |literal_parser|::ConstructGraphParseOutcome::Observed { inputs_tsv } -> {
-            let inputs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@inputs_tsv.run);
+            let inputs_storage: @[u8] = |pages|::as_slice::<u8>(@inputs_tsv.run);
             let inputs_length: u64 = inputs_tsv.length;
             let validated: bool8 = match inputs_length <= inputs_storage.length {
                 false -> false,
@@ -2927,7 +2927,7 @@ machine test_space_runs_and_specialize(
     crashes? Trap
     crashes? Abort {
     let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
-    let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkt.run);
+    let packet_backing: @[u8] = |pages|::as_slice::<u8>(@pkt.run);
     let pkt_len: u64 = pkt.length;
     transition pkt_len > 0u64 && pkt_len <= packet_backing.length {
         false -> {
@@ -2968,7 +2968,7 @@ machine test_space_runs_and_specialize(
                 fail_with("space_runs test: embed_deployment_source failed")
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as embedded } -> {
-                let embedded_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@embedded.run);
+                let embedded_backing: @[u8] = |pages|::as_slice::<u8>(@embedded.run);
                 let emb_len: u64 = embedded.length;
                 transition emb_len <= embedded_backing.length {
                     false -> {
@@ -3038,7 +3038,7 @@ machine test_space_runs_and_specialize(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as result_buffer } -> {
-                let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@result_buffer.run);
+                let packet_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@result_buffer.run);
                 let result_length: u64 = result_buffer.length;
                 let found: bool8 = match result_length <= packet_backing_bytes.length {
                     false -> false,
@@ -3064,7 +3064,7 @@ machine test_alpha_ocreq_host(
             fail_with("alpha_ocreq test: framing failed")
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed } -> {
-            let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed.run);
+            let packet_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@framed.run);
             let framed_length: u64 = framed.length;
             let frame_ok: bool8 = match framed_length <= packet_backing_bytes.length && framed_length > 20u64 {
                 false -> false,
@@ -3076,7 +3076,7 @@ machine test_alpha_ocreq_host(
             };
             // Verify >8192-byte compute_sha256_bytes works cleanly.
             let large_buffer: |buffer_lib|::ByteBuffer = open_repeated_line(200u64);
-            let large_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@large_buffer.run);
+            let large_backing: @[u8] = |pages|::as_slice::<u8>(@large_buffer.run);
             let large_len: u64 = large_buffer.length;
             mutable digest_out: [u8; 32];
             let sha_ok: bool8 = match large_len <= large_backing.length && large_len > 8192u64 {
@@ -3128,7 +3128,7 @@ machine test_locate_reported_location_boundaries(
     crashes? Trap
     crashes? Abort {
     let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
-    let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkt.run);
+    let packet_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@pkt.run);
     let packet_length: u64 = pkt.length;
     transition packet_length <= packet_backing_bytes.length && packet_length >= 40u64 {
         false -> {
@@ -3189,7 +3189,7 @@ machine test_deployment_origins_and_drw2_parity(
                             false
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready } -> {
-                            let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ready.run);
+                            let packet_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                             let packet_byte_count: u64 = ready.length;
                             let check: bool8 = packet_byte_count == 16u64 && packet_byte_count <= packet_backing_bytes.length && |buffer_lib|::bytes_equal(
                                 @packet_backing_bytes[0..4],
@@ -3203,7 +3203,7 @@ machine test_deployment_origins_and_drw2_parity(
     };
     // 2. Verify deployment_origins rejects mismatched roots against a valid packet.
     let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
-    let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkt.run);
+    let packet_backing: @[u8] = |pages|::as_slice::<u8>(@pkt.run);
     let pkt_len: u64 = pkt.length;
     let origins_rejected_bad_roots: bool8 = match pkt_len <= packet_backing.length {
         false -> false,
@@ -3243,7 +3243,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
             fail_with("reachable suppliers test: cannot resolve repo root")
         },
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-            let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+            let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
             let root_length: u64 = root_buffer.length;
             let ok: bool8 = match root_length <= root_storage.length {
                 false -> false,
@@ -3323,7 +3323,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as rel_root } -> {
-                let rel_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rel_root.run);
+                let rel_storage: @[u8] = |pages|::as_slice::<u8>(@rel_root.run);
                 let ok: bool8 = match rel_root.length <= rel_storage.length {
                     false -> false,
                     true -> blocks? check_with_rel_root(repo_root, @rel_storage[0..rel_root.length])
@@ -3347,7 +3347,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     false
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as pkg_dir } -> {
-                    let pkg_dir_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkg_dir.run);
+                    let pkg_dir_storage: @[u8] = |pages|::as_slice::<u8>(@pkg_dir.run);
                     let ok: bool8 = match pkg_dir.length <= pkg_dir_storage.length {
                         false -> false,
                         true -> blocks? check_with_pkg_dir(@pkg_dir_storage[0..pkg_dir.length])
@@ -3371,7 +3371,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     false
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as build_path } -> {
-                    let build_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_path.run);
+                    let build_storage: @[u8] = |pages|::as_slice::<u8>(@build_path.run);
                     let is_file: bool8 = match build_path.length <= build_storage.length {
                         false -> false,
                         true -> blocks? is_host_regular_file(@build_storage[0..build_path.length])
@@ -3430,8 +3430,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as target_buffer } -> {
-                                let alias_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alias_buffer.run);
-                                let target_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@target_buffer.run);
+                                let alias_storage: @[u8] = |pages|::as_slice::<u8>(@alias_buffer.run);
+                                let target_storage: @[u8] = |pages|::as_slice::<u8>(@target_buffer.run);
                                 let eq: bool8 = alias_buffer.length <= alias_storage.length && target_buffer.length <= target_storage.length && |buffer_lib|::bytes_equal(
                                     @alias_storage[0..alias_buffer.length],
                                     @target_storage[0..target_buffer.length]
@@ -3514,7 +3514,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
     ) -> bool8
         requires pkg_count > 0u64
         reaches none {
-        let visited_storage: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable visited.run);
+        let visited_storage: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable visited.run);
         transition pkg_count <= visited_storage.length && visited.length == pkg_count {
             false -> false,
             true -> {
@@ -3571,7 +3571,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         transition head_index < queue_count && head_index < 0x1FFFFFFFFFFFFFFFu64 {
             false -> move queue,
             true -> {
-                let queue_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@queue.run);
+                let queue_storage: @[u8] = |pages|::as_slice::<u8>(@queue.run);
                 let entry_byte_offset: u64 = head_index *| 8u64;
                 transition queue.length <= queue_storage.length {
                     false -> move queue,
@@ -3651,7 +3651,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     false -> move queue,
                     true -> {
                         let target_pkg: u64 = target_arr[0] as u64;
-                        let visited_storage: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable visited.run);
+                        let visited_storage: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable visited.run);
                         match target_pkg < pkg_count && target_pkg < visited_storage.length && visited_storage[target_pkg] == 0u8 {
                             false -> move queue,
                             true -> {
@@ -3682,7 +3682,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
             true -> true,
             false -> {
                 let role: u32 = |hosted_graph|::hosted_graph_package_role(graph, pkg_index);
-                let visited_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@visited.run);
+                let visited_storage: @[u8] = |pages|::as_slice::<u8>(@visited.run);
                 let reached_or_core: bool8 = role == |wire_v2|::ROLE_CORE || (pkg_index < visited_storage.length && visited_storage[pkg_index] == 1u8);
                 match reached_or_core {
                     false -> false,
@@ -3757,7 +3757,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as alias_buffer } -> {
-                        let alias_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alias_buffer.run);
+                        let alias_storage: @[u8] = |pages|::as_slice::<u8>(@alias_buffer.run);
                         let ok: bool8 = owner_arr[0] == owner_id && alias_buffer.length <= alias_storage.length && |buffer_lib|::bytes_equal(
                             @alias_storage[0..alias_buffer.length],
                             alias_name
@@ -3809,7 +3809,7 @@ machine test_alpha_subject(
                     fail_with("Alpha subject capture failed")
                 },
                 |capture_lib|::CapturePacketOutcome::Ok { packet, detail } -> {
-                    let raw: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@packet.run);
                     let valid: bool8 = packet.length <= raw.length && check_subject_edges(@raw[0..packet.length]);
                     |buffer_lib|::buffer_close(move packet);
                     |buffer_lib|::buffer_close(move detail);

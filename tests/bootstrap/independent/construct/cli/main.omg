@@ -11,7 +11,7 @@ use {construct_lib}/hosted_graph.omg;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -253,7 +253,7 @@ machine main()
                         mark_parse_error(move options, "failed reading CLI argument")
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as arg_buffer } -> {
-                        let arg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@arg_buffer.run);
+                        let arg_storage: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
                         let arg_cap: u64 = arg_storage.length;
                         let arg_len: u64 = arg_buffer.length;
                         transition arg_len <= arg_cap {
@@ -281,7 +281,7 @@ machine main()
         crashes? Trap
         crashes? Abort
         terminates by arg_count - index {
-        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@owned_flag_buffer.run);
+        let flag_storage: @[u8] = |pages|::as_slice::<u8>(@owned_flag_buffer.run);
         let flag_len: u64 = owned_flag_buffer.length;
         transition flag_len <= flag_storage.length {
             false -> {
@@ -332,7 +332,7 @@ machine main()
                                                 mark_parse_error(move options, "failed reading option value")
                                             },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
-                                                let option_value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@option_value_buffer.run);
+                                                let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@option_value_buffer.run);
                                                 let option_value_length: u64 = option_value_buffer.length;
                                                 transition option_value_length <= option_value_storage.length {
                                                     false -> {
@@ -1075,7 +1075,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let packet_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.packet_input_path.run);
+        let packet_path_storage: @[u8] = |pages|::as_slice::<u8>(@options.packet_input_path.run);
         let packet_path_cap: u64 = packet_path_storage.length;
         let packet_path_len: u64 = options.packet_input_path.length;
         transition packet_path_len > 0u64 && packet_path_len <= packet_path_cap {
@@ -1094,7 +1094,7 @@ machine main()
                         |process_exit|::ProcessExit::exit_process(1)
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as packet_buffer } -> {
-                        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+                        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
                         let pkt_cap: u64 = pkt_storage.length;
                         let pkt_len: u64 = packet_buffer.length;
                         transition pkt_len <= pkt_cap {
@@ -1174,7 +1174,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let root_init: |buffer_lib|::ByteBuffer = open_buffer("");
-        let explicit_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+        let explicit_root_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
         let explicit_root_len: u64 = options.repo_root.length;
         transition explicit_root_len <= explicit_root_storage.length {
             false -> {
@@ -1192,8 +1192,8 @@ machine main()
                         |process_exit|::ProcessExit::exit_process(1)
                     },
                     |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-                        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
-                        let rev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.revision.run);
+                        let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
+                        let rev_storage: @[u8] = |pages|::as_slice::<u8>(@options.revision.run);
                         let root_len: u64 = root_buffer.length;
                         let rev_len: u64 = options.revision.length;
                         transition root_len <= root_storage.length && rev_len <= rev_storage.length {
@@ -1256,13 +1256,13 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let imports_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
-        let target_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.target_package.run);
-        let entry_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.entry_path.run);
-        let entry_sym_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.entry_symbol.run);
-        let in_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.input_path.run);
-        let out_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_path.run);
-        let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.epsilon_compiler_path.run);
+        let imports_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
+        let target_storage: @[u8] = |pages|::as_slice::<u8>(@options.target_package.run);
+        let entry_path_storage: @[u8] = |pages|::as_slice::<u8>(@options.entry_path.run);
+        let entry_sym_storage: @[u8] = |pages|::as_slice::<u8>(@options.entry_symbol.run);
+        let in_path_storage: @[u8] = |pages|::as_slice::<u8>(@options.input_path.run);
+        let out_path_storage: @[u8] = |pages|::as_slice::<u8>(@options.output_path.run);
+        let compiler_storage: @[u8] = |pages|::as_slice::<u8>(@options.epsilon_compiler_path.run);
         let bounds_ok: bool8 = imports_buffer.length <= imports_storage.length && options.target_package.length <= target_storage.length && options.entry_path.length <= entry_path_storage.length
             && options.entry_symbol.length <= entry_sym_storage.length && options.input_path.length <= in_path_storage.length && options.output_path.length <= out_path_storage.length
             && options.epsilon_compiler_path.length <= compiler_storage.length;
@@ -1325,7 +1325,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         let pkt_len: u64 = packet.length;
         transition pkt_len <= pkt_storage.length {
             false -> 1i32,
@@ -1361,7 +1361,7 @@ machine main()
                 1i32
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed_buffer } -> {
-                let framing_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed_buffer.run);
+                let framing_backing: @[u8] = |pages|::as_slice::<u8>(@framed_buffer.run);
                 let code: i32 = match framed_buffer.length <= framing_backing.length {
                     false -> 1i32,
                     true -> {
@@ -1439,7 +1439,7 @@ machine main()
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as existing_pkt } -> {
-                let pr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@existing_pkt.run);
+                let pr: @[u8] = |pages|::as_slice::<u8>(@existing_pkt.run);
                 let pkt_eq: bool8 = existing_pkt.length <= pr.length && |buffer_lib|::bytes_equal(@pr[0..existing_pkt.length], pkt_slice);
                 |buffer_lib|::buffer_close(move existing_pkt);
                 transition pkt_eq {
@@ -1452,7 +1452,7 @@ machine main()
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as existing_json } -> {
-                                let mr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@existing_json.run);
+                                let mr: @[u8] = |pages|::as_slice::<u8>(@existing_json.run);
                                 let json_eq: bool8 = existing_json.length <= mr.length && |buffer_lib|::bytes_equal(
                                     @mr[0..existing_json.length],
                                     manifest_slice
@@ -1486,7 +1486,7 @@ machine main()
                 1i32
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
-                let jr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_buffer.run);
+                let jr: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
                 let code: i32 = match json_buffer.length <= jr.length {
                     false -> 1i32,
                     true -> blocks? emit_plain_files(pkt_slice, @jr[0..json_buffer.length], in_path_slice, out_path_slice, options)
@@ -1569,7 +1569,7 @@ machine main()
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_p } -> {
-                let jpr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_p.run);
+                let jpr: @[u8] = |pages|::as_slice::<u8>(@json_p.run);
                 let matched: bool8 = match json_p.length <= jpr.length {
                     false -> false,
                     true -> blocks? check_prepared_matches(pkt_slice, manifest_slice, check_target, @jpr[0..json_p.length])
@@ -1601,7 +1601,7 @@ machine main()
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as jp } -> {
-                        let jpr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@jp.run);
+                        let jpr: @[u8] = |pages|::as_slice::<u8>(@jp.run);
                         let wrote_man: bool8 = match jp.length <= jpr.length {
                             true -> blocks? |git_ops|::write_host_file_exact(@jpr[0..jp.length], manifest_slice),
                             false -> false
@@ -1714,8 +1714,8 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let jpr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_path_buffer.run);
-        let rpr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@result_path_buffer.run);
+        let jpr: @[u8] = |pages|::as_slice::<u8>(@json_path_buffer.run);
+        let rpr: @[u8] = |pages|::as_slice::<u8>(@result_path_buffer.run);
         transition json_path_buffer.length <= jpr.length && result_path_buffer.length <= rpr.length {
             false -> 1i32,
             true -> {
@@ -1759,7 +1759,7 @@ machine main()
                 1i32
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as manifest_buffer } -> {
-                let mr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_buffer.run);
+                let mr: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
                 let ready_input: bool8 = match manifest_buffer.length <= mr.length {
                     false -> false,
                     true ->
@@ -1783,7 +1783,7 @@ machine main()
                                 1i32
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as compiler_buffer } -> {
-                                let cr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_buffer.run);
+                                let cr: @[u8] = |pages|::as_slice::<u8>(@compiler_buffer.run);
                                 mutable compiler_hex: [u8; 64];
                                 let c_ok: bool8 = compiler_buffer.length <= cr.length;
                                 match c_ok {
@@ -1862,7 +1862,7 @@ machine main()
         run_res: @|process_lib|::ProcessRunResult
     ) -> |wire_v2|::EpsilonOutcome
         reaches none {
-        let stdout_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
+        let stdout_backing: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout_buffer.run);
         let stdout_len: u64 = run_res.stdout_buffer.length;
         transition stdout_len <= stdout_backing.length {
             true -> |wire_v2|::decode_epsilon_observation(@stdout_backing[0..stdout_len]),
@@ -1890,7 +1890,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let stdout_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
+        let stdout_backing: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout_buffer.run);
         transition tape_start <= tape_end && tape_end <= stdout_backing.length {
             true -> blocks? |git_ops|::write_host_file_exact(eff_out, @stdout_backing[tape_start..tape_end]),
             false -> false
@@ -1906,7 +1906,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let rr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@receipt_buffer.run);
+        let rr: @[u8] = |pages|::as_slice::<u8>(@receipt_buffer.run);
         transition receipt_buffer.length <= rr.length {
             true -> blocks? |git_ops|::write_host_file_exact(res_p, @rr[0..receipt_buffer.length]),
             false -> false
@@ -1989,7 +1989,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         let pkt_cap: u64 = pkt_storage.length;
         let pkt_len: u64 = packet.length;
         transition pkt_len <= pkt_cap {

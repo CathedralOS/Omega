@@ -4,7 +4,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -21,7 +21,7 @@ machine submit_encoded(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+    let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
     transition ready.packet.length <= pkt_raw.length {
         false -> |run|::StoreAddOutcome::Failed { store: move store },
         true ->
@@ -111,7 +111,7 @@ machine step_replace_refuse(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@rep_buf.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@rep_buf.run);
         transition rep_buf.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> |run|::case_store_add_single_refuse(move store, move encoder, case_name, @raw[0..rep_buf.length], status)
@@ -239,8 +239,8 @@ machine encode_two_const_units(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let r0: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@b0.run);
-        let r1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@b1.run);
+        let r0: @[u8] = |pages|::as_slice::<u8>(@b0.run);
+        let r1: @[u8] = |pages|::as_slice::<u8>(@b1.run);
         transition b0.length <= r0.length && b1.length <= r1.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
@@ -359,8 +359,8 @@ machine add_later_file_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let fr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@first_buf.run);
-        let lr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@last_buf.run);
+        let fr: @[u8] = |pages|::as_slice::<u8>(@first_buf.run);
+        let lr: @[u8] = |pages|::as_slice::<u8>(@last_buf.run);
         transition first_buf.length <= fr.length && last_buf.length <= lr.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
@@ -539,8 +539,8 @@ machine add_service_later_data(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@main_buf.run);
-        let tr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@types_buf.run);
+        let mr: @[u8] = |pages|::as_slice::<u8>(@main_buf.run);
+        let tr: @[u8] = |pages|::as_slice::<u8>(@types_buf.run);
         let service_src: @[u8] = "use types.omg; public boundary trait LaterSvc { machine act(x:i32)->|types|::Target reaches LaterSvc; }";
         transition main_buf.length <= mr.length && types_buf.length <= tr.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
@@ -657,7 +657,7 @@ machine add_deferred_dep(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@main_buf.run);
+        let mr: @[u8] = |pages|::as_slice::<u8>(@main_buf.run);
         transition main_buf.length <= mr.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
@@ -820,8 +820,8 @@ machine add_preflight_utf8_parts(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@main_buf.run);
-        let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@dep_buf.run);
+        let mr: @[u8] = |pages|::as_slice::<u8>(@main_buf.run);
+        let dr: @[u8] = |pages|::as_slice::<u8>(@dep_buf.run);
         transition main_buf.length <= mr.length && dep_buf.length <= dr.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
@@ -1088,7 +1088,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
         transition root_buf.length <= root_raw.length {
             false -> 1i32,
             true ->

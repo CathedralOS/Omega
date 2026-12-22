@@ -8,7 +8,7 @@ use {epsilon_bootstrap_common}/composition.omg as composition_mod;
 use {epsilon_bootstrap_common}/json_helpers.omg as json_mod;
 use {epsilon_bootstrap_common}/rusage.omg as rusage_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data IdentityRecord [copy] {
@@ -126,7 +126,7 @@ machine read_dir_artifact(
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
                                 },
                                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } -> {
-                                    let name_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@name_ready.run);
+                                    let name_raw: @[u8] = |pages|::as_slice::<u8>(@name_ready.run);
                                     let name_limit: u64 = |byte_buffer|::min_u64(name_ready.length, name_raw.length);
                                     let joined: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::join_path(directory, @name_raw[0..name_limit], move path_init);
                                     |byte_buffer|::buffer_close(move name_ready);
@@ -136,7 +136,7 @@ machine read_dir_artifact(
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
                                         },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                                            let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                                            let path_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                                             let path_limit: u64 = |byte_buffer|::min_u64(full_path.length, path_raw.length);
                                             let loaded: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(
                                                 @path_raw[0..path_limit],
@@ -170,7 +170,7 @@ public machine identity_from_file(
                     empty_identity()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as file_data } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@file_data.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@file_data.run);
                     let limit: u64 = |byte_buffer|::min_u64(file_data.length, raw.length);
                     let rec: IdentityRecord = identity_from_slice(@raw[0..limit]);
                     |byte_buffer|::buffer_close(move file_data);
@@ -199,7 +199,7 @@ public machine identity_from_dir_artifact(
                     empty_identity()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as data_ready } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@data_ready.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@data_ready.run);
                     let limit: u64 = |byte_buffer|::min_u64(data_ready.length, raw.length);
                     let rec: IdentityRecord = identity_from_slice(@raw[0..limit]);
                     |byte_buffer|::buffer_close(move data_ready);
@@ -231,7 +231,7 @@ public machine populate_compiler_report(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as runtime_ready } -> {
-                    let rt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@runtime_ready.run);
+                    let rt_raw: @[u8] = |pages|::as_slice::<u8>(@runtime_ready.run);
                     let rt_limit: u64 = |byte_buffer|::min_u64(runtime_ready.length, rt_raw.length);
                     let runtime_id: IdentityRecord = identity_from_slice(@rt_raw[0..rt_limit]);
                     |byte_buffer|::buffer_close(move runtime_ready);
@@ -320,7 +320,7 @@ public machine populate_lexical_identities(
                         empty_identity()
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                         let limit: u64 = |byte_buffer|::min_u64(obs_buf.length, raw.length);
                         let slice: @[u8] = @raw[0..limit];
                         let result_record: IdentityRecord = match slice.length >= 9u64 && |byte_buffer|::bytes_starts_with(slice, "compiled\n") {
@@ -540,7 +540,7 @@ machine append_scalar_observations_section(
                                     empty_identity()
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as stem_ready } -> {
-                                    let st_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stem_ready.run);
+                                    let st_raw: @[u8] = |pages|::as_slice::<u8>(@stem_ready.run);
                                     let st_limit: u64 = |byte_buffer|::min_u64(stem_ready.length, st_raw.length);
                                     let rec: IdentityRecord = blocks? identity_from_dir_artifact(directory, @st_raw[0..st_limit], ".observation");
                                     |byte_buffer|::buffer_close(move stem_ready);
@@ -575,7 +575,7 @@ machine append_enum_customer_section(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as enum_buf } -> {
-                            let e_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@enum_buf.run);
+                            let e_raw: @[u8] = |pages|::as_slice::<u8>(@enum_buf.run);
                             let e_limit: u64 = |byte_buffer|::min_u64(enum_buf.length, e_raw.length);
                             let trimmed_len: u64 = trimmed_json_length(@e_raw[0..e_limit]);
                             transition trimmed_len == 0u64 {
@@ -1020,7 +1020,7 @@ public machine write_compile_checkpoint(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as json_buf } -> {
-                    let j_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@json_buf.run);
+                    let j_raw: @[u8] = |pages|::as_slice::<u8>(@json_buf.run);
                     let j_limit: u64 = |byte_buffer|::min_u64(json_buf.length, j_raw.length);
                     let wrote: bool8 = blocks? write_result_file(compiled_dir, @j_raw[0..j_limit]);
                     |byte_buffer|::buffer_close(move json_buf);
@@ -1047,7 +1047,7 @@ public machine write_compile_checkpoint(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                         let limit: u64 = |byte_buffer|::min_u64(full_path.length, raw.length);
                         let wrote: bool8 = blocks? |byte_buffer|::write_file_exact(@raw[0..limit], contents);
                         |byte_buffer|::buffer_close(move full_path);

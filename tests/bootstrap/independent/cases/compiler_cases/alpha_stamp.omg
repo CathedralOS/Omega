@@ -4,7 +4,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console_process/console_process.omg as cp;
@@ -262,7 +262,7 @@ machine ensure_seed_loaded(
                     |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                         mutable cleared_seed: |buf|::ByteBuffer = move seed_bytes;
                         |buf|::buffer_clear(@mutable cleared_seed);
-                        let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                        let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                         transition full_path.length <= full_raw.length {
                             false -> {
                                 |buf|::buffer_close(move full_path);
@@ -289,7 +289,7 @@ machine ensure_seed_loaded(
                                             }
                                         },
                                     |src|::ReadFileOutcome::Ok { buffer as loaded_seed } -> {
-                                        let seed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@loaded_seed.run);
+                                        let seed_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_seed.run);
                                         transition loaded_seed.length <= seed_raw.length {
                                             false ->
                                                 StampOutcome::Failed {
@@ -371,7 +371,7 @@ public machine stamp_seed(
                     transition |buf|::buffer_open(ready.seed_bytes.length) {
                         |buf|::BufferOpenOutcome::Failed -> StampOutcome::Failed { cache: move ready },
                         |buf|::BufferOpenOutcome::Ok { buffer as out_buf } -> {
-                            let seed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.seed_bytes.run);
+                            let seed_raw: @[u8] = |pages|::as_slice::<u8>(@ready.seed_bytes.run);
                             transition ready.seed_bytes.length <= seed_raw.length {
                                 false -> {
                                     |buf|::buffer_close(move out_buf);
@@ -408,7 +408,7 @@ public machine stamp_seed(
                                                             StampOutcome::Failed { cache: move ready }
                                                         },
                                                         true -> {
-                                                            let img_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@img.run);
+                                                            let img_raw: @[u8] = |pages|::as_slice::<u8>(@img.run);
                                                             let wrote: bool8 = match img.length <= img_raw.length {
                                                                 true -> blocks? |src|::write_host_file(output_path, @img_raw[0..img.length]),
                                                                 false -> false

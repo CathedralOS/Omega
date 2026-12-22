@@ -7,8 +7,7 @@ use {conformance_vectors}/vectors.omg as vector_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/extent.omg as extent_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
@@ -39,8 +38,6 @@ data CountOutcome [copy] {
     count: u64;
 }
 
-domain GammaCaseArena::GammaCaseStorage;
-
 data GammaCaseArena {
     payload: [u8; 4096];
     expected: [u8; 1024];
@@ -68,7 +65,7 @@ machine print_u64(
                     |buffer_lib|::buffer_close(move kept);
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as number_buffer } -> {
-                    let number_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@number_buffer.run);
+                    let number_slice: @[u8] = |pages|::as_slice::<u8>(@number_buffer.run);
                     match number_buffer.length <= number_slice.length {
                         true -> {
                             |console|::Console::write(@number_slice[0..number_buffer.length]);
@@ -237,8 +234,8 @@ machine compile_gamma_source_to_buffer(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let input_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@input_buffer.run);
-        let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@output_buffer.run);
+        let input_storage: @[u8] = |pages|::as_slice::<u8>(@input_buffer.run);
+        let output_storage: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
         transition input_buffer.length <= input_storage.length && output_buffer.length <= output_storage.length {
             false -> empty_failed_source_outcome(),
             true -> {
@@ -337,7 +334,7 @@ machine compile_program_with_compiler_mode(
         source_bytes,
         timeout_seconds
     );
-    let compiled_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiled.tape_buffer.run);
+    let compiled_storage: @[u8] = |pages|::as_slice::<u8>(@compiled.tape_buffer.run);
     let compile_ok: bool8 = compiled.ok && compiled.tape_buffer.length > 0u64 && compiled.tape_buffer.length <= compiled_storage.length;
     mutable outcome: CompileProgramOutcome = CompileProgramOutcome { ok: false, artifact_size: 0u64 };
     match compile_ok {
@@ -399,8 +396,8 @@ public machine realize_compiled_artifact(
                             CompileProgramOutcome { ok: false, artifact_size: 0u64 }
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path } -> {
-                            let artifact_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@artifact_path.run);
-                            let executable_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path.run);
+                            let artifact_storage: @[u8] = |pages|::as_slice::<u8>(@artifact_path.run);
+                            let executable_view: @[u8] = |pages|::as_slice::<u8>(@exec_path.run);
                             mutable outcome: CompileProgramOutcome = CompileProgramOutcome { ok: false, artifact_size: 0u64 };
                             match artifact_path.length <= artifact_storage.length && exec_path.length <= executable_view.length {
                                 true -> {
@@ -542,7 +539,7 @@ machine check_program_outcome_with_mode(
         source_bytes,
         timeout_seconds
     );
-    let compiled_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiled.tape_buffer.run);
+    let compiled_storage: @[u8] = |pages|::as_slice::<u8>(@compiled.tape_buffer.run);
     mutable passed: bool8 = false;
     let compiled_valid: bool8 = compiled.ok && compiled.tape_buffer.length > 0u64 && compiled.tape_buffer.length <= compiled_storage.length;
     match compiled_valid {
@@ -553,7 +550,7 @@ machine check_program_outcome_with_mode(
                 false ->
                     blocks? run_subject_case(repo_root, work_directory, target_kind, realize_mode, artifact_slice, stdin_bytes, case_index, timeout_seconds)
             };
-            let actual_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@outcome.stdout_buffer.run);
+            let actual_view: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
             let matches_expected: bool8 = outcome.ok && outcome.exit_code == expected_exit && outcome.stdout_buffer.length <= actual_view.length
                 && |buffer_lib|::bytes_equal(@actual_view[0..outcome.stdout_buffer.length], expected_stdout);
             match matches_expected {
@@ -633,7 +630,7 @@ machine check_program_outcome_with_mode(
                                 empty_vm_fail_outcome()
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_name } -> {
-                                let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_name.run);
+                                let name_storage: @[u8] = |pages|::as_slice::<u8>(@full_name.run);
                                 transition full_name.length <= name_storage.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move full_name);
@@ -701,7 +698,7 @@ machine check_program_outcome_with_mode(
                                 match realized.ok {
                                     false -> empty_vm_fail_outcome(),
                                     true -> {
-                                        let executable_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path.run);
+                                        let executable_view: @[u8] = |pages|::as_slice::<u8>(@exec_path.run);
                                         match exec_path.length <= executable_view.length {
                                             false -> empty_vm_fail_outcome(),
                                             true -> {
@@ -764,7 +761,7 @@ machine check_program_outcome_with_mode(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                        let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                        let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                         mutable matched: bool8 = false;
                         match request_buffer.length <= request_storage.length {
                             true -> {
@@ -773,7 +770,7 @@ machine check_program_outcome_with_mode(
                                     @request_storage[0..request_buffer.length],
                                     timeout_seconds
                                 );
-                                let reference_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ref_run.stdout_buffer.run);
+                                let reference_storage: @[u8] = |pages|::as_slice::<u8>(@ref_run.stdout_buffer.run);
                                 matched = ref_run.ok && ref_run.exited && ref_run.exit_code == expected_exit && ref_run.stderr_buffer.length == 0u64
                                     && ref_run.stdout_buffer.length <= reference_storage.length && |buffer_lib|::bytes_equal(
                                     @reference_storage[0..ref_run.stdout_buffer.length],
@@ -830,7 +827,7 @@ machine check_rejected_source_with_mode(
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                                    let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                                    let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                                     let eval_ok: bool8 = match request_buffer.length <= request_storage.length {
                                         false -> false,
                                         true -> {
@@ -917,8 +914,8 @@ machine check_rejected_source_with_mode(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let input_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@input_buffer.run);
-        let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@output_buffer.run);
+        let input_storage: @[u8] = |pages|::as_slice::<u8>(@input_buffer.run);
+        let output_storage: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
         transition input_buffer.length <= input_storage.length && output_buffer.length <= output_storage.length {
             false -> false,
             true -> {
@@ -1163,32 +1160,24 @@ public machine run_controls_with_compiler_mode(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let arena_size: u64 = size_of::<GammaCaseArena>();
-        let arena_capacity: u64 = |virtual_memory|::page_round_up_4k(arena_size);
-        transition arena_capacity == 0u64 || arena_capacity < arena_size {
-            true -> CountOutcome { ok: false, count: 0u64 },
-            false -> {
-                transition |virtual_memory|::VirtualMemoryHost::try_allocate(arena_capacity) {
-                    |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> CountOutcome { ok: false, count: 0u64 },
-                    |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                        mutable arena_run: |memory_run|::Run<GammaCaseArena in GammaCaseStorage, GammaCaseArena> in |memory_run|::Run::Live<GammaCaseArena in GammaCaseStorage, GammaCaseArena> = |memory_run|::Run::initialize_zeroed::<GammaCaseArena in GammaCaseStorage, GammaCaseArena>(move extent);
-                        let vector_outcome: CountOutcome = blocks? run_vectors_on_arena(
-                            repo_root,
-                            work_directory,
-                            target_kind,
-                            compiler_executable,
-                            compiler_mode,
-                            has_evaluator,
-                            evaluator_executable,
-                            realize_mode,
-                            timeout_seconds,
-                            @mutable arena_run
-                        );
-                        let retired_arena: |extent_lib|::Extent in |extent_lib|::Extent::Granted & |extent_lib|::Extent::Vacant = |memory_run|::Run::retire_plain::<GammaCaseArena in GammaCaseStorage, GammaCaseArena>(move arena_run);
-                        |virtual_memory|::VirtualMemoryHost::deallocate(move retired_arena);
-                        vector_outcome
-                    }
-                }
+        transition |pages|::allocate_zeroed::<GammaCaseArena>(1u64) {
+            |pages|::ZeroedAllocation::Failed -> CountOutcome { ok: false, count: 0u64 },
+            |pages|::ZeroedAllocation::Ready { storage } -> {
+                mutable arena_run: |pages|::PageBuffer<GammaCaseArena> = move storage;
+                let vector_outcome: CountOutcome = blocks? run_vectors_on_arena(
+                    repo_root,
+                    work_directory,
+                    target_kind,
+                    compiler_executable,
+                    compiler_mode,
+                    has_evaluator,
+                    evaluator_executable,
+                    realize_mode,
+                    timeout_seconds,
+                    @mutable arena_run
+                );
+                |pages|::release_plain::<GammaCaseArena>(move arena_run);
+                vector_outcome
             }
         }
     }
@@ -1203,14 +1192,14 @@ public machine run_controls_with_compiler_mode(
         evaluator_executable: @[u8],
         realize_mode: u8,
         timeout_seconds: u64,
-        arena_run: @mutable |memory_run|::Run<GammaCaseArena in GammaCaseStorage, GammaCaseArena> in |memory_run|::Run::Live<GammaCaseArena in GammaCaseStorage, GammaCaseArena>
+        arena_run: @mutable |pages|::PageBuffer<GammaCaseArena>
     ) -> CountOutcome
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let arena_slice: @mutable [GammaCaseArena] = |memory_run|::Run::as_mut_slice::<GammaCaseArena in GammaCaseStorage, GammaCaseArena>(arena_run);
+        let arena_slice: @mutable [GammaCaseArena] = |pages|::as_mut_slice::<GammaCaseArena>(arena_run);
         transition arena_slice.length >= 1u64 {
             false -> CountOutcome { ok: false, count: 0u64 },
             true -> {
@@ -1408,7 +1397,7 @@ public machine run_call_depth_controls(
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as executable_buffer } -> {
-                                    let executable_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@executable_buffer.run);
+                                    let executable_view: @[u8] = |pages|::as_slice::<u8>(@executable_buffer.run);
                                     mutable passed: bool8 = false;
                                     match executable_buffer.length <= executable_view.length {
                                         true -> {
@@ -1420,7 +1409,7 @@ public machine run_call_depth_controls(
                                                 @zero_input[..],
                                                 timeout_seconds
                                             );
-                                            let first_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@first_run.stdout_buffer.run);
+                                            let first_storage: @[u8] = |pages|::as_slice::<u8>(@first_run.stdout_buffer.run);
                                             let first_ok: bool8 = first_run.ok && first_run.exited && first_run.exit_code == 0u32 && first_run.stderr_buffer.length == 0u64
                                                 && first_run.stdout_buffer.length <= first_storage.length && |buffer_lib|::bytes_equal(
                                                 @first_storage[0..first_run.stdout_buffer.length],
@@ -1567,8 +1556,8 @@ public machine run_delta_customer_with_compiler_mode(
                                                     |buffer_lib|::buffer_close(move source_buffer);
                                                 },
                                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as support_path_buffer } -> {
-                                                    let delta_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@delta_path_buffer.run);
-                                                    let support_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_path_buffer.run);
+                                                    let delta_path_slice: @[u8] = |pages|::as_slice::<u8>(@delta_path_buffer.run);
+                                                    let support_path_slice: @[u8] = |pages|::as_slice::<u8>(@support_path_buffer.run);
                                                     match delta_path_buffer.length <= delta_path_slice.length && support_path_buffer.length <= support_path_slice.length {
                                                         false -> {
                                                             |buffer_lib|::buffer_close(move support_buffer);
@@ -1673,8 +1662,8 @@ public machine run_delta_customer_with_compiler_mode(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
-        let support_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_buffer.run);
+        let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
+        let support_storage: @[u8] = |pages|::as_slice::<u8>(@support_buffer.run);
         transition source_buffer.length <= source_storage.length && support_buffer.length <= support_storage.length {
             false -> false,
             true -> {
@@ -1752,7 +1741,7 @@ public machine run_delta_customer_with_compiler_mode(
                         |buffer_lib|::buffer_close(move kept);
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                        let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                        let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                         match request_buffer.length <= request_storage.length {
                             true -> {
                                 match |buffer_lib|::buffer_open(4096u64) {
@@ -1763,7 +1752,7 @@ public machine run_delta_customer_with_compiler_mode(
                                                 |buffer_lib|::buffer_close(move kept);
                                             },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as delta_executable_buffer } -> {
-                                                let delta_executable_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@delta_executable_buffer.run);
+                                                let delta_executable_view: @[u8] = |pages|::as_slice::<u8>(@delta_executable_buffer.run);
                                                 match delta_executable_buffer.length <= delta_executable_view.length {
                                                     true -> {
                                                         let delta_exec_slice: @[u8] = @delta_executable_view[0..delta_executable_buffer.length];
@@ -1772,7 +1761,7 @@ public machine run_delta_customer_with_compiler_mode(
                                                             @request_storage[0..request_buffer.length],
                                                             timeout_seconds
                                                         );
-                                                        let actual_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@actual.stdout_buffer.run);
+                                                        let actual_storage: @[u8] = |pages|::as_slice::<u8>(@actual.stdout_buffer.run);
                                                         let receipt_ok: bool8 = actual.ok && actual.exited && actual.exit_code == 0u32 && actual.stderr_buffer.length == 0u64
                                                             && actual.stdout_buffer.length > 0u64 && actual.stdout_buffer.length <= actual_storage.length;
                                                         match receipt_ok {
@@ -1796,7 +1785,7 @@ public machine run_delta_customer_with_compiler_mode(
                                                                                         ref_matches = false;
                                                                                     },
                                                                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as gamma_request_buffer } -> {
-                                                                                        let gamma_request_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_request_buffer.run);
+                                                                                        let gamma_request_view: @[u8] = |pages|::as_slice::<u8>(@gamma_request_buffer.run);
                                                                                         match gamma_request_buffer.length <= gamma_request_view.length {
                                                                                             true -> {
                                                                                                 let evaluator_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
@@ -1804,7 +1793,7 @@ public machine run_delta_customer_with_compiler_mode(
                                                                                                     @gamma_request_view[0..gamma_request_buffer.length],
                                                                                                     timeout_seconds
                                                                                                 );
-                                                                                                let eval_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@evaluator_run.stdout_buffer.run);
+                                                                                                let eval_storage: @[u8] = |pages|::as_slice::<u8>(@evaluator_run.stdout_buffer.run);
                                                                                                 ref_matches = evaluator_run.ok && evaluator_run.exited
                                                                                                     && evaluator_run.exit_code == 0u32 && evaluator_run.stderr_buffer.length == 0u64
                                                                                                     && evaluator_run.stdout_buffer.length <= eval_storage.length
@@ -1914,7 +1903,7 @@ public machine run_delta_customer_with_compiler_mode(
                                         |buffer_lib|::buffer_close(move kept);
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as receipt_executable_buffer } -> {
-                                        let receipt_exec_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@receipt_executable_buffer.run);
+                                        let receipt_exec_storage: @[u8] = |pages|::as_slice::<u8>(@receipt_executable_buffer.run);
                                         match receipt_executable_buffer.length <= receipt_exec_storage.length {
                                             true -> {
                                                 let receipt_executable: @[u8] = @receipt_exec_storage[0..receipt_executable_buffer.length];
@@ -2026,7 +2015,7 @@ public machine run_delta_customer_with_compiler_mode(
         crashes? Trap
         crashes? Abort {
         let process_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(receipt_executable, payload, timeout_seconds);
-        let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@process_run.stdout_buffer.run);
+        let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@process_run.stdout_buffer.run);
         let matched: bool8 = process_run.ok && process_run.exited && process_run.exit_code == 0u32 && process_run.stderr_buffer.length == 0u64
             && payload.length <= 0x3FFFFFFFFFFFFFFFu64 && process_run.stdout_buffer.length == payload.length * 2u64 && process_run.stdout_buffer.length <= stdout_storage.length
             && |buffer_lib|::bytes_equal(@stdout_storage[0..payload.length], payload) && |buffer_lib|::bytes_equal(
@@ -2068,7 +2057,7 @@ public machine run_delta_customer_with_compiler_mode(
             reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@process_run.stdout_buffer.run);
+            let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@process_run.stdout_buffer.run);
             let header_ok: bool8 = process_run.ok && process_run.exited && process_run.exit_code == 1u32 && process_run.stderr_buffer.length == 0u64
                 && process_run.stdout_buffer.length == 40u64 && process_run.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_starts_with(
                 @stdout_storage[0..40u64],
@@ -2089,7 +2078,7 @@ public machine run_delta_customer_with_compiler_mode(
                                             false
                                         },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as gamma_request_buffer } -> {
-                                            let gamma_request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_request_buffer.run);
+                                            let gamma_request_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_request_buffer.run);
                                             transition gamma_request_buffer.length <= gamma_request_storage.length {
                                                 false -> {
                                                     |buffer_lib|::buffer_close(move gamma_request_buffer);
@@ -2123,7 +2112,7 @@ public machine run_delta_customer_with_compiler_mode(
         ) -> bool8
             requires expected_bytes.length == 40u64
             reaches none {
-            let evaluator_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@evaluator_run.stdout_buffer.run);
+            let evaluator_storage: @[u8] = |pages|::as_slice::<u8>(@evaluator_run.stdout_buffer.run);
             evaluator_run.ok && evaluator_run.exited && evaluator_run.exit_code == 1u32 && evaluator_run.stderr_buffer.length == 0u64 && evaluator_run.stdout_buffer.length == 40u64
                 && evaluator_run.stdout_buffer.length <= evaluator_storage.length && |buffer_lib|::bytes_equal(@evaluator_storage[0..40u64], expected_bytes)
         }
@@ -2223,7 +2212,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                         |buffer_lib|::buffer_close(move kept);
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as closure_path_buffer } -> {
-                        let closure_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@closure_path_buffer.run);
+                        let closure_path_storage: @[u8] = |pages|::as_slice::<u8>(@closure_path_buffer.run);
                         match closure_path_buffer.length <= closure_path_storage.length {
                             true -> {
                                 match |buffer_lib|::buffer_open(65536u64) {
@@ -2296,7 +2285,7 @@ public machine run_epsilon_customer_with_compiler_mode(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let closure_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@closure_buffer.run);
+        let closure_storage: @[u8] = |pages|::as_slice::<u8>(@closure_buffer.run);
         transition closure_buffer.length <= closure_storage.length {
             false -> false,
             true -> {
@@ -2362,7 +2351,7 @@ public machine run_epsilon_customer_with_compiler_mode(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let subject_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@subject_buffer.run);
+        let subject_storage: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
         transition subject_buffer.length <= subject_storage.length {
             false -> false,
             true -> {
@@ -2376,7 +2365,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                                 |buffer_lib|::buffer_close(move kept);
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as support_path_buffer } -> {
-                                let support_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_path_buffer.run);
+                                let support_path_storage: @[u8] = |pages|::as_slice::<u8>(@support_path_buffer.run);
                                 match support_path_buffer.length <= support_path_storage.length {
                                     true -> {
                                         match |buffer_lib|::buffer_open(65536u64) {
@@ -2390,7 +2379,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                                                         |buffer_lib|::buffer_close(move kept);
                                                     },
                                                     |source_lib|::ReadFileOutcome::Ok { buffer as support_buffer } -> {
-                                                        let support_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@support_buffer.run);
+                                                        let support_storage: @[u8] = |pages|::as_slice::<u8>(@support_buffer.run);
                                                         match support_buffer.length <= support_storage.length {
                                                             true -> {
                                                                 match |buffer_lib|::buffer_open(65536u64) {
@@ -2406,7 +2395,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                                                                                 |buffer_lib|::buffer_close(move kept);
                                                                             },
                                                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                                                                                let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                                                                                let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                                                                                 match request_buffer.length <= request_storage.length {
                                                                                     true -> {
                                                                                         ok = blocks? execute_delta_for_epsilon(
@@ -2478,7 +2467,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                         |buffer_lib|::buffer_close(move kept);
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as delta_executable_buffer } -> {
-                        let delta_executable_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@delta_executable_buffer.run);
+                        let delta_executable_storage: @[u8] = |pages|::as_slice::<u8>(@delta_executable_buffer.run);
                         match delta_executable_buffer.length <= delta_executable_storage.length {
                             true -> {
                                 let delta_outcome: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
@@ -2486,7 +2475,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                                     delta_req_slice,
                                     timeout_seconds
                                 );
-                                let receipt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@delta_outcome.stdout_buffer.run);
+                                let receipt_storage: @[u8] = |pages|::as_slice::<u8>(@delta_outcome.stdout_buffer.run);
                                 let receipt_ok: bool8 = delta_outcome.ok && delta_outcome.exited && delta_outcome.exit_code == 0u32 && delta_outcome.stderr_buffer.length == 0u64
                                     && delta_outcome.stdout_buffer.length > 0u64 && delta_outcome.stdout_buffer.length <= receipt_storage.length;
                                 match receipt_ok {
@@ -2580,7 +2569,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                         |buffer_lib|::buffer_close(move kept);
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as executable_buffer } -> {
-                        let executable_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@executable_buffer.run);
+                        let executable_storage: @[u8] = |pages|::as_slice::<u8>(@executable_buffer.run);
                         match executable_buffer.length <= executable_storage.length {
                             true -> {
                                 let exec_slice: @[u8] = @executable_storage[0..executable_buffer.length];
@@ -2632,7 +2621,7 @@ public machine run_epsilon_customer_with_compiler_mode(
         prefix_buffer: @mutable |buffer_lib|::ByteBuffer
     ) -> u64
         reaches none {
-        let slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable prefix_buffer.run);
+        let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable prefix_buffer.run);
         |vector_lib|::epsilon_console_prefix("@[u8]", "@mutable self", slice)
     }
 
@@ -2648,7 +2637,7 @@ public machine run_epsilon_customer_with_compiler_mode(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let prefix_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prefix_buffer.run);
+        let prefix_storage: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
         match prefix_length > 0u64 && prefix_length <= prefix_storage.length {
             false -> false,
             true -> blocks? run_cases_slice(exec_slice, closure_slice, @prefix_storage[0..prefix_length], timeout_seconds)
@@ -2752,7 +2741,7 @@ public machine run_epsilon_customer_with_compiler_mode(
             false -> false,
             true -> {
                 let malformed_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(exec_slice, "", timeout_seconds);
-                let malformed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@malformed_result.stdout_buffer.run);
+                let malformed_storage: @[u8] = |pages|::as_slice::<u8>(@malformed_result.stdout_buffer.run);
                 let malformed_ok: bool8 = malformed_result.ok && malformed_result.exited && malformed_result.exit_code == 0u32 && malformed_result.stderr_buffer.length == 0u64
                     && malformed_result.stdout_buffer.length == 40u64 && malformed_result.stdout_buffer.length <= malformed_storage.length && |buffer_lib|::bytes_equal(
                     @malformed_storage[0..40u64],
@@ -2787,7 +2776,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_source_buffer } -> {
-                        let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_source_buffer.run);
+                        let full_storage: @[u8] = |pages|::as_slice::<u8>(@full_source_buffer.run);
                         let ok: bool8 = match full_source_buffer.length <= full_storage.length {
                             false -> false,
                             true ->
@@ -2830,7 +2819,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                         |buffer_lib|::buffer_close(move kept);
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                        let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+                        let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                         match request_buffer.length <= request_storage.length {
                             true -> {
                                 let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
@@ -2838,7 +2827,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                                     @request_storage[0..request_buffer.length],
                                     timeout_seconds
                                 );
-                                let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+                                let output_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
                                 ok = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64
                                     && run_result.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
                                     @output_storage[0..run_result.stdout_buffer.length],
@@ -2897,7 +2886,7 @@ public machine omega_evaluator_path(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as probe_buffer } -> {
-                        let probe_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@probe_buffer.run);
+                        let probe_storage: @[u8] = |pages|::as_slice::<u8>(@probe_buffer.run);
                         transition probe_buffer.length <= probe_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move probe_buffer);
@@ -2937,7 +2926,7 @@ public machine run_omega_customer(
                     |buffer_lib|::buffer_close(move kept);
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                    let path_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                    let path_view: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                     match path_buffer.length <= path_view.length {
                         true -> {
                             match |buffer_lib|::buffer_open(262144u64) {
@@ -3063,7 +3052,7 @@ public machine run_omega_customer(
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move stdin_init }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as program_buffer } -> {
-                        let program_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
+                        let program_storage: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
                         transition program_buffer.length <= program_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move program_buffer);
@@ -3099,8 +3088,8 @@ public machine run_omega_customer(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
-        let stdin_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdin_buffer.run);
+        let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
+        let stdin_storage: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
         transition source_buffer.length <= source_storage.length && stdin_buffer.length <= stdin_storage.length {
             false -> false,
             true -> {
@@ -3113,7 +3102,7 @@ public machine run_omega_customer(
                                 |buffer_lib|::buffer_close(move kept);
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as eps_path } -> {
-                                let epsilon_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eps_path.run);
+                                let epsilon_path_storage: @[u8] = |pages|::as_slice::<u8>(@eps_path.run);
                                 match eps_path.length <= epsilon_path_storage.length {
                                     true -> {
                                         match |buffer_lib|::buffer_open(65536u64) {
@@ -3124,7 +3113,7 @@ public machine run_omega_customer(
                                                         |buffer_lib|::buffer_close(move kept);
                                                     },
                                                     |source_lib|::ReadFileOutcome::Ok { buffer as eps_closure } -> {
-                                                        let epsilon_closure_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eps_closure.run);
+                                                        let epsilon_closure_storage: @[u8] = |pages|::as_slice::<u8>(@eps_closure.run);
                                                         match eps_closure.length <= epsilon_closure_storage.length {
                                                             true -> {
                                                                 match |buffer_lib|::buffer_open(65536u64) {
@@ -3187,7 +3176,7 @@ public machine run_omega_customer(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+        let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
         transition request_buffer.length <= request_storage.length {
             false -> false,
             true -> {
@@ -3200,7 +3189,7 @@ public machine run_omega_customer(
                                 |buffer_lib|::buffer_close(move kept);
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as evaluator_path_buffer } -> {
-                                let evaluator_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@evaluator_path_buffer.run);
+                                let evaluator_view: @[u8] = |pages|::as_slice::<u8>(@evaluator_path_buffer.run);
                                 match evaluator_path_buffer.length <= evaluator_view.length {
                                     true -> {
                                         let obs_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
@@ -3236,7 +3225,7 @@ public machine run_omega_customer(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
+        let obs_storage: @[u8] = |pages|::as_slice::<u8>(@obs_run.stdout_buffer.run);
         let zero_prefix: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
         transition obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64 && obs_run.stdout_buffer.length >= 6u64
                 && obs_run.stdout_buffer.length <= obs_storage.length && |buffer_lib|::bytes_equal(@obs_storage[0..5u64], @zero_prefix[..]) {
@@ -3305,7 +3294,7 @@ public machine run_omega_customer(
                         |buffer_lib|::buffer_close(move kept);
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
-                        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@program_buffer.run);
+                        let path_storage: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
                         match program_buffer.length <= path_storage.length {
                             true -> {
                                 match |stamp_lib|::seed_cache_open() {
@@ -3435,7 +3424,7 @@ public machine run_omega_multi_executable_gate(
                     |buffer_lib|::buffer_close(move kept);
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                    let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                    let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                     match path_buffer.length <= path_storage.length {
                         true -> {
                             match |buffer_lib|::buffer_open(262144u64) {
@@ -3729,7 +3718,7 @@ public machine run_omega_multi_executable_gate(
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move target_buffer }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as loaded_buffer } -> {
-                        let loaded_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@loaded_buffer.run);
+                        let loaded_storage: @[u8] = |pages|::as_slice::<u8>(@loaded_buffer.run);
                         transition loaded_buffer.length <= loaded_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move loaded_buffer);
@@ -3775,8 +3764,8 @@ machine run_framed_multi(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
-    let stdin_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdin_buffer.run);
+    let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
+    let stdin_storage: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
     transition source_buffer.length <= source_storage.length && stdin_buffer.length <= stdin_storage.length {
         false -> false,
         true -> {
@@ -3789,7 +3778,7 @@ machine run_framed_multi(
                             |buffer_lib|::buffer_close(move kept);
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as eps_path } -> {
-                            let epsilon_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eps_path.run);
+                            let epsilon_path_storage: @[u8] = |pages|::as_slice::<u8>(@eps_path.run);
                             match eps_path.length <= epsilon_path_storage.length {
                                 true -> {
                                     match |buffer_lib|::buffer_open(65536u64) {
@@ -3800,7 +3789,7 @@ machine run_framed_multi(
                                                     |buffer_lib|::buffer_close(move kept);
                                                 },
                                                 |source_lib|::ReadFileOutcome::Ok { buffer as eps_closure } -> {
-                                                    let epsilon_closure_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@eps_closure.run);
+                                                    let epsilon_closure_storage: @[u8] = |pages|::as_slice::<u8>(@eps_closure.run);
                                                     match eps_closure.length <= epsilon_closure_storage.length {
                                                         true -> {
                                                             match |buffer_lib|::buffer_open(65536u64) {
@@ -3863,7 +3852,7 @@ machine execute_and_check_multi(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+    let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
     transition request_buffer.length <= request_storage.length {
         false -> false,
         true -> {
@@ -3876,7 +3865,7 @@ machine execute_and_check_multi(
                             |buffer_lib|::buffer_close(move kept);
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as evaluator_path_buffer } -> {
-                            let evaluator_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@evaluator_path_buffer.run);
+                            let evaluator_view: @[u8] = |pages|::as_slice::<u8>(@evaluator_path_buffer.run);
                             match evaluator_path_buffer.length <= evaluator_view.length {
                                 true -> {
                                     let obs_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
@@ -3912,7 +3901,7 @@ machine verify_multi_observation(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_run.stdout_buffer.run);
+    let obs_storage: @[u8] = |pages|::as_slice::<u8>(@obs_run.stdout_buffer.run);
     let zero_prefix: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
     transition obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64 && obs_run.stdout_buffer.length >= 5u64
             && obs_run.stdout_buffer.length <= obs_storage.length && |buffer_lib|::bytes_equal(@obs_storage[0..5u64], @zero_prefix[..]) {
@@ -3976,7 +3965,7 @@ machine check_framed_tapes(
                                             |buffer_lib|::buffer_close(move kept);
                                         },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as executable_buffer } -> {
-                                            let executable_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@executable_buffer.run);
+                                            let executable_storage: @[u8] = |pages|::as_slice::<u8>(@executable_buffer.run);
                                             match executable_buffer.length <= executable_storage.length {
                                                 true -> {
                                                     match |stamp_lib|::seed_cache_open() {
@@ -4072,7 +4061,7 @@ public machine run_omega_utf8_customer(
                     |buffer_lib|::buffer_close(move kept);
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                    let path_view: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                    let path_view: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                     match path_buffer.length <= path_view.length {
                         true -> {
                             match |buffer_lib|::buffer_open(262144u64) {
@@ -4464,7 +4453,7 @@ public machine run_omega_utf8_customer(
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move target_buffer }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as loaded_buffer } -> {
-                        let loaded_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@loaded_buffer.run);
+                        let loaded_storage: @[u8] = |pages|::as_slice::<u8>(@loaded_buffer.run);
                         transition loaded_buffer.length <= loaded_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move loaded_buffer);
@@ -4653,7 +4642,7 @@ public machine run_omega_utf8_customer(
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move with_setup }
                                     },
                                     |source_lib|::ReadFileOutcome::Ok { buffer as walk_buffer } -> {
-                                        let walk_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@walk_buffer.run);
+                                        let walk_storage: @[u8] = |pages|::as_slice::<u8>(@walk_buffer.run);
                                         transition walk_buffer.length <= walk_storage.length {
                                             false -> {
                                                 |buffer_lib|::buffer_close(move walk_buffer);

@@ -2,7 +2,7 @@ use deployment_suites.omg as suites;
 use packet_helpers.omg as helpers;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {construct_lib}/wire_v2.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Pure packet & expectation constructors restoring the remaining 139 cases
@@ -166,7 +166,7 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@inner_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@inner_buffer.run);
         let byte_count: u64 = inner_buffer.length;
         transition byte_count <= storage.length {
             false -> |helpers|::open_buffer_from_slice(""),
@@ -182,7 +182,7 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@inner_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@inner_buffer.run);
         let byte_count: u64 = inner_buffer.length;
         transition byte_count <= storage.length {
             false -> |helpers|::open_buffer_from_slice(""),
@@ -197,7 +197,7 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         let byte_count: u64 = source_buffer.length;
         transition byte_count <= storage.length {
             false -> move target,
@@ -211,7 +211,7 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@finished.packet_buffer.run);
+        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@finished.packet_buffer.run);
         let pkt_count: u64 = finished.packet_buffer.length;
         transition pkt_count <= pkt_storage.length {
             false -> |helpers|::PacketBuildOutcome::Failed { detail: |helpers|::open_buffer_from_slice("") },
@@ -229,7 +229,7 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@label_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@label_buffer.run);
         let byte_count: u64 = label_buffer.length;
         transition byte_count <= storage.length {
             false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
@@ -246,7 +246,7 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@label_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@label_buffer.run);
         let byte_count: u64 = label_buffer.length;
         transition byte_count <= storage.length {
             false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
@@ -263,7 +263,7 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         let byte_count: u64 = source_buffer.length;
         transition byte_count <= storage.length {
             false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
@@ -365,7 +365,7 @@ public machine suite_dependency_tail_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@packet_ref.run);
             let pkt_len: u64 = packet_ref.length;
             transition pkt_len <= storage.length {
                 false -> |helpers|::open_buffer_from_slice(""),
@@ -456,7 +456,7 @@ public machine suite_dependency_tail_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@replacement_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@replacement_ref.run);
             let byte_length: u64 = replacement_ref.length;
             transition byte_length <= storage.length {
                 false -> |helpers|::open_buffer_from_slice(source_bytes),
@@ -472,7 +472,7 @@ public machine suite_dependency_tail_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_ref.run);
+            let storage: @[u8] = |pages|::as_slice::<u8>(@source_ref.run);
             let byte_length: u64 = source_ref.length;
             transition byte_length <= storage.length {
                 false -> |helpers|::open_buffer_from_slice(""),
@@ -491,8 +491,8 @@ public machine suite_dependency_tail_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let prep_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@preparing_ref.run);
-            let term_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@terminal_ref.run);
+            let prep_storage: @[u8] = |pages|::as_slice::<u8>(@preparing_ref.run);
+            let term_storage: @[u8] = |pages|::as_slice::<u8>(@terminal_ref.run);
             let prep_len: u64 = preparing_ref.length;
             let term_len: u64 = terminal_ref.length;
             transition prep_len <= prep_storage.length && term_len <= term_storage.length {
@@ -581,8 +581,8 @@ public machine suite_dependency_tail_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build_buffer.run);
-        let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@roots_buffer.run);
+        let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_build_buffer.run);
+        let roots_storage: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
         let app_len: u64 = app_build_buffer.length;
         let roots_len: u64 = roots_buffer.length;
         transition app_len <= app_storage.length && roots_len <= roots_storage.length {
@@ -627,7 +627,7 @@ public machine suite_dependency_tail_case(
                     "}",
                     ""
                 );
-                let left_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left_build_buffer.run);
+                let left_storage: @[u8] = |pages|::as_slice::<u8>(@left_build_buffer.run);
                 let left_len: u64 = left_build_buffer.length;
                 transition left_len <= left_storage.length {
                     false -> {
@@ -1140,7 +1140,7 @@ public machine suite_dependency_tail_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build_buffer.run);
+            let app_storage: @[u8] = |pages|::as_slice::<u8>(@app_build_buffer.run);
             let app_len: u64 = app_build_buffer.length;
             transition app_len <= app_storage.length {
                 false -> |suites|::invalid_deployment_case(),
@@ -1303,8 +1303,8 @@ public machine suite_dependency_tail_case(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let app_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build_buffer.run);
-                let left_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left_build_buffer.run);
+                let app_st: @[u8] = |pages|::as_slice::<u8>(@app_build_buffer.run);
+                let left_st: @[u8] = |pages|::as_slice::<u8>(@left_build_buffer.run);
                 transition app_build_buffer.length <= app_st.length && left_build_buffer.length <= left_st.length {
                     false -> |suites|::invalid_deployment_case(),
                     true -> {
@@ -1406,7 +1406,7 @@ public machine suite_dependency_tail_case(
                 false -> "test-group-supplier-fixture-noncallable"
             };
             let checks_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(contract, alias_decl, setup_decl, "", "");
-            let checks_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@checks_buffer.run);
+            let checks_st: @[u8] = |pages|::as_slice::<u8>(@checks_buffer.run);
             let checks_len: u64 = checks_buffer.length;
             transition checks_len <= checks_st.length {
                 false -> {
@@ -1502,7 +1502,7 @@ public machine suite_dependency_tail_case(
                 "",
                 ""
             );
-            let left_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left_build.run);
+            let left_st: @[u8] = |pages|::as_slice::<u8>(@left_build.run);
             let left_len: u64 = left_build.length;
             transition left_len <= left_st.length {
                 false -> {
@@ -1748,7 +1748,7 @@ public machine suite_dependency_tail_case(
                 "",
                 ""
             );
-            let app_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build_buffer.run);
+            let app_st: @[u8] = |pages|::as_slice::<u8>(@app_build_buffer.run);
             let app_len: u64 = app_build_buffer.length;
             transition app_len <= app_st.length {
                 false -> {
@@ -1913,9 +1913,9 @@ public machine suite_dependency_tail_case(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let leaf_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@leaf_src.run);
-                let ca_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@const_a.run);
-                let cb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@const_b.run);
+                let leaf_storage: @[u8] = |pages|::as_slice::<u8>(@leaf_src.run);
+                let ca_storage: @[u8] = |pages|::as_slice::<u8>(@const_a.run);
+                let cb_storage: @[u8] = |pages|::as_slice::<u8>(@const_b.run);
                 transition leaf_src.length <= leaf_storage.length && const_a.length <= ca_storage.length && const_b.length <= cb_storage.length {
                     false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
                     true ->
@@ -2015,8 +2015,8 @@ public machine suite_dependency_tail_case(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let const_a_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@const_a.run);
-                let const_b_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@const_b.run);
+                let const_a_storage: @[u8] = |pages|::as_slice::<u8>(@const_a.run);
+                let const_b_storage: @[u8] = |pages|::as_slice::<u8>(@const_b.run);
                 transition const_a.length <= const_a_storage.length && const_b.length <= const_b_storage.length {
                     false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
                     true ->
@@ -2065,7 +2065,7 @@ public machine suite_dependency_tail_case(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let st_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@leaf_src.run);
+                let st_slice: @[u8] = |pages|::as_slice::<u8>(@leaf_src.run);
                 let byte_len: u64 = leaf_src.length;
                 transition byte_len <= st_slice.length {
                     false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
@@ -2083,8 +2083,8 @@ public machine suite_dependency_tail_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let s_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_ref.run);
-            let p_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_ref.run);
+            let s_slice: @[u8] = |pages|::as_slice::<u8>(@source_ref.run);
+            let p_slice: @[u8] = |pages|::as_slice::<u8>(@path_ref.run);
             transition source_ref.length <= s_slice.length && path_ref.length <= p_slice.length {
                 false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
                 true -> |wire_v2|::encoder_add_unit(move encoder, owner, @s_slice[0..source_ref.length], @p_slice[0..path_ref.length])
@@ -2299,7 +2299,7 @@ public machine suite_dependency_tail_case(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let leaf_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@leaf_ref.run);
+                let leaf_storage: @[u8] = |pages|::as_slice::<u8>(@leaf_ref.run);
                 let leaf_len: u64 = leaf_ref.length;
                 transition unit_count > 0u64 && leaf_len <= leaf_storage.length {
                     false -> {
@@ -2343,7 +2343,7 @@ public machine suite_dependency_tail_case(
                 true -> alpha_helper,
                 false -> hosted_helper
             };
-            let app_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build.run);
+            let app_st: @[u8] = |pages|::as_slice::<u8>(@app_build.run);
             let app_len: u64 = app_build.length;
             transition app_len <= app_st.length {
                 false -> {
@@ -2530,13 +2530,13 @@ public machine suite_dependency_tail_case(
                 crashes? Trap
                 crashes? Abort {
                 let prelude: @[u8] = "use {left}/extra.omg; use checks.omg;use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));";
-                let body_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@body_buffer.run);
+                let body_st: @[u8] = |pages|::as_slice::<u8>(@body_buffer.run);
                 let body_len: u64 = body_buffer.length;
                 transition body_len <= body_st.length {
                     false -> |suites|::invalid_deployment_case(),
                     true -> {
                         let app_build_buffer: |buffer_lib|::ByteBuffer = compose_five_parts(prelude, @body_st[0..body_len], "}", helper_text, "");
-                        let app_build_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build_buffer.run);
+                        let app_build_storage: @[u8] = |pages|::as_slice::<u8>(@app_build_buffer.run);
                         let app_build_len: u64 = app_build_buffer.length;
                         transition app_build_len <= app_build_storage.length {
                             false -> {
@@ -3263,7 +3263,7 @@ public machine suite_dependency_tail_case(
                 "",
                 ""
             );
-            let fifth_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@fifth_build.run);
+            let fifth_st: @[u8] = |pages|::as_slice::<u8>(@fifth_build.run);
             let fifth_len: u64 = fifth_build.length;
             transition fifth_len <= fifth_st.length {
                 false -> {
@@ -3558,7 +3558,7 @@ public machine suite_dependency_tail_case(
                 true -> "let back_dep: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../mid\" }));",
                 false -> ""
             };
-            let app_body_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_body.run);
+            let app_body_storage: @[u8] = |pages|::as_slice::<u8>(@app_body.run);
             let app_body_len: u64 = app_body.length;
             transition app_body_len <= app_body_storage.length {
                 false -> {
@@ -3611,9 +3611,9 @@ public machine suite_dependency_tail_case(
                 "",
                 ""
             );
-            let app_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build.run);
-            let mid_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@mid_build.run);
-            let leaf_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@leaf_build.run);
+            let app_st: @[u8] = |pages|::as_slice::<u8>(@app_build.run);
+            let mid_st: @[u8] = |pages|::as_slice::<u8>(@mid_build.run);
+            let leaf_st: @[u8] = |pages|::as_slice::<u8>(@leaf_build.run);
             transition app_build.length <= app_st.length && mid_build.length <= mid_st.length && leaf_build.length <= leaf_st.length {
                 false -> {
                     |buffer_lib|::buffer_close(move leaf_build);
@@ -3924,7 +3924,7 @@ public machine suite_dependency_tail_case(
                     also_third: bool8
                 )
                     reaches none {
-                    let st_mut: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable packet_buffer.run);
+                    let st_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable packet_buffer.run);
                     let pkt_len: u64 = packet_buffer.length;
                     transition pkt_len <= st_mut.length && pkt_len >= 76u64 {
                         false -> {},
@@ -4227,7 +4227,7 @@ public machine suite_dependency_tail_case(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let leaf_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@leaf_ref.run);
+                let leaf_storage: @[u8] = |pages|::as_slice::<u8>(@leaf_ref.run);
                 transition leaf_ref.length <= leaf_storage.length {
                     false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
                     true ->
@@ -4431,8 +4431,8 @@ public machine suite_dependency_tail_case(
                 crashes? Abort {
                 let pkt_res: |helpers|::PacketBuildOutcome = extract_packet_outcome(@finished);
                 |wire_v2|::encoder_close(move finished);
-                let roots_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@roots_buffer.run);
-                let leaf_st: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@leaf_source_buffer.run);
+                let roots_st: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
+                let leaf_st: @[u8] = |pages|::as_slice::<u8>(@leaf_source_buffer.run);
                 transition roots_buffer.length <= roots_st.length && leaf_source_buffer.length <= leaf_st.length {
                     false -> {
                         |helpers|::packet_build_outcome_close(move pkt_res);

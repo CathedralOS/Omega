@@ -11,7 +11,7 @@ use {epsilon_bootstrap_common}/process.omg as process_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -207,7 +207,7 @@ public machine byte_class_common_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let decl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_buf.run);
+        let decl_raw: @[u8] = |pages|::as_slice::<u8>(@decl_buf.run);
         let decl_length: u64 = |byte_buffer|::min_u64(decl_buf.length, decl_raw.length);
         let decl_slice: @[u8] = @decl_raw[0..decl_length];
         transition |byte_buffer|::bytes_find_from(decl_slice, "data OmegaNumericBase {", 0u64) {
@@ -248,7 +248,7 @@ public machine byte_class_common_source(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as lex_buf } -> {
-                        let lex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lex_buf.run);
+                        let lex_raw: @[u8] = |pages|::as_slice::<u8>(@lex_buf.run);
                         let lex_length: u64 = |byte_buffer|::min_u64(lex_buf.length, lex_raw.length);
                         let res1: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @lex_raw[0..lex_length]);
                         |byte_buffer|::buffer_close(move lex_buf);
@@ -268,7 +268,7 @@ public machine byte_class_common_source(
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move o1 }
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as fwd_buf } -> {
-                                                let fwd_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@fwd_buf.run);
+                                                let fwd_raw: @[u8] = |pages|::as_slice::<u8>(@fwd_buf.run);
                                                 let fwd_length: u64 = |byte_buffer|::min_u64(fwd_buf.length, fwd_raw.length);
                                                 let res2: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move o1, @fwd_raw[0..fwd_length]);
                                                 |byte_buffer|::buffer_close(move fwd_buf);
@@ -314,7 +314,7 @@ public machine byte_class_case(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move common_buf }
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as main_buf } -> {
-                            let main_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@main_buf.run);
+                            let main_raw: @[u8] = |pages|::as_slice::<u8>(@main_buf.run);
                             let main_length: u64 = |byte_buffer|::min_u64(main_buf.length, main_raw.length);
                             let pushed: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move common_buf, @main_raw[0..main_length]);
                             |byte_buffer|::buffer_close(move main_buf);
@@ -443,7 +443,7 @@ public machine run_enum_suite(
                                 blocks? |composition_mod|::load_support(repo_root, move output)
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_path } -> {
-                                let sp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_path.run);
+                                let sp_raw: @[u8] = |pages|::as_slice::<u8>(@sup_path.run);
                                 let sp_length: u64 = |byte_buffer|::min_u64(sup_path.length, sp_raw.length);
                                 let exists: bool8 = blocks? |controls_mod|::file_exists(@sp_raw[0..sp_length]);
                                 let loaded: |byte_buffer|::BufferGrowOutcome = blocks? choose_support_load(
@@ -500,7 +500,7 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_buf } -> {
-                        let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_buf.run);
+                        let sup_raw: @[u8] = |pages|::as_slice::<u8>(@sup_buf.run);
                         let sup_length: u64 = |byte_buffer|::min_u64(sup_buf.length, sup_raw.length);
                         let ok: bool8 = blocks? load_evaluator_closure_and_exe(
                             repo_root,
@@ -543,7 +543,7 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as closure_buf } -> {
-                        let cl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@closure_buf.run);
+                        let cl_raw: @[u8] = |pages|::as_slice::<u8>(@closure_buf.run);
                         let cl_length: u64 = |byte_buffer|::min_u64(closure_buf.length, cl_raw.length);
                         let closure: @[u8] = @cl_raw[0..cl_length];
                         let wrote_cl: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-evaluator.delta", closure);
@@ -636,7 +636,7 @@ public machine run_enum_suite(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let pe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@parent_ev.run);
+            let pe_raw: @[u8] = |pages|::as_slice::<u8>(@parent_ev.run);
             let pe_length: u64 = |byte_buffer|::min_u64(parent_ev.length, pe_raw.length);
             let has_parent_ev: bool8 = has_parent_dir && blocks? |controls_mod|::file_exists(@pe_raw[0..pe_length]);
             transition has_parent_ev {
@@ -681,7 +681,7 @@ public machine run_enum_suite(
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as name_buf } -> {
-                                    let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@name_buf.run);
+                                    let n_raw: @[u8] = |pages|::as_slice::<u8>(@name_buf.run);
                                     let n_length: u64 = |byte_buffer|::min_u64(name_buf.length, n_raw.length);
                                     let joined: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::join_path(parent, @n_raw[0..n_length], move output);
                                     |byte_buffer|::buffer_close(move name_buf);
@@ -717,7 +717,7 @@ public machine run_enum_suite(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as ev_path } -> {
-                            let ev_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ev_path.run);
+                            let ev_raw: @[u8] = |pages|::as_slice::<u8>(@ev_path.run);
                             let ev_length: u64 = |byte_buffer|::min_u64(ev_path.length, ev_raw.length);
                             let built: bool8 = blocks? |process_mod|::build_delta_native(
                                 delta_exe,
@@ -862,10 +862,10 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let lex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lex_buf.run);
+        let lex_raw: @[u8] = |pages|::as_slice::<u8>(@lex_buf.run);
         let lex_length: u64 = |byte_buffer|::min_u64(lex_buf.length, lex_raw.length);
         let lexical: @[u8] = @lex_raw[0..lex_length];
-        let decl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_buf.run);
+        let decl_raw: @[u8] = |pages|::as_slice::<u8>(@decl_buf.run);
         let decl_length: u64 = |byte_buffer|::min_u64(decl_buf.length, decl_raw.length);
         let decl_slice: @[u8] = @decl_raw[0..decl_length];
         transition |byte_buffer|::bytes_find_from(decl_slice, "data OmegaNumericBase {", 0u64) {
@@ -881,7 +881,7 @@ public machine run_enum_suite(
                                     false -> false,
                                     true -> {
                                         let nominal: @[u8] = @decl_slice[start_offset..end_offset];
-                                        let com_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@common_buf.run);
+                                        let com_raw: @[u8] = |pages|::as_slice::<u8>(@common_buf.run);
                                         let com_length: u64 = |byte_buffer|::min_u64(common_buf.length, com_raw.length);
                                         let common: @[u8] = @com_raw[0..com_length];
                                         let empty_main: @[u8] = "machine Main::main(@mutable self) {}\n";
@@ -950,7 +950,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buf.run);
+        let src_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let src_length: u64 = |byte_buffer|::min_u64(src_buf.length, src_raw.length);
         let source: @[u8] = @src_raw[0..src_length];
         let wrote_src: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum.epsilon", source);
@@ -969,7 +969,7 @@ public machine run_enum_suite(
                     stderr as err_buf
                 } = move obs;
                 |byte_buffer|::buffer_close(move err_buf);
-                let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+                let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                 let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
                 let obs_slice: @[u8] = @obs_raw[0..obs_length];
                 let wrote_obs: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum.observation", obs_slice);
@@ -1040,7 +1040,7 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as drv_buf } -> {
-                        let drv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@drv_buf.run);
+                        let drv_raw: @[u8] = |pages|::as_slice::<u8>(@drv_buf.run);
                         let drv_length: u64 = |byte_buffer|::min_u64(drv_buf.length, drv_raw.length);
                         let ok: bool8 = match |byte_buffer|::buffer_open(generated.length +| drv_length +| 4096u64) {
                             |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -1058,7 +1058,7 @@ public machine run_enum_suite(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
-                                        let tgt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_buf.run);
+                                        let tgt_raw: @[u8] = |pages|::as_slice::<u8>(@target_buf.run);
                                         let tgt_length: u64 = |byte_buffer|::min_u64(target_buf.length, tgt_raw.length);
                                         let target: @[u8] = @tgt_raw[0..tgt_length];
                                         let wrote_tgt: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.delta", target);
@@ -1128,7 +1128,7 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
+                        let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                         let wrote_req: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.request", @req_raw[0..req_length]);
                         let d_res: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(delta_exe, @req_raw[0..req_length]);
@@ -1147,7 +1147,7 @@ public machine run_enum_suite(
                                     stderr as err_buf
                                 } = move d_res;
                                 |byte_buffer|::buffer_close(move err_buf);
-                                let rc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rcpt_buf.run);
+                                let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rcpt_buf.run);
                                 let rc_length: u64 = |byte_buffer|::min_u64(rcpt_buf.length, rc_raw.length);
                                 let receipt: @[u8] = @rc_raw[0..rc_length];
                                 let wrote_rc: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.gamma", receipt);
@@ -1218,7 +1218,7 @@ public machine run_enum_suite(
                     stderr as err_buf
                 } = move g_res;
                 |byte_buffer|::buffer_close(move err_buf);
-                let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
+                let b_raw: @[u8] = |pages|::as_slice::<u8>(@bin_buf.run);
                 let b_length: u64 = |byte_buffer|::min_u64(bin_buf.length, b_raw.length);
                 let ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -1229,7 +1229,7 @@ public machine run_enum_suite(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                                let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                 let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                                 let exe_slice: @[u8] = @ep_raw[0..ep_length];
                                 let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
@@ -1300,11 +1300,11 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
-                        let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exp_buf.run);
+                        let exp_raw: @[u8] = |pages|::as_slice::<u8>(@exp_buf.run);
                         let exp_length: u64 = |byte_buffer|::min_u64(exp_buf.length, exp_raw.length);
                         let expected_256: @[u8] = @exp_raw[0..exp_length];
                         let nat_res: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(target_exe, @payload[..]);
-                        let nat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@nat_res.stdout.run);
+                        let nat_raw: @[u8] = |pages|::as_slice::<u8>(@nat_res.stdout.run);
                         let nat_length: u64 = |byte_buffer|::min_u64(nat_res.stdout.length, nat_raw.length);
                         let actual_256: @[u8] = @nat_raw[0..nat_length];
                         let wrote_out: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum.output", actual_256);
@@ -1375,7 +1375,7 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ref_src_buf } -> {
-                        let rs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ref_src_buf.run);
+                        let rs_raw: @[u8] = |pages|::as_slice::<u8>(@ref_src_buf.run);
                         let rs_length: u64 = |byte_buffer|::min_u64(ref_src_buf.length, rs_raw.length);
                         let ref_source: @[u8] = @rs_raw[0..rs_length];
                         let main_ref_ok: bool8 = blocks? check_evaluator_frame(
@@ -1466,7 +1466,7 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } -> {
-                        let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+                        let o_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                         let o_length: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
                         let obs_slice: @[u8] = @o_raw[0..o_length];
                         let exit42: [u8; 5] = |controls_mod|::encode_exit42_prefix();
@@ -1497,7 +1497,7 @@ public machine run_enum_suite(
         crashes? Trap
         crashes? Abort {
         let nat_res: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(target_exe, edge_payload);
-        let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@nat_res.stdout.run);
+        let n_raw: @[u8] = |pages|::as_slice::<u8>(@nat_res.stdout.run);
         let n_length: u64 = |byte_buffer|::min_u64(nat_res.stdout.length, n_raw.length);
         let nat_ok: bool8 = nat_res.ok && nat_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@n_raw[0..n_length], expected_tail);
         |process_mod|::release_process_result(move nat_res);
@@ -1524,7 +1524,7 @@ public machine run_enum_suite(
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as wb_init } -> {
                 let wb_res: WrongBaseResult = byte_class_wrong_base_case(ref_source, move wb_init);
                 let WrongBaseResult { ok as wb_ok, offset as wb_offset, source as wb_buf } = move wb_res;
-                let w_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@wb_buf.run);
+                let w_raw: @[u8] = |pages|::as_slice::<u8>(@wb_buf.run);
                 let w_length: u64 = |byte_buffer|::min_u64(wb_buf.length, w_raw.length);
                 let check_ok: bool8 = match wb_ok {
                     false -> false,

@@ -4,7 +4,7 @@ use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_files;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -140,7 +140,7 @@ machine check_unit_matches_disk(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as host_path } -> {
-                    let host_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@host_path.run);
+                    let host_slice: @[u8] = |pages|::as_slice::<u8>(@host_path.run);
                     transition host_path.length <= host_slice.length {
                         false -> {
                             |byte_buffer|::buffer_close(move host_path);
@@ -158,7 +158,7 @@ machine check_unit_matches_disk(
                                     false
                                 },
                                 |source_files|::ReadFileOutcome::Ok { buffer as file_bytes } -> {
-                                    let file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@file_bytes.run);
+                                    let file_slice: @[u8] = |pages|::as_slice::<u8>(@file_bytes.run);
                                     let equal: bool8 = file_bytes.length <= file_slice.length && |byte_buffer|::bytes_equal(
                                         @arena[start..end],
                                         @file_slice[0..file_bytes.length]
@@ -184,7 +184,7 @@ machine has_location_path(
     reaches none
     crashes? Trap {
     let count: u64 = |closure_probe|::packet_location_count(records);
-    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@paths_buffer.run);
+    let paths_slice: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
     transition paths_buffer.length <= paths_slice.length && start_index <= count {
         false -> {
             crash Trap;
@@ -230,7 +230,7 @@ machine count_location_path(
     reaches none
     crashes? Trap {
     let count: u64 = |closure_probe|::packet_location_count(records);
-    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@paths_buffer.run);
+    let paths_slice: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
     transition paths_buffer.length <= paths_slice.length {
         false -> {
             crash Trap;
@@ -278,7 +278,7 @@ machine all_paths_unique_and_non_test(
     reaches none
     crashes? Trap {
     let count: u64 = |closure_probe|::packet_location_count(records);
-    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@paths_buffer.run);
+    let paths_slice: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
     transition paths_buffer.length <= paths_slice.length {
         false -> {
             crash Trap;
@@ -357,7 +357,7 @@ public machine test_source_text_packet_preserves_files_and_dependency()
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_buffer.run);
     transition repo_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_buffer);
@@ -367,7 +367,7 @@ public machine test_source_text_packet_preserves_files_and_dependency()
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
             let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 0u64);
             require_true(packet.ok && packet.package_count == 2u64 && packet.unit_count == 3u64);
-            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            let wire_slice: @[u8] = |pages|::as_slice::<u8>(@packet.wire_bytes.run);
             transition packet.wire_bytes.length <= wire_slice.length && packet.wire_bytes.length >= 36u64 {
                 false -> {
                     |closure_probe|::close_packet_build_outcome(move packet);
@@ -387,7 +387,7 @@ public machine test_source_text_packet_preserves_files_and_dependency()
                     require_true(loc_count == 3u64);
                     let loc_one: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 1u64);
                     let loc_two: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 2u64);
-                    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.location_paths.run);
+                    let paths_slice: @[u8] = |pages|::as_slice::<u8>(@packet.location_paths.run);
                     let paths_valid: bool8 = loc_one.ok && loc_two.ok && packet.location_paths.length <= paths_slice.length && loc_one.path_start <= loc_one.path_end
                         && loc_one.path_end <= packet.location_paths.length && loc_two.path_start <= loc_two.path_end && loc_two.path_end <= packet.location_paths.length;
                     transition paths_valid {
@@ -420,7 +420,7 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_buffer.run);
     transition repo_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_buffer);
@@ -435,7 +435,7 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
                 @packet.location_paths,
                 "source/library/core/cryptography/blake3.omg"
             ) == 1u64);
-            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            let wire_slice: @[u8] = |pages|::as_slice::<u8>(@packet.wire_bytes.run);
             transition packet.wire_bytes.length <= wire_slice.length {
                 false -> {
                     |closure_probe|::close_packet_build_outcome(move packet);
@@ -446,7 +446,7 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
                     let arena: @[u8] = packet_arena_slice(@wire_slice[0..packet.wire_bytes.length]);
                     let loc_driver: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 0u64);
                     let loc_unit: |closure_probe|::UnitLocation = |closure_probe|::packet_location_at(@packet.location_records, 1u64);
-                    let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.location_paths.run);
+                    let paths_slice: @[u8] = |pages|::as_slice::<u8>(@packet.location_paths.run);
                     let locs_valid: bool8 = loc_driver.ok && loc_unit.ok && packet.location_paths.length <= paths_slice.length
                         && loc_unit.path_start <= loc_unit.path_end && loc_unit.path_end <= packet.location_paths.length && loc_driver.start <= loc_driver.end
                         && loc_driver.end <= arena.length;
@@ -500,7 +500,7 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
                 false
             },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_path_buffer } -> {
-                let req_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_path_buffer.run);
+                let req_path_slice: @[u8] = |pages|::as_slice::<u8>(@req_path_buffer.run);
                 transition req_path_buffer.length <= req_path_slice.length {
                     false -> {
                         |byte_buffer|::buffer_close(move req_path_buffer);
@@ -518,7 +518,7 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
                                 false
                             },
                             |source_files|::ReadFileOutcome::Ok { buffer as disk_bytes } -> {
-                                let disk_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@disk_bytes.run);
+                                let disk_slice: @[u8] = |pages|::as_slice::<u8>(@disk_bytes.run);
                                 transition disk_bytes.length <= disk_slice.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move disk_bytes);
@@ -663,7 +663,7 @@ public machine test_backend_packet_includes_implicit_core_and_transitive_sources
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_buffer.run);
     transition repo_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_buffer);
@@ -673,7 +673,7 @@ public machine test_backend_packet_includes_implicit_core_and_transitive_sources
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
             let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 6u64);
             require_true(packet.ok);
-            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            let wire_slice: @[u8] = |pages|::as_slice::<u8>(@packet.wire_bytes.run);
             transition packet.wire_bytes.length <= wire_slice.length {
                 false -> {
                     |closure_probe|::close_packet_build_outcome(move packet);
@@ -726,7 +726,7 @@ public machine test_source_to_psi_packet_supplies_the_implicit_core_import()
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_buffer.run);
     transition repo_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_buffer);
@@ -736,7 +736,7 @@ public machine test_source_to_psi_packet_supplies_the_implicit_core_import()
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
             let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 7u64);
             require_true(packet.ok);
-            let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.wire_bytes.run);
+            let wire_slice: @[u8] = |pages|::as_slice::<u8>(@packet.wire_bytes.run);
             transition packet.wire_bytes.length <= wire_slice.length {
                 false -> {
                     |closure_probe|::close_packet_build_outcome(move packet);
@@ -794,7 +794,7 @@ public machine test_only_a_nonempty_tape_reaches_alpha()
         0i32,
         ""
     );
-    let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@timed.alpha_status.run);
+    let alpha_slice: @[u8] = |pages|::as_slice::<u8>(@timed.alpha_status.run);
     require_true(timed.ok && timed.reached_alpha && timed.alpha_status.length <= alpha_slice.length && |byte_buffer|::bytes_equal(
         @alpha_slice[0..timed.alpha_status.length],
         "TIMEOUT"
@@ -809,7 +809,7 @@ public machine test_only_a_nonempty_tape_reaches_alpha()
         crashes? Trap
         crashes? Abort {
         let probed: |closure_probe|::ProbeOutcome = |closure_probe|::analyze_compiler_reply(status_code, reply);
-        let comp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probed.compiler_status.run);
+        let comp_slice: @[u8] = |pages|::as_slice::<u8>(@probed.compiler_status.run);
         require_true(probed.ok && !probed.reached_alpha && !probed.has_offset && probed.compiler_status.length <= comp_slice.length && !|byte_buffer|::bytes_equal(
             @comp_slice[0..probed.compiler_status.length],
             "PASS"
@@ -832,8 +832,8 @@ public machine test_only_a_nonempty_tape_reaches_alpha()
             alpha_exit,
             alpha_stdout
         );
-        let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probed.alpha_status.run);
-        let tape_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probed.tape_bytes.run);
+        let alpha_slice: @[u8] = |pages|::as_slice::<u8>(@probed.alpha_status.run);
+        let tape_slice: @[u8] = |pages|::as_slice::<u8>(@probed.tape_bytes.run);
         require_true(probed.ok && probed.reached_alpha && probed.alpha_status.length <= alpha_slice.length && probed.tape_bytes.length <= tape_slice.length
             && |byte_buffer|::bytes_equal(@tape_slice[0..probed.tape_bytes.length], "tape") && |byte_buffer|::bytes_equal(
             @alpha_slice[0..probed.alpha_status.length],
@@ -863,7 +863,7 @@ public machine test_histogram_counts_zero_and_repeated_offsets_only_on_refusal()
     crashes? Trap
     crashes? Abort {
     let repo_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_buffer.run);
     transition repo_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_buffer);
@@ -989,7 +989,7 @@ public machine test_histogram_counts_zero_and_repeated_offsets_only_on_refusal()
                 @offset_flags,
                 @offset_vals
             );
-            let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report.report_text.run);
+            let report_slice: @[u8] = |pages|::as_slice::<u8>(@report.report_text.run);
             match report.ok && report.exit_code == 1u32 && report.report_text.length <= report_slice.length {
                 false -> {
                     crash Trap;
@@ -1010,7 +1010,7 @@ public machine test_histogram_counts_zero_and_repeated_offsets_only_on_refusal()
                                     let hist_body: @[u8] = @table[hist_start + 6u64..table.length];
                                     let expected_hist_one: |byte_buffer|::ByteBuffer = push_hist_line(open_buffer_or_trap(128u64), 0u64, 1u64);
                                     let expected_hist: |byte_buffer|::ByteBuffer = push_hist_line(move expected_hist_one, source_text_start, 2u64);
-                                    let exp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_hist.run);
+                                    let exp_slice: @[u8] = |pages|::as_slice::<u8>(@expected_hist.run);
                                     require_true(expected_hist.length <= exp_slice.length && |byte_buffer|::bytes_equal(
                                         hist_body,
                                         @exp_slice[0..expected_hist.length]
@@ -1061,18 +1061,18 @@ machine build_report_from_tables(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let loc_rec_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@location_records.run);
-    let loc_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@location_paths.run);
-    let name_spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@name_spans.run);
-    let pkg_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pkg_counts.run);
-    let wire_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@wire_lengths.run);
-    let unit_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@unit_counts.run);
-    let comp_arena_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@comp_arena.run);
-    let comp_spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@comp_spans.run);
-    let alpha_arena_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@alpha_arena.run);
-    let alpha_spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@alpha_spans.run);
-    let off_flag_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@offset_flags.run);
-    let off_val_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@offset_vals.run);
+    let loc_rec_slice: @[u8] = |pages|::as_slice::<u8>(@location_records.run);
+    let loc_path_slice: @[u8] = |pages|::as_slice::<u8>(@location_paths.run);
+    let name_spans_slice: @[u8] = |pages|::as_slice::<u8>(@name_spans.run);
+    let pkg_slice: @[u8] = |pages|::as_slice::<u8>(@pkg_counts.run);
+    let wire_slice: @[u8] = |pages|::as_slice::<u8>(@wire_lengths.run);
+    let unit_slice: @[u8] = |pages|::as_slice::<u8>(@unit_counts.run);
+    let comp_arena_slice: @[u8] = |pages|::as_slice::<u8>(@comp_arena.run);
+    let comp_spans_slice: @[u8] = |pages|::as_slice::<u8>(@comp_spans.run);
+    let alpha_arena_slice: @[u8] = |pages|::as_slice::<u8>(@alpha_arena.run);
+    let alpha_spans_slice: @[u8] = |pages|::as_slice::<u8>(@alpha_spans.run);
+    let off_flag_slice: @[u8] = |pages|::as_slice::<u8>(@offset_flags.run);
+    let off_val_slice: @[u8] = |pages|::as_slice::<u8>(@offset_vals.run);
     transition location_records.length <= loc_rec_slice.length && location_paths.length <= loc_path_slice.length && name_spans.length <= name_spans_slice.length
             && pkg_counts.length <= pkg_slice.length && wire_lengths.length <= wire_slice.length && unit_counts.length <= unit_slice.length && comp_arena.length <= comp_arena_slice.length
             && comp_spans.length <= comp_spans_slice.length && alpha_arena.length <= alpha_arena_slice.length && alpha_spans.length <= alpha_spans_slice.length
@@ -1187,7 +1187,7 @@ machine append_row(
     let next_unit_counts: |byte_buffer|::ByteBuffer = append_u64_le(move unit_counts, unit_count);
 
     let comp_start: u64 = comp_arena.length;
-    let comp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probe.compiler_status.run);
+    let comp_slice: @[u8] = |pages|::as_slice::<u8>(@probe.compiler_status.run);
     let next_comp_arena: |byte_buffer|::ByteBuffer = match probe.compiler_status.length <= comp_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move comp_arena);
@@ -1198,7 +1198,7 @@ machine append_row(
     let next_comp_spans: |byte_buffer|::ByteBuffer = append_u64_le(append_u64_le(move comp_spans, comp_start), next_comp_arena.length);
 
     let alpha_start: u64 = alpha_arena.length;
-    let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@probe.alpha_status.run);
+    let alpha_slice: @[u8] = |pages|::as_slice::<u8>(@probe.alpha_status.run);
     let next_alpha_arena: |byte_buffer|::ByteBuffer = match probe.alpha_status.length <= alpha_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move alpha_arena);
@@ -1257,7 +1257,7 @@ machine push_hist_line(
                 }
             }
     };
-    let num_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_num.run);
+    let num_slice: @[u8] = |pages|::as_slice::<u8>(@ready_num.run);
     transition ready_num.length <= num_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move padded_one);
@@ -1302,7 +1302,7 @@ machine push_hist_line(
                         }
                     }
             };
-            let count_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_count.run);
+            let count_slice: @[u8] = |pages|::as_slice::<u8>(@ready_count.run);
             transition ready_count.length <= count_slice.length {
                 false -> {
                     |byte_buffer|::buffer_close(move padded_two);
@@ -1421,7 +1421,7 @@ public machine test_histogram_counts_zero_and_repeated_offsets_in_memory()
         @offset_flags,
         @offset_vals
     );
-    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report.report_text.run);
+    let report_slice: @[u8] = |pages|::as_slice::<u8>(@report.report_text.run);
     match report.ok && report.exit_code == 1u32 && report.report_text.length <= report_slice.length {
         false -> {
             crash Trap;
@@ -1442,7 +1442,7 @@ public machine test_histogram_counts_zero_and_repeated_offsets_in_memory()
                             let hist_body: @[u8] = @table[hist_start + 6u64..table.length];
                             let expected_hist_one: |byte_buffer|::ByteBuffer = push_hist_line(open_buffer_or_trap(128u64), 0u64, 1u64);
                             let expected_hist: |byte_buffer|::ByteBuffer = push_hist_line(move expected_hist_one, source_text_start, 2u64);
-                            let exp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_hist.run);
+                            let exp_slice: @[u8] = |pages|::as_slice::<u8>(@expected_hist.run);
                             require_true(expected_hist.length <= exp_slice.length && |byte_buffer|::bytes_equal(hist_body, @exp_slice[0..expected_hist.length]));
                             |byte_buffer|::buffer_close(move expected_hist);
                         }
