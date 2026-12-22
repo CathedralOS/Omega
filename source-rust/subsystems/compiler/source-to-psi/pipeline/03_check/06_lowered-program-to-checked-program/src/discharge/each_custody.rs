@@ -474,6 +474,8 @@ pub(super) fn check_sparse_each_custody(
         knowledge,
         id: machine_id,
         activity,
+        proof_hints: None,
+        verified_goals: None,
     };
 
     for &block_id in rpo {

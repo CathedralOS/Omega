@@ -81,110 +81,140 @@ impl<'a> Prover<'a> {
         }
         // Facts stay fixed during this search. Build a candidate's proof
         // only after its opposite succeeds; a failed search cannot use it.
-        // Keep orders, literal equalities and guards in the same order.
+        // In child case-split branches, test newly introduced local facts
+        // first before scanning inherited parent facts so dead arms close
+        // without re-probing every parent order and guard.
         let non_axiom_count = self.bound_facts().non_axiom_facts().len();
         let mut local_has_order = false;
-        for pos in 0..non_axiom_count {
-            if self.steps_exhausted {
+        let check_pass = |prover: &mut Self,
+                          want_local: Option<bool>,
+                          local_has_order: &mut bool|
+         -> Option<ProofNode> {
+            for pos in 0..non_axiom_count {
+                if prover.steps_exhausted {
+                    return None;
+                }
+                let index = prover.bound_facts().non_axiom_facts()[pos];
+                let fact = &prover.facts[index];
+                if let Some(expected_local) = want_local
+                    && prover.is_local_fact(fact) != expected_local
+                {
+                    continue;
+                }
+                if local_only
+                    && matches!(
+                        fact.proposition(),
+                        Proposition::LessOrEqual(..)
+                            | Proposition::LessThan(..)
+                            | Proposition::Equal(..)
+                            | Proposition::IntegerMathLessOrEqual(..)
+                            | Proposition::IntegerMathLessThan(..)
+                            | Proposition::IntegerMathEqual(..)
+                    )
+                {
+                    *local_has_order = true;
+                }
+                if order_with_closed_endpoint(fact.proposition()).is_none()
+                    && math_order_with_closed_endpoint(fact.proposition()).is_none()
+                {
+                    continue;
+                }
+                let proposition = fact.proposition().clone();
+                if let Some(refuted) = prover.refute(
+                    &proposition,
+                    |facts, activity| Some(fact_proof_for_refutation(facts, index, activity)),
+                    goal,
+                ) {
+                    return Some(refuted);
+                }
+            }
+            // An equality with a literal supplies both directions. Either can
+            // contradict another bound, so try each before the next equality.
+            for pos in 0..non_axiom_count {
+                if prover.steps_exhausted {
+                    return None;
+                }
+                let index = prover.bound_facts().non_axiom_facts()[pos];
+                let fact = &prover.facts[index];
+                if let Some(expected_local) = want_local
+                    && prover.is_local_fact(fact) != expected_local
+                {
+                    continue;
+                }
+                if !matches!(fact.proposition(), Proposition::Equal(left, right)
+                    if left.integer_value().is_some() != right.integer_value().is_some())
+                {
+                    continue;
+                }
+                let Proposition::Equal(left, right) = fact.proposition() else {
+                    unreachable!("only a literal equality reaches this candidate");
+                };
+                let left = left.clone();
+                let right = right.clone();
+                let forward = Proposition::LessOrEqual(left.clone(), right.clone());
+                if let Some(refuted) = prover.refute(
+                    &forward,
+                    |facts, activity| {
+                        weaken(fact_proof_for_refutation(facts, index, activity)).ok()
+                    },
+                    goal,
+                ) {
+                    return Some(refuted);
+                }
+                let reverse = Proposition::LessOrEqual(right, left);
+                if let Some(refuted) = prover.refute(
+                    &reverse,
+                    |facts, activity| {
+                        flip(fact_proof_for_refutation(facts, index, activity))
+                            .and_then(weaken)
+                            .ok()
+                    },
+                    goal,
+                ) {
+                    return Some(refuted);
+                }
+            }
+            for pos in 0..non_axiom_count {
+                if prover.steps_exhausted {
+                    return None;
+                }
+                let index = prover.bound_facts().non_axiom_facts()[pos];
+                let fact = &prover.facts[index];
+                if let Some(expected_local) = want_local
+                    && prover.is_local_fact(fact) != expected_local
+                {
+                    continue;
+                }
+                if !is_branch_fact(fact.proposition()) {
+                    continue;
+                }
+                let taken = fact.proposition().clone();
+                if let Some(refuted) = prover.refute_guard(
+                    &taken,
+                    |facts, activity| Some(fact_proof_for_refutation(facts, index, activity)),
+                    goal,
+                ) {
+                    return Some(refuted);
+                }
+            }
+            None
+        };
+        if local_only {
+            if let Some(refuted) = check_pass(self, Some(true), &mut local_has_order) {
+                return Some(refuted);
+            }
+            if !local_has_order {
                 return None;
             }
-            let index = self.bound_facts().non_axiom_facts()[pos];
-            let fact = &self.facts[index];
-            if local_only && !self.is_local_fact(fact) {
-                continue;
-            }
-            if local_only
-                && matches!(
-                    fact.proposition(),
-                    Proposition::LessOrEqual(..)
-                        | Proposition::LessThan(..)
-                        | Proposition::Equal(..)
-                        | Proposition::IntegerMathLessOrEqual(..)
-                        | Proposition::IntegerMathLessThan(..)
-                        | Proposition::IntegerMathEqual(..)
-                )
-            {
-                local_has_order = true;
-            }
-            if order_with_closed_endpoint(fact.proposition()).is_none()
-                && math_order_with_closed_endpoint(fact.proposition()).is_none()
-            {
-                continue;
-            }
-            let proposition = fact.proposition().clone();
-            if let Some(refuted) = self.refute(
-                &proposition,
-                |facts, activity| Some(fact_proof_for_refutation(facts, index, activity)),
-                goal,
-            ) {
+        } else if self.branch {
+            if let Some(refuted) = check_pass(self, Some(true), &mut local_has_order) {
                 return Some(refuted);
             }
-        }
-        // An equality with a literal supplies both directions. Either can
-        // contradict another bound, so try each before the next equality.
-        for pos in 0..non_axiom_count {
-            if self.steps_exhausted {
-                return None;
-            }
-            let index = self.bound_facts().non_axiom_facts()[pos];
-            let fact = &self.facts[index];
-            if local_only && !self.is_local_fact(fact) {
-                continue;
-            }
-            if !matches!(fact.proposition(), Proposition::Equal(left, right)
-                if left.integer_value().is_some() != right.integer_value().is_some())
-            {
-                continue;
-            }
-            let Proposition::Equal(left, right) = fact.proposition() else {
-                unreachable!("only a literal equality reaches this candidate");
-            };
-            let left = left.clone();
-            let right = right.clone();
-            let forward = Proposition::LessOrEqual(left.clone(), right.clone());
-            if let Some(refuted) = self.refute(
-                &forward,
-                |facts, activity| weaken(fact_proof_for_refutation(facts, index, activity)).ok(),
-                goal,
-            ) {
+            if let Some(refuted) = check_pass(self, Some(false), &mut local_has_order) {
                 return Some(refuted);
             }
-            let reverse = Proposition::LessOrEqual(right, left);
-            if let Some(refuted) = self.refute(
-                &reverse,
-                |facts, activity| {
-                    flip(fact_proof_for_refutation(facts, index, activity))
-                        .and_then(weaken)
-                        .ok()
-                },
-                goal,
-            ) {
-                return Some(refuted);
-            }
-        }
-        for pos in 0..non_axiom_count {
-            if self.steps_exhausted {
-                return None;
-            }
-            let index = self.bound_facts().non_axiom_facts()[pos];
-            let fact = &self.facts[index];
-            if local_only && !self.is_local_fact(fact) {
-                continue;
-            }
-            if !is_branch_fact(fact.proposition()) {
-                continue;
-            }
-            let taken = fact.proposition().clone();
-            if let Some(refuted) = self.refute_guard(
-                &taken,
-                |facts, activity| Some(fact_proof_for_refutation(facts, index, activity)),
-                goal,
-            ) {
-                return Some(refuted);
-            }
-        }
-        if local_only && !local_has_order {
-            return None;
+        } else if let Some(refuted) = check_pass(self, None, &mut local_has_order) {
+            return Some(refuted);
         }
         self.inconsistent_orders(goal)
     }
@@ -298,7 +328,7 @@ impl<'a> Prover<'a> {
             flip(self.facts[index].proof(&self.facts)).ok()?
         } else {
             self.select_transport_inputs(&untaken);
-            let transported = if !self.transport.selected.is_empty() {
+            let transported = if self.transport.matched {
                 let denotation = check_value_equality_denotation(
                     self.context,
                     &untaken,
@@ -629,9 +659,7 @@ impl<'a> Prover<'a> {
                 (direct.clone(), closure)
             })
         };
-        let mut direct_branch = None;
-        let mut through_definitions = None;
-        let mut through_cut = None;
+        let mut best_branch: Option<(u8, usize)> = None;
         let mut cut_subjects = None;
         let mut unrelated_refutable = Vec::new();
         let disjunction_count = self.bound_facts().all_disjunctions().len();
@@ -688,11 +716,11 @@ impl<'a> Prover<'a> {
                     if atoms.iter().any(|subject| direct.contains(subject))
                         || (goal_has_cpu_feature && proposition_has_cpu_feature(fact.proposition()))
                     {
-                        Some(0)
+                        Some(0u8)
                     } else {
                         let related = self.definition_closure(atoms);
                         if related.iter().any(|subject| closure.contains(subject)) {
-                            Some(1)
+                            Some(1u8)
                         } else if !self.active_cuts.is_empty() {
                             // A selected alternative can be impossible because of
                             // another value in the enclosing disjunction. A split on
@@ -706,7 +734,7 @@ impl<'a> Prover<'a> {
                                 )
                             });
                             if related.iter().any(|subject| enclosing.contains(subject)) {
-                                Some(2)
+                                Some(2u8)
                             } else {
                                 None
                             }
@@ -738,34 +766,24 @@ impl<'a> Prover<'a> {
                 }
                 continue;
             };
-            if self.unit_disjunction_state.get(index) != Some(&2)
-                && parts.len() >= 2
+            let parts_len = parts.len();
+            let can_unit = self.unit_disjunction_state.get(index) != Some(&2)
+                && parts_len >= 2
                 && parts
                     .iter()
                     .filter(|part| can_refute_assumption(part))
                     .count()
                     + 1
-                    >= parts.len()
-                && let Some(refuted) = self.unit_disjunction_fact_refutations(index)
-            {
+                    >= parts_len;
+            if can_unit && let Some(refuted) = self.unit_disjunction_fact_refutations(index) {
                 return Some((index, Some(refuted)));
             }
-            match relevance {
-                0 => {
-                    if direct_branch.is_none() {
-                        direct_branch = Some(index);
-                    }
+            if let Some((best_relevance, _)) = best_branch {
+                if relevance < best_relevance {
+                    best_branch = Some((relevance, index));
                 }
-                1 => {
-                    if through_definitions.is_none() {
-                        through_definitions = Some(index);
-                    }
-                }
-                _ => {
-                    if through_cut.is_none() {
-                        through_cut = Some(index);
-                    }
-                }
+            } else {
+                best_branch = Some((relevance, index));
             }
         }
         for index in unrelated_refutable {
@@ -776,10 +794,7 @@ impl<'a> Prover<'a> {
                 return Some((index, Some(refuted)));
             }
         }
-        direct_branch
-            .or(through_definitions)
-            .or(through_cut)
-            .map(|idx| (idx, None))
+        best_branch.map(|(_, idx)| (idx, None))
     }
 
     fn unit_disjunction_fact_refutations(
@@ -1191,6 +1206,15 @@ impl<'a> Prover<'a> {
         {
             return self.refute(premise, |_, _| Some(build_assumption()), goal);
         }
+        if matches!(
+            premise,
+            Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+        ) {
+            return self.refute_open_order(premise, build_assumption, goal);
+        }
         if is_branch_fact(premise) {
             return self.refute_guard(premise, |_, _| Some(build_assumption()), goal);
         }
@@ -1294,6 +1318,164 @@ impl<'a> Prover<'a> {
         }
         None
     }
+    /// Refutes an open integer order assumption (`a < b` when `b <= a` is
+    /// already known, or `a <= b` when `b < a` is already known) in place using
+    /// only exact-fact lookup and the cached premise order graph.
+    fn refute_open_order(
+        &mut self,
+        premise: &Proposition,
+        build_assumption: &dyn Fn() -> ProofNode,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        match premise {
+            Proposition::LessThan(left, right) => {
+                let opposite_le = Proposition::LessOrEqual(right.clone(), left.clone());
+                let opposite = if let Some(idx) = self.exact_fact(&opposite_le) {
+                    self.facts[idx].proof(&self.facts)
+                } else if let Some(idx) =
+                    self.exact_fact(&Proposition::LessThan(right.clone(), left.clone()))
+                {
+                    self.facts[idx].proof(&self.facts)
+                } else if let Some(idx) =
+                    self.exact_fact(&Proposition::Equal(left.clone(), right.clone()))
+                {
+                    weaken(flip(self.facts[idx].proof(&self.facts)).ok()?).ok()?
+                } else if let Some(idx) =
+                    self.exact_fact(&Proposition::Equal(right.clone(), left.clone()))
+                {
+                    weaken(self.facts[idx].proof(&self.facts)).ok()?
+                } else if !self.floor_only() {
+                    self.linear_order(&opposite_le)?
+                } else {
+                    return None;
+                };
+                let false_scalar = chain(build_assumption(), opposite).ok()?;
+                let lifted =
+                    proof_admission::lift_fixed_integer_relation(&false_scalar.conclusion)?;
+                let false_math = proof_admission::restate_integer_relation(
+                    lifted,
+                    false_scalar,
+                    self.assumptions.len(),
+                );
+                let negation = self.closed(Proposition::Implication {
+                    premise: Box::new(false_math.conclusion.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })?;
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Arc::new(negation),
+                        premise: Arc::new(false_math),
+                    },
+                );
+                Some(ex_falso(absurd, goal))
+            }
+            Proposition::LessOrEqual(left, right) => {
+                let opposite_lt = Proposition::LessThan(right.clone(), left.clone());
+                let opposite = if let Some(idx) = self.exact_fact(&opposite_lt) {
+                    self.facts[idx].proof(&self.facts)
+                } else if !self.floor_only() {
+                    self.linear_order(&opposite_lt)?
+                } else {
+                    return None;
+                };
+                let false_scalar = chain(opposite, build_assumption()).ok()?;
+                let lifted =
+                    proof_admission::lift_fixed_integer_relation(&false_scalar.conclusion)?;
+                let false_math = proof_admission::restate_integer_relation(
+                    lifted,
+                    false_scalar,
+                    self.assumptions.len(),
+                );
+                let negation = self.closed(Proposition::Implication {
+                    premise: Box::new(false_math.conclusion.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })?;
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Arc::new(negation),
+                        premise: Arc::new(false_math),
+                    },
+                );
+                Some(ex_falso(absurd, goal))
+            }
+            Proposition::IntegerMathLessThan(left, right) => {
+                let opposite_le = Proposition::IntegerMathLessOrEqual(right.clone(), left.clone());
+                let opposite = if let Some(idx) = self.exact_fact(&opposite_le) {
+                    self.facts[idx].proof(&self.facts)
+                } else if let Some(idx) = self.exact_fact(&Proposition::IntegerMathLessThan(
+                    right.clone(),
+                    left.clone(),
+                )) {
+                    self.facts[idx].proof(&self.facts)
+                } else if !self.floor_only() {
+                    self.linear_order(&opposite_le)?
+                } else {
+                    return None;
+                };
+                let false_math = chain_math(build_assumption(), opposite)?;
+                let negation = self.closed(Proposition::Implication {
+                    premise: Box::new(false_math.conclusion.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })?;
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Arc::new(negation),
+                        premise: Arc::new(false_math),
+                    },
+                );
+                Some(ex_falso(absurd, goal))
+            }
+            Proposition::IntegerMathLessOrEqual(left, right) => {
+                let opposite_lt = Proposition::IntegerMathLessThan(right.clone(), left.clone());
+                let opposite = if let Some(idx) = self.exact_fact(&opposite_lt) {
+                    self.facts[idx].proof(&self.facts)
+                } else if !self.floor_only() {
+                    self.linear_order(&opposite_lt)?
+                } else {
+                    return None;
+                };
+                let false_math = chain_math(opposite, build_assumption())?;
+                let negation = self.closed(Proposition::Implication {
+                    premise: Box::new(false_math.conclusion.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })?;
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Arc::new(negation),
+                        premise: Arc::new(false_math),
+                    },
+                );
+                Some(ex_falso(absurd, goal))
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
+        }
+    }
 }
 
 fn can_refute_assumption(premise: &Proposition) -> bool {
@@ -1303,16 +1485,16 @@ fn can_refute_assumption(premise: &Proposition) -> bool {
                 || right.integer_value().is_some()
                 || is_branch_fact(premise)
         }
+        Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..) => true,
         Proposition::Conjunction(parts) => parts.iter().any(can_refute_assumption),
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)
         | Proposition::CpuSupports(_)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
         | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
         | Proposition::IeeeFloatComparison { .. }
         | Proposition::ScalarIeeeFloatComparison { .. }
         | Proposition::StructuralCaseMembership { .. }

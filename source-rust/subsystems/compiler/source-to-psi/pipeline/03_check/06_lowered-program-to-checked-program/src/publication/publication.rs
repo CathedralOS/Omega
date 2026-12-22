@@ -231,24 +231,42 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         // them without reporting it as time spent checking either closure.
         let monitor = crate::reports::slow_check::ClosureMonitor::start(&candidate_closure);
         let preparation = monitor.handle().phase("prepare_optimization");
-        let input = accepted_optimization_identity(&accepted.closure.elaboration.module)
-            .map_err(PublicationRejection::non_witness)?;
+        let input = {
+            let _p = monitor
+                .handle()
+                .phase("prepare_optimization/input_identity");
+            accepted_optimization_identity(&accepted.closure.elaboration.module)
+                .map_err(PublicationRejection::non_witness)?
+        };
         // Materialize Pass 1 advisories and immediately drop Pass 1's checked
         // root `AcceptedClosure` before running optimization and Pass 2,
         // avoiding two live root `Elaboration`s while keeping `additional`
         // (forms and witnesses) intact for `Carry` & `RecordIndexCompatibility`.
-        original_advisories = Some(
+        original_advisories = Some({
+            let _p = monitor.handle().phase("prepare_optimization/advisories");
             crate::verdict::AcceptedProgram {
                 elaboration: &accepted.closure.elaboration,
                 discharge: &accepted.closure.discharge,
             }
-            .advisories(),
-        );
+            .advisories()
+        });
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("advisories_ready");
         let mut additional = accepted.additional;
-        drop_accepted_closure_parallel(accepted.closure);
-        let reuse = reuse.ok_or_else(|| {
+        let AcceptedClosure {
+            elaboration: pass1_elaboration,
+            discharge: pass1_discharge,
+            seals: pass1_seals,
+            semantic_facts: pass1_facts,
+            ..
+        } = *accepted.closure;
+        {
+            let _p = monitor
+                .handle()
+                .phase("prepare_optimization/drop_elaboration");
+            drop_elaboration_parallel(pass1_elaboration);
+        }
+        let mut reuse = reuse.ok_or_else(|| {
             PublicationRejection::non_witness(vec![route_defect(
                 "accepted compilation lost Pass 1 reuse metadata",
             )])
@@ -258,9 +276,25 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         #[cfg(feature = "publication-profile")]
         let sample = crate::reports::profile::OPTIMIZE.start(1);
         drop(preparation);
-        let optimized =
+        let (optimized, change_report) =
             optimization::apply_closure(candidate_closure, &selections, monitor.handle())
                 .map_err(PublicationRejection::non_witness)?;
+        let machine_reuse = {
+            let _p = monitor.handle().phase("build_machine_reuse");
+            if let Some(snapshots) = reuse.snapshots.take() {
+                Some(crate::PassOneMachineReuse::build(
+                    snapshots,
+                    pass1_discharge,
+                    pass1_seals,
+                    pass1_facts,
+                    change_report.changed_machines,
+                    change_report.changed_cfg_or_non_scalar,
+                ))
+            } else {
+                drop_discharge_parallel(pass1_discharge);
+                None
+            }
+        };
         drop(monitor);
         #[cfg(feature = "publication-profile")]
         drop(sample);
@@ -271,6 +305,7 @@ fn judge_publication_inner<Input: CompilationForPublication>(
                 optimized,
                 &mut additional,
                 &reuse,
+                machine_reuse.as_ref(),
                 policy,
                 options.fact_accounting,
             ),
@@ -279,6 +314,9 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         .map_err(|rejection| {
             PublicationRejection::non_witness(optimization_recheck_errors(rejection.diagnostics))
         })?;
+        if let Some(reuse_box) = machine_reuse {
+            reuse_box.drop_parallel();
+        }
         let mut closure = rechecked.closure;
         if let Some(signature) = &reuse.signature {
             mathematics::publish(&mut closure.elaboration.module, signature)
@@ -603,26 +641,17 @@ fn goal_form_provision(
     }
 }
 
-fn drop_accepted_closure_parallel(closure: Box<AcceptedClosure>) {
-    if worker_budget::current_workers() <= 1 || closure.elaboration.module.machines.len() < 64 {
-        drop(closure);
+fn drop_elaboration_parallel(mut elaboration: terminal_check_tables::program::Elaboration) {
+    if worker_budget::current_workers() <= 1 || elaboration.module.machines.len() < 64 {
+        drop(elaboration);
         return;
     }
     use worker_budget::prelude::*;
-    let AcceptedClosure {
-        mut elaboration,
-        discharge,
-        seals,
-        optimization,
-        semantic_facts,
-    } = *closure;
     let machines = std::mem::take(&mut elaboration.module.machines);
     let tables = std::mem::take(&mut elaboration.tables.machines).into_values();
-    let discharge_machines = discharge.machines.into_values();
     machines.into_par_iter().for_each(drop);
     tables.into_par_iter().for_each(drop);
-    discharge_machines.into_par_iter().for_each(drop);
-    drop((elaboration, seals, optimization, semantic_facts));
+    drop(elaboration);
 }
 
 fn drop_discharge_parallel(discharge: crate::Discharge) {

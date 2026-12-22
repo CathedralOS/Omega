@@ -827,6 +827,7 @@ pub(crate) struct Prover<'a> {
     /// Active recursive depth inside `settle_bound_slot`, used to defer
     /// iterative chain prewarming until bound recursion actually gets deep.
     bound_search_depth: u16,
+    bound_hit_in_progress: bool,
     /// Guard preventing `prewarm_deep_bounds` from re-entering itself while
     /// settling bottom-up dependencies.
     prewarming_bounds: bool,
@@ -836,6 +837,7 @@ pub(crate) struct Prover<'a> {
     /// For each term asked about, the facts that bound it from above and
     /// from below (`mathematical_relation_image`), by `Direction::index`.
     facts_bounding: [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
+    arithmetic_image_table: [CandidateMap<IntegerMathTerm, Result<ProofNode, Unproven>>; 2],
     /// Each fact as a mathematical relation, allocated lazily the first time a
     /// bound image asks for it.
     fact_relations: std::cell::OnceCell<
@@ -1065,6 +1067,14 @@ fn collect_term_subjects(term: &ScalarTerm, out: &mut Vec<ScalarTerm>) {
 fn proposition_subjects(proposition: &Proposition) -> Vec<ScalarTerm> {
     let mut subjects = Vec::new();
     proposition.visit_scalar_terms(|term| collect_term_subjects(term, &mut subjects));
+    proposition.visit_integer_math_terms(|term| {
+        if let semantic_vocabulary::IntegerMathTerm::MathValue { source_type, value } = term {
+            let scalar = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
+            if !subjects.contains(&scalar) {
+                subjects.push(scalar);
+            }
+        }
+    });
     subjects
 }
 
@@ -1232,6 +1242,11 @@ fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bo
 
 fn collect_proposition_values(proposition: &Proposition, out: &mut Vec<ValueId>) {
     proposition.visit_scalar_terms(|term| collect_term_values(term, out));
+    proposition.visit_integer_math_terms(|term| {
+        if let semantic_vocabulary::IntegerMathTerm::MathValue { value, .. } = term {
+            out.push(*value);
+        }
+    });
 }
 
 fn append_distinct_positive_boolean_choice(parts: &[Proposition], out: &mut Vec<ValueId>) -> bool {
@@ -1793,11 +1808,13 @@ impl<'a> Prover<'a> {
             scoped_bounds: CandidateMap::default(),
             bound_facts: std::cell::OnceCell::new(),
             bound_search_depth: 0,
+            bound_hit_in_progress: false,
             prewarming_bounds: false,
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations: std::cell::OnceCell::new(),
             integer_relation_facts: std::cell::OnceCell::new(),
             facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
+            arithmetic_image_table: std::array::from_fn(|_| CandidateMap::default()),
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
@@ -2183,8 +2200,8 @@ impl<'a> Prover<'a> {
         &mut self,
         seed_assumption_indices: &[usize],
     ) -> Result<ProofNode, Unproven> {
-        const ADVISORY_STEP_BUDGET: usize = 2_048;
-        const ADVISORY_CASE_COMBINATIONS: usize = 16;
+        const ADVISORY_STEP_BUDGET: usize = 512;
+        const ADVISORY_CASE_COMBINATIONS: usize = 10;
         self.speculative_step_limit = Some(ADVISORY_STEP_BUDGET);
         self.remaining_case_combinations = self
             .remaining_case_combinations

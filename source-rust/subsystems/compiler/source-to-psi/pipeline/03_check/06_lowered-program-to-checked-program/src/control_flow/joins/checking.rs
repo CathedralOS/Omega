@@ -9,7 +9,7 @@ use worker_budget::prelude::*;
 const PARALLEL_JOIN_THRESHOLD: usize = 4;
 const NESTED_PARALLEL_JOIN_THRESHOLD: usize = 32;
 
-use super::inference::prepare;
+use super::inference::{admit_authored, install_settled_inferred, prepare};
 use super::scope::block_position;
 use super::{BlockPredicates, CheckedJoinFacts, Machine, SavedJoinVerdict};
 use crate::storage::places::InlineBitset;
@@ -123,21 +123,54 @@ pub(crate) fn check<'a>(
             predicates.record_authored(invariant);
         }
     } else {
-        artifacts::compile_timings::counters::record_join_prepare();
-        prepare(
-            machine.plan,
-            machine.lowered,
-            machine.id,
-            tables,
-            machine.graph,
-            machine.context,
-            invariants,
-            machine.storage,
-            references,
-            machine.allow_nested_parallel,
-            activity,
-            &mut predicates,
-        )?;
+        let settled_proposal = match machine.proof_hints {
+            Some(crate::discharge::MachineProofHints::Reuse {
+                hints,
+                use_settled_joins: true,
+                ..
+            }) => hints.settled_joins.as_deref(),
+            Some(
+                crate::discharge::MachineProofHints::Capture(_)
+                | crate::discharge::MachineProofHints::Reuse {
+                    use_settled_joins: false,
+                    ..
+                },
+            )
+            | None => None,
+        };
+        let mut used_proposal = false;
+        if let Some(settled) = settled_proposal {
+            admit_authored(
+                machine.lowered,
+                machine.id,
+                tables,
+                machine.graph,
+                invariants,
+                machine.storage,
+                references,
+                &mut predicates,
+            )?;
+            if install_settled_inferred(machine.lowered, tables, settled, &mut predicates) {
+                used_proposal = true;
+            }
+        }
+        if !used_proposal {
+            artifacts::compile_timings::counters::record_join_prepare();
+            prepare(
+                machine.plan,
+                machine.lowered,
+                machine.id,
+                tables,
+                machine.graph,
+                machine.context,
+                invariants,
+                machine.storage,
+                references,
+                machine.allow_nested_parallel,
+                activity,
+                &mut predicates,
+            )?;
+        }
     }
     let mut slot_proved = InlineBitset::new();
     let mut failed_targets = InlineBitset::new();
@@ -408,6 +441,8 @@ pub(crate) fn check<'a>(
             let graph = machine.graph;
             let machine_id = machine.id;
             let unreached = machine.unreached;
+            let proof_hints = machine.proof_hints;
+            let verified_goals = machine.verified_goals;
             let verified_arrivals = &machine.plan.verified_arrivals;
             let pool = shared_pool.insert(crate::KnowledgeIndexPool::new(graph, tables)?);
             type ItemOutcome = (
@@ -443,6 +478,8 @@ pub(crate) fn check<'a>(
                                         knowledge,
                                         id: machine_id,
                                         activity: &mut local_activity,
+                                        proof_hints,
+                                        verified_goals,
                                     },
                                     crate::discharge::ObligationTarget {
                                         obligation: item.obligation,
@@ -560,6 +597,8 @@ pub(crate) fn check<'a>(
                                 knowledge,
                                 id: machine.id,
                                 activity: search_activity,
+                                proof_hints: machine.proof_hints,
+                                verified_goals: machine.verified_goals,
                             },
                             crate::discharge::ObligationTarget {
                                 obligation: item.obligation,
@@ -746,6 +785,36 @@ pub(crate) fn check<'a>(
                         weakened: weakened.clone(),
                         verdicts,
                     });
+                }
+            }
+            if let Some(crate::discharge::MachineProofHints::Capture(sink)) = machine.proof_hints
+                && decided.is_some()
+            {
+                let mut settled = Vec::new();
+                for block in &machine.lowered.blocks {
+                    if let Some(row) = predicates.row(block.id)
+                        && let Some(entry) = tables.knowledge.get(row)
+                        && entry.proposition != predicates.required(block.id)
+                        && let Some(prop) = tables.propositions.get(entry.proposition)
+                        && prop != Proposition::Truth
+                    {
+                        settled.push((block.id, prop));
+                    }
+                }
+                let mut arrival_hints = Vec::new();
+                for (slot, &(_, obligation, _, created_at)) in
+                    machine.plan.obligations.iter().enumerate()
+                {
+                    if let Some(entry) = machine.plan.verified_arrivals.get(slot)
+                        && let Ok(mut cell) = entry.lock()
+                        && let Some(cached) = cell.take()
+                    {
+                        arrival_hints.push((obligation, created_at, cached.into_pass_one_hint()));
+                    }
+                }
+                if let Ok(mut guard) = sink.lock() {
+                    guard.settled_joins = Some(settled);
+                    guard.proof_hints.extend(arrival_hints);
                 }
             }
             if decided.is_some() {

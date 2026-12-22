@@ -341,7 +341,12 @@ impl<'a> Prover<'a> {
             self.activity.bound_proof_evidence_copies += 1;
         }
         match self.bound_slot(value, direction)? {
-            Slot::Done(bound) | Slot::InProgress(bound) => bound.as_deref().cloned(),
+            Slot::Done(bound) => bound.as_deref().cloned(),
+            Slot::InProgress(bound) => {
+                let res = bound.as_deref().cloned();
+                self.bound_hit_in_progress = true;
+                res
+            }
             Slot::Unknown => None,
         }
     }
@@ -369,6 +374,7 @@ impl<'a> Prover<'a> {
             // proof this relation cycle contributes nothing.
             Slot::InProgress(bound) => {
                 let literal = bound.as_ref().map(|bound| bound.literal.clone());
+                self.bound_hit_in_progress = true;
                 #[cfg(test)]
                 if literal.is_some() {
                     self.activity.in_progress_bound_reuses += 1;

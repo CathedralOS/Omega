@@ -4,7 +4,7 @@ use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Refusal, RefusalReason};
 
 use super::diagnostics::reject_formations;
-use super::examination::{JudgmentSubject, conclude, examine_with_retention};
+use super::examination::{JudgmentSubject, conclude, examine_with_retention_and_reuse};
 use super::witnesses::{
     CheckedForm, CheckedPart, GenericForm, WitnessExamination, carried, carried_from_parts,
     examine_generic_forms, examine_witnesses, witnesses, witnesses_from_parts,
@@ -53,6 +53,7 @@ pub(crate) struct PassOneReuse {
     pub(crate) laws: Vec<crate::laws::LawJudgment>,
     pub(crate) signature: Option<Box<crate::laws::SignatureJudgment>>,
     pub(crate) post_forms_exhausted_steps: usize, // Seeded into Pass 2 activity so optimization rechecking inherits the post-form budget floor.
+    pub(crate) snapshots: Option<crate::PassOneSnapshots>, // Per-machine Pass 1 snapshots verified before reusing unchanged machines in Pass 2.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +171,7 @@ pub(crate) fn rejudge_optimized_closure(
     optimized: Elaboration,
     additional: &mut [Box<super::AcceptedClosure>],
     reuse: &PassOneReuse,
+    machine_reuse: Option<&crate::PassOneMachineReuse>,
     policy: crate::ProofWorkPolicy,
     fact_accounting: crate::FactAccountingMode,
 ) -> CompilationJudgment {
@@ -265,12 +267,16 @@ pub(crate) fn rejudge_optimized_closure(
             release_obligations: false,
             fact_accounting,
         };
-        examine_with_retention(
+        examine_with_retention_and_reuse(
             Ok(optimized),
             &carried_list,
             &reuse.laws,
             None,
             retention,
+            match machine_reuse {
+                Some(cached) => crate::PassOneDischargeReuse::Reuse(cached),
+                None => crate::PassOneDischargeReuse::None,
+            },
             &mut activity,
             &mut further,
         )
@@ -378,6 +384,7 @@ fn judge_compilation_with_activity_and_policy(
     let post_forms_exhausted_steps = activity.exhausted_steps();
 
     // The application can reuse the checked forms and witnesses above.
+    let mut root_snapshots: Option<crate::PassOneSnapshots> = None;
     let closure_verdict = match prepared.closure {
         Ok(closure) => {
             let witnesses = witnesses(
@@ -399,12 +406,18 @@ fn judge_compilation_with_activity_and_policy(
                     fact_accounting: options.fact_accounting,
                 }
             };
-            match examine_with_retention(
+            let reuse_mode = if retain_reuse {
+                crate::PassOneDischargeReuse::Capture(&mut root_snapshots)
+            } else {
+                crate::PassOneDischargeReuse::None
+            };
+            match examine_with_retention_and_reuse(
                 Ok(closure),
                 &carried,
                 laws,
                 None,
                 retention,
+                reuse_mode,
                 activity,
                 &mut further,
             ) {
@@ -502,6 +515,7 @@ fn judge_compilation_with_activity_and_policy(
         laws: reuse_laws,
         signature: None,
         post_forms_exhausted_steps,
+        snapshots: root_snapshots,
     });
     (
         CompilationJudgment {

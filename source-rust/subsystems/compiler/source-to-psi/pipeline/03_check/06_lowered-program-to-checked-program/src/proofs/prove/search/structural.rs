@@ -191,6 +191,88 @@ impl<'a> Prover<'a> {
                     _ => false,
                 }
             }
+            Proposition::LessThan(
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(expected_type),
+                },
+                literal @ semantic_vocabulary::scalar_integer_literal!(),
+            ) => {
+                let Some(rhs) = self.definition_rhs(*id) else {
+                    return false;
+                };
+                match (rhs.integer_value(), literal.integer_value()) {
+                    (Some((def_ty, def_val)), Some((lit_ty, lit_val)))
+                        if def_ty == *expected_type && lit_ty == *expected_type =>
+                    {
+                        matches!(
+                            expected_type.compare(def_val, lit_val),
+                            Some(Ordering::Equal | Ordering::Greater)
+                        )
+                    }
+                    _ => false,
+                }
+            }
+            Proposition::LessThan(
+                literal @ semantic_vocabulary::scalar_integer_literal!(),
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(expected_type),
+                },
+            ) => {
+                let Some(rhs) = self.definition_rhs(*id) else {
+                    return false;
+                };
+                match (literal.integer_value(), rhs.integer_value()) {
+                    (Some((lit_ty, lit_val)), Some((def_ty, def_val)))
+                        if lit_ty == *expected_type && def_ty == *expected_type =>
+                    {
+                        matches!(
+                            expected_type.compare(lit_val, def_val),
+                            Some(Ordering::Equal | Ordering::Greater)
+                        )
+                    }
+                    _ => false,
+                }
+            }
+            Proposition::LessOrEqual(
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(expected_type),
+                },
+                literal @ semantic_vocabulary::scalar_integer_literal!(),
+            ) => {
+                let Some(rhs) = self.definition_rhs(*id) else {
+                    return false;
+                };
+                match (rhs.integer_value(), literal.integer_value()) {
+                    (Some((def_ty, def_val)), Some((lit_ty, lit_val)))
+                        if def_ty == *expected_type && lit_ty == *expected_type =>
+                    {
+                        expected_type.compare(def_val, lit_val) == Some(Ordering::Greater)
+                    }
+                    _ => false,
+                }
+            }
+            Proposition::LessOrEqual(
+                literal @ semantic_vocabulary::scalar_integer_literal!(),
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(expected_type),
+                },
+            ) => {
+                let Some(rhs) = self.definition_rhs(*id) else {
+                    return false;
+                };
+                match (literal.integer_value(), rhs.integer_value()) {
+                    (Some((lit_ty, lit_val)), Some((def_ty, def_val)))
+                        if lit_ty == *expected_type && def_ty == *expected_type =>
+                    {
+                        expected_type.compare(lit_val, def_val) == Some(Ordering::Greater)
+                    }
+                    _ => false,
+                }
+            }
             Proposition::Implication {
                 premise,
                 conclusion,
@@ -778,6 +860,14 @@ impl<'a> Prover<'a> {
                 // `Disjunction`, `Implication`) so a wrong disjunct fails fast
                 // on a cheap scalar relation instead of expanding nested
                 // disjunctions first.
+                if !self.case_split
+                    && parts.len() >= 2
+                    && parts.iter().any(|part| {
+                        self.is_trivially_contradicted_atom(part) && self.exact_fact(part).is_none()
+                    })
+                {
+                    return Err("conjunct contradicted by known literal definition");
+                }
                 let before = self.remaining_case_combinations;
                 let has_compound = parts.len() >= 2
                     && parts.iter().any(|part| {
@@ -887,7 +977,12 @@ impl<'a> Prover<'a> {
                         }
                     }
                 }
-                if !self.steps_exhausted {
+                // When the outer goal permits splitting, `prove_goal` follows
+                // a failed direct pass with `split` and `unreachable(goal)` so
+                // inconsistent contexts still close via `ex_falso` without
+                // spending direct search on arms already contradicted by known
+                // literal definitions.
+                if !self.steps_exhausted && !case_split {
                     for index in deferred_indices {
                         match self.prove(&parts[index]) {
                             Ok(disjunct) => {

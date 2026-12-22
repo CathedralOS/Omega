@@ -374,4 +374,6 @@ pub(crate) struct Machine<'view, 'analysis> {
     /// (`crate::Unreached`).
     pub(crate) unreached: &'view [ValueId],
     pub(crate) law_instances: crate::equality::LawScope<'view>,
+    pub(crate) proof_hints: Option<crate::discharge::MachineProofHints<'view>>,
+    pub(crate) verified_goals: Option<&'view crate::discharge::VerifiedGoalTable>,
 }

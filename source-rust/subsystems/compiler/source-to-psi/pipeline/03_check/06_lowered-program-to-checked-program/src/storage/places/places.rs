@@ -419,10 +419,79 @@ pub(crate) struct Storage<'a> {
     /// Pass-1 precomputed structural layout property bitmasks for O(1) recast
     /// and borrowed-storage checks when supplied by `ModuleAnalyses`.
     pub(crate) layout_properties: Option<&'a terminal_semantics::StructuralLayoutProperties>,
+    /// Shared per-module cache of `carried_writable_referents_indexed` keyed by
+    /// `(StructuralTypeId, StructuralAccess, upgrade)` so deep nested struct
+    /// types are traversed once per module instead of once per call argument.
+    pub(crate) carried_referents: Option<&'a CarriedReferentsTable>,
     graph: &'a Graph,
     plan: std::sync::Arc<StoragePlan>, // Shared across phases; mutated only while `Arc::get_mut` succeeds during construction.
     arrival_offsets: Vec<u32>, // Indexed by `block.id - 1`; empty when the machine has zero structural block parameters.
     arrivals: Vec<structure::arrivals::Arrival>,
+}
+
+/// Lock-free per-module cache for `carried_writable_referents_indexed`,
+/// indexed densely by `(type_id - 1) * 8 + access_slot * 2 + upgrade`.
+pub(crate) struct CarriedReferentsTable {
+    slots: Vec<
+        std::sync::OnceLock<Option<terminal_semantics::borrowed_storage::CarriedWritableReferents>>,
+    >,
+}
+
+impl CarriedReferentsTable {
+    pub(crate) fn new(type_count: usize) -> Self {
+        let len = type_count.saturating_mul(8);
+        let mut slots = Vec::with_capacity(len);
+        slots.resize_with(len, std::sync::OnceLock::new);
+        Self { slots }
+    }
+
+    #[inline]
+    fn slot_index(
+        structural_type: StructuralTypeId,
+        access: terminal_psi::StructuralAccess,
+        upgrade: bool,
+    ) -> Option<usize> {
+        let access_slot = match access {
+            terminal_psi::StructuralAccess::Owned => 0usize,
+            terminal_psi::StructuralAccess::SharedBorrow => 1usize,
+            terminal_psi::StructuralAccess::MutableBorrow => 2usize,
+            terminal_psi::StructuralAccess::WriteOnlyBorrow => 3usize,
+        };
+        let type_slot = usize::try_from(structural_type.get().checked_sub(1)?).ok()?;
+        type_slot
+            .checked_mul(8)?
+            .checked_add(access_slot * 2 + usize::from(upgrade))
+    }
+
+    pub(crate) fn get_or_compute(
+        &self,
+        type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+        access: terminal_psi::StructuralAccess,
+        upgrade: bool,
+    ) -> Option<std::borrow::Cow<'_, terminal_semantics::borrowed_storage::CarriedWritableReferents>>
+    {
+        if let Some(slot) =
+            Self::slot_index(structural_type, access, upgrade).and_then(|idx| self.slots.get(idx))
+        {
+            let entry = slot.get_or_init(|| {
+                terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
+                    type_index,
+                    structural_type,
+                    access,
+                    upgrade,
+                )
+            });
+            return entry.as_ref().map(std::borrow::Cow::Borrowed);
+        }
+        terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
+            type_index,
+            structural_type,
+            access,
+            upgrade,
+        )
+        .map(std::borrow::Cow::Owned)
+    }
 }
 
 /// Flat sorted table mapping `(BlockId, PlaceId)` to the last whole-root
@@ -562,6 +631,7 @@ impl<'a> Storage<'a> {
             graph,
             type_index,
             layout_properties: None,
+            carried_referents: None,
             plan,
             formed: None,
             types: &module.types.structural_types,
@@ -588,6 +658,25 @@ impl<'a> Storage<'a> {
         self.plan.clone()
     }
 
+    pub(in crate::storage::places) fn carried_writable_referents(
+        &self,
+        structural_type: StructuralTypeId,
+        access: terminal_psi::StructuralAccess,
+        upgrade: bool,
+    ) -> Option<std::borrow::Cow<'_, terminal_semantics::borrowed_storage::CarriedWritableReferents>>
+    {
+        if let Some(cache) = self.carried_referents {
+            return cache.get_or_compute(self.type_index, structural_type, access, upgrade);
+        }
+        terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
+            self.type_index,
+            structural_type,
+            access,
+            upgrade,
+        )
+        .map(std::borrow::Cow::Owned)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new(
         machine: MachineId,
@@ -610,6 +699,7 @@ impl<'a> Storage<'a> {
             tables,
             value_types,
             type_index,
+            None,
             references,
             boundaries,
         )
@@ -624,6 +714,7 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         value_types: &IdTable<ValueId, ScalarType>,
         type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        carried_referents: Option<&'a CarriedReferentsTable>,
         references: &mut DescriptorAnalysis<'a>,
         boundaries: std::sync::Arc<StorageBoundaries>,
     ) -> Checked<Self> {
@@ -710,6 +801,7 @@ impl<'a> Storage<'a> {
             type_index,
             std::sync::Arc::new(plan),
         );
+        storage.carried_referents = carried_referents;
         storage.initial_contents_are_declared(references, tables)?;
         storage.forming().log = storage.stores(references, tables, value_types)?;
         let mut cleanup_writes =

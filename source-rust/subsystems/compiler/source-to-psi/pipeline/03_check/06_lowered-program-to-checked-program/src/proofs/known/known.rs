@@ -605,7 +605,7 @@ pub(crate) struct Known<'source> {
 pub(crate) struct TransportInputs {
     used: Vec<bool>, // Per-equation visited flags; only indices drained from `selected` are reset between queries.
     pub(crate) selected: Vec<usize>, // Sorted indices into `equations` transitively referenced by the current proposition.
-    matched: bool, // False when no equation matched and index `0` was pushed only to satisfy the transport rule.
+    pub(crate) matched: bool, // False when no equation matched and index `0` was pushed only to satisfy the transport rule.
     pending: Vec<usize>, // DFS worklist of equation indices whose RHS terms still need scanning.
     applications: Vec<(ScalarApplicationId, ScalarType, usize)>, // Sorted `(app, type) -> equation index` cache.
     indexed_equations: usize, // High-water prefix of `equations` already scanned into `applications`.

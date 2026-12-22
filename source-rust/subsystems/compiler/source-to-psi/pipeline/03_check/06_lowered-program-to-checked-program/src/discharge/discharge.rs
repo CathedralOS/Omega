@@ -34,6 +34,7 @@
 mod assembly_obligations;
 mod each_custody;
 mod goals;
+pub(crate) use goals::VerifiedGoalTable;
 mod knowledge_index;
 #[cfg(test)]
 mod loan_phase;
@@ -46,7 +47,7 @@ mod verification;
 pub(crate) use goals::{
     ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, GoalBuildContext,
     ObligationTarget, VerifiedArrivalEvidence, contains_non_integer_declaration_identity,
-    decide_identity, decide_indexed, decide_indexed_with_arrivals, goal,
+    contract_covers_goal, decide_identity, decide_indexed, decide_indexed_with_arrivals, goal,
     split_mixed_identity_conjunction, unproved_conservation,
 };
 pub(crate) use knowledge_index::{
@@ -94,7 +95,7 @@ use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, Refusal, RefusalReason,
+    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, Refusal, RefusalReason,
 };
 use terminal_codec::ObligationEvidenceSeal;
 use terminal_psi::{TerminalMachine, TerminalModule};
@@ -106,6 +107,595 @@ pub(crate) struct VerifiedAffine {
     pub(crate) borrow_ends: Vec<(MachineId, Vec<(EdgeId, PlaceId)>)>,
     /// Each machine's received claims (`minted::ReceivedClaims`), sorted by machine.
     pub(crate) claims: Vec<(MachineId, minted::ReceivedClaims)>,
+}
+
+/// Per-machine Pass 1 summary snapshot compared mechanically in Pass 2 before
+/// reusing an optimization-untouched machine's discharge, seals, and facts.
+pub(crate) struct PassOneMachineSnapshot {
+    pub(crate) obligations_len: usize,
+    pub(crate) beyond: Vec<ValueId>,
+    pub(crate) call_witnesses: Vec<prove::CallResultWitness>,
+    pub(crate) borrow_ends: Vec<(EdgeId, PlaceId)>,
+    pub(crate) layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
+    pub(crate) layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
+    pub(crate) content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
+    pub(crate) claims_ok: bool,
+    pub(crate) entry_claims_len: usize,
+    pub(crate) block_entry_claims_len: usize,
+}
+
+/// Payload carried by one Pass 1 proof hint.
+pub(crate) enum PassOneProofPayload {
+    /// Non-sealed obligation or join arrival already kernel-accepted in Pass 1
+    /// under an identical `PropositionContext`. Reused in Pass 2 only when
+    /// `context`, `goal`, `used_assumptions`, and `used_axioms` all match
+    /// Pass 2's freshly-built dominating facts identically (same contract as
+    /// `VerifiedArrivalEvidence` across weakening rounds).
+    VerifiedOnly,
+    /// `OperationSafety` obligation already kernel-accepted and sealed into
+    /// Pass 1's `ObligationEvidenceSeal` under an identical `PropositionContext`.
+    /// Reused in Pass 2 only when `context`, `goal`, `seal.goal`, `used_assumptions`,
+    /// and `used_axioms` all match Pass 2's freshly-built dominating facts identically.
+    Sealed,
+    /// Retained-evidence obligation (`CollectionRequirement`, `RetainAll`, or
+    /// `AccountPublicationBoundary`): carries the compacted `ProofEvidenceEnvelope`
+    /// and re-verifies it independently through the proof kernel in Pass 2.
+    WithProof(ProofEvidenceEnvelope),
+}
+
+/// Compacted Pass 1 proof certificate or proof-evidence hint for one obligation.
+pub(crate) struct PassOneProofHint {
+    pub(crate) goal: Proposition,
+    pub(crate) used_assumptions: Vec<Proposition>,
+    pub(crate) used_assumption_hashes: Vec<u64>,
+    pub(crate) used_axioms: Vec<Proposition>,
+    pub(crate) used_axiom_hashes: Vec<u64>,
+    pub(crate) payload: PassOneProofPayload,
+}
+
+impl PassOneProofHint {
+    pub(crate) fn with_proof(
+        goal: Proposition,
+        used_assumptions: Vec<Proposition>,
+        used_axioms: Vec<Proposition>,
+        proof_evidence: ProofEvidenceEnvelope,
+    ) -> Self {
+        Self::build(
+            goal,
+            used_assumptions,
+            used_axioms,
+            PassOneProofPayload::WithProof(proof_evidence),
+        )
+    }
+
+    pub(crate) fn verified_only(
+        goal: Proposition,
+        used_assumptions: Vec<Proposition>,
+        used_axioms: Vec<Proposition>,
+    ) -> Self {
+        Self::build(
+            goal,
+            used_assumptions,
+            used_axioms,
+            PassOneProofPayload::VerifiedOnly,
+        )
+    }
+
+    pub(crate) fn sealed(
+        goal: Proposition,
+        used_assumptions: Vec<Proposition>,
+        used_axioms: Vec<Proposition>,
+    ) -> Self {
+        Self::build(
+            goal,
+            used_assumptions,
+            used_axioms,
+            PassOneProofPayload::Sealed,
+        )
+    }
+
+    fn build(
+        goal: Proposition,
+        used_assumptions: Vec<Proposition>,
+        used_axioms: Vec<Proposition>,
+        payload: PassOneProofPayload,
+    ) -> Self {
+        use std::hash::BuildHasher;
+        let hasher = arena::BuildIndexHasher;
+        let used_assumption_hashes = used_assumptions
+            .iter()
+            .map(|prop| hasher.hash_one(prop) | 1)
+            .collect();
+        let used_axiom_hashes = used_axioms
+            .iter()
+            .map(|prop| hasher.hash_one(prop) | 1)
+            .collect();
+        Self {
+            goal,
+            used_assumptions,
+            used_assumption_hashes,
+            used_axioms,
+            used_axiom_hashes,
+            payload,
+        }
+    }
+}
+
+/// Pass 1 capture accumulator for one machine: proof certificates/hints,
+/// machine `PropositionContext`, and final settled inferred join predicates.
+#[derive(Default)]
+pub(crate) struct PassOneCapturedMachineHints {
+    pub(crate) context: Option<semantic_vocabulary::PropositionContext>,
+    pub(crate) proof_hints: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
+    pub(crate) settled_joins: Option<Vec<(BlockId, Proposition)>>,
+}
+
+/// Proof hints and settled inferred join predicates captured for one machine
+/// during Pass 1. Proof hints are sorted by `(ObligationId, ProgramPoint)`
+/// while preserving distinct goals and keeping the latest entry per `(id, point, goal)`.
+pub(crate) struct PassOneMachineHints {
+    context: Option<semantic_vocabulary::PropositionContext>,
+    entries: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
+    pub(crate) settled_joins: Option<Vec<(BlockId, Proposition)>>,
+}
+
+impl PassOneMachineHints {
+    pub(crate) fn context_matches(
+        &self,
+        context: &semantic_vocabulary::PropositionContext,
+    ) -> bool {
+        self.context.as_ref() == Some(context)
+    }
+
+    pub(crate) fn from_captured(captured: PassOneCapturedMachineHints) -> Option<Self> {
+        let PassOneCapturedMachineHints {
+            context,
+            mut proof_hints,
+            settled_joins,
+        } = captured;
+        if proof_hints.is_empty() && settled_joins.is_none() {
+            return None;
+        }
+        proof_hints.sort_by_key(|(obligation, point, _)| (*obligation, *point));
+        let mut compacted: Vec<(ObligationId, ProgramPoint, PassOneProofHint)> =
+            Vec::with_capacity(proof_hints.len());
+        for (obligation, point, hint) in proof_hints {
+            let group_start = compacted
+                .iter()
+                .rposition(|(existing_id, existing_point, _)| {
+                    *existing_id != obligation || *existing_point != point
+                })
+                .map_or(0, |index| index + 1);
+            if let Some(existing) = compacted[group_start..]
+                .iter_mut()
+                .find(|(_, _, entry)| entry.goal == hint.goal)
+            {
+                // Keep a `WithProof` payload if one is already present unless replaced by another `WithProof`.
+                let keep_existing = matches!(existing.2.payload, PassOneProofPayload::WithProof(_))
+                    && matches!(
+                        hint.payload,
+                        PassOneProofPayload::VerifiedOnly | PassOneProofPayload::Sealed
+                    );
+                if !keep_existing {
+                    existing.2 = hint;
+                }
+            } else {
+                compacted.push((obligation, point, hint));
+            }
+        }
+        Some(Self {
+            context,
+            entries: compacted,
+            settled_joins,
+        })
+    }
+
+    pub(crate) fn find(
+        &self,
+        obligation: ObligationId,
+        point: ProgramPoint,
+        goal: &Proposition,
+    ) -> Option<&PassOneProofHint> {
+        let start = self.entries.partition_point(|(id, existing_point, _)| {
+            (*id, *existing_point) < (obligation, point)
+        });
+        for (id, existing_point, hint) in &self.entries[start..] {
+            if *id != obligation || *existing_point != point {
+                break;
+            }
+            if &hint.goal == goal {
+                return Some(hint);
+            }
+        }
+        None
+    }
+}
+
+/// Per-machine Pass 1 proof-hint channel passed through `machine`, `joins`,
+/// and `DecisionContext`.
+#[derive(Clone, Copy)]
+pub(crate) enum MachineProofHints<'a> {
+    Capture(&'a std::sync::Mutex<PassOneCapturedMachineHints>),
+    Reuse {
+        hints: &'a PassOneMachineHints,
+        pass1_seals: &'a [ObligationEvidenceSeal],
+        allow_collection_seal_reuse: bool,
+        use_settled_joins: bool,
+    },
+}
+
+/// Pass 1 affine verification result for one machine whose `reference_ends`
+/// candidate set was empty. Reused in Pass 2 only when the machine is untouched,
+/// no transitive callee changed CFG/non-scalar ops, and Pass 2's fresh
+/// `reference_ends` candidate set is also empty.
+pub(crate) struct PassOneAffineEntry {
+    pub(crate) borrowed_header_ends: Vec<(EdgeId, PlaceId)>,
+    pub(crate) claims: minted::ReceivedClaims,
+}
+
+/// Pass 1 snapshots, hints, and affine entries captured for all root machines
+/// before optimization runs.
+pub(crate) struct PassOneSnapshots {
+    pub(crate) machines: Vec<Option<PassOneMachineSnapshot>>,
+    pub(crate) hints: Vec<Option<PassOneMachineHints>>,
+    pub(crate) affine: Vec<Option<PassOneAffineEntry>>,
+}
+
+/// Per-machine Pass 1 accepted outputs held for fail-closed reuse in Pass 2.
+pub(crate) struct PassOneMachineEntry {
+    pub(crate) snapshot: PassOneMachineSnapshot,
+    pub(crate) discharge: MachineDischarge,
+    pub(crate) seals: Vec<ObligationEvidenceSeal>,
+    pub(crate) facts: Option<checked_program::CheckedSemanticFacts>,
+}
+
+/// Pass 1 reusable outputs + optimization change masks passed into Pass 2's
+/// `finish_discharge`. Any mismatch on a machine or its transitive callees
+/// fails closed to full Pass 2 proof checking.
+pub(crate) struct PassOneMachineReuse {
+    pub(crate) changed_machines: Vec<bool>,
+    pub(crate) changed_cfg_or_non_scalar: Vec<bool>,
+    pub(crate) entries: Vec<std::sync::Mutex<Option<PassOneMachineEntry>>>,
+    pub(crate) machine_hints: Vec<Option<PassOneMachineHints>>,
+    pub(crate) machine_seals: Vec<Vec<ObligationEvidenceSeal>>,
+    pub(crate) affine_entries: Vec<std::sync::Mutex<Option<PassOneAffineEntry>>>,
+}
+
+impl PassOneMachineReuse {
+    pub(crate) fn drop_parallel(self) {
+        let Self {
+            changed_machines,
+            changed_cfg_or_non_scalar,
+            entries,
+            machine_hints,
+            machine_seals,
+            affine_entries,
+        } = self;
+        drop(changed_machines);
+        drop(changed_cfg_or_non_scalar);
+        if worker_budget::current_workers() > 1 && entries.len() >= 64 {
+            use worker_budget::prelude::*;
+            worker_budget::join(
+                || {
+                    worker_budget::join(
+                        || entries.into_par_iter().for_each(drop),
+                        || affine_entries.into_par_iter().for_each(drop),
+                    );
+                },
+                || {
+                    worker_budget::join(
+                        || machine_hints.into_par_iter().for_each(drop),
+                        || machine_seals.into_par_iter().for_each(drop),
+                    );
+                },
+            );
+        } else {
+            drop(entries);
+            drop(affine_entries);
+            drop(machine_hints);
+            drop(machine_seals);
+        }
+    }
+
+    pub(crate) fn build(
+        snapshots: PassOneSnapshots,
+        discharge: Discharge,
+        seals: Vec<ObligationEvidenceSeal>,
+        semantic_facts: Option<checked_program::CheckedSemanticFacts>,
+        changed_machines: Vec<bool>,
+        changed_cfg_or_non_scalar: Vec<bool>,
+    ) -> Self {
+        let count = snapshots.machines.len();
+        let machine_hints = snapshots.hints;
+        let affine_entries: Vec<std::sync::Mutex<Option<PassOneAffineEntry>>> = snapshots
+            .affine
+            .into_iter()
+            .enumerate()
+            .map(|(slot, entry)| {
+                let kept = if changed_machines.get(slot).copied() == Some(false) {
+                    entry
+                } else {
+                    None
+                };
+                std::sync::Mutex::new(kept)
+            })
+            .collect();
+        let mut seals_by_slot: Vec<Vec<ObligationEvidenceSeal>> =
+            (0..count).map(|_| Vec::new()).collect();
+        let mut machine_seals: Vec<Vec<ObligationEvidenceSeal>> =
+            (0..count).map(|_| Vec::new()).collect();
+        let mut dropped_seals: Vec<ObligationEvidenceSeal> = Vec::new();
+        for seal in seals {
+            let slot = usize::try_from(seal.machine.get() - 1).unwrap_or(usize::MAX);
+            if slot < count {
+                if changed_machines.get(slot).copied() == Some(false) {
+                    seals_by_slot[slot].push(seal);
+                } else {
+                    machine_seals[slot].push(seal);
+                }
+            } else {
+                dropped_seals.push(seal);
+            }
+        }
+        let mut facts_by_slot: Option<Vec<checked_program::CheckedSemanticFacts>> =
+            semantic_facts.as_ref().map(|_| {
+                (0..count)
+                    .map(|_| checked_program::CheckedSemanticFacts::default())
+                    .collect()
+            });
+        if let (Some(all_facts), Some(by_slot)) = (semantic_facts, facts_by_slot.as_mut()) {
+            for fact in all_facts.facts {
+                let slot = usize::try_from(fact.machine.get() - 1).unwrap_or(usize::MAX);
+                if slot < count && changed_machines.get(slot).copied() == Some(false) {
+                    by_slot[slot].facts.push(fact);
+                }
+            }
+            for unresolved in all_facts.unresolved {
+                let slot = usize::try_from(unresolved.machine.get() - 1).unwrap_or(usize::MAX);
+                if slot < count && changed_machines.get(slot).copied() == Some(false) {
+                    by_slot[slot].unresolved.push(unresolved);
+                }
+            }
+            for withheld in all_facts.withheld_guarantees {
+                let slot = usize::try_from(withheld.machine.get() - 1).unwrap_or(usize::MAX);
+                if slot < count && changed_machines.get(slot).copied() == Some(false) {
+                    by_slot[slot].withheld_guarantees.push(withheld);
+                }
+            }
+        }
+        let mut discharge_by_slot: Vec<Option<MachineDischarge>> =
+            (0..count).map(|_| None).collect();
+        for (machine_id, machine_discharge) in discharge.machines.into_rows() {
+            let slot = usize::try_from(machine_id.get() - 1).unwrap_or(usize::MAX);
+            if let Some(target) = discharge_by_slot.get_mut(slot) {
+                *target = Some(machine_discharge);
+            }
+        }
+        let build_slot =
+            |(slot, (maybe_snapshot, (maybe_discharge, (slot_seals, slot_facts)))): (
+                usize,
+                (
+                    Option<PassOneMachineSnapshot>,
+                    (
+                        Option<MachineDischarge>,
+                        (
+                            Vec<ObligationEvidenceSeal>,
+                            Option<checked_program::CheckedSemanticFacts>,
+                        ),
+                    ),
+                ),
+            )| {
+                let reusable = changed_machines.get(slot).copied() == Some(false);
+                let entry = if reusable
+                    && let Some(snapshot) = maybe_snapshot
+                    && let Some(mut taken) = maybe_discharge
+                {
+                    // Pass 2 never materializes source warnings; release any deferred handle.
+                    taken.branch_warnings = branch_warnings::Deferred::default();
+                    let all_ok = taken.verdicts.values().all(Result::is_ok)
+                        && taken.uses.iter().all(|used| used.verdict.is_ok())
+                        && taken.windows.iter().all(|window| window.verdict.is_ok())
+                        && taken.conflicts.is_empty();
+                    all_ok.then_some(PassOneMachineEntry {
+                        snapshot,
+                        discharge: taken,
+                        seals: slot_seals,
+                        facts: slot_facts,
+                    })
+                } else {
+                    None
+                };
+                std::sync::Mutex::new(entry)
+            };
+        let facts_iter: Vec<Option<checked_program::CheckedSemanticFacts>> = match facts_by_slot {
+            Some(slots) => slots.into_iter().map(Some).collect(),
+            None => (0..count).map(|_| None).collect(),
+        };
+        let entries = if worker_budget::current_workers() > 1 && count >= 64 {
+            use worker_budget::prelude::*;
+            let (entries, ()) = worker_budget::join(
+                || {
+                    snapshots
+                        .machines
+                        .into_par_iter()
+                        .zip(
+                            discharge_by_slot.into_par_iter().zip(
+                                seals_by_slot
+                                    .into_par_iter()
+                                    .zip(facts_iter.into_par_iter()),
+                            ),
+                        )
+                        .enumerate()
+                        .map(build_slot)
+                        .collect()
+                },
+                || {
+                    dropped_seals.into_par_iter().for_each(drop);
+                },
+            );
+            entries
+        } else {
+            drop(dropped_seals);
+            snapshots
+                .machines
+                .into_iter()
+                .zip(
+                    discharge_by_slot
+                        .into_iter()
+                        .zip(seals_by_slot.into_iter().zip(facts_iter)),
+                )
+                .enumerate()
+                .map(build_slot)
+                .collect()
+        };
+        Self {
+            changed_machines,
+            changed_cfg_or_non_scalar,
+            entries,
+            machine_hints,
+            machine_seals,
+            affine_entries,
+        }
+    }
+}
+
+pub(crate) enum PassOneDischargeReuse<'a> {
+    None,
+    Capture(&'a mut Option<PassOneSnapshots>),
+    Reuse(&'a PassOneMachineReuse),
+}
+
+pub(crate) fn compute_affected_by_cfg_change(
+    module: &TerminalModule,
+    checking: &terminal_check_tables::CheckTables,
+    changed_cfg_or_non_scalar: &[bool],
+) -> Vec<bool> {
+    let count = module.machines.len();
+    let any_changed = changed_cfg_or_non_scalar.iter().any(|&flag| flag);
+    let mut affected = vec![false; count];
+    if !any_changed {
+        return affected;
+    }
+    let mut reverse_callers: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut queue: Vec<usize> = Vec::new();
+    for (slot, flag) in changed_cfg_or_non_scalar.iter().copied().enumerate() {
+        if slot < count && flag {
+            affected[slot] = true;
+            queue.push(slot);
+        }
+    }
+    for (caller_id, tables) in checking.machines.iter() {
+        let caller_slot = usize::try_from(caller_id.get() - 1).unwrap_or(usize::MAX);
+        if caller_slot >= count {
+            continue;
+        }
+        let mut has_dynamic_call = false;
+        for invocation in tables.invocations.values() {
+            match invocation.callee {
+                Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(
+                    callee_id,
+                )) => {
+                    let callee_slot = usize::try_from(callee_id.get() - 1).unwrap_or(usize::MAX);
+                    if callee_slot < count {
+                        reverse_callers[callee_slot].push(caller_slot);
+                    } else {
+                        has_dynamic_call = true;
+                    }
+                }
+                Callee::Declared(semantic_vocabulary::TargetMachineCallable::Boundary(_)) => {}
+                Callee::Selected { .. } => {
+                    has_dynamic_call = true;
+                }
+            }
+        }
+        if has_dynamic_call && !affected[caller_slot] {
+            affected[caller_slot] = true;
+            queue.push(caller_slot);
+        }
+    }
+    while let Some(callee_slot) = queue.pop() {
+        for &caller_slot in &reverse_callers[callee_slot] {
+            if !affected[caller_slot] {
+                affected[caller_slot] = true;
+                queue.push(caller_slot);
+            }
+        }
+    }
+    affected
+}
+
+fn claims_summary_for_machine(
+    verified: Option<&VerifiedAffine>,
+    id: MachineId,
+) -> (bool, usize, usize) {
+    let Some(verified) = verified else {
+        return (false, 0, 0);
+    };
+    let claims = &verified.claims;
+    let direct_slot = (id.get() as usize).wrapping_sub(1);
+    let row = if let Some((machine, row)) = claims.get(direct_slot)
+        && *machine == id
+    {
+        Some(row)
+    } else {
+        claims
+            .binary_search_by_key(&id, |(machine, _)| *machine)
+            .ok()
+            .map(|pos| &claims[pos].1)
+    };
+    match row {
+        Some(Ok(plan)) => (true, plan.entry_claims.len(), plan.block_entry_claims.len()),
+        Some(Err(_)) | None => (false, 0, 0),
+    }
+}
+
+fn release_accepted_machine_tables(
+    tables: &mut MachineTables,
+    lowered: &TerminalMachine,
+    retention: DischargeRetention,
+    has_branches: bool,
+    result: &mut MachineDischarge,
+) {
+    if let DischargeRetention::ReleaseProofEvidence {
+        retain_branch_warnings,
+        eager_branch_warnings,
+        release_obligations,
+        ..
+    } = retention
+    {
+        if !retain_branch_warnings || !has_branches || eager_branch_warnings {
+            tables.knowledge = Default::default();
+            tables.propositions = Default::default();
+            tables.places = Default::default();
+            tables.roots = Default::default();
+            if !tables
+                .invocations
+                .values()
+                .any(|call| matches!(call.callee, Callee::Selected { .. }))
+            {
+                tables.values = Default::default();
+            }
+            tables.edges = Default::default();
+            tables.collection_contracts = Default::default();
+            tables.erased_field_terms = Vec::new();
+            tables.mutable_omission_constructions = Vec::new();
+            tables.mutable_omission_stores = Vec::new();
+            tables.omitted_field_initializations = Vec::new();
+            tables.omission_scope_exits = Vec::new();
+            tables.quotient_soundness = Vec::new();
+            tables.applied_operations = Vec::new();
+            tables.restated_ensures = Vec::new();
+            tables.realized_guarantees = Vec::new();
+            tables.record_index_equalities = Vec::new();
+            tables.index_arguments = None;
+            tables.crash_summaries = Default::default();
+            tables.forwarded_suppliers = Vec::new();
+        }
+        if release_obligations && lowered.ranked_scc.is_none() {
+            tables.obligations = Default::default();
+            result.verdicts = IdTable::default();
+        }
+    }
 }
 
 /// Proof evidence the kernel accepted for one check.
@@ -293,6 +883,9 @@ pub struct MachineDischarge {
     /// Deferred warning inputs used only for accepted diagnostics; they never
     /// affect mandatory proofs or storage/loan checks.
     pub(crate) branch_warnings: branch_warnings::Deferred,
+    /// Pass 1 `OperationSafety` seals reused in Pass 2 after verifying identical
+    /// context, goal, and live Pass 2 premises.
+    pub(crate) reused_seals: Vec<ObligationEvidenceSeal>,
 }
 
 /// Authored transition arm whose condition contradicts consistent incoming
@@ -793,16 +1386,27 @@ fn build_machine_seals(
     };
 
     const PARALLEL_SEAL_THRESHOLD: usize = 16;
-    if worker_budget::current_workers() > 1 && seal_items.len() >= PARALLEL_SEAL_THRESHOLD {
-        use worker_budget::prelude::*;
-        seal_items
-            .into_par_iter()
-            .with_max_len(1)
-            .map(build_seal)
-            .collect()
-    } else {
-        seal_items.into_iter().map(build_seal).collect()
+    let mut built: Vec<ObligationEvidenceSeal> =
+        if worker_budget::current_workers() > 1 && seal_items.len() >= PARALLEL_SEAL_THRESHOLD {
+            use worker_budget::prelude::*;
+            seal_items
+                .into_par_iter()
+                .with_max_len(1)
+                .map(build_seal)
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            seal_items
+                .into_iter()
+                .map(build_seal)
+                .collect::<Checked<Vec<_>>>()?
+        };
+    if !result.reused_seals.is_empty() {
+        built.append(&mut result.reused_seals);
+        if built.len() > 1 && !built.is_sorted_by_key(|seal| seal.obligation) {
+            built.sort_unstable_by_key(|seal| seal.obligation);
+        }
     }
+    Ok(built)
 }
 
 fn release_machine_proof_evidence(result: &mut MachineDischarge) {
@@ -1263,6 +1867,32 @@ pub(crate) fn finish_discharge<'m>(
     activity: &mut ProofSearchActivity,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Checked<Discharge> {
+    finish_discharge_with_reuse(
+        view,
+        checking,
+        prepared,
+        carried,
+        verified,
+        analyses,
+        retention,
+        PassOneDischargeReuse::None,
+        activity,
+        monitor,
+    )
+}
+
+pub(crate) fn finish_discharge_with_reuse<'m>(
+    view: ElaborationView<'m>,
+    checking: &mut terminal_check_tables::CheckTables,
+    prepared: PreparedDischarge<'_>,
+    carried: &[Carried<'_>],
+    verified: Option<&'m VerifiedAffine>,
+    analyses: &'m terminal_semantics::ModuleAnalyses<'_>,
+    retention: DischargeRetention,
+    mut pass_one_reuse: PassOneDischargeReuse<'_>,
+    activity: &mut ProofSearchActivity,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
+) -> Checked<Discharge> {
     let _phase = monitor.phase("finish_discharge");
     let PreparedDischarge {
         structures,
@@ -1318,6 +1948,7 @@ pub(crate) fn finish_discharge<'m>(
         ),
         cleanup_catalog: owned_cleanup::Catalog::new(module),
         received_claims: verified.map_or(&[][..], |verified| verified.claims.as_slice()),
+        carried_referents: places::CarriedReferentsTable::new(module.types.structural_types.len()),
     };
     let seal_type_index = matches!(
         retention,
@@ -1342,6 +1973,26 @@ pub(crate) fn finish_discharge<'m>(
         } if fact_accounting.accounts_boundary()
     )
     .then(checked_program::CheckedSemanticFacts::default);
+    let capture_snapshots = matches!(pass_one_reuse, PassOneDischargeReuse::Capture(_));
+    let captured_snapshots: Option<Vec<std::sync::Mutex<Option<PassOneMachineSnapshot>>>> =
+        capture_snapshots.then(|| {
+            (0..module.machines.len())
+                .map(|_| std::sync::Mutex::new(None))
+                .collect()
+        });
+    let captured_hints: Option<Vec<std::sync::Mutex<Option<PassOneMachineHints>>>> =
+        capture_snapshots.then(|| {
+            (0..module.machines.len())
+                .map(|_| std::sync::Mutex::new(None))
+                .collect()
+        });
+    let reuse_ref = match &pass_one_reuse {
+        PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
+        PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
+    };
+    let affected_by_cfg_change = reuse_ref.map(|reuse| {
+        compute_affected_by_cfg_change(module, checking, &reuse.changed_cfg_or_non_scalar)
+    });
     let machines = machine_batch::check_with_formed(
         &mut checking.machines,
         structures,
@@ -1369,6 +2020,7 @@ pub(crate) fn finish_discharge<'m>(
                         conflicts: Vec::new(),
                         counterexamples: Vec::new(),
                         branch_warnings: branch_warnings::Deferred::default(),
+                        reused_seals: Vec::new(),
                     },
                     Vec::new(),
                     None,
@@ -1396,7 +2048,106 @@ pub(crate) fn finish_discharge<'m>(
                         .map_or(&[][..], |position| ends[position].1.as_slice())
                 }
             });
+            let machine_slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
             let mut guard = monitor.machine("finish_discharge", id, tables.obligations.len(), 0);
+            if let Some(reuse) = reuse_ref
+                && reuse.changed_machines.get(machine_slot).copied() == Some(false)
+                && affected_by_cfg_change
+                    .as_ref()
+                    .and_then(|flags| flags.get(machine_slot).copied())
+                    == Some(false)
+                && let Some(entry_lock) = reuse.entries.get(machine_slot)
+                && let Ok(mut entry_guard) = entry_lock.lock()
+                && let Some(entry) = entry_guard.as_ref()
+            {
+                let pass2_borrow_ends = borrow_ends.unwrap_or(&[]);
+                let (claims_ok, entry_claims_len, block_entry_claims_len) =
+                    claims_summary_for_machine(verified, id);
+                let fast_match = tables.obligations.len() == entry.snapshot.obligations_len
+                    && pass2_borrow_ends == entry.snapshot.borrow_ends.as_slice()
+                    && beyond == entry.snapshot.beyond
+                    && call_witnesses == entry.snapshot.call_witnesses
+                    && claims_ok == entry.snapshot.claims_ok
+                    && entry_claims_len == entry.snapshot.entry_claims_len
+                    && block_entry_claims_len == entry.snapshot.block_entry_claims_len;
+                let analyses_match = fast_match
+                    && terminal_semantics::layout_call_conditions_in(analyses, lowered)
+                        .is_ok_and(|calls| calls == entry.snapshot.layout_calls)
+                    && terminal_semantics::layout_return_conditions_in(analyses, lowered)
+                        .is_ok_and(|returns| returns == entry.snapshot.layout_returns)
+                    && terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                        analyses, lowered,
+                    )
+                    .is_ok_and(|returns| returns == entry.snapshot.content_returns);
+                if analyses_match && let Some(reused) = entry_guard.take() {
+                    drop(entry_guard);
+                    drop(owned_formed);
+                    let mut reused_discharge = reused.discharge;
+                    release_accepted_machine_tables(
+                        tables,
+                        lowered,
+                        retention,
+                        !inputs.branches.is_empty(),
+                        &mut reused_discharge,
+                    );
+                    return Ok((reused_discharge, reused.seals, reused.facts));
+                }
+            }
+            if let Some(snapshots) = &captured_snapshots
+                && lowered.ranked_scc.is_none()
+                && machine_slot < snapshots.len()
+                && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
+                    terminal_semantics::layout_call_conditions_in(analyses, lowered),
+                    terminal_semantics::layout_return_conditions_in(analyses, lowered),
+                    terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                        analyses, lowered,
+                    ),
+                )
+            {
+                let (claims_ok, entry_claims_len, block_entry_claims_len) =
+                    claims_summary_for_machine(verified, id);
+                let snapshot = PassOneMachineSnapshot {
+                    obligations_len: tables.obligations.len(),
+                    beyond: beyond.clone(),
+                    call_witnesses: call_witnesses.clone(),
+                    borrow_ends: borrow_ends.unwrap_or(&[]).to_vec(),
+                    layout_calls,
+                    layout_returns,
+                    content_returns,
+                    claims_ok,
+                    entry_claims_len,
+                    block_entry_claims_len,
+                };
+                if let Ok(mut slot) = snapshots[machine_slot].lock() {
+                    *slot = Some(snapshot);
+                }
+            }
+            let local_hint_sink = captured_hints
+                .as_ref()
+                .map(|_| std::sync::Mutex::new(PassOneCapturedMachineHints::default()));
+            let pass2_hints_ref = reuse_ref
+                .and_then(|reuse| reuse.machine_hints.get(machine_slot))
+                .and_then(Option::as_ref);
+            let used_settled_joins =
+                pass2_hints_ref.is_some_and(|hints| hints.settled_joins.is_some());
+            let machine_proof_hints = if let Some(sink) = local_hint_sink.as_ref() {
+                Some(MachineProofHints::Capture(sink))
+            } else if let Some(hints) = pass2_hints_ref {
+                let pass1_seals = reuse_ref
+                    .and_then(|reuse| reuse.machine_seals.get(machine_slot))
+                    .map_or(&[][..], Vec::as_slice);
+                let allow_collection_seal_reuse = reuse_ref.is_some_and(|reuse| {
+                    reuse.changed_cfg_or_non_scalar.get(machine_slot).copied() == Some(false)
+                });
+                Some(MachineProofHints::Reuse {
+                    hints,
+                    pass1_seals,
+                    allow_collection_seal_reuse,
+                    use_settled_joins: true,
+                })
+            } else {
+                None
+            };
             let mut result = machine(
                 formed,
                 owned_formed,
@@ -1417,9 +2168,65 @@ pub(crate) fn finish_discharge<'m>(
                 borrow_ends,
                 retention,
                 !parallel_machine_batch,
+                machine_proof_hints,
                 activity,
                 &mut guard,
             )?;
+            if used_settled_joins {
+                let proposed_ok = result.verdicts.values().all(Result::is_ok)
+                    && result.uses.iter().all(|used| used.verdict.is_ok())
+                    && result.windows.iter().all(|window| window.verdict.is_ok())
+                    && result.conflicts.is_empty();
+                if !proposed_ok {
+                    // Fail-closed completeness retry: re-check this machine from
+                    // scratch with full Pass 2 join inference.
+                    tables.knowledge = Default::default();
+                    let pass1_seals = reuse_ref
+                        .and_then(|reuse| reuse.machine_seals.get(machine_slot))
+                        .map_or(&[][..], Vec::as_slice);
+                    let allow_collection_seal_reuse = reuse_ref.is_some_and(|reuse| {
+                        reuse.changed_cfg_or_non_scalar.get(machine_slot).copied() == Some(false)
+                    });
+                    let retry_hints = pass2_hints_ref.map(|hints| MachineProofHints::Reuse {
+                        hints,
+                        pass1_seals,
+                        allow_collection_seal_reuse,
+                        use_settled_joins: false,
+                    });
+                    result = machine(
+                        formed,
+                        None,
+                        &inhabitation,
+                        id,
+                        tables,
+                        &beyond,
+                        &call_witnesses,
+                        inputs.carried.map(|position| &carried[position]),
+                        inputs.branches,
+                        equality::LawScope {
+                            instances: &law_instances,
+                            identities: identities.as_ref(),
+                        },
+                        proved,
+                        &empty_contracts,
+                        &summaries,
+                        borrow_ends,
+                        retention,
+                        !parallel_machine_batch,
+                        retry_hints,
+                        activity,
+                        &mut guard,
+                    )?;
+                }
+            }
+            if let (Some(slots), Some(sink)) = (&captured_hints, local_hint_sink)
+                && machine_slot < slots.len()
+                && let Ok(captured_machine) = sink.into_inner()
+                && let Some(built_hints) = PassOneMachineHints::from_captured(captured_machine)
+                && let Ok(mut slot) = slots[machine_slot].lock()
+            {
+                *slot = Some(built_hints);
+            }
             guard.record_final_counts(tables.obligations.len(), tables.knowledge.len());
             guard.set_subphase("seals", tables.knowledge.len());
             let mut machine_seals = Vec::new();
@@ -1525,6 +2332,23 @@ pub(crate) fn finish_discharge<'m>(
     )?;
     if let Some(collected) = &mut collected_facts {
         collected.sort_by_machine();
+    }
+    if let (PassOneDischargeReuse::Capture(out), Some(captured), Some(captured_hints)) =
+        (&mut pass_one_reuse, captured_snapshots, captured_hints)
+    {
+        let machines = captured
+            .into_iter()
+            .map(|cell| cell.into_inner().ok().flatten())
+            .collect();
+        let hints: Vec<Option<PassOneMachineHints>> = captured_hints
+            .into_iter()
+            .map(|cell| cell.into_inner().ok().flatten())
+            .collect();
+        **out = Some(PassOneSnapshots {
+            machines,
+            hints,
+            affine: Vec::new(),
+        });
     }
     Ok(Discharge {
         machines,

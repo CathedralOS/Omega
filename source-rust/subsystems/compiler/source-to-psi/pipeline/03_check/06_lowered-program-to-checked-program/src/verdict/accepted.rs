@@ -157,14 +157,28 @@ impl<'program> AcceptedProgram<'program> {
             return machines.into_iter().filter_map(search).collect();
         }
         use worker_budget::prelude::*;
-        // Indexed collection keeps machine order; one machine per job keeps
-        // the few expensive machines stealable.
-        let searched: Vec<_> = machines
+        // Schedule machines with the most branches first so tail stragglers
+        // start immediately, then restore original machine order.
+        let mut order: Vec<usize> = (0..machines.len()).collect();
+        order.sort_unstable_by_key(|&idx| {
+            let (machine_id, branches) = machines[idx];
+            let blocks = elaboration
+                .module
+                .machine(machine_id)
+                .map_or(1, |lowered| lowered.blocks.len().max(1));
+            std::cmp::Reverse(branches.len().saturating_mul(blocks))
+        });
+        let searched: Vec<_> = order
             .into_par_iter()
             .with_max_len(1)
-            .map(search)
+            .map(|idx| (idx, search(machines[idx])))
             .collect();
-        searched.into_iter().flatten().collect()
+        let mut ordered: Vec<Option<(MachineId, &'program [Branch], &'program [ImpossibleArm])>> =
+            vec![None; machines.len()];
+        for (idx, result) in searched {
+            ordered[idx] = result;
+        }
+        ordered.into_iter().flatten().collect()
     }
 }
 

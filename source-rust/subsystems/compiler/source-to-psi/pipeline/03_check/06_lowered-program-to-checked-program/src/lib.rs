@@ -261,9 +261,10 @@ pub(crate) use discharge::formed_observation_axioms;
 pub(crate) use discharge::{
     ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
     Hypotheses, InferenceAnalyses, KnowledgeIndex, KnowledgeIndexPool, MachineStructure,
-    MachineStructures, ModuleCheckContext, Unbound, VerifiedAffine, VerifiedArrivalEvidence,
-    at_call_actuals, decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation,
-    entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
+    MachineStructures, ModuleCheckContext, PassOneDischargeReuse, PassOneMachineReuse,
+    PassOneSnapshots, Unbound, VerifiedAffine, VerifiedArrivalEvidence, at_call_actuals,
+    decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation, entry_goal,
+    entry_snapshot_conjuncts, erased_actuals, finish_discharge_with_reuse, goal, hypotheses,
     operation_result, position, prepare_discharge_collecting, publish_rankings, push_knowledge,
     refusal, result_equation, scalar_actual, scalar_actuals, search_proof_evidence,
     semantics_refusal, storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,

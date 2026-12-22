@@ -62,6 +62,28 @@ pub(super) fn examine_with_retention(
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> Result<Examined, Checked<RouteVerdict>> {
+    examine_with_retention_and_reuse(
+        elaborated,
+        carried,
+        laws,
+        identities,
+        retention,
+        crate::PassOneDischargeReuse::None,
+        activity,
+        further,
+    )
+}
+
+pub(super) fn examine_with_retention_and_reuse(
+    elaborated: Checked<Elaboration>,
+    carried: &[crate::Carried<'_>],
+    laws: &[crate::laws::LawJudgment],
+    identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
+    retention: crate::discharge::DischargeRetention,
+    pass_one_reuse: crate::PassOneDischargeReuse<'_>,
+    activity: &mut crate::ProofSearchActivity,
+    further: &mut Vec<Refusal>,
+) -> Result<Examined, Checked<RouteVerdict>> {
     let mut elaboration = match elaborated {
         Ok(elaboration) => elaboration,
         Err(refused) => return Err(fall_back_or_defect(refused)),
@@ -206,8 +228,14 @@ pub(super) fn examine_with_retention(
                     let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
                         .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
                         .map_err(|error| no_shared_analyses(elaboration, error))?;
-                    let (unavailable, _) =
-                        check_affine(elaboration, &analyses, further, monitor.handle())?;
+                    let (unavailable, _, _) = check_affine(
+                        elaboration,
+                        &analyses,
+                        None,
+                        false,
+                        further,
+                        monitor.handle(),
+                    )?;
                     Ok(unavailable)
                 },
             )?;
@@ -231,11 +259,25 @@ pub(super) fn examine_with_retention(
                     .take_analyses(&elaboration.module, &elaboration.nominal_calls)
                     .map_err(|error| no_shared_analyses(elaboration, error))?
             };
-            let (affine_unestablished, verified) =
-                check_affine(elaboration, &analyses, further, monitor.handle())?;
+            let reuse_for_affine = match &pass_one_reuse {
+                crate::PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
+                crate::PassOneDischargeReuse::None | crate::PassOneDischargeReuse::Capture(_) => {
+                    None
+                }
+            };
+            let capture_affine = matches!(pass_one_reuse, crate::PassOneDischargeReuse::Capture(_));
+            let (affine_unestablished, verified, empty_candidates) = check_affine(
+                elaboration,
+                &analyses,
+                reuse_for_affine,
+                capture_affine,
+                further,
+                monitor.handle(),
+            )?;
             #[cfg(feature = "publication-profile")]
             crate::reports::profile::boundary("affine_ready");
-            let finished = crate::finish_discharge(
+            let mut pass_one_reuse = pass_one_reuse;
+            let finished = crate::finish_discharge_with_reuse(
                 crate::ElaborationView {
                     module: &elaboration.module,
                     sources: &elaboration.sources,
@@ -249,9 +291,49 @@ pub(super) fn examine_with_retention(
                 Some(&verified),
                 &analyses,
                 retention,
+                match &mut pass_one_reuse {
+                    crate::PassOneDischargeReuse::None => crate::PassOneDischargeReuse::None,
+                    crate::PassOneDischargeReuse::Capture(slot) => {
+                        crate::PassOneDischargeReuse::Capture(slot)
+                    }
+                    crate::PassOneDischargeReuse::Reuse(reuse) => {
+                        crate::PassOneDischargeReuse::Reuse(reuse)
+                    }
+                },
                 activity,
                 monitor.handle(),
             );
+            if affine_unestablished.is_empty()
+                && finished.is_ok()
+                && let crate::PassOneDischargeReuse::Capture(slot) = pass_one_reuse
+                && let Some(snapshots) = slot.as_mut()
+            {
+                let count = elaboration.module.machines.len();
+                let mut borrow_by_slot: Vec<
+                    Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)>,
+                > = (0..count).map(|_| Vec::new()).collect();
+                for (machine_id, ends) in verified.borrow_ends {
+                    if let Ok(s) = usize::try_from(machine_id.get() - 1)
+                        && s < count
+                    {
+                        borrow_by_slot[s] = ends;
+                    }
+                }
+                let mut affine_entries: Vec<Option<crate::discharge::PassOneAffineEntry>> =
+                    (0..count).map(|_| None).collect();
+                for (machine_id, claims) in verified.claims {
+                    if let Ok(s) = usize::try_from(machine_id.get() - 1)
+                        && s < count
+                        && empty_candidates.get(s).copied() == Some(true)
+                    {
+                        affine_entries[s] = Some(crate::discharge::PassOneAffineEntry {
+                            borrowed_header_ends: std::mem::take(&mut borrow_by_slot[s]),
+                            claims,
+                        });
+                    }
+                }
+                snapshots.affine = affine_entries;
+            }
             #[cfg(feature = "publication-profile")]
             crate::reports::profile::boundary("discharged");
             Ok((affine_unestablished, finished))
@@ -715,46 +797,48 @@ pub(super) fn conclude(
             exceeded,
         });
     }
-    let synchronization_failure =
-        if let JudgmentSubject::SelectedClosure(purpose, providers) = subject {
-            elaboration.with_provisional_provider_candidates(|elaboration| {
-                let module = &elaboration.module;
-                let boundary = |slot| {
-                    use terminal_semantics::synchronization::TokenCall;
-                    let first = providers.partition_point(|(boundary, _)| *boundary < slot);
-                    if let Some((boundary, candidate)) = providers.get(first)
-                        && *boundary == slot
-                        && providers
-                            .get(first + 1)
-                            .is_none_or(|(next, _)| *next != slot)
-                    {
-                        return Some(TokenCall::Local(*candidate));
-                    }
-                    module
-                        .boundary_machine(slot)
-                        .and_then(|row| row.declaration.as_ref())
-                        .is_some_and(|decl| {
-                            decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
-                        })
-                        .then_some(TokenCall::PendingProvider)
-                };
-                let entry = match module.entry {
-                    Some(terminal_psi::TargetMachineCallable::Machine(entry)) => Some(entry.into()),
-                    Some(terminal_psi::TargetMachineCallable::Boundary(_)) | None => None,
-                };
-                terminal_semantics::synchronization::token_wait_failure(
-                    module,
-                    entry,
-                    match purpose {
-                        RootPurpose::Execution => ProgressScope::Executable,
-                        RootPurpose::Inspection => ProgressScope::OpenInterface,
-                    },
-                    boundary,
-                )
-            })
-        } else {
-            None
-        };
+    let synchronization_failure = if let JudgmentSubject::SelectedClosure(purpose, providers) =
+        subject
+        && module_may_have_synchronization_failure(&elaboration.module)
+    {
+        elaboration.with_provisional_provider_candidates(|elaboration| {
+            let module = &elaboration.module;
+            let boundary = |slot| {
+                use terminal_semantics::synchronization::TokenCall;
+                let first = providers.partition_point(|(boundary, _)| *boundary < slot);
+                if let Some((boundary, candidate)) = providers.get(first)
+                    && *boundary == slot
+                    && providers
+                        .get(first + 1)
+                        .is_none_or(|(next, _)| *next != slot)
+                {
+                    return Some(TokenCall::Local(*candidate));
+                }
+                module
+                    .boundary_machine(slot)
+                    .and_then(|row| row.declaration.as_ref())
+                    .is_some_and(|decl| {
+                        decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                    })
+                    .then_some(TokenCall::PendingProvider)
+            };
+            let entry = match module.entry {
+                Some(terminal_psi::TargetMachineCallable::Machine(entry)) => Some(entry.into()),
+                Some(terminal_psi::TargetMachineCallable::Boundary(_)) | None => None,
+            };
+            terminal_semantics::synchronization::token_wait_failure(
+                module,
+                entry,
+                match purpose {
+                    RootPurpose::Execution => ProgressScope::Executable,
+                    RootPurpose::Inspection => ProgressScope::OpenInterface,
+                },
+                boundary,
+            )
+        })
+    } else {
+        None
+    };
     if let Some(failure) = synchronization_failure {
         use terminal_semantics::synchronization::ProgressFailure;
         let machine = failure.machine;
@@ -994,6 +1078,107 @@ pub(super) fn conclude(
         optimization: None,
         semantic_facts,
     })))
+}
+
+/// Conservative exact precheck matching `terminal_semantics::synchronization::token_wait_failure`.
+/// Returns `false` only when the module has no synchronization token types, no
+/// task types/boundaries, no owned-activation boundaries, no bundled
+/// synchronization primitives, no interrupt registrations, no dynamic callable
+/// invocations, valid dense machine IDs/entry, and well-formed overlapping
+/// layout fields â€” in which case `token_wait_failure` is guaranteed `None`.
+fn module_may_have_synchronization_failure(module: &terminal_psi::TerminalModule) -> bool {
+    if !module
+        .interfaces
+        .installed_interrupt_registrations
+        .is_empty()
+    {
+        return true;
+    }
+    if terminal_psi::OverlappingFields::from_applications(
+        &module.layouts.target_layout_applications,
+    )
+    .is_err()
+    {
+        return true;
+    }
+    let machine_count = module.machines.len();
+    if module
+        .machines
+        .iter()
+        .enumerate()
+        .any(|(slot, machine)| machine.id.get() as usize != slot + 1)
+    {
+        return true;
+    }
+    if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry
+        && (entry.get() as usize == 0 || entry.get() as usize > machine_count)
+    {
+        return true;
+    }
+    let has_token_or_task_type = module.types.structural_types.iter().any(|ty| {
+        let Some(name) = module.identities.text(ty.declaration_identity) else {
+            return false;
+        };
+        matches!(
+            name,
+            "toolchain::Guard"
+                | "toolchain::ReleaseSeal"
+                | "toolchain::Obligation"
+                | "toolchain::Completion"
+                | "toolchain::FulfillmentSeal"
+                | "toolchain::ChannelSender"
+                | "toolchain::CloseSeal"
+                | "toolchain::ChannelReceiver"
+                | "toolchain::ReceiverCloseSeal"
+                | "toolchain::Channel"
+                | "toolchain::Permit"
+                | "toolchain::CapacitySeal"
+                | "toolchain::InterruptMaskGuard"
+        ) || name.contains("concurrency/task.omg::")
+    });
+    if has_token_or_task_type {
+        return true;
+    }
+    let has_sync_boundary = module.interfaces.boundary_machines.iter().any(|boundary| {
+        if matches!(
+            boundary.declaration.as_ref().map(|decl| decl.execution),
+            Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
+        ) {
+            return true;
+        }
+        if let Some(name) = module.identities.text(boundary.identity)
+            && (name.starts_with("TaskRuntime::") || name.starts_with("TaskLifecycle::"))
+        {
+            return true;
+        }
+        if let Some(service_id) = boundary.owning_service
+            && let Some(service) = module.service(service_id)
+            && let Some(schema) = module
+                .interfaces
+                .service_schemas
+                .iter()
+                .find(|schema| schema.application == service.identity)
+            && let Some(declaration) = module.identities.text(schema.declaration)
+            && (declaration.contains("TaskRuntime") || declaration.contains("TaskLifecycle"))
+        {
+            return true;
+        }
+        false
+    });
+    if has_sync_boundary {
+        return true;
+    }
+    module.machines.iter().any(|machine| {
+        if let Some(decl) = &machine.declaration
+            && let Some(identity) = module.identities.text(decl.machine.identity())
+            && identity.contains("concurrency/synchronization.omg::")
+        {
+            return true;
+        }
+        machine
+            .operations()
+            .any(|operation| operation.kind.callable_invocation().is_some())
+    })
 }
 
 #[cfg(test)]

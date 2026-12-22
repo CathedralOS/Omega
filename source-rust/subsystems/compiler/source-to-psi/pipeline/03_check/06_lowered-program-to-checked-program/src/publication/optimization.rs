@@ -39,38 +39,249 @@ use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{MachineTables, ProgramPoint};
 use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Terminator};
 
+/// Per-machine mutation summary produced by `apply_closure` so Pass 2 can
+/// mechanically verify which machines remain untouched by optimization.
+pub(super) struct OptimizationChangeReport {
+    /// Indexed by dense `machine_id.get() - 1`; true when any pass or suspension
+    /// frontier refresh mutated the machine or its obligations table.
+    pub(super) changed_machines: Vec<bool>,
+    /// Indexed by dense `machine_id.get() - 1`; true when any control-flow edge,
+    /// non-pure-scalar operation, block/parameter shape, or suspension plan changed.
+    pub(super) changed_cfg_or_non_scalar: Vec<bool>,
+}
+
+fn obligations_equal(
+    left: &terminal_check_tables::CheckingRows<
+        semantic_vocabulary::ObligationId,
+        terminal_check_tables::obligations::ObligationRow,
+    >,
+    right: &terminal_check_tables::CheckingRows<
+        semantic_vocabulary::ObligationId,
+        terminal_check_tables::obligations::ObligationRow,
+    >,
+) -> bool {
+    left.len() == right.len() && left.iter().eq(right.iter())
+}
+
+fn is_pure_scalar_operation(kind: &OperationKind) -> bool {
+    if pure_expr_key(kind, GvnOperand::Value).is_some() {
+        return true;
+    }
+    matches!(
+        kind,
+        OperationKind::IeeeFloatConstant { .. }
+            | OperationKind::FloatResultPolicy { .. }
+            | OperationKind::IeeeFloatCompare { .. }
+            | OperationKind::ScalarRepresentationView { .. }
+            | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | OperationKind::IntegerExactCast { .. }
+            | OperationKind::ExactIntegerShiftLeft { .. }
+            | OperationKind::ExactIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerAdd { .. }
+            | OperationKind::ExactIntegerSubtract { .. }
+            | OperationKind::ExactIntegerMultiply { .. }
+            | OperationKind::ExactIntegerDivide { .. }
+            | OperationKind::ExactIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerDivide { .. }
+            | OperationKind::WrappingIntegerRemainder { .. }
+            | OperationKind::SaturatingIntegerDivide { .. }
+            | OperationKind::SaturatingIntegerRemainder { .. }
+            | OperationKind::TrappingInteger { .. }
+    )
+}
+
+fn same_successor_edge_structure(before: &SuccessorEdge, after: &SuccessorEdge) -> bool {
+    before.edge == after.edge
+        && before.target == after.target
+        && before.structural_arguments == after.structural_arguments
+        && before.cleanup_actions == after.cleanup_actions
+}
+
+fn same_terminator_structure(before: &Terminator, after: &Terminator) -> bool {
+    match before {
+        Terminator::Jump {
+            edge: before_edge,
+            target: before_target,
+            structural_arguments: before_struct,
+            cleanup_actions: before_cleanup,
+            ..
+        } => matches!(
+            after,
+            Terminator::Jump {
+                edge: after_edge,
+                target: after_target,
+                structural_arguments: after_struct,
+                cleanup_actions: after_cleanup,
+                ..
+            } if before_edge == after_edge
+                && before_target == after_target
+                && before_struct == after_struct
+                && before_cleanup == after_cleanup
+        ),
+        Terminator::Conditional {
+            when_true: before_true,
+            when_false: before_false,
+            ..
+        } => matches!(
+            after,
+            Terminator::Conditional {
+                when_true: after_true,
+                when_false: after_false,
+                ..
+            } if (same_successor_edge_structure(before_true, after_true)
+                && same_successor_edge_structure(before_false, after_false))
+                || (same_successor_edge_structure(before_true, after_false)
+                    && same_successor_edge_structure(before_false, after_true))
+        ),
+        Terminator::Return {
+            edge: before_edge,
+            cleanup_actions: before_cleanup,
+            ..
+        } => matches!(
+            after,
+            Terminator::Return {
+                edge: after_edge,
+                cleanup_actions: after_cleanup,
+                ..
+            } if before_edge == after_edge && before_cleanup == after_cleanup
+        ),
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::StructuralCase { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => false,
+    }
+}
+
+fn same_cfg_and_non_scalar(before: &TerminalMachine, after: &TerminalMachine) -> bool {
+    if before.blocks.len() != after.blocks.len()
+        || before.ranked_scc != after.ranked_scc
+        || before.parameters != after.parameters
+        || before.structural_parameters != after.structural_parameters
+        || before.entry != after.entry
+    {
+        return false;
+    }
+    for (before_block, after_block) in before.blocks.iter().zip(&after.blocks) {
+        if before_block.id != after_block.id
+            || before_block.parameters != after_block.parameters
+            || before_block.structural_parameters != after_block.structural_parameters
+            || before_block.operations.len() != after_block.operations.len()
+        {
+            return false;
+        }
+        for (before_op, after_op) in before_block.operations.iter().zip(&after_block.operations) {
+            if before_op == after_op {
+                continue;
+            }
+            if before_op.id != after_op.id
+                || before_op.result != after_op.result
+                || before_op.suspension_crossing != after_op.suspension_crossing
+                || !is_pure_scalar_operation(&before_op.kind)
+                || !is_pure_scalar_operation(&after_op.kind)
+            {
+                return false;
+            }
+        }
+        if before_block.terminator != after_block.terminator
+            && !same_terminator_structure(&before_block.terminator, &after_block.terminator)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn apply_closure(
     mut closure: Elaboration,
     selections: &PsiOptimizationSelections,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
-) -> Result<Elaboration, Vec<Diagnostic>> {
+) -> Result<(Elaboration, OptimizationChangeReport), Vec<Diagnostic>> {
+    let machine_count = closure.module.machines.len();
     let scalar_qualifications = &closure.module.types.scalar_qualifications;
     let passes = selections.as_slice();
     let workers = worker_budget::current_workers();
-    let aligned_dense = workers > 1
-        && closure.module.machines.len() >= 16
-        && closure.module.machines.len() == closure.tables.machines.len()
+    let dense_ids = closure.module.machines.len() == closure.tables.machines.len()
         && closure
             .module
             .machines
             .iter()
+            .enumerate()
             .zip(closure.tables.machines.keys())
-            .all(|(machine, table_id)| machine.id == table_id);
+            .all(|((slot, machine), table_id)| {
+                machine.id == table_id && usize::try_from(machine.id.get() - 1) == Ok(slot)
+            });
+    let aligned_dense = workers > 1 && machine_count >= 16 && dense_ids;
+    let mut changed_machines = vec![true; machine_count];
+    let mut changed_cfg_or_non_scalar = vec![true; machine_count];
 
     if aligned_dense {
         use worker_budget::prelude::*;
         let _phase = monitor.phase("apply_passes");
-        let mut paired: Vec<(&mut TerminalMachine, &mut MachineTables)> = closure
+        let mut paired: Vec<(
+            &mut TerminalMachine,
+            &mut MachineTables,
+            &mut bool,
+            &mut bool,
+        )> = closure
             .module
             .machines
             .iter_mut()
             .zip(closure.tables.machines.iter_mut().map(|(_, tables)| tables))
+            .zip(changed_machines.iter_mut())
+            .zip(changed_cfg_or_non_scalar.iter_mut())
+            .map(|(((machine, tables), changed), cfg_changed)| {
+                (machine, tables, changed, cfg_changed)
+            })
             .collect();
-        paired.par_iter_mut().for_each(|(machine, tables)| {
-            for &pass in passes {
+        paired
+            .par_iter_mut()
+            .for_each(|(machine, tables, changed, cfg_changed)| {
+                let before_machine = (*machine).clone();
+                let before_obligations = tables.obligations.clone();
+                for &pass in passes {
+                    apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
+                }
+                let is_changed = **machine != before_machine
+                    || !obligations_equal(&tables.obligations, &before_obligations);
+                **changed = is_changed;
+                **cfg_changed = is_changed && !same_cfg_and_non_scalar(&before_machine, machine);
+            });
+    } else if dense_ids {
+        let before_machines: Vec<TerminalMachine> = closure.module.machines.clone();
+        let before_obligations: Vec<_> = closure
+            .tables
+            .machines
+            .iter()
+            .map(|(_, tables)| tables.obligations.clone())
+            .collect();
+        for &pass in passes {
+            let _phase = monitor.phase(pass.name());
+            for machine in &mut closure.module.machines {
+                let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
+                    vec![
+                        Diagnostic::error("compiler defect: checked machine lost its value table")
+                            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+                    ]
+                })?;
                 apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
             }
-        });
+        }
+        for (slot, machine) in closure.module.machines.iter().enumerate() {
+            let tables = closure
+                .tables
+                .machines
+                .get(machine.id)
+                .expect("dense table id checked above");
+            let is_changed = *machine != before_machines[slot]
+                || !obligations_equal(&tables.obligations, &before_obligations[slot]);
+            changed_machines[slot] = is_changed;
+            changed_cfg_or_non_scalar[slot] =
+                is_changed && !same_cfg_and_non_scalar(&before_machines[slot], machine);
+        }
     } else {
         for &pass in passes {
             let _phase = monitor.phase(pass.name());
@@ -86,8 +297,32 @@ pub(super) fn apply_closure(
         }
     }
     let _phase = monitor.phase("refresh_suspension_frontiers");
+    let before_suspension_plans = closure.module.execution.suspension_call_plans.clone();
     refresh_suspension_frontiers(&mut closure.module)?;
-    Ok(closure)
+    if closure.module.execution.suspension_call_plans != before_suspension_plans {
+        // Conservatively mark every machine with a suspension crossing as changed
+        // whenever any refreshed frontier plan changed.
+        for (slot, machine) in closure.module.machines.iter().enumerate() {
+            if machine
+                .operations()
+                .any(|operation| operation.suspension_crossing.is_some())
+            {
+                if let Some(flag) = changed_machines.get_mut(slot) {
+                    *flag = true;
+                }
+                if let Some(flag) = changed_cfg_or_non_scalar.get_mut(slot) {
+                    *flag = true;
+                }
+            }
+        }
+    }
+    Ok((
+        closure,
+        OptimizationChangeReport {
+            changed_machines,
+            changed_cfg_or_non_scalar,
+        },
+    ))
 }
 
 fn apply_pass_to_machine(
