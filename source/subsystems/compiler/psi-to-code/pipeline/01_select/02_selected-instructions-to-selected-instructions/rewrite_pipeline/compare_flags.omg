@@ -28,7 +28,7 @@ machine reads(
     inst.reads_flags || inst.opcode == |ir|::SEL_OP_MAT_BOOL || inst.opcode == |ir|::SEL_OP_CSEL
 }
 
-machine removable(
+public machine scalar_compare(
     inst: |ir|::SelectedInstructionEntry
 ) -> bool8 {
     let op: u8 = inst.opcode;
@@ -215,7 +215,7 @@ machine sweep(
         false -> {},
         true -> {
             let inst: |ir|::SelectedInstructionEntry = rows[end - 1];
-            match !live && removable(inst) {
+            match !live && scalar_compare(inst) {
                 true -> {
                     rows[end - 1] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
                 },
