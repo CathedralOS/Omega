@@ -11,6 +11,9 @@ public data IntegerArithmeticTestBufs {
     terms: [|tw|::TermNode; 24576];
     decls: [|ico|::ProofDeclaration; 256];
     theory: |ico|::IntegerTheory;
+    term_stack: [u32; 256];
+    visited_decls: [bool8; 256];
+    decl_stack: [u32; 256];
 }
 
 public trait IntegerCoreAndOrderTests {
@@ -26,6 +29,23 @@ public machine with_integer_arithmetic_bufs<const Test: IntegerArithmeticTestFn>
     crashes? Trap {
     mutable buffers: IntegerArithmeticTestBufs;
     Test(@mutable buffers);
+}
+
+machine reachable_assumptions(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    root: u32
+) -> u64 {
+    |ico|::count_reachable_assumptions_slice(
+        @buffers.arena,
+        @buffers.terms[..],
+        @buffers.decls[..],
+        root,
+        @mutable buffers.term_stack[..],
+        @mutable buffers.visited_decls[..],
+        @mutable buffers.decl_stack[..],
+        buffers.terms.length,
+        buffers.decls.length
+    )
 }
 
 machine require_true(
@@ -130,23 +150,23 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     require_true(report.assumption_count == 0u64);
 
     // Every representative theorem across all 7 layers has an empty assumption closure.
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], core_table.int_le) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], core_table.int_lt) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], order_table.int_le_antisym) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], order_table.int_lt_irrefl) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], order_table.int_divisor_case_split) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], compare_ops_table.int_eq_bool_true_to_eq) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], compare_ops_table.int_eq_to_eq_bool_true) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], compare_laws_table.int_le_bool_true_to_le) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], compare_laws_table.int_eq_bool_false_to_ne) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], clamp_table.int_clamp_range_id) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], clamp_table.int_clamp_range_mono) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], mul_table.int_mul_comm) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], mul_table.int_mul_le_mono_left) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], mul_table.int_mul_interval_lower) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], mul_table.int_mul_step_odd) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], pow2_table.int_pow2_add) == 0u64);
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], pow2_table.int_pow2_mono) == 0u64);
+    require_true(reachable_assumptions(buffers, core_table.int_le) == 0u64);
+    require_true(reachable_assumptions(buffers, core_table.int_lt) == 0u64);
+    require_true(reachable_assumptions(buffers, order_table.int_le_antisym) == 0u64);
+    require_true(reachable_assumptions(buffers, order_table.int_lt_irrefl) == 0u64);
+    require_true(reachable_assumptions(buffers, order_table.int_divisor_case_split) == 0u64);
+    require_true(reachable_assumptions(buffers, compare_ops_table.int_eq_bool_true_to_eq) == 0u64);
+    require_true(reachable_assumptions(buffers, compare_ops_table.int_eq_to_eq_bool_true) == 0u64);
+    require_true(reachable_assumptions(buffers, compare_laws_table.int_le_bool_true_to_le) == 0u64);
+    require_true(reachable_assumptions(buffers, compare_laws_table.int_eq_bool_false_to_ne) == 0u64);
+    require_true(reachable_assumptions(buffers, clamp_table.int_clamp_range_id) == 0u64);
+    require_true(reachable_assumptions(buffers, clamp_table.int_clamp_range_mono) == 0u64);
+    require_true(reachable_assumptions(buffers, mul_table.int_mul_comm) == 0u64);
+    require_true(reachable_assumptions(buffers, mul_table.int_mul_le_mono_left) == 0u64);
+    require_true(reachable_assumptions(buffers, mul_table.int_mul_interval_lower) == 0u64);
+    require_true(reachable_assumptions(buffers, mul_table.int_mul_step_odd) == 0u64);
+    require_true(reachable_assumptions(buffers, pow2_table.int_pow2_add) == 0u64);
+    require_true(reachable_assumptions(buffers, pow2_table.int_pow2_mono) == 0u64);
 
     // Spot-check Pi arity and conclusion classifications.
     let interval_decl: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, @buffers.decls[..], mul_table.int_mul_interval_upper);
@@ -281,7 +301,7 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
         }
     );
     require_true(!|ico|::verify_declaration_against_expected_type(@buffers.arena, @buffers.terms[..], @buffers.decls[..], forged_axiom_decl, empty_type));
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], derived_decl) == 1u64);
+    require_true(reachable_assumptions(buffers, derived_decl) == 1u64);
     let forged_report: |ico|::VerificationReport = |ico|::verify_theorem_signature(@buffers.arena, @buffers.terms[..], @buffers.decls[..], core_table);
     require_true(forged_report.status == |ico|::ARITH_STATUS_ASSUMPTION_FOUND);
     require_true(forged_report.failing_declaration == forged_axiom_decl);
@@ -385,7 +405,7 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     require_true(|ico|::verify_term_closed_before(@buffers.arena, @buffers.terms[..], unknown_tag_term, decl_limit) == |ico|::ARITH_STATUS_INVALID_HANDLE);
 
     // Negative twins: assumption closure fails closed on OOB root and unknown term tag.
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], 999u32) == |ico|::INTEGER_ASSUMPTION_ERR);
+    require_true(reachable_assumptions(buffers, 999u32) == |ico|::INTEGER_ASSUMPTION_ERR);
     let bad_tag_decl: u32 = |ico|::arena_push_declaration(
         @mutable buffers.arena,
         @mutable buffers.decls[..],
@@ -400,7 +420,7 @@ public machine test_proof_combinators_shifting_and_structural_equality(
             conclusion_kind: |ico|::CONCLUSION_GENERIC
         }
     );
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], bad_tag_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
+    require_true(reachable_assumptions(buffers, bad_tag_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
 
     // Negative twin: unknown declaration kind is rejected by signature and expected-type checks.
     let bad_kind_decl: u32 = |ico|::arena_push_declaration(
@@ -418,7 +438,7 @@ public machine test_proof_combinators_shifting_and_structural_equality(
         }
     );
     require_true(!|ico|::verify_declaration_against_expected_type(@buffers.arena, @buffers.terms[..], @buffers.decls[..], bad_kind_decl, int_term));
-    require_true(|ico|::count_reachable_assumptions(@buffers.arena, @buffers.terms[..], @buffers.decls[..], bad_kind_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
+    require_true(reachable_assumptions(buffers, bad_kind_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
     let bad_sig_report: |ico|::VerificationReport = |ico|::verify_theorem_signature(@buffers.arena, @buffers.terms[..], @buffers.decls[..], core_table);
     require_true(bad_sig_report.status == |ico|::ARITH_STATUS_INVALID_HANDLE && bad_sig_report.failing_declaration == bad_tag_decl);
 }

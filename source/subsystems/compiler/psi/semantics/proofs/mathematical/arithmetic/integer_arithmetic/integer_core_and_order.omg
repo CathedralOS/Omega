@@ -2683,6 +2683,7 @@ machine collect_term_constants_step(
                                                         true ->
                                                             match decl_depth < decl_stack.length {
                                                                 true -> {
+                                                                    visited_decls[target_decl] = true;
                                                                     decl_stack[decl_depth] = current_node.payload;
                                                                     collect_term_constants_step(
                                                                         arena,
@@ -2807,75 +2808,57 @@ machine assumption_closure_step(
                     transition decl_index < arena.declaration_count && decl_index < decls.length && decl_index < visited_decls.length {
                         false -> INTEGER_ASSUMPTION_ERR,
                         true -> {
-                            transition visited_decls[decl_index] {
-                                true ->
-                                    assumption_closure_step(
+                            let decl_record: ProofDeclaration = decls[decl_index];
+                            transition decl_record.kind > PROOF_DECL_ASSUMPTION {
+                                true -> INTEGER_ASSUMPTION_ERR,
+                                false -> {
+                                    let next_assumptions: u64 = match decl_record.kind == PROOF_DECL_ASSUMPTION && assumption_count < decls.length {
+                                        true -> assumption_count + 1u64,
+                                        false -> assumption_count
+                                    };
+                                    term_stack[0u64] = decl_record.type_term;
+                                    let after_type_depth: u64 = collect_term_constants_step(
                                         arena,
                                         terms,
-                                        decls,
                                         term_stack,
+                                        1u64,
                                         visited_decls,
                                         decl_stack,
                                         next_decl_depth,
-                                        assumption_count,
-                                        term_step_budget,
-                                        remaining_steps - 1u64
-                                    ),
-                                false -> {
-                                    visited_decls[decl_index] = true;
-                                    let decl_record: ProofDeclaration = decls[decl_index];
-                                    transition decl_record.kind > PROOF_DECL_ASSUMPTION {
-                                        true -> INTEGER_ASSUMPTION_ERR,
-                                        false -> {
-                                            let next_assumptions: u64 = match decl_record.kind == PROOF_DECL_ASSUMPTION && assumption_count < decls.length {
-                                                true -> assumption_count + 1u64,
-                                                false -> assumption_count
+                                        term_step_budget
+                                    );
+                                    transition after_type_depth <= decl_stack.length {
+                                        false -> INTEGER_ASSUMPTION_ERR,
+                                        true -> {
+                                            let after_body_depth: u64 = match decl_record.has_body {
+                                                true ->
+                                                    collect_body_constants(
+                                                        arena,
+                                                        terms,
+                                                        decl_record.body_term,
+                                                        term_stack,
+                                                        visited_decls,
+                                                        decl_stack,
+                                                        after_type_depth,
+                                                        term_step_budget
+                                                    ),
+                                                false -> after_type_depth
                                             };
-                                            term_stack[0u64] = decl_record.type_term;
-                                            let after_type_depth: u64 = collect_term_constants_step(
-                                                arena,
-                                                terms,
-                                                term_stack,
-                                                1u64,
-                                                visited_decls,
-                                                decl_stack,
-                                                next_decl_depth,
-                                                term_step_budget
-                                            );
-                                            transition after_type_depth <= decl_stack.length {
-                                                false -> INTEGER_ASSUMPTION_ERR,
-                                                true -> {
-                                                    let after_body_depth: u64 = match decl_record.has_body {
-                                                        true ->
-                                                            collect_body_constants(
-                                                                arena,
-                                                                terms,
-                                                                decl_record.body_term,
-                                                                term_stack,
-                                                                visited_decls,
-                                                                decl_stack,
-                                                                after_type_depth,
-                                                                term_step_budget
-                                                            ),
-                                                        false -> after_type_depth
-                                                    };
-                                                    transition after_body_depth <= decl_stack.length && next_assumptions <= decls.length {
-                                                        true ->
-                                                            assumption_closure_step(
-                                                                arena,
-                                                                terms,
-                                                                decls,
-                                                                term_stack,
-                                                                visited_decls,
-                                                                decl_stack,
-                                                                after_body_depth,
-                                                                next_assumptions,
-                                                                term_step_budget,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        false -> INTEGER_ASSUMPTION_ERR
-                                                    }
-                                                }
+                                            transition after_body_depth <= decl_stack.length && next_assumptions <= decls.length {
+                                                true ->
+                                                    assumption_closure_step(
+                                                        arena,
+                                                        terms,
+                                                        decls,
+                                                        term_stack,
+                                                        visited_decls,
+                                                        decl_stack,
+                                                        after_body_depth,
+                                                        next_assumptions,
+                                                        term_step_budget,
+                                                        remaining_steps - 1u64
+                                                    ),
+                                                false -> INTEGER_ASSUMPTION_ERR
                                             }
                                         }
                                     }
@@ -2904,36 +2887,17 @@ public machine count_reachable_assumptions_slice(
     term_step_budget: u64,
     decl_step_budget: u64
 ) -> u64 {
-    match arena.status != ARITH_STATUS_OK || term_stack.length < 4u64 || decl_stack.length == 0u64 || arena.declaration_count > visited_decls.length {
+    match arena.status != ARITH_STATUS_OK || term_stack.length < 4u64 || decl_stack.length == 0u64 || arena.declaration_count > visited_decls.length
+            || (root_declaration as u64) >= arena.declaration_count {
         true -> INTEGER_ASSUMPTION_ERR,
         false -> {
             zero_bool_prefix_step(visited_decls, arena.declaration_count, 0u64);
+            // Mark at enqueue so shared subproofs cannot exhaust the declaration stack.
+            visited_decls[root_declaration as u64] = true;
             decl_stack[0u64] = root_declaration;
             assumption_closure_step(arena, terms, decls, term_stack, visited_decls, decl_stack, 1u64, 0u64, term_step_budget, decl_step_budget)
         }
     }
-}
-
-public machine count_reachable_assumptions(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    root_declaration: u32
-) -> u64 {
-    mutable term_stack: [u32; 128];
-    mutable visited_decls: [bool8; 256];
-    mutable decl_stack: [u32; 256];
-    count_reachable_assumptions_slice(
-        arena,
-        terms,
-        decls,
-        root_declaration,
-        @mutable term_stack[..],
-        @mutable visited_decls[..],
-        @mutable decl_stack[..],
-        4096u64,
-        512u64
-    )
 }
 
 machine verify_signature_step(
