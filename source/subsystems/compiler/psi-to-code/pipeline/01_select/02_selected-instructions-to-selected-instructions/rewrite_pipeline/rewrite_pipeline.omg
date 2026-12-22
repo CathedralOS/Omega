@@ -1,6 +1,7 @@
 // Stage 02 rewrites the selected program in place. The packed, surviving
 // instruction stream is the input to register allocation.
 
+use memory_values.omg as memory;
 use pack_selected_blocks.omg as packing;
 use jump_targets.omg as jumps;
 use compare_flags.omg as flags;
@@ -21,7 +22,6 @@ use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength_red;
 
 const MAX_REWRITE_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-const MAX_MEM_TRACK_ENTRIES: u64 = 16u64;
 const ALL_ONES_U64: u64 = 18446744073709551615u64;
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 
@@ -93,13 +93,7 @@ data ConstantTrackTable {
     rr_def_opcode: [u8; MAX_REWRITE_VREGS];
     rr_def_lhs: [u64; MAX_REWRITE_VREGS];
     rr_def_rhs: [u64; MAX_REWRITE_VREGS];
-    mem_valid: [bool8; 16];
-    mem_base: [u64; 16];
-    mem_offset: [u32; 16];
-    mem_width: [u8; 16];
-    mem_val: [u64; 16];
-    mem_from_store: [bool8; 16];
-    mem_count: u64;
+    memory: |memory|::Index;
     dirty_vregs: [u64; MAX_REWRITE_VREGS];
     dirty_count: u64;
     is_dirty: [bool8; MAX_REWRITE_VREGS];
@@ -139,85 +133,6 @@ machine init_constant_track(
                 init_loop(table, vreg_index + 1u64)
             },
             false -> {}
-        }
-    }
-}
-
-data MemLookupResult [copy] {
-    found: bool8;
-    val_vreg: u64;
-    from_store: bool8;
-}
-
-machine find_mem_match(
-    constants: @ConstantTrackTable,
-    base_vreg: u64,
-    offset: u32,
-    width: u8
-) -> MemLookupResult {
-    let limit: u64 = match constants.mem_count <= MAX_MEM_TRACK_ENTRIES {
-        true -> constants.mem_count,
-        false -> MAX_MEM_TRACK_ENTRIES
-    };
-    scan_mem(constants, base_vreg, offset, width, 0u64, limit)
-
-    machine scan_mem(
-        table: @ConstantTrackTable,
-        target_base: u64,
-        target_offset: u32,
-        target_width: u8,
-        entry_index: u64,
-        entry_limit: u64
-    ) -> MemLookupResult
-        requires entry_index <= entry_limit && entry_limit <= MAX_MEM_TRACK_ENTRIES
-        terminates by entry_limit - entry_index {
-        transition entry_index < entry_limit {
-            false -> MemLookupResult { found: false, val_vreg: 0u64, from_store: false },
-            true -> {
-                let matched: bool8 = table.mem_valid[entry_index] && table.mem_base[entry_index] == target_base && table.mem_offset[entry_index] == target_offset
-                    && table.mem_width[entry_index] == target_width;
-                transition matched {
-                    true -> MemLookupResult {
-                            found: true,
-                            val_vreg: table.mem_val[entry_index],
-                            from_store: table.mem_from_store[entry_index]
-                        },
-                    false -> scan_mem(table, target_base, target_offset, target_width, entry_index + 1u64, entry_limit)
-                }
-            }
-        }
-    }
-}
-
-machine invalidate_mem_for_vreg(
-    constants: @mutable ConstantTrackTable,
-    written_vreg: u64
-) {
-    let limit: u64 = match constants.mem_count <= MAX_MEM_TRACK_ENTRIES {
-        true -> constants.mem_count,
-        false -> MAX_MEM_TRACK_ENTRIES
-    };
-    invalidate_mem_loop(constants, written_vreg, 0u64, limit);
-
-    machine invalidate_mem_loop(
-        table: @mutable ConstantTrackTable,
-        target_vreg: u64,
-        entry_index: u64,
-        entry_limit: u64
-    )
-        requires entry_index <= entry_limit && entry_limit <= MAX_MEM_TRACK_ENTRIES
-        terminates by entry_limit - entry_index {
-        transition entry_index < entry_limit {
-            false -> {},
-            true -> {
-                match table.mem_valid[entry_index] && (table.mem_base[entry_index] == target_vreg || table.mem_val[entry_index] == target_vreg) {
-                    true -> {
-                        table.mem_valid[entry_index] = false;
-                    },
-                    false -> {}
-                };
-                invalidate_mem_loop(table, target_vreg, entry_index + 1u64, entry_limit)
-            }
         }
     }
 }
@@ -1315,12 +1230,15 @@ machine resolve_copy_alias(
 
 machine invalidate_definition(
     constants: @mutable ConstantTrackTable,
-    written: u64
-) {
+    written: u64,
+    cursor: u64
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     invalidate_copy_aliases_of(constants, written);
     invalidate_lvn_for_vreg(constants, written);
     invalidate_imm_defs_for_vreg(constants, written);
-    invalidate_mem_for_vreg(constants, written)
+    mark_dirty_vreg(constants, written);
+    |memory|::define(@mutable constants.memory, written, cursor + 1)
 }
 
 machine invalidate_copy_aliases_of(
@@ -1922,7 +1840,7 @@ machine clear_constant_track(
     constants: @mutable ConstantTrackTable
 ) {
     constants.lvn_count = 0u64;
-    constants.mem_count = 0u64;
+    constants.memory.barrier = 0;
     constants.has_const_flags = false;
     constants.const_cmp_lhs = 0u64;
     constants.const_cmp_rhs = 0u64;
@@ -1957,6 +1875,7 @@ machine clear_constant_track(
                         table.lvn_valid[vreg_index] = false;
                         table.has_imm_def[vreg_index] = false;
                         table.has_rr_def[vreg_index] = false;
+                        |memory|::define(@mutable table.memory, vreg_index, 0);
                         table.is_dirty[vreg_index] = false;
                     },
                     false -> {}
@@ -2662,16 +2581,8 @@ machine rewrite_memory(
             };
             match inst.opcode == |selected_ir|::SEL_OP_STORE_MEM {
                 true -> {
-                    constants.mem_valid[0] = true;
-                    constants.mem_base[0] = program.instructions[cursor].source_left_vreg;
-                    constants.mem_offset[0] = final_offset;
-                    constants.mem_width[0] = match inst.memory_width_bytes == 0 {
-                        true -> 8u8,
-                        false -> inst.memory_width_bytes
-                    };
-                    constants.mem_val[0] = inst.source_right_vreg;
-                    constants.mem_from_store[0] = true;
-                    constants.mem_count = 1;
+                    mark_dirty_vreg(constants, program.instructions[cursor].source_left_vreg);
+                    |memory|::record(@mutable constants.memory, program.instructions[cursor], cursor);
                     constants.has_const_flags = false;
                     constants.has_live_mat_bool = false;
                 },
@@ -3728,42 +3639,14 @@ machine rewrite_block_instructions_loop(
                     match mem_status != |selected_ir|::REWRITE_OK {
                         true -> mem_status,
                         false -> {
-                            // 3a. In-block store-to-load forwarding and redundant load CSE.
-                            let load_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-                            match load_cand.opcode == |selected_ir|::SEL_OP_LOAD_MEM {
+                            match constants.rules.stored_loads && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_LOAD_MEM && |memory|::forward(
+                                    @constants.memory,
+                                    program,
+                                    cursor,
+                                    constants.rules.scalar
+                                ) {
                                 true -> {
-                                    let load_width: u8 = match load_cand.memory_width_bytes == 0u8 {
-                                        true -> 8u8,
-                                        false -> load_cand.memory_width_bytes
-                                    };
-                                    let mem_hit: MemLookupResult = find_mem_match(constants, load_cand.source_left_vreg, load_cand.memory_offset, load_width);
-                                    match mem_hit.found && (constants.rules.scalar || (constants.rules.stored_loads && mem_hit.from_store)) {
-                                        true -> {
-                                            let fwd_opc: u8 = match !mem_hit.from_store || load_width == 8u8 {
-                                                true -> |selected_ir|::SEL_OP_COPY_I64,
-                                                false ->
-                                                    match load_width {
-                                                        1u8 -> |selected_ir|::SEL_OP_ZEXT_U8,
-                                                        2u8 -> |selected_ir|::SEL_OP_ZEXT_U16,
-                                                        4u8 -> |selected_ir|::SEL_OP_ZEXT_U32,
-                                                        _ -> |selected_ir|::SEL_OP_NOP
-                                                    }
-                                            };
-                                            match fwd_opc != |selected_ir|::SEL_OP_NOP {
-                                                true -> {
-                                                    program.instructions[cursor].opcode = fwd_opc;
-                                                    program.instructions[cursor].source_left_vreg = mem_hit.val_vreg;
-                                                    program.instructions[cursor].source_right_vreg = 0u64;
-                                                    program.instructions[cursor].immediate_value = 0u64;
-                                                    program.instructions[cursor].memory_offset = 0u32;
-                                                    program.instructions[cursor].memory_offset_folded = false;
-                                                    program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {}
-                                    };
+                                    program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
                                 },
                                 false -> {}
                             };
@@ -3816,11 +3699,11 @@ machine rewrite_block_instructions_loop(
                             let final_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                             match |operands|::writes_destination(final_inst.opcode) {
                                 true -> {
-                                    invalidate_definition(constants, final_inst.destination_vreg);
+                                    invalidate_definition(constants, final_inst.destination_vreg, cursor);
                                     let high: u64 = final_inst.high_result_vreg;
                                     match high != 0 && high < MAX_REWRITE_VREGS {
                                         true -> {
-                                            invalidate_definition(constants, high);
+                                            invalidate_definition(constants, high, cursor);
                                             constants.known[high] = false;
                                             constants.clean_bits[high] = 64;
                                             constants.signed_bits[high] = 64;
@@ -3926,37 +3809,13 @@ machine rewrite_block_instructions_loop(
                                     },
                                 false -> {}
                             };
-                            // Update in-block memory tracking table for store-to-load forwarding and load CSE.
                             match {
                                 final_inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || final_inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL -> {
-                                    constants.mem_count = 0u64;
+                                    constants.memory.barrier = cursor + 1;
                                 },
-                                final_inst.opcode == |selected_ir|::SEL_OP_STORE_MEM -> {
-                                    let store_width: u8 = match final_inst.memory_width_bytes == 0u8 {
-                                        true -> 8u8,
-                                        false -> final_inst.memory_width_bytes
-                                    };
-                                    constants.mem_valid[0u64] = true;
-                                    constants.mem_base[0u64] = final_inst.source_left_vreg;
-                                    constants.mem_offset[0u64] = final_inst.memory_offset;
-                                    constants.mem_width[0u64] = store_width;
-                                    constants.mem_val[0u64] = final_inst.source_right_vreg;
-                                    constants.mem_from_store[0u64] = true;
-                                    constants.mem_count = 1u64;
-                                },
-                                final_inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM && final_inst.destination_vreg != final_inst.source_left_vreg && constants.mem_count < MAX_MEM_TRACK_ENTRIES -> {
-                                    let load_width: u8 = match final_inst.memory_width_bytes == 0u8 {
-                                        true -> 8u8,
-                                        false -> final_inst.memory_width_bytes
-                                    };
-                                    let mem_slot: u64 = constants.mem_count;
-                                    constants.mem_valid[mem_slot] = true;
-                                    constants.mem_base[mem_slot] = final_inst.source_left_vreg;
-                                    constants.mem_offset[mem_slot] = final_inst.memory_offset;
-                                    constants.mem_width[mem_slot] = load_width;
-                                    constants.mem_val[mem_slot] = final_inst.destination_vreg;
-                                    constants.mem_from_store[mem_slot] = false;
-                                    constants.mem_count = mem_slot + 1u64;
+                                final_inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM && constants.rules.scalar -> {
+                                    mark_dirty_vreg(constants, final_inst.source_left_vreg);
+                                    |memory|::record(@mutable constants.memory, final_inst, cursor);
                                 },
                                 _ -> {}
                             };
