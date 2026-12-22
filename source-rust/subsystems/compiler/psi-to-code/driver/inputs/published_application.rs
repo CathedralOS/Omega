@@ -126,12 +126,19 @@ pub fn review_source_providers(
         target.semantic_bindings,
         supply,
     )?;
-    let selected = provider_realization::bind(provider_realization::PublishedProviderSelection {
-        authorization: authorization.into(),
-        demand: issued,
-        components: components.into_iter().collect(),
-    })?;
-    let artifact = selected.published_authorization().shared_artifact();
+    let artifact = Arc::clone(authorization.shared_artifact());
+    let selected =
+        match provider_realization::bind(provider_realization::PublishedProviderSelection {
+            authorization: authorization.into(),
+            demand: issued,
+            components: components.into_iter().collect(),
+        }) {
+            Ok(selection) => selection.result().clone(),
+            Err(provider_realization::TargetPreparationError::IncompleteSupply(missing)) => {
+                provider_realization::SelectedProviderResult::review_library(missing)?
+            }
+            Err(error) => return Err(error.into()),
+        };
     let interfaces = &artifact.semantic_module().interfaces;
     let needs_description = !interfaces.provider_exports.is_empty()
         || interfaces
@@ -140,7 +147,7 @@ pub fn review_source_providers(
             .any(|candidate| candidate.source_candidate_package_identity == Some(package));
     let description = if needs_description {
         Some(
-            provider_admission::describe_portable_component(artifact, selected.plans()).map_err(
+            provider_admission::describe_portable_component(&artifact, selected.plans()).map_err(
                 |error| {
                     vec![Diagnostic::error(error.to_string()).with_refusal_kind(
                         diagnostics::NativeRefusalKind::NativeInputAdmissionFailed,
@@ -151,7 +158,7 @@ pub fn review_source_providers(
     } else {
         None
     };
-    Ok((selected.result().clone(), description))
+    Ok((selected, description))
 }
 
 /// Prepare the complete source cohort, including a program with no additional roots.

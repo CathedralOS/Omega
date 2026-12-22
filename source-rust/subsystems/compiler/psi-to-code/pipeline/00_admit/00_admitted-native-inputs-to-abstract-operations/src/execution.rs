@@ -28,6 +28,7 @@ pub(super) enum TargetPlanningRefusal {
         target: target::TargetProfile,
         missing: Vec<semantic_vocabulary::BoundaryMachineId>,
         rows: Box<crate::SelectedProviderRealization>,
+        review: Option<std::sync::Arc<crate::package_review::PackageTargetReview>>,
     },
 }
 
@@ -166,7 +167,7 @@ fn plan_published_target_execution_in(
         bindings,
         has_bound_applications,
     );
-    let (mut inputs, review) = crate::provider_execution_inputs::plan_inputs_and_review(
+    let (mut inputs, mut review) = crate::provider_execution_inputs::plan_inputs_and_review(
         origins,
         target,
         logical.requirements(),
@@ -191,7 +192,20 @@ fn plan_published_target_execution_in(
         logical,
         bindings,
         inputs,
-    )?
+    )
+    .map_err(|mut refusal| {
+        if let TargetPlanningRefusal::Incomplete {
+            rows,
+            review: inventory,
+            ..
+        } = &mut refusal
+        {
+            *inventory = review.take().map(|prepared| {
+                std::sync::Arc::new(prepared.finish(artifact.semantic_module(), target, rows))
+            });
+        }
+        refusal
+    })?
     .with_folded_entry_reach(folded_entry);
     Ok(match review {
         Some(review) => selected.with_package_review(artifact.semantic_module(), review),
@@ -277,6 +291,7 @@ fn plan_identified_target_execution(
                 target,
                 missing,
                 rows: Box::new(rows),
+                review: None,
             });
         }
     };

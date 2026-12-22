@@ -6,6 +6,7 @@ use diagnostics::Diagnostic;
 /// Diagnostic names come from the source that declared each requirement.
 #[derive(Debug)]
 pub struct MissingTargetSupplies {
+    pub(crate) review: Option<std::sync::Arc<crate::package_review::PackageTargetReview>>,
     pub(crate) target: target::TargetProfile, // Deployment target lacking one or more providers.
     pub(crate) artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>, // Published artifact whose requirements went unsatisfied.
     pub(crate) rows: Box<crate::SelectedProviderRealization>, // Partial provider realization that was supplied for `target`.

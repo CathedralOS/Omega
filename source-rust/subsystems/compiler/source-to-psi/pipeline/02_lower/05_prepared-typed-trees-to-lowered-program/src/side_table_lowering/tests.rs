@@ -1066,7 +1066,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 schema_name: "LocalEntry",
                 schema_application: None,
                 trait_symbol_id: 1,
-                provider_name: "UnselectedBadMap",
+                provider_name: "LocalMap",
                 provider_application: None,
                 conformance_symbol_id: 3,
                 package: None,
@@ -1151,12 +1151,18 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
     assert_eq!(exports[0].members.len(), 1);
     assert_eq!(exports[0].members[0].boundary, boundary_id);
     assert_eq!(exports[0].members[0].machine, machine);
+    let selected = &elaboration.module.interfaces.provider_selections[0];
+    assert_eq!(selected.provider_identity, exports[0].provider_identity);
+    assert_ne!(
+        selected.provider_declaration,
+        exports[0].provider_declaration
+    );
     assert_eq!(
         elaboration
             .module
             .identities
             .text(exports[0].provider_identity),
-        Some("UnselectedBadMap")
+        Some("LocalMap")
     );
     assert_eq!(elaboration.static_conformances.len(), 2);
     assert!(

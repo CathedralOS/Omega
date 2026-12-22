@@ -2774,6 +2774,14 @@ fn attach_provider_contracts(
         .collect();
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
 
+    // Repeated target selections of one conformance share a declaration.
+    // Different modules can also give distinct conformances the same name.
+    let mut providers: Vec<_> = selections
+        .iter()
+        .map(|selection| (selection.provider_name, selection.conformance_symbol_id))
+        .collect();
+    providers.sort_unstable();
+    providers.dedup();
     for selection in selections {
         if selection.schema_name.is_empty()
             || selection.provider_name.is_empty()
@@ -2980,10 +2988,16 @@ fn attach_provider_contracts(
             }
         }
 
-        let provider_declaration = identities.intern(&format!(
-            "side_table::provider::{}",
-            selection.provider_name
-        ));
+        let name = selection.provider_name;
+        let first = providers.partition_point(|&(provider, _)| provider < name);
+        let provider_declaration = if providers.get(first + 1).is_some_and(|row| row.0 == name) {
+            identities.intern(&format!(
+                "side_table::provider::{name}#{}",
+                selection.conformance_symbol_id
+            ))
+        } else {
+            identities.intern(&format!("side_table::provider::{name}"))
+        };
         let provider_identity = identities.intern(selection.provider_name);
         if selection.selected
             && !elaboration
