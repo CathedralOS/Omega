@@ -229,8 +229,8 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
                 machine,
                 instruction: instruction.instruction,
                 detail: format!(
-                    "{reason}; selected={}, encoded={effects:?}",
-                    instruction.description
+                    "{reason}; selected={:?}, encoded={effects:?}",
+                    instruction.selected_kind
                 ),
             };
             if let machine_code::fault_origins::FaultOperation::Call(target) = instruction.operation
