@@ -5,7 +5,6 @@ use foundation/bytes.omg;
 use foundation/execution.omg;
 use foundation/filesystem_helpers.omg as fs_helpers;
 use foundation/json.omg;
-use foundation/platform.omg as host_platform;
 use foundation/repository.omg as repo;
 use foundation/string_list.omg as slist;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -42,10 +41,57 @@ machine queue_ticket(
 const LEASE_MINUTES: u64 = 120u64;
 const WRITE_ATTEMPTS: u64 = 5u64;
 
-machine tickets_file_name(
+// A linked worktree keeps its private Git files outside the checkout.
+// Let Git resolve both repository forms before using the path for any I/O.
+machine held_ticket_path(
+    repository: @[u8]
+) -> |bytes|::BufferCreateOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    let args: [@[u8]; 4] = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "omega-claim-tickets"
+    ];
+    let empty_env: [@[u8]; 0] = [];
+    transition |bytes|::buffer_allocate(512u64) {
+        |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferCreateOutcome::Failed,
+        |bytes|::BufferCreateOutcome::Ok { buffer } ->
+            match blocks? run_git_output(repository, @args[..], @empty_env[..], move buffer) {
+                |fs_helpers|::CanonicalPathOutcome::Failed { buffer as error } -> {
+                    |bytes|::buffer_release(move error);
+                    |bytes|::BufferCreateOutcome::Failed
+                },
+                |fs_helpers|::CanonicalPathOutcome::Ok { buffer as output } -> {
+                    let line: @[u8] = view_bytes(@output);
+                    let path: @[u8] = |bytes|::trim_ascii_whitespace(line);
+                    match path.length > 0 && path.length < line.length && line[line.length - 1] == 10 {
+                        true -> {
+                            let length: u64 = path.length;
+                            mutable result: |bytes|::DynamicBytes = move output;
+                            |bytes|::buffer_set_length(@mutable result, length);
+                            |bytes|::BufferCreateOutcome::Ok { buffer: move result }
+                        },
+                        false -> {
+                            |bytes|::buffer_release(move output);
+                            |bytes|::BufferCreateOutcome::Failed
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine view_bytes(
+    buffer: @|bytes|::DynamicBytes
 ) -> @[u8]
     reaches none {
-    "omega-claim-tickets"
+    let raw: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+    @raw[0..|bytes|::min_u64(buffer.length, raw.length)]
 }
 
 public data TimestampNanos [copy] {
@@ -6080,72 +6126,51 @@ machine run_cli_with_repo_mode(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let gp_args: [@[u8]; 3] = ["rev-parse", "--git-path", tickets_file_name()];
-        let empty_env: [@[u8]; 0] = [];
-        match |bytes|::buffer_allocate(512u64) {
-            |bytes|::BufferCreateOutcome::Failed -> {},
-            |bytes|::BufferCreateOutcome::Ok { buffer as ob } ->
-                match blocks? run_git_output(repository, @gp_args[..], @empty_env[..], move ob) {
-                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } -> |bytes|::buffer_release(move failed_bytes_buffer),
-                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as rel_buffer } ->
-                        blocks? append_held_ticket_rel(repository, claim_json_line, move rel_buffer)
-                }
+        reaches |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        match blocks? held_ticket_path(repository) {
+            |bytes|::BufferCreateOutcome::Failed -> |stderr|::ErrorConsole::write_line("claims: cannot locate this worktree's ticket file; renew with --ticket"),
+            |bytes|::BufferCreateOutcome::Ok { buffer as path } -> {
+                let written: bool8 = blocks? append_line_at_path(view_bytes(@path), claim_json_line);
+                match written {
+                    true -> {},
+                    false -> {
+                        |stderr|::ErrorConsole::write("claims: cannot record held tickets in ");
+                        |stderr|::ErrorConsole::write_line(view_bytes(@path));
+                    }
+                };
+                |bytes|::buffer_release(move path);
+            }
         };
 
-        machine append_held_ticket_rel(
-            repository: @[u8],
-            claim_json_line: @[u8],
-            rel_buffer: |bytes|::DynamicBytes
-        )
-            blocks?
-            terminates?
-            crashes? Trap
-            crashes? Abort
-            reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_109: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
-            let slice_bytes_109: @[u8] = @slice_raw_bytes_109[0..|bytes|::min_u64(rel_buffer.length, slice_raw_bytes_109.length)];
-            let span_src_15: @[u8] = slice_bytes_109;
-            let span_bounds_15: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_15);
-            let span_slice_15: @[u8] = @span_src_15[span_bounds_15.start..span_bounds_15.end];
-            let rel_s: @[u8] = span_slice_15;
-            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-            match |bytes|::buffer_allocate(512u64) {
-                |bytes|::BufferCreateOutcome::Failed -> |bytes|::buffer_release(move rel_buffer),
-                |bytes|::BufferCreateOutcome::Ok { buffer as jb } -> {
-                    let join_out: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(move jb, repository, rel_s, is_win);
-                    |bytes|::buffer_release(move rel_buffer);
-                    match join_out {
-                        |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> |bytes|::buffer_release(move failed_bytes_buffer),
-                        |bytes|::BufferAppendOutcome::Ok { buffer as full_path } -> {
-                            let slice_raw_bytes_110: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-                            let slice_bytes_110: @[u8] = @slice_raw_bytes_110[0..|bytes|::min_u64(full_path.length, slice_raw_bytes_110.length)];
-                            blocks? append_line_at_path(slice_bytes_110, claim_json_line);
-                            |bytes|::buffer_release(move full_path);
-                        }
-                    };
-                }
-            };
-        }
-
         machine append_line_at_path(
-            p_slice: @[u8],
-            claim_json_line: @[u8]
-        )
+            path: @[u8],
+            line: @[u8]
+        ) -> bool8
             blocks?
             terminates?
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(p_slice) {
-                false -> {},
-                true ->
-                    match blocks? |filesystem|::Filesystem::append(p_slice as + |fs_paths|::Path) {
+            transition |byte_obs|::no_nul(path) {
+                false -> false,
+                true -> {
+                    // Append requires an existing file. Exclusive creation
+                    // leaves earlier claims intact when this is a later claim.
+                    let opened: |filesystem|::OpenResult = match blocks? |filesystem|::Filesystem::create_new(path as + |fs_paths|::Path) {
+                        |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::AlreadyExists } ->
+                            blocks? |filesystem|::Filesystem::append(path as + |fs_paths|::Path),
+                        other -> move other
+                    };
+                    match move opened {
                         |filesystem|::OpenResult::Ok { file } -> {
-                            _ = blocks? |fs_helpers|::write_all_to_open_file(file, claim_json_line);
-                            _ = blocks? |fs_helpers|::write_all_to_open_file(file, "\n");
-                            _ = blocks? |filesystem|::Filesystem::close(file);
+                            let wrote: bool8 = blocks? |fs_helpers|::write_all_to_open_file(file, line);
+                            let ended: bool8 = blocks? |fs_helpers|::write_all_to_open_file(file, "\n");
+                            match blocks? |filesystem|::Filesystem::close(file) {
+                                |filesystem|::UnitResult::Ok -> wrote && ended,
+                                |filesystem|::UnitResult::Error { .. } -> false
+                            }
                         },
-                        |filesystem|::OpenResult::Error { kind as _ } -> {}
+                        |filesystem|::OpenResult::Error { .. } -> false
                     }
+                }
             }
         }
     }
@@ -7749,84 +7774,35 @@ machine run_cli_with_repo_mode(
             },
             |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
         };
-        let gp_args: [@[u8]; 3] = ["rev-parse", "--git-path", tickets_file_name()];
-        let empty_env: [@[u8]; 0] = [];
-        transition |bytes|::buffer_allocate(512u64) {
+        transition blocks? held_ticket_path(repository) {
             |bytes|::BufferCreateOutcome::Failed -> init_list,
-            |bytes|::BufferCreateOutcome::Ok { buffer as ob } ->
-                match blocks? run_git_output(repository, @gp_args[..], @empty_env[..], move ob) {
-                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } -> {
-                        |bytes|::buffer_release(move failed_bytes_buffer);
-                        init_list
-                    },
-                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as rel_b } -> blocks? load_held_from_rel(repository, move rel_b, move init_list)
-                }
-        }
-
-        machine load_held_from_rel(
-            repository: @[u8],
-            rel_b: |bytes|::DynamicBytes,
-            init_list: |slist|::DynamicStringList
-        ) -> |slist|::DynamicStringList
-            blocks?
-            terminates?
-            crashes? Trap
-            crashes? Abort
-            reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_153: @[u8] = |pages|::as_slice::<u8>(@rel_b.run);
-            let slice_bytes_153: @[u8] = @slice_raw_bytes_153[0..|bytes|::min_u64(rel_b.length, slice_raw_bytes_153.length)];
-            let span_src_16: @[u8] = slice_bytes_153;
-            let span_bounds_16: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_16);
-            let span_slice_16: @[u8] = @span_src_16[span_bounds_16.start..span_bounds_16.end];
-            let rel_s: @[u8] = span_slice_16;
-            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-            transition |bytes|::buffer_allocate(512u64) {
-                |bytes|::BufferCreateOutcome::Failed -> {
-                    |bytes|::buffer_release(move rel_b);
-                    init_list
-                },
-                |bytes|::BufferCreateOutcome::Ok { buffer as jb } -> {
-                    let joined: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(move jb, repository, rel_s, is_win);
-                    |bytes|::buffer_release(move rel_b);
-                    match joined {
-                        |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> {
-                            |bytes|::buffer_release(move failed_bytes_buffer);
-                            init_list
-                        },
-                        |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
-                            let out_list: |slist|::DynamicStringList = match |bytes|::buffer_allocate(1024u64) {
-                                |bytes|::BufferCreateOutcome::Failed -> init_list,
-                                |bytes|::BufferCreateOutcome::Ok { buffer as file_path_buffer } -> {
-                                    let slice_raw_bytes_154: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                                    let slice_bytes_154: @[u8] = @slice_raw_bytes_154[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_154.length)];
-                                    match blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_154, move file_path_buffer) {
-                                        |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                                            let slice_raw_bytes_155: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                                            let slice_bytes_155: @[u8] = @slice_raw_bytes_155[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_155.length)];
-                                            let pushed: |slist|::DynamicStringList = push_lines(slice_bytes_155, 0u64, move init_list);
-                                            |bytes|::buffer_release(move loaded);
-                                            pushed
-                                        },
-                                        |fs_helpers|::BytesReadOutcome::TooLarge { buffer as failed_bytes_buffer } -> {
-                                            |bytes|::buffer_release(move failed_bytes_buffer);
-                                            init_list
-                                        },
-                                        |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as failed_bytes_buffer } -> {
-                                            |bytes|::buffer_release(move failed_bytes_buffer);
-                                            init_list
-                                        },
-                                        |fs_helpers|::BytesReadOutcome::Failed { buffer as failed_bytes_buffer } -> {
-                                            |bytes|::buffer_release(move failed_bytes_buffer);
-                                            init_list
-                                        }
-                                    }
-                                }
-                            };
-                            |bytes|::buffer_release(move ready_path);
-                            out_list
+            |bytes|::BufferCreateOutcome::Ok { buffer as path } -> {
+                let out_list: |slist|::DynamicStringList = match |bytes|::buffer_allocate(1024u64) {
+                    |bytes|::BufferCreateOutcome::Failed -> init_list,
+                    |bytes|::BufferCreateOutcome::Ok { buffer as file_path_buffer } -> {
+                        match blocks? |fs_helpers|::read_entire_file_exact(view_bytes(@path), move file_path_buffer) {
+                            |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
+                                let pushed: |slist|::DynamicStringList = push_lines(view_bytes(@loaded), 0u64, move init_list);
+                                |bytes|::buffer_release(move loaded);
+                                pushed
+                            },
+                            |fs_helpers|::BytesReadOutcome::TooLarge { buffer as failed_bytes_buffer } -> {
+                                |bytes|::buffer_release(move failed_bytes_buffer);
+                                init_list
+                            },
+                            |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as failed_bytes_buffer } -> {
+                                |bytes|::buffer_release(move failed_bytes_buffer);
+                                init_list
+                            },
+                            |fs_helpers|::BytesReadOutcome::Failed { buffer as failed_bytes_buffer } -> {
+                                |bytes|::buffer_release(move failed_bytes_buffer);
+                                init_list
+                            }
                         }
                     }
-                }
+                };
+                |bytes|::buffer_release(move path);
+                out_list
             }
         }
 
@@ -7881,67 +7857,22 @@ machine run_cli_with_repo_mode(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let gp_args: [@[u8]; 3] = ["rev-parse", "--git-path", tickets_file_name()];
-        let empty_env: [@[u8]; 0] = [];
-        match |bytes|::buffer_allocate(512u64) {
-            |bytes|::BufferCreateOutcome::Failed -> {
-                |stderr|::ErrorConsole::write_line("claims: cannot locate this worktree's ticket file; renew with --ticket");
-            },
-            |bytes|::BufferCreateOutcome::Ok { buffer as ob } ->
-                match blocks? run_git_output(repository, @gp_args[..], @empty_env[..], move ob) {
-                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } -> {
-                        |bytes|::buffer_release(move failed_bytes_buffer);
-                        |stderr|::ErrorConsole::write_line("claims: cannot locate this worktree's ticket file; renew with --ticket");
+        match blocks? held_ticket_path(repository) {
+            |bytes|::BufferCreateOutcome::Failed -> |stderr|::ErrorConsole::write_line("claims: cannot locate this worktree's ticket file; renew with --ticket"),
+            |bytes|::BufferCreateOutcome::Ok { buffer as path } -> {
+                let body_init: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(1024u64) {
+                    |bytes|::BufferCreateOutcome::Failed -> {
+                        |bytes|::buffer_release(move path);
+                        crash Trap;
                     },
-                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as rel_b } -> blocks? write_held_to_rel(repository, lines, move rel_b)
-                }
+                    |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
+                };
+                let body: |bytes|::DynamicBytes = append_lines_text(lines, 0u64, lines.count, move body_init);
+                blocks? write_body_at_path(view_bytes(@path), view_bytes(@body));
+                |bytes|::buffer_release(move body);
+                |bytes|::buffer_release(move path);
+            }
         };
-
-        machine write_held_to_rel(
-            repository: @[u8],
-            lines: @|slist|::DynamicStringList,
-            rel_b: |bytes|::DynamicBytes
-        )
-            blocks?
-            terminates?
-            crashes? Trap
-            crashes? Abort
-            reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_156: @[u8] = |pages|::as_slice::<u8>(@rel_b.run);
-            let slice_bytes_156: @[u8] = @slice_raw_bytes_156[0..|bytes|::min_u64(rel_b.length, slice_raw_bytes_156.length)];
-            let span_src_18: @[u8] = slice_bytes_156;
-            let span_bounds_18: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_18);
-            let span_slice_18: @[u8] = @span_src_18[span_bounds_18.start..span_bounds_18.end];
-            let rel_s: @[u8] = span_slice_18;
-            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-            match |bytes|::buffer_allocate(512u64) {
-                |bytes|::BufferCreateOutcome::Failed -> |bytes|::buffer_release(move rel_b),
-                |bytes|::BufferCreateOutcome::Ok { buffer as jb } -> {
-                    let joined: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(move jb, repository, rel_s, is_win);
-                    |bytes|::buffer_release(move rel_b);
-                    match joined {
-                        |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> |bytes|::buffer_release(move failed_bytes_buffer),
-                        |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
-                            let body_init: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(1024u64) {
-                                |bytes|::BufferCreateOutcome::Failed -> {
-                                    |bytes|::buffer_release(move ready_path);
-                                    crash Trap;
-                                },
-                                |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
-                            };
-                            let body: |bytes|::DynamicBytes = append_lines_text(lines, 0u64, lines.count, move body_init);
-                            let slice_raw_bytes_157: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                            let slice_bytes_157: @[u8] = @slice_raw_bytes_157[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_157.length)];
-                            let slice_raw_bytes_158: @[u8] = |pages|::as_slice::<u8>(@body.run);
-                            let slice_bytes_158: @[u8] = @slice_raw_bytes_158[0..|bytes|::min_u64(body.length, slice_raw_bytes_158.length)];
-                            blocks? write_body_at_path(slice_bytes_157, slice_bytes_158);
-                            |bytes|::buffer_release(move body);
-                            |bytes|::buffer_release(move ready_path);
-                        }
-                    };
-                }
-            };
-        }
 
         machine write_body_at_path(
             p_slice: @[u8],
