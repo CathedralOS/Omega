@@ -3674,6 +3674,7 @@ public machine drive_judgment(
                 0u64,
                 Pending::Run { judgment: initial_operation },
                 budget.remaining_steps,
+                0,
                 applications,
                 visits,
                 remap_slots,
@@ -3715,6 +3716,7 @@ public machine drive_judgment(
         frame_top: u64,
         pending: Pending,
         remaining_steps: u32,
+        unwinding: u64,
         applications: @mutable [|delta|::Application],
         visits: @mutable [|seq_eq|::PairVisit],
         remap_slots: @mutable [|rm|::RemapSlot],
@@ -3725,12 +3727,18 @@ public machine drive_judgment(
         normal_params: @mutable [|levels_mod|::NormalParameter]
     ) -> JudgmentResult
         requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-        terminates by remaining_steps {
+        terminates by (remaining_steps, unwinding) {
         let current_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps };
-        transition remaining_steps == 0u32 {
+        // A judgment consumes one step. Returning its value through
+        // existing frames makes progress by shrinking the continuation.
+        let running: bool8 = pending in Pending::Run;
+        transition remaining_steps == 0u32 && running {
             true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
             _ -> {
-                let step_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps - 1u32 };
+                let step_budget: |terms_mod|::Budget = match running && remaining_steps > 0 {
+                    true -> |terms_mod|::Budget { remaining_steps: remaining_steps - 1 },
+                    false -> current_budget
+                };
                 let step: DriverStep = match pending {
                     Pending::Run { judgment } ->
                         step_op_once(
@@ -3809,8 +3817,6 @@ public machine drive_judgment(
                             }
                         }
                 };
-                // The step that produces the last value has already paid for it.
-                // Only another pending operation or continuation needs more fuel.
                 transition step.outcome {
                     StepOutcome::Failed { status } -> error_judgment(status, step.next_term_len, step.next_level_len, step.budget),
                     StepOutcome::Complete { value } ->
@@ -3823,8 +3829,18 @@ public machine drive_judgment(
                             budget: step.budget
                         },
                     StepOutcome::Next { next } -> {
-                        let left: u32 = step.budget.remaining_steps;
-                        transition left < remaining_steps {
+                        let fuel: u32 = step.budget.remaining_steps;
+                        let rest: u64 = match next in Pending::Resume {
+                            true -> step.next_top,
+                            false -> 0
+                        };
+                        // A continuation can install more checks before yielding a new
+                        // judgment. Charge that expansion if no reduction paid for it.
+                        let left: u32 = match fuel == remaining_steps && rest >= unwinding && fuel > 0 {
+                            true -> fuel - 1,
+                            false -> fuel
+                        };
+                        transition left < remaining_steps || (left == remaining_steps && rest < unwinding) {
                             false -> error_judgment(TYPE_ERR_STEP_CEILING, step.next_term_len, step.next_level_len, step.budget),
                             true ->
                                 run_judgment_loop(
@@ -3840,6 +3856,7 @@ public machine drive_judgment(
                                     step.next_top,
                                     next,
                                     left,
+                                    rest,
                                     applications,
                                     visits,
                                     remap_slots,
