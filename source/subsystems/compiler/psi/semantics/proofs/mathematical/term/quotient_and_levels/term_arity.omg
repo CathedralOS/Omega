@@ -1,0 +1,186 @@
+public data TermArityNode [copy] {
+    has_level_params: bool8;
+    own_arity: u32;
+    first_child: u64;
+    child_count: u64;
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine clear_seen_prefix(
+    seen: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= seen.length && idx <= count
+    terminates by count - idx {
+    match idx == count {
+        true -> {},
+        false -> {
+            seen[idx] = 0u64;
+            clear_seen_prefix(seen, count, idx + 1u64)
+        }
+    }
+}
+
+public data ArityResult [copy] {
+    ok: bool8;
+    arity: u32;
+}
+
+data PushResult [copy] {
+    ok: bool8;
+    sp: u64;
+}
+
+machine push_filtered_terms(
+    terms: @[TermArityNode],
+    ids: @[u32],
+    start: u64,
+    count: u64,
+    off: u64,
+    stack: @mutable [u32],
+    stack_cap: u64,
+    sp: u64
+) -> PushResult
+    requires start <= ids.length
+    requires count <= ids.length - start
+    requires off <= count
+    requires stack_cap == stack.length && sp <= stack_cap
+    ensures result.sp <= stack_cap
+    terminates by count - off {
+    match off == count {
+        true -> PushResult { ok: true, sp: sp },
+        false -> {
+            let id: u32 = ids[start + off];
+            let id64: u64 = id as u64;
+            match id64 >= terms.length {
+                true -> PushResult { ok: false, sp: sp },
+                false ->
+                    match !terms[id64].has_level_params {
+                        true -> push_filtered_terms(terms, ids, start, count, off + 1u64, stack, stack_cap, sp),
+                        false ->
+                            match sp >= stack_cap {
+                                true -> PushResult { ok: false, sp: sp },
+                                false -> {
+                                    stack[sp] = id;
+                                    push_filtered_terms(terms, ids, start, count, off + 1u64, stack, stack_cap, sp + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine arity_walk_step(
+    terms: @[TermArityNode],
+    children: @[u32],
+    seen: @mutable [u64],
+    stack: @mutable [u32],
+    stack_cap: u64,
+    sp: u64,
+    arity: u32,
+    unvisited: u64
+) -> ArityResult
+    requires stack_cap == stack.length && sp <= stack_cap && stack_cap <= 4294967294u64 && unvisited <= 4294967294u64
+    terminates by (((stack_cap + 1u64) * unvisited) + sp) {
+    match sp == 0u64 {
+        true -> ArityResult { ok: true, arity: arity },
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let id: u32 = stack[next_sp];
+            let id64: u64 = id as u64;
+            match id64 >= terms.length {
+                true -> ArityResult { ok: false, arity: 0u32 },
+                false -> {
+                    let word: u64 = id64 / 64u64;
+                    let bit: u64 = 1u64 << (id64 % 64u64);
+                    match word >= seen.length {
+                        true -> ArityResult { ok: false, arity: 0u32 },
+                        false ->
+                            match (seen[word] & bit) != 0u64 {
+                                true -> arity_walk_step(terms, children, seen, stack, stack_cap, next_sp, arity, unvisited),
+                                false ->
+                                    match unvisited > 0u64 {
+                                        false -> ArityResult { ok: false, arity: 0u32 },
+                                        true -> {
+                                            seen[word] = seen[word] | bit;
+                                            let next_u: u64 = unvisited - 1u64;
+                                            let node: TermArityNode = terms[id64];
+                                            let next_arity: u32 = max_u32(arity, node.own_arity);
+                                            let first_child: u64 = node.first_child;
+                                            let child_count: u64 = node.child_count;
+                                            match first_child <= children.length && child_count <= children.length - first_child {
+                                                false -> ArityResult { ok: false, arity: 0u32 },
+                                                true -> {
+                                                    let pushed: PushResult = push_filtered_terms(
+                                                        terms,
+                                                        children,
+                                                        first_child,
+                                                        child_count,
+                                                        0u64,
+                                                        stack,
+                                                        stack_cap,
+                                                        next_sp
+                                                    );
+                                                    match !pushed.ok {
+                                                        true -> ArityResult { ok: false, arity: 0u32 },
+                                                        false ->
+                                                            match ((stack_cap + 1u64) * next_u) + pushed.sp < ((stack_cap + 1u64) * unvisited) + sp {
+                                                                true -> arity_walk_step(terms, children, seen, stack, stack_cap, pushed.sp, next_arity, next_u),
+                                                                false -> ArityResult { ok: false, arity: 0u32 }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine universe_parameter_arity(
+    terms: @[TermArityNode],
+    children: @[u32],
+    roots: @[u32],
+    seen: @mutable [u64],
+    stack: @mutable [u32]
+) -> ArityResult {
+    let stack_cap: u64 = stack.length;
+    match stack_cap > 4294967294u64 || terms.length > 4294967294u64 {
+        true -> ArityResult { ok: false, arity: 0u32 },
+        false -> {
+            let init: PushResult = push_filtered_terms(terms, roots, 0u64, roots.length, 0u64, stack, stack_cap, 0u64);
+            match !init.ok {
+                true -> ArityResult { ok: false, arity: 0u32 },
+                false ->
+                    match init.sp == 0u64 {
+                        true -> ArityResult { ok: true, arity: 0u32 },
+                        false -> {
+                            let words_needed: u64 = (terms.length + 63u64) / 64u64;
+                            match words_needed > seen.length {
+                                true -> ArityResult { ok: false, arity: 0u32 },
+                                false -> {
+                                    clear_seen_prefix(seen, words_needed, 0u64);
+                                    arity_walk_step(terms, children, seen, stack, stack_cap, init.sp, 0u32, terms.length)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
