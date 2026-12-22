@@ -4861,6 +4861,141 @@ machine OmegaScalarCompiler::active_scope_goal(
 machine OmegaScalarCompiler::active_scope_proves(
     @mutable self, expr: i32, want: i32, stable_only: i32
 ) -> i32 {
+    return self.active_scope_proves_mode(expr, want, stable_only, 1);
+}
+
+// One-step modus tollens over active facts (value_guard, operand_facts, and
+// enclosing match edges): !(L && R) with direct proof of R == 1 yields !L, and
+// (L || R) with direct proof of R == 0 yields L. Recursive helper checks pass
+// allow_mt = 0 so implication cannot loop.
+machine OmegaScalarCompiler::active_scope_mt_goal(
+    @mutable self, expr: i32, goal: OmegaGuardGoal, stable_only: i32
+) -> i32 {
+    transition self.value_guard.condition >= 0 {
+        true -> try_vg()
+        _ -> scan_facts(self.operand_fact_count)
+    }
+    machine try_vg() {
+        transition self.active_scope_mt_fact(goal, self.value_guard.condition, self.value_guard.truth,
+            (stable_only == 1) || (self.pure_value(self.value_guard.condition) == 0)) {
+            1 -> 1
+            _ -> scan_facts(self.operand_fact_count)
+        }
+    }
+    machine scan_facts(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> inspect_fact(count - 1, self.operand_facts[count - 1])
+            _ -> try_arm()
+        }
+    }
+    machine inspect_fact(idx: i32, row: OmegaBranchFact) {
+        transition row.condition >= 0 {
+            true -> check_row(idx, row)
+            _ -> scan_facts(idx)
+        }
+    }
+    machine check_row(idx: i32, row: OmegaBranchFact) {
+        transition self.active_scope_mt_fact(goal, row.condition, row.truth,
+            (stable_only == 1) || (self.pure_value(row.condition) == 0)) {
+            1 -> 1
+            _ -> scan_facts(idx)
+        }
+    }
+    machine try_arm() {
+        transition (self.arm_query_state >= 0) && (self.arm_query_before >= 0) &&
+            (self.value_states[expr] == self.arm_query_state) &&
+            (self.stable_predicate(self.arm_query_state, expr) == 1) {
+            true -> arm_start(self.parser.machine_states[self.local_state_row(self.arm_query_state)])
+            _ -> 0
+        }
+    }
+    machine arm_start(state_body: OmegaMachineStateSyntax) {
+        transition self.arm_query_before < state_body.statement_count {
+            true -> arm_next(self.enclosing_match_edges[state_body.first_statement + self.arm_query_before])
+            _ -> 0
+        }
+    }
+    machine arm_next(edge: i32) {
+        transition edge > 0 { true -> arm_inspect(edge - 1, 1) _ -> arm_neg(edge) }
+    }
+    machine arm_neg(edge: i32) {
+        transition edge < 0 { true -> arm_inspect(-1 - edge, 0) _ -> 0 }
+    }
+    machine arm_inspect(test: i32, truth: i32) {
+        transition self.active_scope_mt_fact(goal, self.parser.statements[test].item_index, truth, 1) {
+            1 -> 1
+            _ -> arm_next(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::active_scope_mt_fact(
+    @mutable self, goal: OmegaGuardGoal, cond: i32, truth: i32, fact_stable: i32
+) -> i32 {
+    transition (cond >= 0) &&
+        ((fact_stable == 0) ||
+         ((self.value_states[cond] >= 0) && (self.stable_predicate(self.value_states[cond], cond) == 1))) {
+        true -> self.active_scope_mt_unwrap(goal, cond, truth, fact_stable, 4)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::active_scope_mt_unwrap(
+    @mutable self, goal: OmegaGuardGoal, cond: i32, truth: i32, fact_stable: i32, budget: i32
+) -> i32 {
+    transition (cond >= 0) && (budget > 0) {
+        true -> mt_kind()
+        _ -> 0
+    }
+    machine mt_kind() {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::LogicalNot ->
+                self.active_scope_mt_unwrap(goal, self.value_payloads[cond], 1 - truth, fact_stable, budget)
+            OmegaCheckedValueKind::BooleanBinary ->
+                mt_binary(self.parser.binary_expressions[self.value_payloads[cond]])
+            _ -> 0
+        }
+    }
+    machine mt_binary(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And -> mt_and(brow)
+            OmegaBinaryOperatorKind::Or -> mt_or(brow)
+            _ -> 0
+        }
+    }
+    machine mt_and(brow: OmegaBinaryExpressionSyntax) {
+        transition truth == 0 {
+            true -> mt_left(brow.left, brow.right, 0, 1)
+            _ -> 0
+        }
+    }
+    machine mt_or(brow: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> mt_left(brow.left, brow.right, 1, 0)
+            _ -> 0
+        }
+    }
+    machine mt_left(left: i32, right: i32, want_side: i32, need_other: i32) {
+        transition (self.active_scope_proves_mode(right, need_other, fact_stable, 0) == 1) &&
+            ((self.predicate_implies_in_scope(goal, left, want_side, -1, 0, 0, 0, fact_stable) == 1) ||
+             (self.active_scope_mt_unwrap(goal, left, want_side, fact_stable, budget - 1) == 1)) {
+            true -> 1
+            _ -> mt_right(left, right, want_side, need_other)
+        }
+    }
+    machine mt_right(left: i32, right: i32, want_side: i32, need_other: i32) {
+        transition (self.active_scope_proves_mode(left, need_other, fact_stable, 0) == 1) &&
+            ((self.predicate_implies_in_scope(goal, right, want_side, -1, 0, 0, 0, fact_stable) == 1) ||
+             (self.active_scope_mt_unwrap(goal, right, want_side, fact_stable, budget - 1) == 1)) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::active_scope_proves_mode(
+    @mutable self, expr: i32, want: i32, stable_only: i32, allow_mt: i32
+) -> i32 {
     transition (expr >= 0) &&
         ((self.value_guard.condition >= 0) || ((self.arm_query_state >= 0) && (self.arm_query_before >= 0))) &&
         (self.pure_value(expr) == 1) &&
@@ -4871,7 +5006,7 @@ machine OmegaScalarCompiler::active_scope_proves(
     }
     machine kind() {
         transition self.value_kinds[expr] {
-            OmegaCheckedValueKind::LogicalNot -> self.active_scope_proves(self.value_payloads[expr], 1 - want, stable_only)
+            OmegaCheckedValueKind::LogicalNot -> self.active_scope_proves_mode(self.value_payloads[expr], 1 - want, stable_only, allow_mt)
             OmegaCheckedValueKind::Place -> place_bool()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expr]])
             _ -> 0
@@ -4880,15 +5015,17 @@ machine OmegaScalarCompiler::active_scope_proves(
     machine place_bool() {
         transition (self.cell_types[294912 + expr] == 1) && (self.place_offsets[expr] >= 0) &&
             ((self.place_indirect[expr] == 0) || (self.index_plans[expr].schema == 0)) &&
-            (self.active_scope_goal(expr,
-                OmegaGuardGoal::PlaceBool(self.place_roots[expr], self.place_offsets[expr], want), stable_only) == 1) {
+            ((self.active_scope_goal(expr,
+                OmegaGuardGoal::PlaceBool(self.place_roots[expr], self.place_offsets[expr], want), stable_only) == 1) ||
+             ((allow_mt == 1) && (self.active_scope_mt_goal(expr,
+                OmegaGuardGoal::PlaceBool(self.place_roots[expr], self.place_offsets[expr], want), stable_only) == 1))) {
             true -> 1
             _ -> place_unfold(self.immutable_value_source(expr))
         }
     }
     machine place_unfold(origin: i32) {
         transition (origin >= 0) && (origin != expr) && (self.cell_types[294912 + origin] == 1) {
-            true -> self.active_scope_proves(origin, want, 1)
+            true -> self.active_scope_proves_mode(origin, want, 1, allow_mt)
             _ -> 0
         }
     }
@@ -5032,18 +5169,18 @@ machine OmegaScalarCompiler::active_scope_proves(
     }
     machine both_conj(row: OmegaBinaryExpressionSyntax) {
         transition want {
-            1 -> (self.active_scope_proves(row.left, 1, stable_only) == 1) &&
-                (self.active_scope_proves(row.right, 1, stable_only) == 1)
-            _ -> (self.active_scope_proves(row.left, 0, stable_only) == 1) ||
-                (self.active_scope_proves(row.right, 0, stable_only) == 1)
+            1 -> (self.active_scope_proves_mode(row.left, 1, stable_only, allow_mt) == 1) &&
+                (self.active_scope_proves_mode(row.right, 1, stable_only, allow_mt) == 1)
+            _ -> (self.active_scope_proves_mode(row.left, 0, stable_only, allow_mt) == 1) ||
+                (self.active_scope_proves_mode(row.right, 0, stable_only, allow_mt) == 1)
         }
     }
     machine both_disj(row: OmegaBinaryExpressionSyntax) {
         transition want {
-            0 -> (self.active_scope_proves(row.left, 0, stable_only) == 1) &&
-                (self.active_scope_proves(row.right, 0, stable_only) == 1)
-            _ -> (self.active_scope_proves(row.left, 1, stable_only) == 1) ||
-                (self.active_scope_proves(row.right, 1, stable_only) == 1)
+            0 -> (self.active_scope_proves_mode(row.left, 0, stable_only, allow_mt) == 1) &&
+                (self.active_scope_proves_mode(row.right, 0, stable_only, allow_mt) == 1)
+            _ -> (self.active_scope_proves_mode(row.left, 1, stable_only, allow_mt) == 1) ||
+                (self.active_scope_proves_mode(row.right, 1, stable_only, allow_mt) == 1)
         }
     }
     machine eq_side(left: i32, right: i32, is_eq: i32) {
