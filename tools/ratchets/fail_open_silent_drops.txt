@@ -1,7 +1,7 @@
 # Potential fail-open silent drops (`.is_none_or(` in Rust checker/semantics/artifact/interpreter;
 # `_ -> {}` and `_ -> *OK`/`PROVED`/`Admitted` in Omega compiler) per non-test file.
 # Counts may only fall: match every valid variant exhaustively and fail closed (AGENTS.md).
-# Written by `cargo xtask check-rules --update-fail-open-silent-drops`.
+# Written by `./target/release/xtask check-rules --update-fail-open-silent-drops`.
 3 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
 1 source-rust/subsystems/compiler/psi/artifact/codec/codec.rs
 1 source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs
@@ -703,7 +703,6 @@
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/stream_source_batch.omg
 13 source/subsystems/compiler/source-to-psi/driver/source_batch/type_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/assembly/assembly_contracts.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg
 4 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg
