@@ -1,7 +1,6 @@
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
-use {stage06_storage_loans}/conflicts.omg as s6_loans;
 use check_workspace.omg;
 use instruction_shapes.omg;
 use ssa.omg;
@@ -36,7 +35,7 @@ machine inherit_reference_loans(
                     match jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_target_true == block_id && value > 0 && value <= program.insts.length {
                         true -> {
                             let incoming: |lpir|::LoweredInst = program.insts[value - 1];
-                            match incoming.op == |lpir|::OP_BORROW && !already_inherited(workspace, incoming.arg_a, incoming.arg_b, workspace.loan_count) {
+                            match incoming.op == |lpir|::OP_BORROW && !|borrow_checks|::already_inherited(workspace, incoming.arg_a, incoming.arg_b) {
                                 true ->
                                     |borrow_checks|::register_and_check_borrow(
                                         program,
@@ -57,28 +56,6 @@ machine inherit_reference_loans(
                 false -> {}
             };
             inherit_reference_loans(program, first, edge + 1, end, machine_id, block_id, instruction_id, workspace, verdict)
-        }
-    }
-
-    machine already_inherited(
-        workspace: @|check_workspace|::MachineCheckWorkspace,
-        target: u32,
-        access: u32,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining {
-        let value: u64 = target as u64;
-        transition {
-            value == 0 || value > workspace.val_origin_local.length || remaining == 0 || remaining > |check_workspace|::MAX_ACTIVE_LOANS -> false,
-            _ -> {
-                let region: |s6_loans|::LoanRegionSpec = workspace.loan_region[remaining - 1];
-                let field: bool8 = workspace.val_origin_has_field[value - 1];
-                transition {
-                    region.root_place == workspace.val_origin_local[value - 1] as u64 && workspace.loan_access[remaining - 1] == |instruction_shapes|::reference_access(access) && ((!field && region.path_len == 0) || (field && region.path_len == 1 && region.path_start < |check_workspace|::MAX_ACTIVE_LOANS && workspace.loan_segments[region.path_start].index_or_field == workspace.val_origin_field_offset[value - 1])) ->
-                        true,
-                    _ -> already_inherited(workspace, target, access, remaining - 1)
-                }
-            }
         }
     }
 }

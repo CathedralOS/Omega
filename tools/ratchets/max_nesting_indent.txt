@@ -1278,7 +1278,7 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/values_and_order/natural_order.omg
 104 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/values_and_order/value_types.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/block_arguments.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/borrow_checks.omg
+56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/borrow_checks.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/call_progress.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/arrivals_and_captured_contracts/arrivals.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/arrivals_and_captured_contracts/callable_arrivals.omg

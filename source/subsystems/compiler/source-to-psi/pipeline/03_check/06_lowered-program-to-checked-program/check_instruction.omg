@@ -1310,8 +1310,8 @@ machine check_instruction(
                                     // An immediate query returns a number. It cannot
                                     // retain its argument or write through the loan.
                                     let count: u64 = workspace.loan_count;
-                                    match subject.op == |lpir|::OP_BORROW && id +| 1 == inst_id as u64 && count > 0 && count <= |check_workspace|::MAX_ACTIVE_LOANS
-                                            && workspace.loan_instruction[count - 1] == inst.arg_a && workspace.first_use[id - 1] == inst_id {
+                                    match subject.op == |lpir|::OP_BORROW && id +| 1 == inst_id as u64 && count > 0 && count <= workspace.loans.length
+                                            && workspace.loans[count - 1].instruction == inst.arg_a && workspace.first_use[id - 1] == inst_id {
                                         true -> |borrow_checks|::retire_temporary_loans(workspace, states, false, 1),
                                         false -> {}
                                     };
