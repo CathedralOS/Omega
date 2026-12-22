@@ -220,6 +220,18 @@ pub struct SideTableCompiledProduct {
     pub psi: crate::PublishedPsi,
     pub advisories: Vec<Diagnostic>,
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
+    // Verdicts already reached beside publication, one per calling target.
+    // Empty when the caller did not ask for them or they had to wait.
+    settled_admissions: Vec<(String, Result<(), Vec<Diagnostic>>)>,
+}
+
+/// When a compiled Product decides each calling target's dependency reach.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DependencyAdmission {
+    /// Decide beside publication; the caller asks for these verdicts next.
+    BesidePublication,
+    /// Decide only when the caller asks.
+    OnRequest,
 }
 
 /// Review keeps the prepared declaration inventory and the same accepted
@@ -312,7 +324,15 @@ pub fn compile_product_via_side_tables(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    compile_product_via_side_tables_with_entry(source, None, declaration_usage, timings)
+    compile_product(
+        source,
+        None,
+        declaration_usage,
+        timings,
+        None,
+        &[],
+        DependencyAdmission::BesidePublication,
+    )
 }
 
 /// Compile a settled [`crate::StageSource`] with pre-verified upstream Section 6 `.psi`
@@ -333,6 +353,7 @@ pub fn compile_product_via_side_tables_with_imported_interfaces(
         &[],
         None,
         imported_interfaces,
+        DependencyAdmission::OnRequest,
     )
 }
 
@@ -349,6 +370,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         timings,
         None,
         &[],
+        DependencyAdmission::OnRequest,
     )
 }
 
@@ -359,7 +381,15 @@ pub fn compile_test_cohort(
     bindings: &[crate::registered_tests::TestBinding],
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    compile_product(source, None, None, timings, None, bindings)
+    compile_product(
+        source,
+        None,
+        None,
+        timings,
+        None,
+        bindings,
+        DependencyAdmission::BesidePublication,
+    )
 }
 
 pub fn compile_product_for_review(
@@ -367,7 +397,15 @@ pub fn compile_product_for_review(
     timings: &mut crate::CompileTimings,
 ) -> Result<(ReviewedProduct, PackageDeclarations), Vec<Diagnostic>> {
     let mut declarations = None;
-    let product = compile_product(source, None, None, timings, Some(&mut declarations), &[])?;
+    let product = compile_product(
+        source,
+        None,
+        None,
+        timings,
+        Some(&mut declarations),
+        &[],
+        DependencyAdmission::OnRequest,
+    )?;
     let declarations = declarations.ok_or_else(|| {
         vec![Diagnostic::error(
             "checked Product lacks its package review declarations",
@@ -424,6 +462,7 @@ fn compile_product(
     timings: &mut crate::CompileTimings,
     review_declarations: Option<&mut Option<PackageDeclarations>>,
     test_bindings: &[crate::registered_tests::TestBinding],
+    admission: DependencyAdmission,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
@@ -434,6 +473,7 @@ fn compile_product(
         test_bindings,
         None,
         &[],
+        admission,
     )
 }
 

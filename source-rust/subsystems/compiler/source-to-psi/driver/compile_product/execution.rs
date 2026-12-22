@@ -6,12 +6,13 @@ use super::native_supplies::{complete_native_supplies, validate_foreign_crash_ro
 use super::package_review::in_contract;
 use super::provider_binding::resolve_provider_application_type_args;
 use super::publication::{
-    authored_root_grant_from_side_table, publish_side_table_behavior_exclusion,
+    DependencyAdmissionInputs, authored_root_grant_from_side_table,
+    publish_side_table_behavior_exclusion,
 };
 use super::resolution::resolve_product;
 use super::root_selection::{is_subject_root_file, unselected_test_only_helper_symbols};
 use super::{
-    Arc, Diagnostic, DriverRefusalKind, LoweredExport, PackageDeclarations,
+    Arc, DependencyAdmission, Diagnostic, DriverRefusalKind, LoweredExport, PackageDeclarations,
     SideTableCompiledProduct, collect_user_providers, declarations, judge_product_roster,
     materialize_exported_data_objects_from_side_tables, member_identities,
     native_binding_declarations, prepare_product_from_side_tables,
@@ -19,6 +20,10 @@ use super::{
 };
 
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
+use prepared_typed_trees_to_lowered_program::{
+    SideTableLoweringInput, lower_from_side_tables_with_extra_roots_conformances_and_calls,
+    lower_side_table_declaration_forms_for_sources,
+};
 use std::time::Instant;
 
 // The work between numbered stages spans fallible statements whose results
@@ -68,6 +73,7 @@ pub(super) fn compile_product_for_extent_target(
     test_bindings: &[crate::registered_tests::TestBinding],
     extent_target_override: Option<&str>,
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
+    admission: DependencyAdmission,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     let started = Instant::now();
     let request = timings.record_scope(
@@ -396,6 +402,11 @@ pub(super) fn compile_product_for_extent_target(
                     test_bindings,
                     Some(cohort_target),
                     imported_interfaces,
+                    if cohort_index == last_index {
+                        admission
+                    } else {
+                        DependencyAdmission::OnRequest
+                    },
                 )?;
                 final_compiled = Some(compiled);
             }
@@ -1549,17 +1560,57 @@ pub(super) fn compile_product_for_extent_target(
     };
     let prepared_bodies = stats.prepared.machine_count;
     drop(preparation);
-    let (
-        mut elaboration,
-        mathematics,
-        mut extra_root_machines,
-        lowered_requirements,
-        collected_calls,
-    ) = timings.record_result_counted(
-        stages::LOWER,
+    let declaration_user_sources: Vec<source_text::SourceId> = source
+        .parsed
+        .files
+        .selected_files()
+        .filter(|file| is_subject_root_file(file, source.product.subject, false))
+        .map(|file| file.source_id)
+        .collect();
+    // Declaration forms read the same frozen frontend tables as body lowering and
+    // nothing it produces. Their refusal still surfaces after a lowering refusal.
+    let (lowered, (declaration_forms, declaration_time)) = worker_budget::join(
         || {
-            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_conformances_and_calls(
-                prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+            timings.record_result_counted(
+                stages::LOWER,
+                || {
+                    lower_from_side_tables_with_extra_roots_conformances_and_calls(
+                        SideTableLoweringInput {
+                            syntax: &typed.ast,
+                            dense_index: &typed.dense_index,
+                            resolved: &typed.resolved,
+                            typed: &typed.typed,
+                            prepared: &prepared_side_table,
+                            entry_specialization,
+                        },
+                        &source.parsed.files,
+                        &extra_root_symbols,
+                        &provider_conformance_symbols,
+                        &calling_policy_specs,
+                        &prepared_provider_selections,
+                        &closed_native_specializations,
+                        product_target,
+                    )
+                    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+                },
+                |result| match result {
+                    Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
+                        prepared_bodies,
+                        "prepared_bodies",
+                        elaboration.lowered_instruction_count(),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                },
+            )
+        },
+        || {
+            let started = Instant::now();
+            let forms = lower_side_table_declaration_forms_for_sources(
+                SideTableLoweringInput {
                     syntax: &typed.ast,
                     dense_index: &typed.dense_index,
                     resolved: &typed.resolved,
@@ -1567,29 +1618,30 @@ pub(super) fn compile_product_for_extent_target(
                     prepared: &prepared_side_table,
                     entry_specialization,
                 },
-                &source.parsed.files,
-                &extra_root_symbols,
-                &provider_conformance_symbols,
-                &calling_policy_specs,
-                &prepared_provider_selections,
-                &closed_native_specializations,
-                product_target,
+                target,
+                &declaration_user_sources,
             )
-            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+            (forms, started.elapsed())
         },
-        |result| match result {
-            Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
-                prepared_bodies,
-                "prepared_bodies",
-                elaboration.lowered_instruction_count(),
-                "lowered_instructions",
+    );
+    let (
+        mut elaboration,
+        mathematics,
+        mut extra_root_machines,
+        lowered_requirements,
+        collected_calls,
+    ) = lowered?;
+    if timings.is_enabled() {
+        timings.add_completed(
+            StageMeta::new(
+                "Product/lower declarations",
+                "PreparedTypedTrees",
+                "DeclarationForms",
             ),
-            Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                prepared_bodies,
-                "prepared_bodies",
-            ),
-        },
-    )?;
+            declaration_time.as_micros(),
+        );
+    }
     let mut lowering = ProductStep::begin(
         timings,
         StageMeta::new(
@@ -1758,32 +1810,7 @@ pub(super) fn compile_product_for_extent_target(
         .iter()
         .map(publish_side_table_behavior_exclusion)
         .collect();
-    lowering.next(StageMeta::new(
-        "Product/lower declarations",
-        "PreparedTypedTrees",
-        "DeclarationForms",
-    ));
-    let declaration_user_sources: Vec<source_text::SourceId> = source
-        .parsed
-        .files
-        .selected_files()
-        .filter(|file| is_subject_root_file(file, source.product.subject, false))
-        .map(|file| file.source_id)
-        .collect();
-    let declaration_forms =
-        prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms_for_sources(
-            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
-                syntax: &typed.ast,
-                dense_index: &typed.dense_index,
-                resolved: &typed.resolved,
-                typed: &typed.typed,
-                prepared: &prepared_side_table,
-                entry_specialization,
-            },
-            target,
-            &declaration_user_sources,
-        )
-        .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)?;
+    let declaration_forms = declaration_forms?;
     lowering.next(StageMeta::new(
         "Product/resolve service reach",
         "ServiceBindings",
@@ -2063,52 +2090,58 @@ pub(super) fn compile_product_for_extent_target(
     })?;
     drop(accepted_advisories);
 
-    let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
-        let mut prepared_pub =
-            checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
-                checked.program(),
-                terminal_codec::TerminalPublication::Portable,
-            )?;
-        if !selection_declarations.is_empty() {
-            let mut questions =
-                semantic_vocabulary::source_selections::SelectionQuestions::default();
-            if let Ok(declarations) =
-                arena::IdTable::from_rows(selection_declarations.into_iter().enumerate().map(
-                    |(idx, decl)| {
-                        (
-                            semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)
-                                .expect("nonzero selection declaration id"),
-                            decl,
-                        )
-                    },
-                ))
-            {
-                questions.declarations = declarations;
-                prepared_pub = prepared_pub.with_selection_questions(questions);
+    let publish = |timings: &mut crate::CompileTimings| {
+        timings.record_scope(stages::EMIT_PSI, |timings| {
+            let mut prepared_pub =
+                checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
+                    checked.program(),
+                    terminal_codec::TerminalPublication::Portable,
+                )?;
+            if !selection_declarations.is_empty() {
+                let mut questions =
+                    semantic_vocabulary::source_selections::SelectionQuestions::default();
+                if let Ok(declarations) =
+                    arena::IdTable::from_rows(selection_declarations.into_iter().enumerate().map(
+                        |(idx, decl)| {
+                            (
+                                semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)
+                                    .expect("nonzero selection declaration id"),
+                                decl,
+                            )
+                        },
+                    ))
+                {
+                    questions.declarations = declarations;
+                    prepared_pub = prepared_pub.with_selection_questions(questions);
+                }
             }
-        }
-        let mut produced = prepared_pub.publish(timings)?;
-        for export in &exports {
-            produced = produced.with_exported_machine(
-                export.target.canonical_name(),
-                &export.declaration_path,
-                export.machine,
-            );
-        }
-        if !exported_data.is_empty() {
-            produced = produced.with_exported_data(exported_data);
-        }
-        let sealed = produced.into_portable_publication().map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "cannot seal portable Psi: {error}"
-            ))]
-        })?;
-        Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
-    })?;
+            let mut produced = prepared_pub.publish(timings)?;
+            for export in &exports {
+                produced = produced.with_exported_machine(
+                    export.target.canonical_name(),
+                    &export.declaration_path,
+                    export.machine,
+                );
+            }
+            if !exported_data.is_empty() {
+                produced = produced.with_exported_data(exported_data);
+            }
+            let sealed = produced.into_portable_publication().map_err(|error| {
+                vec![Diagnostic::error(format!(
+                    "cannot seal portable Psi: {error}"
+                ))]
+            })?;
+            Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
+        })
+    };
 
     let publication = ProductStep::begin(
         timings,
-        StageMeta::new("Product/summarize calls", "PublishedPsi", "TerminalSummary"),
+        StageMeta::new(
+            "Product/summarize calls",
+            "CheckedPublication",
+            "TerminalSummary",
+        ),
     );
     let dependency_calls = build_side_table_dependency_calls(
         checked.program().elaboration(),
@@ -2124,6 +2157,63 @@ pub(super) fn compile_product_for_extent_target(
         crate::publication::AcceptedTerminalSummary::new(summary, Arc::clone(&source.parsed.files));
 
     drop(publication);
+
+    let unsafe_services = timings.record_result(
+        StageMeta::new(
+            "Product/collect unsafe services",
+            "TerminalSummary",
+            "UnsafeServices",
+        ),
+        || Ok::<_, std::convert::Infallible>(summary.unsafe_services()),
+    );
+    let Ok(unsafe_services) = unsafe_services;
+    // An executed optimization fixed this program's canonical identity before
+    // publication. Without one, publication itself establishes the identity
+    // that admission reads, so the verdict waits for the caller's request.
+    let admitted_targets: &[&str] = if admission == DependencyAdmission::BesidePublication
+        && checked.program().optimization().is_some()
+    {
+        source.product.calling_targets
+    } else {
+        &[]
+    };
+    let (psi, (settled_admissions, admission_time)) = worker_budget::join(
+        || publish(timings),
+        || {
+            let started = Instant::now();
+            let verdicts: Vec<(String, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
+                Ok(unsafe_services) => {
+                    let inputs = DependencyAdmissionInputs {
+                        summary: &summary,
+                        exports: &exports,
+                        providers: &prepared_product.providers,
+                        lowered_requirements: &lowered_requirements,
+                        reach_policy: &reach_policy,
+                        unsafe_services,
+                        targets: source.product.targets,
+                    };
+                    admitted_targets
+                        .iter()
+                        .map(|&target| (target.to_owned(), inputs.admit(&[target])))
+                        .collect()
+                }
+                // The unsafe-service refusal below ends this compilation.
+                Err(_) => Vec::new(),
+            };
+            (verdicts, started.elapsed())
+        },
+    );
+    if !settled_admissions.is_empty() && timings.is_enabled() {
+        timings.add_completed(
+            StageMeta::new(
+                "Product/admit dependencies",
+                "TerminalSummary",
+                "DependencyVerdicts",
+            ),
+            admission_time.as_micros(),
+        );
+    }
+    let psi = psi?;
     let native_supplies = timings.record_result(stages::CHECK_SELECTIONS, || {
         complete_native_supplies(
             &prepared_product.native_supplies,
@@ -2134,14 +2224,7 @@ pub(super) fn compile_product_for_extent_target(
         )
     })?;
 
-    let unsafe_services = timings.record_result(
-        StageMeta::new(
-            "Product/collect unsafe services",
-            "TerminalSummary",
-            "UnsafeServices",
-        ),
-        || summary.unsafe_services(),
-    )?;
+    let unsafe_services = unsafe_services?;
     stats.record_baseline(started.elapsed());
     Ok(SideTableCompiledProduct {
         test_entries,
@@ -2157,6 +2240,7 @@ pub(super) fn compile_product_for_extent_target(
         psi,
         advisories,
         stats,
+        settled_admissions,
     })
 }
 
