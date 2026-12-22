@@ -199,7 +199,7 @@ pub fn closed_projection_comparison<'a>(
 }
 
 pub(crate) fn value_equality_transport_relation<'a>(
-    context: &PropositionContext,
+    context: &'a PropositionContext,
     premise: &Proposition,
     equalities: impl Iterator<Item = &'a Proposition> + Clone,
     conclusion: &Proposition,
@@ -218,9 +218,17 @@ pub(crate) fn value_equality_transport_relation<'a>(
             "IEEE comparison meaning transport",
         ));
     }
-    let original = crate::check_value_equality_denotation(context, premise, equalities.clone())
+    let checked = crate::CheckedValueEquations::check(context, equalities)
         .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
-    let transported = crate::check_value_equality_denotation(context, conclusion, equalities)
+    let original = if matches!(premise, Proposition::Truth) {
+        Proposition::Truth
+    } else {
+        checked
+            .denotation(premise)
+            .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?
+    };
+    let transported = checked
+        .denotation(conclusion)
         .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
     if original != transported {
         return Err(ProofError::RuleConclusionMismatch(

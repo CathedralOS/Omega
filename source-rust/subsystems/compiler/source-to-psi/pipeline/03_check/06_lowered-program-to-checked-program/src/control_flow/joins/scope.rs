@@ -207,6 +207,54 @@ fn contains_structural_proposition(proposition: &Proposition) -> bool {
     }
 }
 
+pub(super) fn in_scope_indexed(
+    lowered: &TerminalMachine,
+    tables: &MachineTables,
+    dominating_bindings: Option<&Graph>,
+    block: BlockId,
+    entry_reads: &[ValueId],
+    proposition: &Proposition,
+    value_scope_table: &mut Vec<u8>,
+) -> bool {
+    let mut inside = true;
+    let scalar_only = proposition.visit_value_ids(|value| {
+        if !inside {
+            return;
+        }
+        let slot = usize::try_from(value.get() - 1).unwrap_or(usize::MAX);
+        if slot < value_scope_table.len() {
+            let state = value_scope_table[slot];
+            if state != 0 {
+                inside = state == 2;
+                return;
+            }
+        }
+        let ok = entry_reads.contains(&value)
+            || available_value(lowered, tables, dominating_bindings, block, value);
+        if slot != usize::MAX {
+            if slot >= value_scope_table.len() {
+                value_scope_table.resize(slot + 1, 0);
+            }
+            value_scope_table[slot] = if ok { 2 } else { 1 };
+        }
+        inside = ok;
+    });
+    if !inside || scalar_only {
+        return inside;
+    }
+    proposition.visit_scalar_terms(|term| {
+        if !inside {
+            return;
+        }
+        if let semantic_vocabulary::scalar_term_predicate_quint_pattern!(root, ..)
+        | ScalarTerm::StructuralRead { root, .. } = term
+        {
+            inside = available_place(lowered, dominating_bindings, block, *root);
+        }
+    });
+    inside && !contains_structural_proposition(proposition)
+}
+
 pub(super) fn in_scope(
     lowered: &TerminalMachine,
     tables: &MachineTables,
@@ -455,9 +503,7 @@ pub(crate) fn connective(mut parts: Vec<Proposition>, conjunction: bool) -> Prop
         0 => unit,
         1 => flat.pop().unwrap_or(unit),
         _ => {
-            // Arrivals retain this list. Discard storage for projections that
-            // became unit facts or duplicates before publishing its operands.
-            if flat.capacity() > flat.len() {
+            if flat.capacity() > 2 * flat.len() {
                 flat.shrink_to_fit();
             }
             if conjunction {
@@ -695,7 +741,13 @@ pub(super) fn rename(
     proposition: Proposition,
     renaming: &[(ValueId, ValueId)],
 ) -> Result<Proposition, &'static str> {
-    if renaming.is_empty() {
+    if renaming.is_empty()
+        || !proposition.any_value_id(|value| {
+            renaming
+                .iter()
+                .any(|(from, to)| from != to && *from == value)
+        })
+    {
         return Ok(proposition);
     }
     proposition.remapped_value_ids(|value| {

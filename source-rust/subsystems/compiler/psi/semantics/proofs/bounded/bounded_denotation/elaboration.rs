@@ -282,6 +282,7 @@ pub(super) struct Elaboration<'a> {
     pub(super) ambient: usize, // Count of ambient assumptions; local hypotheses start at `index >= ambient`.
     pub(super) context_bindings: Vec<TermHandle>,
     pub(super) expected: TermHandle,
+    pub(super) root_goal_proof_addr: usize,
     pub(super) local_roster: Vec<Proposition>, // Hypotheses pushed by `ImplicationIntroduction` / `DisjunctionElimination`.
     pub(super) local_positions: Vec<u32>, // Binder depth where each local hypothesis was introduced.
     term_table: ElaborationTermTable,
@@ -519,6 +520,7 @@ impl<'p> PartialNode<'p> {
         e: &mut Elaboration<'_>,
         subjects: &[u32],
         budget: &mut Budget,
+        skip_disjunction_ascribe: bool,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let mut ops = ChildEvidence {
             inline: self.inline_evidence,
@@ -526,7 +528,13 @@ impl<'p> PartialNode<'p> {
             inline_len: self.inline_len,
             overflow: self.overflow_evidence.into_iter(),
         };
-        let term = e.finish_regular(self.proof, &mut ops, subjects, budget)?;
+        let term = e.finish_regular(
+            self.proof,
+            &mut ops,
+            subjects,
+            budget,
+            skip_disjunction_ascribe,
+        )?;
         ops.finish();
         Ok(term)
     }
@@ -635,6 +643,7 @@ impl<'a> Elaboration<'a> {
             ambient: assumptions.len(),
             context_bindings: scratch.context_bindings,
             expected: TermHandle::invalid(),
+            root_goal_proof_addr: 0,
             local_roster: scratch.local_roster,
             local_positions: scratch.local_positions,
             term_table: scratch.term_table,
@@ -891,7 +900,7 @@ impl<'a> Elaboration<'a> {
                                         p.rule,
                                         ProofRule::Assumption { index } if index >= self.ambient
                                     );
-                                    let term = node.finish(self, subjects, budget)?;
+                                    let term = node.finish(self, subjects, budget, false)?;
                                     term_table.record_elaborated(
                                         self.scope_id,
                                         ptr,
@@ -933,15 +942,30 @@ impl<'a> Elaboration<'a> {
                                 node.proof.rule,
                                 ProofRule::Assumption { index } if index >= self.ambient
                             );
-                        val = node.finish(self, subjects, budget)?;
+                        let in_checking_position = pending.iter().all(|frame| match frame {
+                            P::Imp(..) => true,
+                            P::Children(parent) => matches!(
+                                parent.proof.rule,
+                                ProofRule::ConjunctionIntroduction(_)
+                                    | ProofRule::DisjunctionIntroduction { .. }
+                            ),
+                            P::Disj(..) | P::DisjDone(..) | P::CaseZero(..) | P::CaseOne(..) => {
+                                false
+                            }
+                        });
+                        let skip_ascribe = in_checking_position
+                            && matches!(node.proof.rule, ProofRule::DisjunctionIntroduction { .. });
+                        val = node.finish(self, subjects, budget, skip_ascribe)?;
                         val_uses_local = uses_local;
-                        term_table.record_elaborated(
-                            self.scope_id,
-                            done_ptr,
-                            self.depth,
-                            val,
-                            uses_local,
-                        );
+                        if !skip_ascribe {
+                            term_table.record_elaborated(
+                                self.scope_id,
+                                done_ptr,
+                                self.depth,
+                                val,
+                                uses_local,
+                            );
+                        }
                     }
                     Some(P::Imp(p, body, dom, sc)) => {
                         sc.close_hypothesis(self);
@@ -976,7 +1000,13 @@ impl<'a> Elaboration<'a> {
                                 ProofError::DisjunctionArityMismatch
                             ));
                         }
-                        let conclusion = self.denotation.denote(&p.conclusion)?;
+                        let conclusion = if self.scope_id == 0
+                            && (p as *const ProofNode as usize) == self.root_goal_proof_addr
+                        {
+                            self.expected
+                        } else {
+                            self.denotation.denote(&p.conclusion)?
+                        };
                         pending.push(P::DisjDone(p, branches));
                         cur = W::Case(Case {
                             disjuncts: ds,
@@ -1073,6 +1103,7 @@ impl<'a> Elaboration<'a> {
         ops: &mut ChildEvidence<'_>,
         subjects: &[u32],
         budget: &mut Budget,
+        skip_disjunction_ascribe: bool,
     ) -> Result<TermHandle, BoundedDenotationError> {
         match &proof.rule {
             ProofRule::StructuralCaseExhaustion => {
@@ -1364,11 +1395,20 @@ impl<'a> Elaboration<'a> {
                 self.rules
                     .insert(AcceptedProofRule::DisjunctionIntroduction);
                 let pair = self.disjunction_intro(ds.len(), *index, ev);
+                if skip_disjunction_ascribe {
+                    return Ok(pair);
+                }
                 // The kernel infers an unannotated pair's type as a plain product, which
                 // loses the tag-indexed family of a disjunction. Where the introduction is
                 // inferred, as inside an implication proof applied on the spot, that product
                 // differs from the denoted disjunction, so the pair is ascribed its type.
-                let ty = self.denotation.denote(&proof.conclusion)?;
+                let ty = if self.scope_id == 0
+                    && (proof as *const ProofNode as usize) == self.root_goal_proof_addr
+                {
+                    self.expected
+                } else {
+                    self.denotation.denote(&proof.conclusion)?
+                };
                 Ok(self.denotation.ascribe(ty, pair))
             }
             ProofRule::ImplicationElimination {
@@ -1496,13 +1536,15 @@ impl<'a> Elaboration<'a> {
                 } else {
                     &overflow_eqs
                 };
-                equality_rules::value_equality_transport_relation(
-                    self.context,
-                    &premise.conclusion,
-                    equalities.iter().map(|e| &e.conclusion),
-                    &proof.conclusion,
-                )
-                .map_err(BoundedDenotationError::ProofEvidence)?;
+                if !self.prevalidated {
+                    equality_rules::value_equality_transport_relation(
+                        self.context,
+                        &premise.conclusion,
+                        equalities.iter().map(|e| &e.conclusion),
+                        &proof.conclusion,
+                    )
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
+                }
                 let evidence = self
                     .denotation
                     .compositional_transport(

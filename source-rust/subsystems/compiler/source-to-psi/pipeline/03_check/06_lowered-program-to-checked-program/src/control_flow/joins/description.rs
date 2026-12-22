@@ -13,7 +13,9 @@ use terminal_check_tables::{
 };
 use terminal_psi::TerminalMachine;
 
-use super::scope::{available_value, connective, in_scope, project, rename, rename_if_changed};
+use super::scope::{
+    available_value, connective, in_scope, in_scope_indexed, project, rename, rename_if_changed,
+};
 use crate::graph::Graph;
 use crate::refusal;
 
@@ -817,6 +819,18 @@ pub(super) fn describe(
     )],
                         parts: &mut Vec<Proposition>|
      -> Checked<()> {
+        let mut value_scope_table = Vec::new();
+        let mut in_scope_fast = |proposition: &Proposition| {
+            in_scope_indexed(
+                lowered,
+                tables,
+                dominating_bindings,
+                join.id,
+                entry_reads,
+                proposition,
+                &mut value_scope_table,
+            )
+        };
         for &(justification, proposition, path, inputs, _) in rows {
             // A dominating fact about an argument is not yet a fact about the
             // destination's fresh parameter. Carry its exact renaming even when
@@ -828,7 +842,7 @@ pub(super) fn describe(
             if let Some(stated) =
                 rename_if_changed(proposition, inputs, &renaming).map_err(rename_error)?
             {
-                if in_scope(&stated) {
+                if in_scope_fast(&stated) {
                     parts.push(stated);
                     renamed_pushed = true;
                 } else {
@@ -861,7 +875,7 @@ pub(super) fn describe(
                         {
                             let denotation = rename(denotation, &renaming).map_err(rename_error)?;
                             parts.push(project(denotation, &mut |atom| {
-                                in_scope(&atom).then_some(atom)
+                                in_scope_fast(&atom).then_some(atom)
                             }));
                         }
                     }
@@ -874,7 +888,7 @@ pub(super) fn describe(
             if renamed_pushed {
                 continue;
             }
-            if renamed_out_of_scope.is_none() && in_scope(proposition) {
+            if renamed_out_of_scope.is_none() && in_scope_fast(proposition) {
                 parts.push(proposition.clone());
                 continue;
             }
@@ -892,7 +906,7 @@ pub(super) fn describe(
                 None => rename(proposition.clone(), &renaming).map_err(rename_error)?,
             };
             parts.push(project(denotation, &mut |atom| {
-                in_scope(&atom).then_some(atom)
+                in_scope_fast(&atom).then_some(atom)
             }));
         }
 

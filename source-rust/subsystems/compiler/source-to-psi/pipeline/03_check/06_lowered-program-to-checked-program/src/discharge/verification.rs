@@ -847,6 +847,38 @@ pub(super) fn verify_compacted(
     Ok((evidence, assumptions, hypotheses.axioms))
 }
 
+pub(super) fn verify_compacted_only(
+    context: &PropositionContext,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    mut hypotheses: Hypotheses<&Proposition>,
+    mut proof_evidence: ProofEvidenceEnvelope,
+) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+    compact_for_verification(&mut hypotheses, &mut proof_evidence);
+    let assumptions: Vec<_> = hypotheses.assumptions.iter().copied().cloned().collect();
+    artifacts::compile_timings::counters::record_kernel_verification();
+    #[cfg(feature = "publication-profile")]
+    let _sample =
+        crate::reports::profile::VERIFY.start(assumptions.len() + hypotheses.axioms.len());
+    proof_admission::verify_proof_evidence_borrowed(
+        context,
+        goal,
+        &assumptions,
+        &hypotheses.axioms_for(goal),
+        proof_evidence.as_ref(),
+    )
+    .map_err(|error| {
+        unproved(
+            id,
+            obligation,
+            UnprovedCause::KernelRefused,
+            format!("kernel {error}"),
+        )
+    })?;
+    Ok((assumptions, hypotheses.axioms))
+}
+
 /// The kernel checks the exact goal and independent premises before this
 /// proof evidence can justify a declaration or an executable obligation.
 pub(crate) fn verify_proof_evidence(
@@ -861,16 +893,12 @@ pub(crate) fn verify_proof_evidence(
     artifacts::compile_timings::counters::record_kernel_verification();
     #[cfg(feature = "publication-profile")]
     let _sample = crate::reports::profile::VERIFY.start(assumptions.len() + axioms.len());
-    verify_obligation(
+    let route = proof_admission::verify_proof_evidence_borrowed(
         context,
-        &Obligation {
-            id: obligation,
-            proposition: goal.clone(),
-            class: ObligationClass::Derivable,
-        },
+        goal,
         assumptions,
         axioms,
-        EvidenceRoute::ProofEvidenceDerived(proof_evidence.as_ref()),
+        proof_evidence.as_ref(),
     )
     .map_err(|error| {
         unproved(
@@ -879,6 +907,11 @@ pub(crate) fn verify_proof_evidence(
             UnprovedCause::KernelRefused,
             format!("kernel {error}"),
         )
+    })?;
+    Ok(AcceptedFact {
+        obligation,
+        proposition: goal.clone(),
+        route,
     })
 }
 

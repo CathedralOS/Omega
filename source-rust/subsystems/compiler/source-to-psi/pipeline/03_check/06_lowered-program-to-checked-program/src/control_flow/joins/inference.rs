@@ -170,7 +170,11 @@ fn infer<'a>(
                         })
                     }));
             if needs_rebuild {
-                cached_knowledge = Some(crate::KnowledgeIndex::new(graph, tables)?);
+                cached_knowledge = Some(crate::KnowledgeIndex::rebuild_reusing(
+                    cached_knowledge.take(),
+                    graph,
+                    tables,
+                )?);
                 dirty_blocks.clear();
             }
         }

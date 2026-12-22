@@ -427,7 +427,7 @@ pub fn accept_proof_evidence_over_data(
         .validate(goal)
         .map_err(ProofError::MalformedProposition)?;
     let mut acceptance = AcceptanceBuilder::default();
-    check_node(context, &[], &[], &[], proof, &mut acceptance)?;
+    check_node(context, &[], &[], &[], proof, false, &mut acceptance)?;
     if &proof.conclusion != goal {
         return Err(ProofError::ProofEvidenceConclusionMismatch(
             crate::StatementMismatch::between(goal, &proof.conclusion),
@@ -452,11 +452,29 @@ pub fn accept_proof_evidence_with_machine_parameters(
     machine_parameter_values: &[ValueId],
     proof: &ProofNode,
 ) -> Result<ProofEvidenceAcceptance, ProofError> {
-    #[cfg(test)]
-    crate::bounded_observations::record_admission();
     context
         .validate(goal)
         .map_err(ProofError::MalformedProposition)?;
+    accept_proof_evidence_validated(
+        context,
+        goal,
+        assumptions,
+        semantic_axioms,
+        machine_parameter_values,
+        proof,
+    )
+}
+
+pub(crate) fn accept_proof_evidence_validated(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    machine_parameter_values: &[ValueId],
+    proof: &ProofNode,
+) -> Result<ProofEvidenceAcceptance, ProofError> {
+    #[cfg(test)]
+    crate::bounded_observations::record_admission();
     for assumption in assumptions {
         context
             .validate(assumption)
@@ -467,6 +485,7 @@ pub fn accept_proof_evidence_with_machine_parameters(
             .validate(axiom)
             .map_err(ProofError::MalformedProposition)?;
     }
+    let root_matches_goal = &proof.conclusion == goal;
     let mut acceptance = AcceptanceBuilder {
         ambient_assumption_count: assumptions.len(),
         ..AcceptanceBuilder::default()
@@ -477,9 +496,10 @@ pub fn accept_proof_evidence_with_machine_parameters(
         semantic_axioms,
         machine_parameter_values,
         proof,
+        root_matches_goal,
         &mut acceptance,
     )?;
-    if &proof.conclusion != goal {
+    if !root_matches_goal {
         return Err(ProofError::ProofEvidenceConclusionMismatch(
             crate::StatementMismatch::between(goal, &proof.conclusion),
         ));
