@@ -203,7 +203,7 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
     )
         crashes? Trap {
         check(|syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete);
-        check(page.tokens.token_len > 0 && page.roots.count == 3 && page.roots.import_count == 1);
+        check(page.tokens.token_len > 0 && page.roots.count == 4 && page.roots.import_count == 1);
         check(page.roots.tables.expressions.count > 1);
     }
 

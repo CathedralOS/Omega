@@ -383,16 +383,29 @@ machine binding_pages(
     roots: @|parser|::ParsedRootItems,
     primary: u64,
     pages: @|build|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
     parameters: @mutable [|product|::Parameters],
     output: @mutable [|imported|::Page],
     i: u64
 ) -> bool8
     requires i <= imports.count {
-    let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
-    let additional_bindings: @[|resolver|::ResolvedPage] = @page_slabs.additional_bindings[..];
-    mutable restored: |syntax|::ParsedText;
-    binding_pages_loop(@mutable restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, i)
+    transition {
+        i == imports.count -> true,
+        page_slabs.scratch.length == 0 -> false,
+        _ ->
+            binding_pages_loop(
+                @mutable page_slabs.scratch[0].parsed,
+                imports,
+                roots,
+                primary,
+                pages,
+                @page_slabs.additional[..],
+                @page_slabs.additional_bindings[..],
+                parameters,
+                output,
+                i
+            )
+    }
 }
 
 machine binding_pages_loop(
@@ -453,7 +466,7 @@ public machine select_entry(
     inputs: @|build|::Workspace,
     roots: @|parser|::ParsedRootItems,
     pages: @|build|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
     target: u8,
     workspace: @mutable Workspace
 ) -> Preparation
@@ -467,10 +480,10 @@ public machine select_entry(
     let start: u64 = member.source.start;
     let length: u64 = member.source.len;
     let used: u64 = workspace.files.used;
-    let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
     transition {
         used > workspace.pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
-        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(additional) -> Preparation::InvalidSources,
+        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(@page_slabs.additional[..]) ->
+            Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
         !binding_pages(@workspace.imports, roots, workspace.primary, pages, page_slabs, @mutable parameters[..], @mutable rows[..], 0) ->
             Preparation::InvalidImport,

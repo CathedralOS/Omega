@@ -610,7 +610,7 @@ machine retry_check_product<'stage, 'library>(
                             )
                         },
                         false -> {
-                            let outcome: SourceCheck = check_lowered_product(loaded, source, logical_path, inputs, @scaled, workspace);
+                            let outcome: SourceCheck = check_lowered_product(loaded, source, logical_path, inputs, @mutable scaled, workspace);
                             |page_slabs|::release(move owned_pages);
                             outcome
                         }
@@ -934,7 +934,7 @@ machine check_lowered_product(
     source: @[u8],
     logical_path: @[u8],
     inputs: @|build_sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    slabs: @mutable |page_slabs|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
     reaches |process|::StandardError + |vm|::OsPageMemory
@@ -1067,14 +1067,15 @@ machine unused_imports(
 
 machine warn_pages(
     inputs: @|build_sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    slabs: @mutable |page_slabs|::PageSlabs,
     index: u64
 )
     requires index <= inputs.files.length
     reaches |process|::StandardError {
-    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
-    mutable restored: |syntax|::ParsedText;
-    warn_pages_loop(@mutable restored, inputs, additional, index)
+    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length && slabs.scratch.length != 0 {
+        false -> {},
+        true -> warn_pages_loop(@mutable slabs.scratch[0].parsed, inputs, @slabs.additional[..], index)
+    }
 }
 
 machine warn_pages_loop(
@@ -5350,7 +5351,7 @@ machine finish_bound_member(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5377,7 +5378,7 @@ machine check_bound_member_in_scratch(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5412,7 +5413,7 @@ machine check_bound_member(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5599,7 +5600,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                                 roots,
                                 retained_children,
                                 pages,
-                                @scaled,
+                                @mutable scaled,
                                 path,
                                 body,
                                 used,
@@ -5607,7 +5608,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                             );
                             let outcome: |bound|::Preparation = match prepared in |bound|::Preparation::Ready {
                                 false -> prepared,
-                                true -> |bound|::select_entry(inputs, roots, pages, @scaled, target, product)
+                                true -> |bound|::select_entry(inputs, roots, pages, @mutable scaled, target, product)
                             };
                             |page_slabs|::release(move owned_pages);
                             outcome
