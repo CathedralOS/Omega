@@ -2,6 +2,7 @@ use codec_test.omg as fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
 use publication/contract_checks.omg;
+use publication/machine_graph.omg;
 use publication/machine_signatures.omg;
 use publication/recursive_calls.omg;
 
@@ -125,4 +126,53 @@ public machine test_recursive_calls_scope_prefix_reset(
     require_condition(|recursive_calls|::record(@mutable buffers.input.recursion, 1u64, 3u64, 0u64, 1u64));
     require_condition(buffers.input.recursion.dirty_component_limit == 1u64 && buffers.input.recursion.dirty_member_limit == 3u64);
     |recursive_calls|::reset(@mutable buffers.input.recursion);
+}
+
+public machine test_publication_id_fast_paths_and_fallback(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies PublicationScratchReuseTests::run
+    crashes? Trap {
+    |canon|::reset_publish_input(@mutable buffers.input);
+
+    // Sequential 1-based IDs hit the O(1) direct-index fast path; non-sequential IDs fall back cleanly.
+    buffers.input.structural_types[0].id = 1u64;
+    buffers.input.structural_types[1].id = 2u64;
+    buffers.input.structural_types[2].id = 9u64;
+    buffers.input.structural_type_count = 3u64;
+    require_condition(|machine_graph|::find_structural_type_slot_top(@buffers.input, 1u64, 0u64) == 0u64);
+    require_condition(|machine_graph|::find_structural_type_slot_top(@buffers.input, 2u64, 0u64) == 1u64);
+    require_condition(|machine_graph|::find_structural_type_slot_top(@buffers.input, 9u64, 0u64) == 2u64);
+    require_condition(|machine_graph|::find_structural_type_slot_top(@buffers.input, 7u64, 0u64) == 3u64);
+    require_condition(|machine_graph|::find_structural_type_slot_top(@buffers.input, 0u64, 0u64) == 3u64);
+
+    buffers.input.structural_cases[0].id = 1u64;
+    buffers.input.structural_cases[1].id = 5u64;
+    buffers.input.structural_case_count = 2u64;
+    require_condition(|machine_graph|::find_structural_case_slot_top(@buffers.input, 1u64, 0u64) == 0u64);
+    require_condition(|machine_graph|::find_structural_case_slot_top(@buffers.input, 5u64, 0u64) == 1u64);
+    require_condition(|machine_graph|::find_structural_case_slot_top(@buffers.input, 3u64, 0u64) == 2u64);
+
+    buffers.input.boundary_machines[0].id = 1u64;
+    buffers.input.boundary_machines[1].id = 4u64;
+    buffers.input.boundary_machine_count = 2u64;
+    require_condition(|machine_graph|::find_boundary_by_id_top(@buffers.input, 1u64, 0u64) == 0u64);
+    require_condition(|machine_graph|::find_boundary_by_id_top(@buffers.input, 4u64, 0u64) == 1u64);
+    require_condition(|machine_graph|::find_boundary_by_id_top(@buffers.input, 2u64, 0u64) == 2u64);
+
+    buffers.input.blocks.rows[0].id = 1u64;
+    buffers.input.blocks.rows[1].id = 2u64;
+    buffers.input.blocks.rows[2].id = 10u64;
+    buffers.input.blocks.count = 3u64;
+    require_condition(|machine_graph|::find_machine_block_by_id_top(@buffers.input, 0u64, 3u64, 2u64, 0u64) == 1u64);
+    require_condition(|machine_graph|::find_machine_block_by_id_top(@buffers.input, 0u64, 3u64, 10u64, 0u64) == 2u64);
+    require_condition(|machine_graph|::find_machine_block_by_id_top(@buffers.input, 0u64, 3u64, 8u64, 0u64) == 3u64);
+
+    buffers.input.machines[0].id = 1u64;
+    buffers.input.machines[1].id = 2u64;
+    buffers.input.machines[2].id = 12u64;
+    buffers.input.machine_count = 3u64;
+    require_condition(|contract_checks|::find_machine_index_by_id(@buffers.input, 2u64, 0u64) == 1u64);
+    require_condition(|contract_checks|::find_machine_index_by_id(@buffers.input, 12u64, 0u64) == 2u64);
+    require_condition(|contract_checks|::find_machine_index_by_id(@buffers.input, 99u64, 0u64) == |canon|::CANONICAL_MAX_MACHINES);
 }
