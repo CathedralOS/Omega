@@ -1034,7 +1034,7 @@ machine OmegaScalarCompiler::retain_construction_data_fields(@mutable self, sour
         transition true { true -> cases(row.first_case, row.first_case + row.case_count) }
     }
     machine field(index: i32, limit: i32) {
-        self.retain_construction_field(source, index, self.parser.data_fields[index].type_reference);
+        self.retain_record_field(source, index, self.parser.data_fields[index]);
         transition true { true -> fields(index + 1, limit) }
     }
     machine cases(case_idx: i32, case_limit: i32) {
@@ -1066,7 +1066,7 @@ machine OmegaScalarCompiler::retain_construction_field_types(@mutable self, sour
         }
     }
     machine field(index: i32, limit: i32) {
-        self.retain_construction_field(source, index, self.parser.data_fields[index].type_reference);
+        self.retain_record_field(source, index, self.parser.data_fields[index]);
         transition true { true -> fields(index + 1, limit) }
     }
     machine payloads(index: i32, limit: i32) {
@@ -1117,6 +1117,16 @@ machine OmegaScalarCompiler::retain_array_shape(@mutable self, source: @[u8], sl
     self.construction.arrays[slot].element = self.scoped_array_element_kind(source, array);
     self.construction.arrays[slot].count = self.array_count(source, array);
     return 16384 + slot;
+}
+
+// Declaration demand follows erased witnesses, but retaining their type
+// as storage would turn a nominal tag into a qualified runtime loan.
+machine OmegaScalarCompiler::retain_record_field(@mutable self, source: @[u8], slot: i32, field: OmegaDataFieldSyntax) {
+    transition field.is_erased {
+        1 -> erased()
+        _ -> self.retain_construction_field(source, slot, field.type_reference)
+    }
+    machine erased() { self.field_types[slot] = 0; }
 }
 
 machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[u8], slot: i32, index: i32) {

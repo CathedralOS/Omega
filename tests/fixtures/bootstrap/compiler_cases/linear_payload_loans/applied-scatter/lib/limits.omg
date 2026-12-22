@@ -6,7 +6,8 @@ data Count<length: u64> [erased] {}
 
 public data Permission {}
 public data Proof [linear, erased] {}
-public data Ticket [linear] { seal [erased]: Proof; }
+public domain Proof::Issued access Issuer;
+public data Ticket [linear] { seal [erased]: Proof in Proof::Issued; }
 
 public data Outcome {
     case Ready(mapping: |grant|::Grant<Permission, Permission, Permission, Ticket>);

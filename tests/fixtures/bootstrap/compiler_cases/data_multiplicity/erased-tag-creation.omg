@@ -1,0 +1,7 @@
+public data Token [linear, erased] {}
+public domain Token::Issued access Issuer;
+
+machine main() -> u8 {
+    let token: Token in Token::Issued = Token {} as +Issued;
+    42
+}
