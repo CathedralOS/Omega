@@ -153,7 +153,13 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                                 || !supply.scalar_parameters.is_empty()
                                 || storage.structural_type != plan.storage.carrier
                                 || storage.access != StructuralAccess::SharedBorrow
-                                || !storage.qualifications.contains(&plan.storage.granted)
+                                || !crate::references::resident_references::backing_has_granted_domain(
+                                    module,
+                                    plan.storage.carrier,
+                                    plan.storage.granted,
+                                    &storage.qualifications,
+                                    &storage.projected_qualifications,
+                                )
                                 || !matches!(&supply.result, BoundaryMachineResult::Structural(result)
                                 if result.structural_type == *profile_type)
                             {
@@ -665,7 +671,16 @@ fn validate_storage_with(
             Some(terminal_psi::StructuralPathSegment::Field(backing.identity))
         }
     };
-    let mut domains = [(storage.granted, storage.carrier); 3];
+    let region_field = (plan.operation == TerminalAccessLifecycleOperation::View)
+        .then(|| {
+            crate::references::resident_references::backing_range_region_field(
+                module,
+                storage.carrier,
+            )
+        })
+        .flatten();
+    let granted_carrier = region_field.map_or(storage.carrier, |(_, region_type)| region_type);
+    let mut domains = [(storage.granted, granted_carrier); 3];
     let mut domain_count = 1usize;
     let content = match plan.operation {
         TerminalAccessLifecycleOperation::View => {
@@ -721,15 +736,23 @@ fn validate_storage_with(
     } else {
         storage.carrier
     };
-    let backing_path = if extracting {
-        backing_segment.as_slice()
-    } else {
-        &[]
-    };
+    let mut backing_path_segments = [const {
+        terminal_psi::StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex::ABSENT)
+    }; 2];
+    let mut backing_path_len = 0usize;
+    if extracting && let Some(segment) = backing_segment {
+        backing_path_segments[backing_path_len] = segment;
+        backing_path_len += 1;
+    }
+    if let Some((region_identity, _)) = region_field {
+        backing_path_segments[backing_path_len] =
+            terminal_psi::StructuralPathSegment::Field(region_identity);
+        backing_path_len += 1;
+    }
     let (backing_qualifications, _) = terminal_psi::StructuralPathQualification::select(
         &parameter.qualifications,
         &parameter.projected_qualifications,
-        backing_path,
+        &backing_path_segments[..backing_path_len],
     );
     if parameter.structural_type != input_carrier
         || parameter.multiplicity != input_multiplicity

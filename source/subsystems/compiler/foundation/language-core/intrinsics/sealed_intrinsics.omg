@@ -327,8 +327,8 @@ public machine sealed_intrinsic_classify_bundled(
                 bytes_eq(declaration, "view_resident_mut") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "initialize_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_INITIALIZE, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "extract_resident") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_MOVE_OUT, PLACEMENT_CONTENT_RESIDENT),
-                bytes_eq(declaration, "view_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
-                bytes_eq(declaration, "view_mut_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "view_backing_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
+                bytes_eq(declaration, "view_backing_mut_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 _ -> none_si()
             }
         },

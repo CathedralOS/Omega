@@ -1079,13 +1079,13 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "memory/access.omg",
-        "view_from_profile",
+        "view_backing_from_profile",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
     ),
     row(
         "memory/access.omg",
-        "view_mut_from_profile",
+        "view_backing_mut_from_profile",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
     ),

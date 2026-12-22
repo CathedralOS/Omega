@@ -29,22 +29,14 @@ public data Extent [linear] {
 // independently of `Granted`. Only the listed provider and lifecycle machines
 // can establish them for a range; they do not themselves supply memory
 // backing or `Stable` access permissions.
-public domain Extent::Vacant access |layout|::IssuedByAny<9, [
+public domain Extent::Vacant access |layout|::IssuedByAny<5, [
     |reflect|::callable(VacantContentTransfer::transfer),
-    |reflect|::callable(|layout|::AccessLifecycle::move_out),
-    |reflect|::callable(|access|::extract_resident),
-    |reflect|::callable(|run|::Run::extract_from_profile),
     |reflect|::callable(|run|::retire_empty),
-    |reflect|::callable(|run|::Run::relocate_from_profiles),
     |reflect|::callable(|run|::Run::retire_byte_run),
     |reflect|::callable(|run|::Run::retire_plain),
     |reflect|::callable(OsPageExtentProvider::grant)
 ]>;
-public domain<P, T> Extent::Resident<P, T> access |layout|::IssuedByAny<3, [
-    |reflect|::callable(ResidentContentTransfer::transfer),
-    |reflect|::callable(|layout|::AccessLifecycle::initialize),
-    |reflect|::callable(|access|::initialize_from_profile)
-]>;
+public domain<P, T> Extent::Resident<P, T> access |layout|::IssuedBy<|reflect|::callable(ResidentContentTransfer::transfer)>;
 
 // Marks an existing `Granted` range as `Vacant` once a provider proves it
 // holds no live value. Does not zero memory or return the range to an

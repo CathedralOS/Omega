@@ -1214,8 +1214,14 @@ impl<'a> Permissions<'_, 'a> {
         }
         let param0 = boundary.structural_parameters.first()?;
         let ty = self.analysis.type_index().find(param0.structural_type)?;
-        (self.module.identities.text(ty.declaration_identity) == Some("toolchain::Extent"))
-            .then_some(param0.access)
+        let ident = self.module.identities.text(ty.declaration_identity);
+        (matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
+            || crate::references::resident_references::backing_range_region_field(
+                self.module,
+                param0.structural_type,
+            )
+            .is_some())
+        .then_some(param0.access)
     }
 
     fn borrowed_provider_access(

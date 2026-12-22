@@ -109,8 +109,33 @@ fn parameter_has_root_qualification(
             .any(|qualification| qualification.path.is_empty() && qualification.domain == domain)
 }
 
+fn parameter_has_backing_grant(
+    module: &TerminalModule,
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    carrier: semantic_vocabulary::StructuralTypeId,
+    granted: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    if let Some((region_identity, _)) =
+        terminal_semantics::backing_range_region_field(module, carrier)
+    {
+        let region_path = [terminal_psi::StructuralPathSegment::Field(region_identity)];
+        let (projected, _) = terminal_psi::StructuralPathQualification::select(
+            &parameter.qualifications,
+            &parameter.projected_qualifications,
+            &region_path,
+        );
+        projected.contains(&granted)
+            || parameter
+                .additional_input_qualifications
+                .iter()
+                .any(|q| q.path.as_slice() == region_path.as_slice() && q.domain == granted)
+    } else {
+        parameter_has_root_qualification(parameter, granted)
+    }
+}
+
 /// Resolve a function-pointer field through a placed `AccessView` carrier
-/// (`|access|::view_extent`), verifying that the semantic schema owns the exact
+/// (`|access|::view_backing`), verifying that the semantic schema owns the exact
 /// live non-atomic `address` field, that the access policy permits reading it,
 /// and that its physical offset and pointer width match the target layout.
 fn resolve_access_view_function_field(
@@ -1193,7 +1218,7 @@ fn admits_view_extent_wrapper_machine(
             {
                 return false;
             }
-            if !parameter_has_root_qualification(parameter, granted) {
+            if !parameter_has_backing_grant(module, parameter, extent_carrier, granted) {
                 return false;
             }
             let has_admitted_extent = parameter
@@ -1555,7 +1580,7 @@ fn admits_view_extent_plan(
     {
         return false;
     }
-    if !parameter_has_root_qualification(storage, plan.storage.granted) {
+    if !parameter_has_backing_grant(module, storage, plan.storage.carrier, plan.storage.granted) {
         return false;
     }
     storage

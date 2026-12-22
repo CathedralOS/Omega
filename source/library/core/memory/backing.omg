@@ -63,3 +63,12 @@ public boundary trait VirtualMapping<Role, SourceSpace, DestSpace, Access, Fill,
         crashes? Trap
         crashes? Abort;
 }
+
+// Generic backed-storage range carrier for `|access|::view_backing` and
+// `ResourceProfileSupply<Role>` queries (`foreign_storage.md`). Pairs runtime
+// `(base, length)` with a zero-byte erased linear `Region in Region::Backed`.
+public data BackedRange [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed;
+}

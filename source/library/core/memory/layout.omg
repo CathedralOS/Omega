@@ -1,6 +1,6 @@
 use memory/access.omg;
+use memory/backing.omg;
 use types/reflect.omg;
-use memory/extent.omg;
 use types/option.omg;
 
 // Layout policies (wiki/spec/layouts/plans.md).
@@ -428,16 +428,16 @@ public data ResourceProfile
     region_count: u64;
 }
 
-// Provider trait that reports what access modes a granted `Extent` supports.
+// Provider trait that reports what access modes a backed range supports.
 // Returning a `ResourceProfile` does not by itself authorize placement: the
-// compiler ties the completed call and its full result to the exact granted
+// compiler ties the completed call and its full result to the exact backed
 // range. Copying or modifying a profile, or calling a provider directly, adds
 // no authority, and this trait guarantees neither vacancy nor initialized
 // data. `Role` is a static type tag that selects between multiple backing
 // policies in the same build; naming it grants no access.
 public boundary trait ResourceProfileSupply<Role> {
     machine profile(
-        storage: @|extent|::Extent in |extent|::Extent::Granted
+        storage: @|backing|::BackedRange
     ) -> ResourceProfile
         reaches none;
 }
@@ -456,8 +456,9 @@ public data AccessReturn<Source, Custody> {
 // releases its borrow without moving storage.
 public data AccessBorrowReturn {}
 
-// Recoverable runtime mismatch when initializing storage. Invalid static
-// annotations, hardware faults, and missing ownership are not reported here.
+// Recoverable runtime mismatch when initializing or viewing storage. Invalid
+// static annotations, hardware faults, and missing ownership are not reported
+// here.
 public data AccessInitializationFailure {
     case RangeTooSmall(required: u64, available: u64);
     case Misaligned(modulus: u64, residue: u64);
@@ -468,48 +469,6 @@ public data AccessInitializationFailure {
 // storage with the extracted value.
 public data AccessExtraction<Storage, Value> {
     case Moved(storage: Storage, value: Value);
-}
-
-// Runtime initialization and extraction for typed storage in an `Extent`. The
-// implementation must bind the operation to the storage's backing profile and
-// finish all writes or moves before returning the result. Calling a concrete
-// implementation directly does not bypass `Extent`'s protected issuance rules.
-public boundary trait AccessLifecycle<P, T> {
-    machine initialize(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-        value: T
-    ) -> AccessOutcome<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>, AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>, AccessInitializationFailure>
-        reaches none;
-
-    machine move_out(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>
-    ) -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
-        reaches none;
-}
-
-// Default `AccessLifecycle` implementation backed by `LayoutStorage<T, Layout>`
-// and a `ResourceProfileSupply<Role>` provider. It queries the provider for
-// the storage's profile and passes that result by borrow to the internal
-// initialization and extraction helpers, which verify that the profile came
-// from the completed `ResourceProfileSupply::profile` call on this exact
-// extent (passing by value would copy the data and drop that link).
-public NativeAccess<P, T, Storage, Role> satisfies AccessLifecycle<P, T> {
-    machine initialize(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-        value: T
-    ) -> AccessOutcome<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>, AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>, AccessInitializationFailure> {
-        let profile: ResourceProfile = ResourceProfileSupply::<Role>::profile(@storage as @|extent|::Extent in |extent|::Extent::Granted);
-        |access|::initialize_from_profile::<P, T, Storage, Role>(storage, value, @profile)
-    }
-
-    machine move_out(
-        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>
-    ) -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T> {
-        // `Resident` tracks the value and backing, not full byte-read
-        // permission, so re-query the backing profile before decoding.
-        let profile: ResourceProfile = ResourceProfileSupply::<Role>::profile(@storage as @|extent|::Extent in |extent|::Extent::Granted);
-        |access|::extract_resident::<P, T, Storage, Role>(storage, @profile)
-    }
 }
 
 // Associates a caller-defined custody record `C` with the non-runtime fields

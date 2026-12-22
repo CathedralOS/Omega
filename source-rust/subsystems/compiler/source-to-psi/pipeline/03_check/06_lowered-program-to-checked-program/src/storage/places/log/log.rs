@@ -1692,7 +1692,7 @@ impl<'a> Storage<'a> {
                 continue;
             }
             let ident = self.module.identities.text(decl.declaration_identity);
-            return ident == Some("toolchain::Extent")
+            return matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
                 || (allow_run && ident == Some("toolchain::Run"));
         }
         false

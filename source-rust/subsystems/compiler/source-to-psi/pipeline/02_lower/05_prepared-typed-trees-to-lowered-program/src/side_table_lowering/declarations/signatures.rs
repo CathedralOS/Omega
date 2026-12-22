@@ -384,7 +384,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
         }
         "extract_resident" => Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut),
-        "view_from_profile" | "view_mut_from_profile" => {
+        "view_backing_from_profile" | "view_backing_mut_from_profile" => {
             Some(terminal_psi::TerminalAccessLifecycleOperation::View)
         }
         _ => None,

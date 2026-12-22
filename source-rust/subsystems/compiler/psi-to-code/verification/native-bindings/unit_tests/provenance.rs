@@ -1146,6 +1146,8 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         },
     ));
 
+    let region_type_name = identities.intern("core::Region");
+    let region_field_name = identities.intern("core::BackedRange::region");
     let mut module = TerminalModule::declarations();
     module.identities = identities.build();
     module.types.structural_types = vec![
@@ -1733,5 +1735,142 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     assert!(
         ro_err.contains("not readable through the borrowed access view"),
         "unexpected non-readable AccessView field error: {ro_err}"
+    );
+
+    // Positive + negative twins for Region-backed `BackedRange` carriers whose
+    // linear custody is held by an erased zero-byte `Region` field carrying
+    // `Region::Backed` in `projected_qualifications`.
+    let mut backed_module = module.clone();
+    let region_type_id = StructuralTypeId::new(100).unwrap();
+    let region_field_id = StructuralFieldId::new(100).unwrap();
+    backed_module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            declaration_identity: region_type_name,
+            quotient_carrier: None,
+            id: region_type_id,
+            identity: region_type_name,
+            owns_linear_claim: true,
+            multiplicity: StructuralMultiplicity::Linear,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: extent_base_name,
+                        inline_carrier: None,
+                        id: StructuralFieldId::new(101).unwrap(),
+                        identity: extent_base_name,
+                        relevance: terminal_psi::BindingRelevance::Erased,
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                            IntegerType::address(64).unwrap(),
+                        )),
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: extent_len_name,
+                        inline_carrier: None,
+                        id: StructuralFieldId::new(102).unwrap(),
+                        identity: extent_len_name,
+                        relevance: terminal_psi::BindingRelevance::Erased,
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                            IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                                .unwrap(),
+                        )),
+                        storage: None,
+                    },
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        });
+    let backed_carrier = backed_module
+        .types
+        .structural_types
+        .iter_mut()
+        .find(|record| record.id == extent_id)
+        .unwrap();
+    backed_carrier.owns_linear_claim = false;
+    if let StructuralTypeShape::Record { fields, .. } = &mut backed_carrier.shape {
+        fields.push(StructuralFieldDeclaration {
+            declaration_identity: region_field_name,
+            inline_carrier: None,
+            id: region_field_id,
+            identity: region_field_name,
+            relevance: terminal_psi::BindingRelevance::Erased,
+            field_type: StructuralFieldType::Structural(region_type_id),
+            storage: None,
+        });
+    }
+    let granted_decl = backed_module
+        .types
+        .structural_domains
+        .iter_mut()
+        .find(|domain| domain.id == granted_domain_id)
+        .unwrap();
+    granted_decl.carrier = region_type_id;
+    let region_projection = terminal_psi::StructuralPathQualification {
+        path: vec![terminal_psi::StructuralPathSegment::Field(
+            region_field_name,
+        )],
+        domain: granted_domain_id,
+    };
+    backed_module.machines[1].contract.structural_parameters[0].qualifications =
+        vec![bs_extent_domain_id];
+    backed_module.machines[1].contract.structural_parameters[0].projected_qualifications =
+        vec![region_projection.clone()];
+    backed_module.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
+        Vec::new();
+    backed_module.interfaces.boundary_machines[1].structural_parameters[0]
+        .projected_qualifications = vec![region_projection];
+
+    // Positive: BackedRange carrying admitted table backing domain + projected Region::Backed.
+    function_field::check_table_issuers(
+        &backed_module,
+        &op_boundary,
+        &evaluated,
+        &empty_retained,
+        profile,
+    )
+    .unwrap();
+
+    // Negative A: missing projected Region::Backed on the erased region field rejects.
+    let mut missing_region_backed = backed_module.clone();
+    missing_region_backed.machines[1]
+        .contract
+        .structural_parameters[0]
+        .projected_qualifications
+        .clear();
+    assert!(
+        function_field::check_table_issuers(
+            &missing_region_backed,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .is_err()
+    );
+
+    // Negative B: projected Region::Backed without an admitted BackedRange domain rejects.
+    let mut unsealed_backed_range = backed_module.clone();
+    unsealed_backed_range.machines[1]
+        .contract
+        .structural_parameters[0]
+        .qualifications
+        .clear();
+    assert!(
+        function_field::check_table_issuers(
+            &unsealed_backed_range,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+        .is_err()
     );
 }

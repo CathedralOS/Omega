@@ -416,7 +416,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
                         })
                         .is_some_and(|tip| {
                             let ident = module.identities.text(tip.declaration_identity);
-                            ident == Some("toolchain::Extent")
+                            matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
                                 || (is_run_slice && ident == Some("toolchain::Run"))
                         }),
                     StructuralAccess::Owned => machine
