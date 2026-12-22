@@ -39,6 +39,7 @@ pub(crate) struct GuestExposedSpan {
     pub(crate) referent: Option<TerminalStructuralValue>,
     pub(crate) scalar_array_place: Option<PlaceId>,
     pub(crate) scalar_array_path: Vec<StructuralPathSegment>,
+    pub(crate) byte_view: Option<(ByteSequenceView, usize)>,
     pub(crate) structural_type: Option<StructuralTypeId>,
     pub(crate) pointer_bytes: u64,
 }
@@ -588,6 +589,7 @@ impl TerminalExecution<'_> {
         } else {
             None
         };
+        let mut byte_view_choice: Option<(ByteSequenceView, usize)> = None;
         if scalar_array_choice.is_none()
             && let Some(scalar_type) =
                 self.live_structural_type(source.place)
@@ -599,32 +601,59 @@ impl TerminalExecution<'_> {
                             &source.path,
                         )
                     })
-            && let Ok(crate::storage::storage_addresses::LocationEndpoint::Primitive(
+            && let Ok(crate::storage::storage_addresses::LocationEndpoint::Primitive(endpoint)) =
+                self.storage_location_endpoint(source, Some(scalar_type))
+        {
+            match endpoint {
                 crate::storage::primitive_storage::PrimitiveStorageEndpoint::OwnedArrayElement {
                     home,
                     index,
-                },
-            )) = self.storage_location_endpoint(source, Some(scalar_type))
-        {
-            let (depth, place, array_ty) = home.scalar_array_frame();
-            let path = vec![StructuralPathSegment::FixedIndex(
-                u64::try_from(index).map_err(|_| malformed())?,
-            )];
-            let mut current_type = array_ty;
-            let types = self.structural_types();
-            for segment in &path {
-                let (elem, _, _) = fixed_index_step(&types, current_type, segment)?;
-                current_type = elem;
+                } => {
+                    let (depth, place, array_ty) = home.scalar_array_frame();
+                    let path = vec![StructuralPathSegment::FixedIndex(
+                        u64::try_from(index).map_err(|_| malformed())?,
+                    )];
+                    let mut current_type = array_ty;
+                    let types = self.structural_types();
+                    for segment in &path {
+                        let (elem, _, _) = fixed_index_step(&types, current_type, segment)?;
+                        current_type = elem;
+                    }
+                    scalar_array_choice = Some((depth, place, path, current_type));
+                }
+                crate::storage::primitive_storage::PrimitiveStorageEndpoint::ViewByte {
+                    bytes,
+                    index,
+                } => {
+                    byte_view_choice = Some((bytes, index));
+                }
+                crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(_)
+                | crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(_)
+                | crate::storage::primitive_storage::PrimitiveStorageEndpoint::ArrayElement {
+                    ..
+                }
+                | crate::storage::primitive_storage::PrimitiveStorageEndpoint::CaseTagByte {
+                    ..
+                }
+                | crate::storage::primitive_storage::PrimitiveStorageEndpoint::RepresentationByte(
+                    _,
+                )
+                | crate::storage::primitive_storage::PrimitiveStorageEndpoint::Projection {
+                    ..
+                } => {}
             }
-            scalar_array_choice = Some((depth, place, path, current_type));
         }
-        let (referent, scalar_array_place, scalar_array_path, structural_type, byte_len) =
+        let (referent, scalar_array_place, scalar_array_path, byte_view, structural_type, byte_len) =
             if let Some((depth, place, path, current_type)) = scalar_array_choice {
                 frame_depth = depth;
                 let types = self.structural_types();
                 let (sz, _) = type_size_align(&types, current_type, pointer_bytes);
                 let byte_len = u32::try_from(sz.max(1)).map_err(|_| malformed())?;
-                (None, Some(place), path, Some(current_type), byte_len)
+                (None, Some(place), path, None, Some(current_type), byte_len)
+            } else if let Some((bytes, index)) = byte_view_choice {
+                let remaining = bytes.len().checked_sub(index).ok_or_else(malformed)?;
+                let byte_len = u32::try_from(remaining.max(1)).map_err(|_| malformed())?;
+                (None, None, Vec::new(), Some((bytes, index)), None, byte_len)
             } else {
                 let resolved =
                     self.resolve_live_projection(source.place, &source.path, source.access)?;
@@ -635,6 +664,7 @@ impl TerminalExecution<'_> {
                     Some(resolved.clone()),
                     None,
                     Vec::new(),
+                    None,
                     Some(resolved.structural_type),
                     byte_len,
                 )
@@ -649,6 +679,7 @@ impl TerminalExecution<'_> {
             referent,
             scalar_array_place,
             scalar_array_path,
+            byte_view,
             structural_type,
             pointer_bytes,
         };
@@ -679,6 +710,13 @@ impl TerminalExecution<'_> {
                 offset,
                 &mut out,
             )?;
+            return Ok(out);
+        }
+        if let Some((ref view, start_index)) = span.byte_view {
+            let start = start_index.checked_add(offset).ok_or_else(malformed)?;
+            let end = start.checked_add(len).ok_or_else(malformed)?;
+            let slice = view.bytes().get(start..end).ok_or_else(malformed)?;
+            out.copy_from_slice(slice);
             return Ok(out);
         }
         let referent = span.referent.as_ref().ok_or_else(malformed)?;
@@ -716,6 +754,9 @@ impl TerminalExecution<'_> {
                 offset,
                 bytes,
             );
+        }
+        if span.byte_view.is_some() {
+            return Err(malformed());
         }
         let referent = span.referent.ok_or_else(malformed)?;
         let structural_type = span.structural_type.unwrap_or(referent.structural_type);

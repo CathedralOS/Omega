@@ -12,11 +12,11 @@ use platforms/linux/surface.omg;
 
 // dlsym returns a single address in the native return register. Keep
 // provenance on that word and keep the library live through the final call.
-data Entry {
+public data Entry {
     target: address;
 }
-data Symbol = |c_layout|::CLayout<Entry>;
-domain Entry::Loaded access |layout|::IssuedBy<|reflect|::callable(Loader::lookup)>;
+public data Symbol = |c_layout|::CLayout<Entry>;
+public domain Entry::Loaded access |layout|::IssuedBy<|reflect|::callable(Loader::lookup)>;
 boundary trait Loader {
     machine load(
         name: @u8,

@@ -1508,9 +1508,15 @@ impl<'input> SideTableTyper<'input> {
                 && let Some(symbol) = self
                     .resolved
                     .static_argument_symbol(self.dense_index, argument)
-                && let Some(actual_type) = self.symbol_type(symbol)
             {
-                if let Some(expected_type) = expected_const_type
+                let actual_type = self.symbol_type(symbol).or_else(|| {
+                    self.local_bindings
+                        .iter()
+                        .rev()
+                        .find(|binding| binding.symbol_id == Some(symbol))
+                        .map(|binding| binding.type_id)
+                });
+                if let (Some(expected_type), Some(actual_type)) = (expected_const_type, actual_type)
                     && !self.types_compatible_with_generic_expected(expected_type, actual_type, 0)
                 {
                     self.record_refusal(
@@ -1520,7 +1526,7 @@ impl<'input> SideTableTyper<'input> {
                         Some(actual_type),
                     );
                 }
-                return Some(actual_type);
+                return Some(self.typed.type_pool.intern_data(symbol.raw()));
             }
             if self.type_argument_depth > 0 && argument.path.len() == 1 {
                 let mut declarations = self.ast.roots.items.iter().filter_map(|&item| {

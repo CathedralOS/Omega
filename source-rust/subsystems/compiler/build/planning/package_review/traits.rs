@@ -191,35 +191,14 @@ pub(super) fn trait_shape(
     })
 }
 
-fn trait_requirement(
+pub(crate) fn project_static_type_parameter(
     declarations: &PackageDeclarations,
     files: &SourceMap,
-    owner: &PackageReviewNominalIdentity,
-    is_boundary: bool,
-    owner_parameters: &[TypeParameter],
-    signature: &StateSignature,
-) -> Result<PackagePolicyTraitRequirement, Vec<Diagnostic>> {
+    owner_path: &str,
+    parameter: &TypeParameter,
+    incomplete: &impl Fn() -> Vec<Diagnostic>,
+) -> Result<PackagePolicyTypeParameter, Vec<Diagnostic>> {
     let syntax = &declarations.syntax.ast;
-    let mut identity = owner.clone();
-    identity.path.push_str("::");
-    identity.path.push_str(signature.name.as_str(syntax));
-    let incomplete = || {
-        unavailable(format!(
-            "the complete requirement signature of {}",
-            identity.path
-        ))
-    };
-    // Same-stack byte budgets and native callback parameters are only meaningful on boundary requirements.
-    if signature.spelling.is_some()
-        || !signature.conformance_bounds.is_empty()
-        || (!is_boundary && !signature.native_callback_parameters.is_empty())
-        || signature.suspend_modality.is_guaranteed()
-        || signature.block_modality.is_guaranteed()
-        || (signature.admitted_same_stack_bytes != 0
-            && (!is_boundary || signature.default_body.is_some()))
-    {
-        return Err(incomplete());
-    }
     let resolved_syntax = &declarations.syntax;
     let nominal_contract = |owner_trait_sym,
                             method_ordinal: u32,
@@ -274,7 +253,7 @@ fn trait_requirement(
                     declarations,
                     files,
                     argument,
-                    Some(&owner.path),
+                    Some(owner_path),
                 )?,
             });
         }
@@ -286,72 +265,110 @@ fn trait_requirement(
             },
         ))
     };
+    let kind = match &parameter.kind {
+        TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+        TypeParameterKind::Const { type_reference } => {
+            if let Some((owner_trait_sym, method_ordinal)) = resolved_syntax
+                .resolved
+                .type_symbol(&resolved_syntax.dense_index, *type_reference)
+                .and_then(|symbol| resolved_syntax.resolved.trait_method(symbol))
+            {
+                if !matches!(
+                    syntax.type_references.type_reference(*type_reference),
+                    TypeReferenceNode::Named(_)
+                ) {
+                    return Err(incomplete());
+                }
+                nominal_contract(owner_trait_sym, method_ordinal, &[])?
+            } else {
+                let canonical = callables::declared_type(
+                    declarations,
+                    files,
+                    *type_reference,
+                    Some(owner_path),
+                )?;
+                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+            }
+        }
+        TypeParameterKind::Machine {
+            contract:
+                Some(syntax_trees::item::MachineParameterContract::Nominal {
+                    trait_arguments, ..
+                }),
+        } => {
+            let param_sym = resolved_syntax
+                .resolved
+                .parameter_symbol(parameter.name.source_span())
+                .ok_or_else(incomplete)?;
+            let req_sym = resolved_syntax
+                .resolved
+                .nominal_contracts
+                .iter()
+                .find_map(|&(param, req)| (param == param_sym).then_some(req))
+                .ok_or_else(incomplete)?;
+            let (owner_trait_sym, method_ordinal) = resolved_syntax
+                .resolved
+                .trait_method(req_sym)
+                .ok_or_else(incomplete)?;
+            let trait_argument_handles = syntax
+                .type_references
+                .type_reference_handles(*trait_arguments);
+            nominal_contract(owner_trait_sym, method_ordinal, trait_argument_handles)?
+        }
+        TypeParameterKind::Implementation
+        | TypeParameterKind::Value { .. }
+        | TypeParameterKind::Proof { .. }
+        | TypeParameterKind::Machine { .. }
+        | TypeParameterKind::Proposition { .. }
+        | TypeParameterKind::SomeType => return Err(incomplete()),
+    };
+    Ok(PackagePolicyTypeParameter {
+        kind,
+        bounds: PackageReviewDataProperties {
+            multiplicity: parameter.bounds.multiplicity,
+        },
+    })
+}
+
+fn trait_requirement(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner: &PackageReviewNominalIdentity,
+    is_boundary: bool,
+    owner_parameters: &[TypeParameter],
+    signature: &StateSignature,
+) -> Result<PackagePolicyTraitRequirement, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax.ast;
+    let mut identity = owner.clone();
+    identity.path.push_str("::");
+    identity.path.push_str(signature.name.as_str(syntax));
+    let incomplete = || {
+        unavailable(format!(
+            "the complete requirement signature of {}",
+            identity.path
+        ))
+    };
+    // Same-stack byte budgets and native callback parameters are only meaningful on boundary requirements.
+    if signature.spelling.is_some()
+        || !signature.conformance_bounds.is_empty()
+        || (!is_boundary && !signature.native_callback_parameters.is_empty())
+        || signature.suspend_modality.is_guaranteed()
+        || signature.block_modality.is_guaranteed()
+        || (signature.admitted_same_stack_bytes != 0
+            && (!is_boundary || signature.default_body.is_some()))
+    {
+        return Err(incomplete());
+    }
     let raw_signature_parameters = syntax.items.type_parameters(signature.type_parameters);
     let mut type_parameters = Vec::with_capacity(raw_signature_parameters.len());
     for parameter in raw_signature_parameters {
-        let kind = match &parameter.kind {
-            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
-            TypeParameterKind::Const { type_reference } => {
-                if let Some((owner_trait_sym, method_ordinal)) = resolved_syntax
-                    .resolved
-                    .type_symbol(&resolved_syntax.dense_index, *type_reference)
-                    .and_then(|symbol| resolved_syntax.resolved.trait_method(symbol))
-                {
-                    if !matches!(
-                        syntax.type_references.type_reference(*type_reference),
-                        TypeReferenceNode::Named(_)
-                    ) {
-                        return Err(incomplete());
-                    }
-                    nominal_contract(owner_trait_sym, method_ordinal, &[])?
-                } else {
-                    let canonical = callables::declared_type(
-                        declarations,
-                        files,
-                        *type_reference,
-                        Some(&owner.path),
-                    )?;
-                    PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
-                }
-            }
-            TypeParameterKind::Machine {
-                contract:
-                    Some(syntax_trees::item::MachineParameterContract::Nominal {
-                        trait_arguments, ..
-                    }),
-            } => {
-                let param_sym = resolved_syntax
-                    .resolved
-                    .parameter_symbol(parameter.name.source_span())
-                    .ok_or_else(&incomplete)?;
-                let req_sym = resolved_syntax
-                    .resolved
-                    .nominal_contracts
-                    .iter()
-                    .find_map(|&(param, req)| (param == param_sym).then_some(req))
-                    .ok_or_else(&incomplete)?;
-                let (owner_trait_sym, method_ordinal) = resolved_syntax
-                    .resolved
-                    .trait_method(req_sym)
-                    .ok_or_else(&incomplete)?;
-                let trait_argument_handles = syntax
-                    .type_references
-                    .type_reference_handles(*trait_arguments);
-                nominal_contract(owner_trait_sym, method_ordinal, trait_argument_handles)?
-            }
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Value { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proposition { .. }
-            | TypeParameterKind::SomeType => return Err(incomplete()),
-        };
-        type_parameters.push(PackagePolicyTypeParameter {
-            kind,
-            bounds: PackageReviewDataProperties {
-                multiplicity: parameter.bounds.multiplicity,
-            },
-        });
+        type_parameters.push(project_static_type_parameter(
+            declarations,
+            files,
+            &owner.path,
+            parameter,
+            &incomplete,
+        )?);
     }
     let mut lifetimes = TraitRegions {
         names: &signature.lifetime_parameters,
