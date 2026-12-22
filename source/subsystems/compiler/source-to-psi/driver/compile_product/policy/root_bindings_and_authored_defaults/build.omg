@@ -5,6 +5,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_driver_root_bindings_and_authored_defaults" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/provider-choice-inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
     _ = builder.tests.group::<|binding_default_tests|::CompilerDriverRootBindingsAndAuthoredDefaultsTests::run>();

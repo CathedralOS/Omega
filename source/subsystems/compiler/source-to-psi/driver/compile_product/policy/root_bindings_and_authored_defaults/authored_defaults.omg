@@ -1,22 +1,18 @@
-/*
-source-to-psi/driver/root_bindings_and_authored_defaults/authored_defaults.omg:
-1:1 Omega port of authored `provider_defaults` statement validation and
-conflicting-provider detection from:
-- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_choices/authored_defaults.rs`
+// A provider_defaults machine can append an ordinary formed selection
+// only after the intrinsic call and all earlier bindings agree. The
+// admitted prefix belongs to this machine, as in Rust's authored_defaults.
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as vocabulary;
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
 
-Zero `terminates?`: every traversal carries a proved `terminates by` bound.
-*/
-
-public const DEFAULT_OK: u8 = 0u8;
-public const DEFAULT_NOT_SELECT_PROVIDER_CALL: u8 = 1u8;
-public const DEFAULT_WRONG_STATIC_ARITY: u8 = 2u8;
-public const DEFAULT_EXPLICIT_COMPOSITION_MODE: u8 = 3u8;
-public const DEFAULT_APPLIED_OPERAND_REFUSED: u8 = 4u8;
-public const DEFAULT_UNRESOLVED_OPERAND: u8 = 5u8;
-public const DEFAULT_CONFLICTING_PROVIDERS: u8 = 6u8;
-public const DEFAULT_CAPACITY_EXCEEDED: u8 = 7u8;
-
-public const MAX_HARVESTED_DEFAULTS: u64 = 16u64;
+public const DEFAULT_OK: u8 = 0;
+public const DEFAULT_NOT_SELECT_PROVIDER_CALL: u8 = 1;
+public const DEFAULT_WRONG_STATIC_ARITY: u8 = 2;
+public const DEFAULT_EXPLICIT_COMPOSITION_MODE: u8 = 3;
+public const DEFAULT_APPLIED_OPERAND_REFUSED: u8 = 4;
+public const DEFAULT_UNRESOLVED_OPERAND: u8 = 5;
+public const DEFAULT_CONFLICTING_PROVIDERS: u8 = 6;
+public const DEFAULT_QUALIFIED_TARGET: u8 = 7;
 
 public data AuthoredDefaultStatement [copy] {
     is_call_statement: bool8;
@@ -24,130 +20,47 @@ public data AuthoredDefaultStatement [copy] {
     target_resolved_to_machine: bool8;
     static_argument_count: u64;
     value_argument_count: u64;
-    slot_has_application: bool8;
-    provider_has_application: bool8;
-    slot_resolved: bool8;
-    provider_resolved: bool8;
-    subject_declaration_id: u64;
-    provider_symbol_id: u64;
 }
 
-public data HarvestedDefaultRow [copy] {
-    subject_declaration_id: u64;
-    provider_symbol_id: u64;
-}
-
-public data HarvestedDefaultTable [copy] {
-    status: u8;
-    count: u64;
-    rows: [HarvestedDefaultRow; 16];
-}
-
-public data HarvestedDefaultsOutcome [copy] {
-    status: u8;
-    count: u64;
-}
-
-public machine validate_authored_default_statement(
-    statement: AuthoredDefaultStatement
+public machine admit_authored_default(
+    statement: AuthoredDefaultStatement,
+    choice: @|choices|::ProviderSelection,
+    admitted: @[|choices|::ProviderSelection]
 ) -> u8
     reaches none {
-    match !statement.is_call_statement || !statement.target_is_select_provider || statement.target_resolved_to_machine {
-        true -> DEFAULT_NOT_SELECT_PROVIDER_CALL,
-        false ->
-            match statement.static_argument_count != 2u64 {
-                true -> DEFAULT_WRONG_STATIC_ARITY,
-                false ->
-                    match statement.value_argument_count != 1u64 {
-                        true -> DEFAULT_EXPLICIT_COMPOSITION_MODE,
-                        false ->
-                            match statement.slot_has_application || statement.provider_has_application {
-                                true -> DEFAULT_APPLIED_OPERAND_REFUSED,
-                                false ->
-                                    match !statement.slot_resolved || !statement.provider_resolved {
-                                        true -> DEFAULT_UNRESOLVED_OPERAND,
-                                        false -> DEFAULT_OK
-                                    }
-                            }
-                    }
-            }
+    let subject: |choices|::ProviderSelectionIdentity = choice.subject.identity;
+    let provider: |choices|::ProviderSelectionIdentity = choice.provider_type;
+    transition {
+        !statement.is_call_statement || !statement.target_is_select_provider || statement.target_resolved_to_machine -> DEFAULT_NOT_SELECT_PROVIDER_CALL,
+        statement.static_argument_count != 2 -> DEFAULT_WRONG_STATIC_ARITY,
+        statement.value_argument_count != 1 || choice.composition_mode != |vocabulary|::COMP_MODE_FUSED -> DEFAULT_EXPLICIT_COMPOSITION_MODE,
+        applied(subject) || applied(provider) -> DEFAULT_APPLIED_OPERAND_REFUSED,
+        choice.has_target -> DEFAULT_QUALIFIED_TARGET,
+        choice.subject.kind != |choices|::SUBJ_BOUNDARY_TRAIT && choice.subject.kind != |choices|::SUBJ_BOUNDARY_REQUIREMENT -> DEFAULT_UNRESOLVED_OPERAND,
+        !|symbols|::symbol_handle_is_valid(subject.symbol) || !|symbols|::symbol_handle_is_valid(provider.symbol) -> DEFAULT_UNRESOLVED_OPERAND,
+        _ -> check_prior(admitted, subject.symbol.raw, provider.symbol.raw, 0)
     }
-}
 
-public machine harvest_authored_defaults_into(
-    statements: @[AuthoredDefaultStatement],
-    rows: @mutable [HarvestedDefaultRow]
-) -> HarvestedDefaultsOutcome
-    reaches none {
-    walk_statements(statements, 0u64, rows, 0u64)
-
-    machine has_conflict_in_slice(
-        rows: @[HarvestedDefaultRow],
-        remaining: u64,
-        subject_declaration_id: u64,
-        provider_symbol_id: u64
+    machine applied(
+        operand: |choices|::ProviderSelectionIdentity
     ) -> bool8
-        reaches none
-        requires remaining <= rows.length
-        terminates by remaining {
-        match remaining == 0u64 {
-            true -> false,
-            false -> {
-                let row_index: u64 = remaining - 1u64;
-                let existing: HarvestedDefaultRow = rows[row_index];
-                match existing.subject_declaration_id == subject_declaration_id && existing.provider_symbol_id != provider_symbol_id {
-                    true -> true,
-                    false -> has_conflict_in_slice(rows, row_index, subject_declaration_id, provider_symbol_id)
-                }
-            }
-        }
+        reaches none {
+        operand.applied || operand.has_application_identity || |choices|::provider_application_id_is_valid(operand.application)
     }
 
-    machine walk_statements(
-        statements: @[AuthoredDefaultStatement],
-        statement_index: u64,
-        rows: @mutable [HarvestedDefaultRow],
-        count: u64
-    ) -> HarvestedDefaultsOutcome
+    machine check_prior(
+        admitted: @[|choices|::ProviderSelection],
+        subject: u32,
+        provider: u32,
+        index: u64
+    ) -> u8
         reaches none
-        requires statement_index <= statements.length
-        requires count <= rows.length
-        terminates by statements.length - statement_index {
-        match statement_index == statements.length {
-            true -> HarvestedDefaultsOutcome { status: DEFAULT_OK, count: count },
-            false -> {
-                let statement: AuthoredDefaultStatement = statements[statement_index];
-                let stmt_status: u8 = validate_authored_default_statement(statement);
-                match stmt_status != DEFAULT_OK {
-                    true -> HarvestedDefaultsOutcome { status: stmt_status, count: count },
-                    false ->
-                        match has_conflict_in_slice(@rows[..], count, statement.subject_declaration_id, statement.provider_symbol_id) {
-                            true -> HarvestedDefaultsOutcome { status: DEFAULT_CONFLICTING_PROVIDERS, count: count },
-                            false ->
-                                match count >= rows.length {
-                                    true -> HarvestedDefaultsOutcome { status: DEFAULT_CAPACITY_EXCEEDED, count: count },
-                                    false -> {
-                                        rows[count] = HarvestedDefaultRow {
-                                            subject_declaration_id: statement.subject_declaration_id,
-                                            provider_symbol_id: statement.provider_symbol_id
-                                        };
-                                        walk_statements(statements, statement_index + 1u64, rows, count + 1u64)
-                                    }
-                                }
-                        }
-                }
-            }
+        requires index <= admitted.length
+        terminates by admitted.length - index {
+        transition {
+            index == admitted.length -> DEFAULT_OK,
+            admitted[index].subject.identity.symbol.raw == subject && admitted[index].provider_type.symbol.raw != provider -> DEFAULT_CONFLICTING_PROVIDERS,
+            _ -> check_prior(admitted, subject, provider, index + 1)
         }
     }
-}
-
-public machine harvest_authored_defaults(
-    statements: @[AuthoredDefaultStatement],
-    output: @mutable HarvestedDefaultTable
-) -> u8
-    reaches none {
-    let outcome: HarvestedDefaultsOutcome = harvest_authored_defaults_into(statements, @mutable output.rows[..]);
-    output.status = outcome.status;
-    output.count = outcome.count;
-    outcome.status
 }
