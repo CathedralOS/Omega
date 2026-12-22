@@ -1,4 +1,3 @@
-use codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use codecs/layout/record_inputs.omg as inputs;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/invocations.omg;
@@ -784,8 +783,15 @@ machine visit(
                             false,
                         !append_calls(selection, graph, start, size) -> false,
                         slot >= machines.length -> false,
-                        !append_selections(selection, @machines[slot].body.selected, edges, descriptors, graph.count, 0) -> false,
-                        _ -> visit(selection, graph, index + 1, machines, edges, descriptors)
+                        _ -> {
+                            let first: u64 = machines[slot].body.selected.start;
+                            let end: u64 = machines[slot].body.selected.end;
+                            transition {
+                                first > end || end > edges.length -> false,
+                                !append_selections(selection, @edges[first..end], descriptors, graph.count, 0) -> false,
+                                _ -> visit(selection, graph, index + 1, machines, edges, descriptors)
+                            }
+                        }
                     }
                 }
             }
@@ -796,7 +802,6 @@ machine visit(
     // invoked. Its selection consumes no proof-call ordinal.
     machine append_selections(
         selection: @mutable Selection,
-        selected: @|machine_body|::DescriptorSpan,
         edges: @[u64],
         descriptors: @[|ccat|::MachineDescriptorRow],
         count: u64,
@@ -804,15 +809,15 @@ machine visit(
     ) -> bool8
         requires index <= edges.length
         terminates by edges.length - index {
-        transition {
-            selected.start > selected.end || selected.end > edges.length -> false,
-            index >= selected.end - selected.start -> true,
+        transition index == edges.length {
+            true -> true,
             _ -> {
-                let id: u64 = edges[selected.start + index];
+                let id: u64 = edges[index];
+                let slot: u64 = id -% 1;
                 transition {
-                    id == 0 || id > descriptors.length -> false,
-                    descriptors[id - 1].descriptor_id != id || !enqueue(selection, descriptors[id - 1].machine_id, count) -> false,
-                    _ -> append_selections(selection, selected, edges, descriptors, count, index + 1)
+                    id == 0 || slot >= descriptors.length || descriptors[slot].descriptor_id != id -> false,
+                    !enqueue(selection, descriptors[slot].machine_id, count) -> false,
+                    _ -> append_selections(selection, edges, descriptors, count, index + 1)
                 }
             }
         }

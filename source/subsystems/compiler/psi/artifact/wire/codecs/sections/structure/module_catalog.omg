@@ -203,7 +203,7 @@ public data SemanticModuleResult [copy] {
 public const MAX_STRUCTURAL_TYPES: u64 = 768;
 // Every scalar machine owns at least one row of the reader's shared block
 // table, so a larger directory needs a larger scalar MAX_BLOCKS as well.
-public const MAX_MACHINES: u64 = 1024;
+public const MAX_MACHINES: u64 = |prefix|::PROGRAM_ROWS;
 // Each SelectMachine consumes one operation and has exactly one operand.
 public const MAX_OPERATIONS: u64 = 49152;
 public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;

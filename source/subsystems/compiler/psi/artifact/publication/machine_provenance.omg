@@ -8,9 +8,9 @@ use {omega_record_storage}/writer.omg as rw;
 use {omega_source_text}/source_text.omg as st;
 
 // Hold a name for every machine in a full published module.
-public const PROV_MAX_MACHINES: u64 = 1024u64;
+public const PROV_MAX_MACHINES: u64 = 32768u64;
 public const PROV_MAX_CALLERS: u64 = PROV_MAX_MACHINES;
-public const PROV_MAX_STRINGS: u64 = 65536u64;
+public const PROV_MAX_STRINGS: u64 = PROV_MAX_MACHINES * 64u64;
 public const PROV_MAX_EDGES: u64 = 512u64;
 
 public data TextSpan [copy] {

@@ -12,7 +12,7 @@ use publication/closed_module.omg as closed;
 public data CallChainBufs {
     input: |canon|::CanonicalPublishInput;
     scratch: |canon|::CanonicalPublishScratch;
-    artifact: [u8; 2097152];
+    artifact: [u8; 33554432];
     parameters: [|scalar|::ScalarValue; 16];
     operations: [|scalar|::ScalarOperation; |canon|::CANONICAL_MAX_MACHINES];
     arguments: [u64; 16];
@@ -53,7 +53,7 @@ machine call_chain(
     count: u64,
     back: u64
 )
-    requires count > 0 && count <= 9999
+    requires count > 0 && count <= 99999
     crashes? Trap {
     |canon|::reset_publish_input(input);
     check(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
@@ -69,7 +69,7 @@ machine call_chain(
         back: u64,
         remaining: u64
     )
-        requires remaining <= 9999
+        requires remaining <= 99999
         terminates by remaining
         crashes? Trap {
         transition {
@@ -79,11 +79,12 @@ machine call_chain(
             },
             _ -> {
                 let index: u64 = remaining - 1;
-                mutable name: [u8; 11] = "root::f0000";
-                name[7] = (48 + index / 1000) as u8;
-                name[8] = (48 + index / 100 % 10) as u8;
-                name[9] = (48 + index / 10 % 10) as u8;
-                name[10] = (48 + index % 10) as u8;
+                mutable name: [u8; 12] = "root::f00000";
+                name[7] = (48 + index / 10000) as u8;
+                name[8] = (48 + index / 1000 % 10) as u8;
+                name[9] = (48 + index / 100 % 10) as u8;
+                name[10] = (48 + index / 10 % 10) as u8;
+                name[11] = (48 + index % 10) as u8;
                 let start: u64 = |canon|::push_name_bytes(input, @name[..]);
                 let value: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) };
                 let callee: u64 = match remaining == count {
@@ -97,7 +98,7 @@ machine call_chain(
                     promises: |canon|::ScalarPromises { termination: back == 0, .. },
                     id: remaining,
                     name_start: start,
-                    name_len: 11,
+                    name_len: name.length,
                     first_block: index,
                     block_count: 1,
                     entry_block: 1,
@@ -153,7 +154,7 @@ public machine check_groups(
     count: u64,
     back: u64
 )
-    requires count > 0 && count <= 9999
+    requires count > 0 && count <= 99999
     crashes? Trap {
     call_chain(@mutable bufs.input, count, back);
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);

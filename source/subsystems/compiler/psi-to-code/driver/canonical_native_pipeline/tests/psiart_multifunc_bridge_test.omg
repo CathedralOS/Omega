@@ -29,7 +29,7 @@ public data PsiartMultifuncTestBufs {
     ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
-    image_output: [u8; 65536];
+    image_output: [u8; 2097152];
 }
 
 public data PsiartMultifuncTestFn = machine(bufs: @mutable PsiartMultifuncTestBufs) crashes? Trap;
@@ -1190,7 +1190,7 @@ machine direct_call_chain(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     count: u64
 )
-    requires count > 0 && count <= 9999
+    requires count > 0 && count <= 99999
     crashes? Trap {
     |canonical_publish|::reset_publish_input(input);
     require_ok(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
@@ -1204,7 +1204,7 @@ machine direct_call_chain(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         remaining: u64
     )
-        requires remaining <= 9999
+        requires remaining <= 99999
         terminates by remaining
         crashes? Trap {
         transition {
@@ -1214,11 +1214,12 @@ machine direct_call_chain(
             },
             _ -> {
                 let index: u64 = remaining - 1;
-                mutable name: [u8; 11] = "root::f0000";
-                name[7] = (48 + index / 1000) as u8;
-                name[8] = (48 + index / 100 % 10) as u8;
-                name[9] = (48 + index / 10 % 10) as u8;
-                name[10] = (48 + index % 10) as u8;
+                mutable name: [u8; 12] = "root::f00000";
+                name[7] = (48 + index / 10000) as u8;
+                name[8] = (48 + index / 1000 % 10) as u8;
+                name[9] = (48 + index / 100 % 10) as u8;
+                name[10] = (48 + index / 10 % 10) as u8;
+                name[11] = (48 + index % 10) as u8;
                 let start: u64 = |canonical_publish|::push_name_bytes(input, @name[..]);
                 let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64) };
                 mutable key: [u8; 32];
@@ -1228,7 +1229,7 @@ machine direct_call_chain(
                     promises: |canonical_publish|::ScalarPromises { termination: true, .. },
                     id: index + 1,
                     name_start: start,
-                    name_len: 11,
+                    name_len: name.length,
                     first_block: index,
                     block_count: 1,
                     entry_block: 1,
@@ -1269,12 +1270,12 @@ machine direct_call_chain(
 }
 
 // The last machine and the call to it both fall outside the old directory.
-public machine test_publish_and_emit_513_reachable_machines(
+public machine test_publish_and_emit_1025_reachable_machines(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
     crashes? Trap {
-    check_chain_image(bufs, 513);
+    check_chain_image(bufs, 1025);
 }
 
 public machine test_full_machine_directory_and_overflow(
@@ -1285,7 +1286,7 @@ public machine test_full_machine_directory_and_overflow(
     // Each machine needs its own identities in addition to the shared result type.
     check_chain_image(bufs, |canonical_publish|::CANONICAL_MAX_MACHINES);
     bufs.publish_input.machine_count = bufs.publish_input.machines.length + 1;
-    mutable artifact: [u8; 2097152];
+    mutable artifact: [u8; 33554432];
     let rejected: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
@@ -1298,10 +1299,10 @@ machine check_chain_image(
     bufs: @mutable PsiartMultifuncTestBufs,
     count: u64
 )
-    requires count > 0 && count <= 9999
+    requires count > 0 && count <= 99999
     crashes? Trap {
     direct_call_chain(@mutable bufs.publish_input, count);
-    mutable artifact: [u8; 2097152];
+    mutable artifact: [u8; 33554432];
     let publication: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,

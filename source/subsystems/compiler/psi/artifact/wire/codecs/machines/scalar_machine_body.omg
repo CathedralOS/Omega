@@ -171,7 +171,7 @@ public machine leaf_arity(
     }
 }
 
-public const MAX_CALL_SITES: u64 = 1024;
+public const MAX_CALL_SITES: u64 = |names|::PROGRAM_ROWS;
 
 // A sealed operation is selected by the target, independently of the
 // host's import table. Preserve this choice through graph and body decoding.
@@ -549,7 +549,7 @@ public data ScalarBlock [copy] {
     exit: ScalarExit;
 }
 
-public const MAX_BLOCKS: u64 = 1024;
+public const MAX_BLOCKS: u64 = |names|::PROGRAM_ROWS;
 public const MAX_BLOCKS_PER_MACHINE: u64 = 512;
 public const MAX_BLOCK_PARAMS: u64 = 1024;
 

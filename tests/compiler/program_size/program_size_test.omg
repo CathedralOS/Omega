@@ -10,12 +10,12 @@ public trait ProgramSizeTests {
 }
 
 // One machine beyond the former whole-program directory.
-public machine test_513_machines_publish_and_read_back(
+public machine test_1025_machines_publish_and_read_back(
     bufs: @mutable |chains|::CallChainBufs
 )
     satisfies ProgramSizeTests::run
     crashes? Trap {
-    |chains|::check_groups(bufs, 513, 0);
+    |chains|::check_groups(bufs, 1025, 0);
 }
 
 public machine test_full_directory_publishes_and_the_next_machine_is_refused(
@@ -29,12 +29,12 @@ public machine test_full_directory_publishes_and_the_next_machine_is_refused(
     |chains|::check(!refused.ok && refused.written == 0);
 }
 
-// The cycle starts partway along the chain, on both sides of slot 512.
+// The cycle starts partway along the chain, on both sides of slot 1024.
 public machine test_long_cycles_keep_their_exact_members(
     bufs: @mutable |chains|::CallChainBufs
 )
     satisfies ProgramSizeTests::run
     crashes? Trap {
     |chains|::check_groups(bufs, 130, 65);
-    |chains|::check_groups(bufs, 600, 513);
+    |chains|::check_groups(bufs, 1100, 1025);
 }
