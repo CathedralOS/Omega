@@ -1856,13 +1856,13 @@ public machine proof_shift(
         false -> 0u32,
         true -> {
             mutable summaries: [|tw|::TermSummary; 0];
-            let shifted: |tw|::TermOpResult = |tw|::remap_term(
+            let shifted: |tw|::TermOpResult = |tw|::shift(
                 @summaries[..],
                 terms,
                 state.term_count,
                 root_handle,
                 cutoff,
-                |tw|::Remapping::Shift { amount: shift_amount },
+                shift_amount,
                 memo,
                 work,
                 state.shift_steps

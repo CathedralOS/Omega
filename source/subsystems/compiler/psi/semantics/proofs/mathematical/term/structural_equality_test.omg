@@ -125,13 +125,13 @@ public machine test_shifted_correspondence_shared_scopes()
     );
 
     // Shift by 0, 1, 3 via `term_shift` and verify positive & negative correspondence.
-    let s0: |tw|::TermOpResult = |tw|::remap_term(
+    let s0: |tw|::TermOpResult = |tw|::shift(
         @|tw|::NO_SUMMARIES[..],
         @mutable bufs.terms[..],
         r_src.next_len,
         r_src.handle,
         0u32,
-        |tw|::Remapping::Shift { amount: 0u32 },
+        0u32,
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536
@@ -164,13 +164,13 @@ public machine test_shifted_correspondence_shared_scopes()
         @mutable normal_params[..]
     ));
 
-    let s1: |tw|::TermOpResult = |tw|::remap_term(
+    let s1: |tw|::TermOpResult = |tw|::shift(
         @|tw|::NO_SUMMARIES[..],
         @mutable bufs.terms[..],
         s0.next_len,
         r_src.handle,
         0u32,
-        |tw|::Remapping::Shift { amount: 1u32 },
+        1u32,
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536
@@ -203,13 +203,13 @@ public machine test_shifted_correspondence_shared_scopes()
         @mutable normal_params[..]
     ));
 
-    let s3: |tw|::TermOpResult = |tw|::remap_term(
+    let s3: |tw|::TermOpResult = |tw|::shift(
         @|tw|::NO_SUMMARIES[..],
         @mutable bufs.terms[..],
         s1.next_len,
         r_src.handle,
         0u32,
-        |tw|::Remapping::Shift { amount: 3u32 },
+        3u32,
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536

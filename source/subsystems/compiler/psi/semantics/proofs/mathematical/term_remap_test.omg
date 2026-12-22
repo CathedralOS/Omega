@@ -30,10 +30,9 @@ public machine shift_preserves_shared_pairs()
     // One slot per level, independent of the number of pending siblings.
     mutable work: [|tw|::RemapFrame; 6];
     mutable slots: [|rm|::RemapSlot; 6];
-    let shift: |tw|::Remapping = |tw|::Remapping::Shift { amount: 1 };
-    let short: |tw|::TermOpResult = |tw|::remap_term(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, shift, @mutable slots[..], @mutable work[..5], 16);
+    let short: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, 1, @mutable slots[..], @mutable work[..5], 16);
     require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW && short.next_len == 6);
-    let result: |tw|::TermOpResult = |tw|::remap_term(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, shift, @mutable slots[..], @mutable work[..], 16);
+    let result: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, 1, @mutable slots[..], @mutable work[..], 16);
     match result.status == |tw|::KERNEL_OK && result.next_len == 12 && result.handle == 11 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 1 {
         true -> {},
         false -> {
@@ -54,47 +53,17 @@ public machine substitute_shared_argument_under_binder()
     nodes[7] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 6, .. };
     mutable memo_slots: [|rm|::RemapSlot; 16];
     mutable work: [|tw|::RemapFrame; 16];
-    let bad: |tw|::TermOpResult = |tw|::remap_term(
-        @|tw|::NO_SUMMARIES[..],
-        @mutable nodes[..],
-        8,
-        0,
-        0,
-        |tw|::Remapping::Substitute { argument: 8 },
-        @mutable memo_slots[..],
-        @mutable work[..],
-        1
-    );
+    let bad: |tw|::TermOpResult = |tw|::substitute(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 8, 0, 8, @mutable memo_slots[..], @mutable work[..], 1);
     // Enter the binder and reach the substitution site. The argument
     // shift must consume the remaining budget of this same traversal.
-    let limited: |tw|::TermOpResult = |tw|::remap_term(
-        @|tw|::NO_SUMMARIES[..],
-        @mutable nodes[..],
-        8,
-        7,
-        0,
-        |tw|::Remapping::Substitute { argument: 5 },
-        @mutable memo_slots[..],
-        @mutable work[..],
-        3
-    );
+    let limited: |tw|::TermOpResult = |tw|::substitute(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 8, 7, 5, @mutable memo_slots[..], @mutable work[..], 3);
     match bad.status == |tw|::KERNEL_ERR_INVALID_HANDLE && limited.status == |tw|::KERNEL_ERR_STEP_CEILING && limited.next_len == 8 {
         true -> {},
         false -> {
             crash Trap;
         }
     };
-    let result: |tw|::TermOpResult = |tw|::remap_term(
-        @|tw|::NO_SUMMARIES[..],
-        @mutable nodes[..],
-        8,
-        7,
-        0,
-        |tw|::Remapping::Substitute { argument: 5 },
-        @mutable memo_slots[..],
-        @mutable work[..],
-        100
-    );
+    let result: |tw|::TermOpResult = |tw|::substitute(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 8, 7, 5, @mutable memo_slots[..], @mutable work[..], 100);
     match result.status == |tw|::KERNEL_OK && result.next_len == 15 && result.handle == 14 && nodes[14].c0 == 5 && nodes[14].c1 == 13 && nodes[13].c0 == nodes[13].c1
             && nodes[8].payload == 1 {
         true -> {},
@@ -111,13 +80,12 @@ public machine relocation_preserves_shared_pairs()
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 12];
     seed(@mutable nodes[..]);
-    let result: |tw|::TermOpResult = |tw|::remap_term(
+    let result: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         6u32,
         5u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 1u32 },
+        1u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
@@ -140,13 +108,12 @@ public machine substitution_preserves_shared_pairs()
     seed(@mutable nodes[..]);
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
     nodes[6] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::remap_term(
+    let result: |tw|::TermOpResult = |tw|::substitute(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         7u32,
         5u32,
-        0,
-        |tw|::Remapping::Substitute { argument: 6u32 },
+        6u32,
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536
@@ -168,13 +135,12 @@ public machine unchanged_graph_needs_no_slots()
     mutable nodes: [|tw|::TermNode; 6];
     seed(@mutable nodes[..]);
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::remap_term(
+    let result: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         6u32,
         5u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 1u32 },
+        1u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
@@ -197,13 +163,12 @@ public machine substitution_distinguishes_binder_depth()
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 0u32, .. };
     nodes[2] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::remap_term(
+    let result: |tw|::TermOpResult = |tw|::substitute(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         3u32,
         1u32,
-        0,
-        |tw|::Remapping::Substitute { argument: 2u32 },
+        2u32,
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536
@@ -223,24 +188,22 @@ public machine relocation_is_local_to_query()
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 3];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
-    let first: |tw|::TermOpResult = |tw|::remap_term(
+    let first: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         1u32,
         0u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 1u32 },
+        1u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
     );
-    let second: |tw|::TermOpResult = |tw|::remap_term(
+    let second: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         2u32,
         0u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 2u32 },
+        2u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
@@ -261,13 +224,12 @@ public machine relocation_refuses_overflow()
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 2];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 4294967295u32, .. };
-    let result: |tw|::TermOpResult = |tw|::remap_term(
+    let result: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         1u32,
         0u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 1u32 },
+        1u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
@@ -289,13 +251,12 @@ public machine appended_rows_cannot_validate_bad_input_edges()
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     // Remapping the first child appends row 2. The input has no such child.
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 2u32, .. };
-    let result: |tw|::TermOpResult = |tw|::remap_term(
+    let result: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         2u32,
         1u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 1u32 },
+        1u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
@@ -316,13 +277,12 @@ public machine relocation_shares_high_handles_in_a_small_table()
     mutable nodes: [|tw|::TermNode; 136];
     nodes[64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     chain(@mutable nodes[..], 65u64);
-    let result: |tw|::TermOpResult = |tw|::remap_term(
+    let result: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         99u32,
         98u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 1u32 },
+        1u32,
         @mutable memo_slots[..8],
         @mutable remap_work[..],
         4096
@@ -337,13 +297,12 @@ public machine relocation_shares_high_handles_in_a_small_table()
     // All 35 keys are above the table capacity. Two edges to handle 98 must share one chain.
     // The arena fits precisely the 35 new rows and their shared parent.
     nodes[99] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 98, c1: 98, .. };
-    let shared: |tw|::TermOpResult = |tw|::remap_term(
+    let shared: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable nodes[..],
         100,
         99,
-        0,
-        |tw|::Remapping::Relocate { offset: 1 },
+        1,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         100
@@ -384,13 +343,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
-                buf[idx] = |tw|::RemapFrame {
-                    term: val,
-                    depth: val,
-                    operation: |tw|::Remapping::Shift { amount: val },
-                    next: 4,
-                    ..
-                };
+                buf[idx] = |tw|::RemapFrame { term: val, depth: val, next: 4, .. };
                 dirty_frames(buf, val, idx + 1u64)
             },
             _ -> {}
@@ -505,25 +458,25 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable w_work: [|tw|::RemapFrame; 256];
         dirty_frames(@mutable w_work[..], 99u32, 0u64);
 
-        let short: |tw|::TermOpResult = |tw|::remap_term(
+        let short: |tw|::TermOpResult = |tw|::shift(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
             81,
             80,
             0,
-            |tw|::Remapping::Shift { amount: 5 },
+            5,
             @mutable memo_slots[..],
             @mutable w_work[..80],
             65536
         );
         assert_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-        let shifted: |tw|::TermOpResult = |tw|::remap_term(
+        let shifted: |tw|::TermOpResult = |tw|::shift(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
             81u32,
             80u32,
             0u32,
-            |tw|::Remapping::Shift { amount: 5u32 },
+            5u32,
             @mutable memo_slots[..],
             @mutable w_work[..],
             65536u64
@@ -536,13 +489,12 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 7u32, .. };
         build_fst_chain(@mutable nodes[..], 1u64, 81u64);
         dirty_frames(@mutable w_work[..], 77u32, 0u64);
-        let reloc: |tw|::TermOpResult = |tw|::remap_term(
+        let reloc: |tw|::TermOpResult = |tw|::relocate(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
             81u32,
             80u32,
-            0,
-            |tw|::Remapping::Relocate { offset: 3u32 },
+            3u32,
             @mutable memo_slots[..],
             @mutable w_work[..],
             65536u64
@@ -567,13 +519,12 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         // Undersized scratch (100 slots): fits body depth (81), fails closed on nested 80-deep argument shift.
         mutable memo_slots: [|rm|::RemapSlot; 256];
         mutable small_work: [|tw|::RemapFrame; 100];
-        let tight: |tw|::TermOpResult = |tw|::remap_term(
+        let tight: |tw|::TermOpResult = |tw|::substitute(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
             163u32,
             162u32,
-            0,
-            |tw|::Remapping::Substitute { argument: 81u32 },
+            81u32,
             @mutable memo_slots[..],
             @mutable small_work[..],
             65536u64
@@ -583,13 +534,12 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         // 256-slot pre-dirtied scratch fits body (81) + nested argument shift (80) on tail.
         mutable w_work: [|tw|::RemapFrame; 256];
         dirty_frames(@mutable w_work[..], 55u32, 0u64);
-        let sub: |tw|::TermOpResult = |tw|::remap_term(
+        let sub: |tw|::TermOpResult = |tw|::substitute(
             @|tw|::NO_SUMMARIES[..],
             @mutable nodes[..],
             163u32,
             162u32,
-            0,
-            |tw|::Remapping::Substitute { argument: 81u32 },
+            81u32,
             @mutable memo_slots[..],
             @mutable w_work[..],
             65536u64
@@ -861,17 +811,7 @@ public machine test_incomplete_summary_cannot_hide_bad_edges()
     require_true(|summary|::term_summaries_build(@nodes[..], 2, @mutable summaries[..]) == 2);
     mutable memo_slots: [|rm|::RemapSlot; 4];
     mutable work: [|tw|::RemapFrame; 4];
-    let result: |tw|::TermOpResult = |tw|::remap_term(
-        @summaries[..],
-        @mutable nodes[..],
-        2,
-        1,
-        0,
-        |tw|::Remapping::Relocate { offset: 1 },
-        @mutable memo_slots[..],
-        @mutable work[..],
-        16
-    );
+    let result: |tw|::TermOpResult = |tw|::relocate(@summaries[..], @mutable nodes[..], 2, 1, 1, @mutable memo_slots[..], @mutable work[..], 16);
     require_true(result.status == |tw|::KERNEL_ERR_INVALID_HANDLE && result.next_len == 2);
 }
 
@@ -941,17 +881,7 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
     _ = |summary|::term_summaries_build(@nodes[..], 6u32, @mutable summaries[..]);
     // Seven visits fit exactly when the closed lambda is skipped and
     // the second edge to the application reuses the first result.
-    let shifted: |tw|::TermOpResult = |tw|::remap_term(
-        @summaries[0..6],
-        @mutable nodes[..],
-        6u32,
-        5u32,
-        0u32,
-        |tw|::Remapping::Shift { amount: 3u32 },
-        @mutable memo_slots[..],
-        @mutable work[..],
-        7
-    );
+    let shifted: |tw|::TermOpResult = |tw|::shift(@summaries[0..6], @mutable nodes[..], 6u32, 5u32, 0u32, 3u32, @mutable memo_slots[..], @mutable work[..], 7);
     require_true(shifted.status == |tw|::KERNEL_OK);
 
     // Root Apply must share the exact same shifted child handle for both c0 and c1,
@@ -1044,32 +974,12 @@ public machine test_declaration_prefix_summary_and_relocation()
     require_true(summaries[3].required_declarations == 3);
     require_true(summaries[4].required_declarations == 3 && summaries[5].required_declarations == 3 && summaries[6].required_declarations == (|lv|::U32_MAX as u64));
 
-    let skip_res: |tw|::TermOpResult = |tw|::remap_term(
-        @summaries[0..7],
-        @mutable nodes[..],
-        7u32,
-        2u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 5u32 },
-        @mutable memo_slots[..],
-        @mutable work[..],
-        1
-    );
+    let skip_res: |tw|::TermOpResult = |tw|::relocate(@summaries[0..7], @mutable nodes[..], 7u32, 2u32, 5u32, @mutable memo_slots[..], @mutable work[..], 1);
     require_true(skip_res.status == |tw|::KERNEL_OK && skip_res.handle == 2u32 && skip_res.next_len == 7u32);
 
     // Shared diamond with constant + constant-free child:
     // Relocates Const(2) -> Const(7), preserves c0/c1, skips node 2, hits DAG table on second node 4.
-    let reloc_res: |tw|::TermOpResult = |tw|::remap_term(
-        @summaries[0..7],
-        @mutable nodes[..],
-        7u32,
-        5u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 5u32 },
-        @mutable memo_slots[..],
-        @mutable work[..],
-        7
-    );
+    let reloc_res: |tw|::TermOpResult = |tw|::relocate(@summaries[0..7], @mutable nodes[..], 7u32, 5u32, 5u32, @mutable memo_slots[..], @mutable work[..], 7);
     require_true(reloc_res.status == |tw|::KERNEL_OK && reloc_res.handle != 5u32);
     let root_node: |tw|::TermNode = read_node(@nodes[..], reloc_res.handle);
     require_true(root_node.tag == |tw|::TERM_APPLY && root_node.c0 == root_node.c1);
@@ -1079,13 +989,12 @@ public machine test_declaration_prefix_summary_and_relocation()
     require_true(const_node.tag == |tw|::TERM_CONSTANT && const_node.payload == 7u32 && const_node.c0 == 11u32 && const_node.c1 == 22u32);
 
     // Negative twin: u32 overflow on constant index fails closed.
-    let ovf_res: |tw|::TermOpResult = |tw|::remap_term(
+    let ovf_res: |tw|::TermOpResult = |tw|::relocate(
         @summaries[0..7],
         @mutable nodes[..],
         reloc_res.next_len,
         6u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 5u32 },
+        5u32,
         @mutable memo_slots[..],
         @mutable work[..],
         1
@@ -1093,13 +1002,12 @@ public machine test_declaration_prefix_summary_and_relocation()
     require_true(ovf_res.status == |tw|::KERNEL_ERR_OVERFLOW);
 
     // Negative twin: out-of-range handle fails closed.
-    let bad_res: |tw|::TermOpResult = |tw|::remap_term(
+    let bad_res: |tw|::TermOpResult = |tw|::relocate(
         @summaries[0..7],
         @mutable nodes[..],
         reloc_res.next_len,
         99u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 1u32 },
+        1u32,
         @mutable memo_slots[..],
         @mutable work[..],
         1
@@ -1145,13 +1053,13 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
 
     mutable memo_slots: [|rm|::RemapSlot; 96];
     mutable work: [|tw|::RemapFrame; 96];
-    let shift_ok: |tw|::TermOpResult = |tw|::remap_term(
+    let shift_ok: |tw|::TermOpResult = |tw|::shift(
         @summaries[..],
         @mutable nodes[..],
         len,
         var_chain.handle,
         0u32,
-        |tw|::Remapping::Shift { amount: 5u32 },
+        5u32,
         @mutable memo_slots[..],
         @mutable work[..],
         4096u64
@@ -1162,37 +1070,37 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     require_true(shifted_leaf_idx < (shift_ok.next_len as u64) && shifted_leaf_idx < nodes.length);
     require_true(nodes[shifted_leaf_idx].tag == |tw|::TERM_VARIABLE && nodes[shifted_leaf_idx].payload == 5u32);
 
-    let shift_empty_work: |tw|::TermOpResult = |tw|::remap_term(
+    let shift_empty_work: |tw|::TermOpResult = |tw|::shift(
         @summaries[..],
         @mutable nodes[..],
         len,
         var_chain.handle,
         0u32,
-        |tw|::Remapping::Shift { amount: 5u32 },
+        5u32,
         @mutable memo_slots[..],
         @mutable work[0..0],
         4096u64
     );
     require_true(shift_empty_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_short_work: |tw|::TermOpResult = |tw|::remap_term(
+    let shift_short_work: |tw|::TermOpResult = |tw|::shift(
         @summaries[..],
         @mutable nodes[..],
         len,
         var_chain.handle,
         0u32,
-        |tw|::Remapping::Shift { amount: 5u32 },
+        5u32,
         @mutable memo_slots[..],
         @mutable work[0..32],
         4096u64
     );
     require_true(shift_short_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_zero_budget: |tw|::TermOpResult = |tw|::remap_term(
+    let shift_zero_budget: |tw|::TermOpResult = |tw|::shift(
         @summaries[..],
         @mutable nodes[..],
         len,
         var_chain.handle,
         0u32,
-        |tw|::Remapping::Shift { amount: 5u32 },
+        5u32,
         @mutable memo_slots[..],
         @mutable work[..],
         0u64
@@ -1200,13 +1108,12 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     require_true(shift_zero_budget.status == |tw|::KERNEL_ERR_STEP_CEILING);
 
     // Reuse the same dirty frames for the other operation.
-    let rel_ok: |tw|::TermOpResult = |tw|::remap_term(
+    let rel_ok: |tw|::TermOpResult = |tw|::relocate(
         @summaries[..],
         @mutable nodes[..],
         len,
         const_chain.handle,
-        0,
-        |tw|::Remapping::Relocate { offset: 10u32 },
+        10u32,
         @mutable memo_slots[..],
         @mutable work[..],
         4096u64
@@ -1217,37 +1124,34 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     require_true(rel_leaf_idx < (rel_ok.next_len as u64) && rel_leaf_idx < nodes.length);
     require_true(nodes[rel_leaf_idx].tag == |tw|::TERM_CONSTANT && nodes[rel_leaf_idx].payload == 13u32);
 
-    let rel_empty_work: |tw|::TermOpResult = |tw|::remap_term(
+    let rel_empty_work: |tw|::TermOpResult = |tw|::relocate(
         @summaries[..],
         @mutable nodes[..],
         len,
         const_chain.handle,
-        0,
-        |tw|::Remapping::Relocate { offset: 10u32 },
+        10u32,
         @mutable memo_slots[..],
         @mutable work[0..0],
         4096u64
     );
     require_true(rel_empty_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let rel_short_work: |tw|::TermOpResult = |tw|::remap_term(
+    let rel_short_work: |tw|::TermOpResult = |tw|::relocate(
         @summaries[..],
         @mutable nodes[..],
         len,
         const_chain.handle,
-        0,
-        |tw|::Remapping::Relocate { offset: 10u32 },
+        10u32,
         @mutable memo_slots[..],
         @mutable work[0..32],
         4096u64
     );
     require_true(rel_short_work.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let rel_zero_budget: |tw|::TermOpResult = |tw|::remap_term(
+    let rel_zero_budget: |tw|::TermOpResult = |tw|::relocate(
         @summaries[..],
         @mutable nodes[..],
         len,
         const_chain.handle,
-        0,
-        |tw|::Remapping::Relocate { offset: 10u32 },
+        10u32,
         @mutable memo_slots[..],
         @mutable work[..],
         0u64
@@ -1526,4 +1430,50 @@ public machine check_mutual_declaration_scope()
         slot: |tw|::Constructor { inductive: 2, constructor_index: 1 }
     };
     require_true(|summary|::check_declarations(@terms[..], @rows[..], @mutable scratch[..]) == |tw|::KERNEL_ERR_INVALID_INDUCTIVE);
+}
+
+public machine instantiate_telescope_under_binders()
+    satisfies TermRemapTests::run
+    crashes? Trap {
+    mutable nodes: [|tw|::TermNode; 24];
+    mutable slots: [|rm|::RemapSlot; 32];
+    mutable work: [|tw|::RemapFrame; 12];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 2, .. };
+    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 3, .. };
+    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    nodes[5] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1, c1: 2, .. };
+    nodes[6] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 3, .. };
+    nodes[7] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 5, c1: 6, .. };
+    nodes[8] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 7, .. };
+    let args: [u32; 2] = [4, 0];
+    let invalid: [u32; 2] = [9, 0];
+    let bad: |tw|::TermOpResult = |tw|::instantiate(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 9, 8, @invalid[..], @mutable slots[..], @mutable work[..], 256);
+    require_true(bad.status == |tw|::KERNEL_ERR_INVALID_HANDLE && bad.next_len == 9);
+    let result: |tw|::TermOpResult = |tw|::instantiate(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 9, 8, @args[..], @mutable slots[..], @mutable work[..], 256);
+    require_true(result.status == |tw|::KERNEL_OK);
+    let root: |tw|::TermNode = get(@nodes[..], result.handle);
+    require_true(root.tag == |tw|::TERM_LAMBDA && root.c0 == 0);
+    let body: |tw|::TermNode = get(@nodes[..], root.c1);
+    let replacements: |tw|::TermNode = get(@nodes[..], body.c0);
+    let rest: |tw|::TermNode = get(@nodes[..], body.c1);
+    let lifted: |tw|::TermNode = get(@nodes[..], replacements.c0);
+    let lowered: |tw|::TermNode = get(@nodes[..], rest.c1);
+    require_true(lifted.tag == |tw|::TERM_VARIABLE && lifted.payload == 1 && replacements.c1 == 4);
+    require_true(rest.c0 == 0 && lowered.tag == |tw|::TERM_VARIABLE && lowered.payload == 1);
+
+    machine get(
+        nodes: @[|tw|::TermNode],
+        index: u32
+    ) -> |tw|::TermNode
+        crashes? Trap {
+        let i: u64 = index as u64;
+        transition i < nodes.length {
+            true -> nodes[i],
+            false -> {
+                crash Trap;
+            }
+        }
+    }
 }

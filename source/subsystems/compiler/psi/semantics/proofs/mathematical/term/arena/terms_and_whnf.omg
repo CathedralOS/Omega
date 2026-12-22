@@ -320,9 +320,9 @@ data WorkPushResult [copy] {
 
 // All remappings rebuild a DAG in postorder. A substitution
 // crossing a binder schedules a shift on this same stack.
-public data Remapping [copy] {
+data Remapping [copy] {
     case Shift(amount: u32);
-    case Substitute(argument: u32);
+    case Substitute;
     case Relocate(offset: u32);
     case Levels(args: |lv|::Arguments);
 }
@@ -362,6 +362,7 @@ public machine level_error(
 }
 
 machine remap_leaf(
+    arguments: @[u32],
     nodes: @mutable [TermNode],
     len: u32,
     frame: RemapFrame,
@@ -407,17 +408,25 @@ machine remap_leaf(
                 amount > |lv|::U32_MAX - node.payload -> remap_failure(KERNEL_ERR_OVERFLOW, len),
                 _ -> term_push(nodes, len, TermNode { tag: TERM_VARIABLE, payload: node.payload + amount,.. })
             },
-        Remapping::Substitute { argument } ->
-            match {
-                node.tag != TERM_VARIABLE || node.payload < frame.depth -> unchanged,
-                node.payload == frame.depth -> TermOpResult {
-                        status: KERNEL_OK,
-                        handle: argument,
-                        next_len: len,
-                        budget: budget_default()
-                    },
-                _ -> term_push(nodes, len, TermNode { tag: TERM_VARIABLE, payload: node.payload - 1,.. })
-            },
+        Remapping::Substitute -> {
+            transition node.tag != TERM_VARIABLE || node.payload < frame.depth {
+                true -> unchanged,
+                false -> {
+                    let free: u64 = (node.payload - frame.depth) as u64;
+                    transition {
+                        free < arguments.length ->
+                            TermOpResult {
+                                status: KERNEL_OK,
+                                handle: arguments[arguments.length - free - 1],
+                                next_len: len,
+                                budget: budget_default()
+                            },
+                        arguments.length >(|lv|::U32_MAX as u64) || node.payload < (arguments.length as u32) -> remap_failure(KERNEL_ERR_OVERFLOW, len),
+                        _ -> term_push(nodes, len, TermNode { tag: TERM_VARIABLE, payload: node.payload - (arguments.length as u32),.. })
+                    }
+                }
+            }
+        },
         Remapping::Relocate { offset } ->
             match {
                 node.tag != TERM_CONSTANT -> unchanged,
@@ -460,6 +469,7 @@ machine descend(
 }
 
 machine finish_node(
+    arguments: @[u32],
     nodes: @mutable [TermNode],
     len: u32,
     frame: RemapFrame,
@@ -472,7 +482,7 @@ machine finish_node(
 ) -> TermOpResult {
     let rebuilt: TermNode = frame.node;
     match {
-        frame.next == 0 -> remap_leaf(nodes, len, frame, node, input_levels, levels, level_len, visits, remaining),
+        frame.next == 0 -> remap_leaf(arguments, nodes, len, frame, node, input_levels, levels, level_len, visits, remaining),
         rebuilt.c0 == node.c0 && rebuilt.c1 == node.c1 && rebuilt.c2 == node.c2 && rebuilt.c3 == node.c3 ->
             TermOpResult {
                 status: KERNEL_OK,
@@ -511,9 +521,39 @@ machine preserved(
     }
 }
 
+const NO_ARGUMENTS: [u32; 0] = [];
+
 // Only the initialized prefix of summaries for this input arena is
 // supplied. An unsummarized node follows the same postorder traversal.
-public machine remap_term(
+public machine shift(
+    summaries: @[TermSummary],
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    depth: u32,
+    amount: u32,
+    slots: @mutable [|remap|::RemapSlot],
+    work: @mutable [RemapFrame],
+    max_steps: u64
+) -> TermOpResult {
+    remap_term(@NO_ARGUMENTS[..], summaries, nodes, len, root, depth, Remapping::Shift { amount: amount }, slots, work, max_steps)
+}
+
+public machine relocate(
+    summaries: @[TermSummary],
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    offset: u32,
+    slots: @mutable [|remap|::RemapSlot],
+    work: @mutable [RemapFrame],
+    max_steps: u64
+) -> TermOpResult {
+    remap_term(@NO_ARGUMENTS[..], summaries, nodes, len, root, 0, Remapping::Relocate { offset: offset }, slots, work, max_steps)
+}
+
+machine remap_term(
+    arguments: @[u32],
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
     len: u32,
@@ -527,7 +567,7 @@ public machine remap_term(
     mutable levels: [|lv|::LevelNode; 0];
     mutable visits: [|lv|::LevelVisit; 0];
     mutable count: u32 = 0;
-    remap_graph(summaries, nodes, len, root, depth, operation, slots, work, max_steps, @mutable levels[..], @mutable count, @mutable visits[..])
+    remap_graph(arguments, summaries, nodes, len, root, depth, operation, slots, work, max_steps, @mutable levels[..], @mutable count, @mutable visits[..])
 }
 
 public machine instantiate_levels(
@@ -545,6 +585,7 @@ public machine instantiate_levels(
 ) -> TermOpResult {
     mutable next: u32 = $level_len;
     let value: TermOpResult = remap_graph(
+        @NO_ARGUMENTS[..],
         summaries,
         nodes,
         len,
@@ -567,7 +608,55 @@ public machine instantiate_levels(
     }
 }
 
+// Instantiate an outermost-first telescope simultaneously. Inserted
+// arguments remain in the caller's context, even under local binders.
+public machine instantiate(
+    summaries: @[TermSummary],
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    arguments: @[u32],
+    slots: @mutable [|remap|::RemapSlot],
+    work: @mutable [RemapFrame],
+    max_steps: u64
+) -> TermOpResult {
+    transition {
+        arguments.length >(|lv|::U32_MAX as u64) -> remap_failure(KERNEL_ERR_OVERFLOW, len),
+        !valid(arguments, len, 0) -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len),
+        _ -> remap_term(arguments, summaries, nodes, len, root, 0, Remapping::Substitute, slots, work, max_steps)
+    }
+
+    machine valid(
+        arguments: @[u32],
+        len: u32,
+        i: u64
+    ) -> bool8
+        requires i <= arguments.length
+        terminates by arguments.length - i {
+        transition {
+            i == arguments.length -> true,
+            arguments[i] >= len -> false,
+            _ -> valid(arguments, len, i + 1)
+        }
+    }
+}
+
+public machine substitute(
+    summaries: @[TermSummary],
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    argument: u32,
+    slots: @mutable [|remap|::RemapSlot],
+    work: @mutable [RemapFrame],
+    max_steps: u64
+) -> TermOpResult {
+    let arguments: [u32; 1] = [argument];
+    instantiate(summaries, nodes, len, root, @arguments[..], slots, work, max_steps)
+}
+
 machine remap_graph(
+    arguments: @[u32],
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
     len: u32,
@@ -585,10 +674,9 @@ machine remap_graph(
         Remapping::Shift { amount } -> amount == 0,
         Remapping::Relocate { offset } -> offset == 0,
         Remapping::Levels { args } -> args.count == 0,
-        Remapping::Substitute { .. } -> false
+        Remapping::Substitute -> arguments.length == 0
     };
     let invalid_argument: bool8 = match operation {
-        Remapping::Substitute { argument } -> argument >= len,
         Remapping::Levels { args } -> !|lv|::valid_arguments(args, $level_len) || ($level_len as u64) > levels.length,
         _ -> false
     };
@@ -604,11 +692,12 @@ machine remap_graph(
         _ -> {
             work[0] = RemapFrame { term: root, depth: depth, operation: operation, next: 0, .. };
             mutable used: u64 = 0;
-            step(summaries, $level_len, levels, level_len, visits, @mutable used, slots, len, nodes, len, work, 1, max_steps)
+            step(arguments, summaries, $level_len, levels, level_len, visits, @mutable used, slots, len, nodes, len, work, 1, max_steps)
         }
     }
 
     machine step(
+        arguments: @[u32],
         summaries: @[TermSummary],
         input_levels: u32,
         levels: @mutable [|lv|::LevelNode],
@@ -653,6 +742,7 @@ machine remap_graph(
                                     false -> remap_failure(pushed.status, len),
                                     true ->
                                         step(
+                                            arguments,
                                             summaries,
                                             input_levels,
                                             levels,
@@ -669,20 +759,16 @@ machine remap_graph(
                                         )
                                 }
                             },
-                            !skip && !cached.found && node.tag == TERM_VARIABLE && node.payload == frame.depth && frame.depth > 0 && frame.operation in Remapping::Substitute -> {
-                                match frame.operation {
-                                    Remapping::Substitute { argument } -> {
-                                        work[top] = RemapFrame {
-                                            term: argument,
-                                            depth: 0,
-                                            operation: Remapping::Shift { amount: frame.depth },
-                                            next: 0,
-                                            ..
-                                        };
-                                        step(summaries, input_levels, levels, level_len, visits, used, slots, input_len, nodes, len, work, sp, remaining - 1)
-                                    },
-                                    _ -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len)
-                                }
+                            !skip && !cached.found && node.tag == TERM_VARIABLE && frame.depth > 0 && node.payload >= frame.depth && frame.operation in Remapping::Substitute && ((node.payload - frame.depth) as u64) < arguments.length -> {
+                                let free: u64 = (node.payload - frame.depth) as u64;
+                                work[top] = RemapFrame {
+                                    term: arguments[arguments.length - free - 1],
+                                    depth: 0,
+                                    operation: Remapping::Shift { amount: frame.depth },
+                                    next: 0,
+                                    ..
+                                };
+                                step(arguments, summaries, input_levels, levels, level_len, visits, used, slots, input_len, nodes, len, work, sp, remaining - 1)
                             },
                             _ -> {
                                 let result: TermOpResult = match {
@@ -698,7 +784,7 @@ machine remap_graph(
                                             next_len: len,
                                             budget: budget_default()
                                         },
-                                    _ -> finish_node(nodes, len, frame, node, input_levels, levels, level_len, visits, remaining)
+                                    _ -> finish_node(arguments, nodes, len, frame, node, input_levels, levels, level_len, visits, remaining)
                                 };
                                 transition {
                                     result.status != KERNEL_OK || top == 0 -> result,
@@ -722,6 +808,7 @@ machine remap_graph(
                                                     false -> remap_failure(pushed.status, result.next_len),
                                                     true ->
                                                         step(
+                                                            arguments,
                                                             summaries,
                                                             input_levels,
                                                             levels,
@@ -1019,13 +1106,12 @@ public machine weak_head_normalize(
                                                 },
                                             _ -> {
                                                 let nb: Budget = Budget { remaining_steps: budget.remaining_steps - 1u32 };
-                                                let sub: TermOpResult = remap_term(
+                                                let sub: TermOpResult = substitute(
                                                     @NO_SUMMARIES[..],
                                                     nodes,
                                                     len,
                                                     c.c1,
-                                                    0,
-                                                    Remapping::Substitute { argument: p.c1 },
+                                                    p.c1,
                                                     slots,
                                                     @mutable work[nfsp..],
                                                     max_subst_steps
