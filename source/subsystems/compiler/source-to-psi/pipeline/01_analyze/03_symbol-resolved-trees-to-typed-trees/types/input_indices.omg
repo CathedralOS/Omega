@@ -193,7 +193,8 @@ machine bind_indices(
                 let bind: bool8 = match source {
                     Source::Call { callee,.. } ->
                         symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(symbol - 1) as u64] == callee,
-                    _ -> true
+                    Source::Payload { .. } -> true,
+                    Source::Construction { .. } -> true
                 };
                 let bound: u32 = match bind && |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
                     false -> original,
