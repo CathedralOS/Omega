@@ -1374,7 +1374,6 @@
 52 source/subsystems/compiler/source-to-psi/representations/lowered-program/values/width_inventory/width_inventory.omg
 52 source/subsystems/compiler/source-to-psi/representations/prepared-source/constant_reads.omg
 60 source/subsystems/compiler/source-to-psi/representations/prepared-source/values.omg
-52 source/subsystems/compiler/source-to-psi/representations/retained-product-selections/selections.omg
 60 source/subsystems/compiler/source-to-psi/representations/source-files/custody/custody.omg
 60 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/spans/span_index.omg
 68 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/lookup_and_source_queries/lexical_lookup.omg

@@ -777,7 +777,6 @@
 3 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_source.omg
 2 source/subsystems/compiler/source-to-psi/representations/prepared-source/values.omg
 4 source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs/provider_choice_inputs.omg
-1 source/subsystems/compiler/source-to-psi/representations/retained-product-selections/selections.omg
 8 source/subsystems/compiler/source-to-psi/representations/source-files/file_set.omg
 2 source/subsystems/compiler/source-to-psi/representations/source-files/project_pool.omg
 1 source/subsystems/compiler/source-to-psi/representations/source-files/source_files.omg
