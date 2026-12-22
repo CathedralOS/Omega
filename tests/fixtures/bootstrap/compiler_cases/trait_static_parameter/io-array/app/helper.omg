@@ -1,0 +1,22 @@
+public boundary trait Power {}
+trait File {
+    machine value(
+        path: @[u8; 20]
+    ) -> u8
+        reaches Power;
+}
+
+machine open<const F: File>(
+) -> u8
+    reaches Power {
+    let path: [u8; 20] = [
+        42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42, 42
+    ];
+    F::value(@path)
+}
+
+machine read<const F: File>(
+) -> u8
+    reaches Power {
+    open::<F>()
+}

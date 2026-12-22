@@ -1,0 +1,15 @@
+use helper.omg;
+Worker satisfies |helper|::File {
+    machine value(
+        path: @mutable [u8]
+    ) -> u8
+        reaches |helper|::Power {
+        42
+    }
+}
+
+machine main(
+) -> u8
+    reaches |helper|::Power {
+    |helper|::read::<Worker>()
+}

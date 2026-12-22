@@ -1,0 +1,14 @@
+public boundary trait Power {}
+public boundary trait Other {}
+trait File {
+    machine value(
+    ) -> u8
+        reaches Power
+        reaches none;
+}
+
+machine read<const F: File>(
+) -> u8
+    reaches Power {
+    F::value()
+}

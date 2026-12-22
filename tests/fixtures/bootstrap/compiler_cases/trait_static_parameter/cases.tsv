@@ -19,3 +19,12 @@ import-result	refuse	1	0	machine value(
 import-op-argument	refuse	1	0	n: i32
 import-arity	refuse	2	0	machine value(
 import-dependency	exit	42
+io-array	exit	42
+io-mut	exit	42
+reach-narrower	exit	42
+reach-wrong-power	refuse	1	0	value(
+reach-body	refuse	1	0	effect()
+reach-empty	refuse	1	0	value(
+reach-escape	refuse	1	0	|helper|::read::<Worker>()
+reach-substitute	refuse	1	1	F::value()
+reach-duplicate	refuse	2	1	trait File
