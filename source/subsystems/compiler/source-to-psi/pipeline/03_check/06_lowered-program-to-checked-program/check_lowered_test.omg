@@ -6286,6 +6286,7 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
         symbol: 4u32,
         type_id: product_ty,
         erased: false,
+        permits_payload_default: false,
         explicit_identity: false,
         identity: 0u64
     };
@@ -6293,6 +6294,7 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
         symbol: 5u32,
         type_id: target_ty,
         erased: false,
+        permits_payload_default: false,
         explicit_identity: false,
         identity: 0u64
     };
@@ -6300,6 +6302,7 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
         symbol: 8u32,
         type_id: byte_slice,
         erased: false,
+        permits_payload_default: false,
         explicit_identity: false,
         identity: 0u64
     };
@@ -10464,6 +10467,7 @@ public machine test_policy_integer_field_projection_twins()
         symbol: field_sym,
         type_id: wrap_i32,
         erased: false,
+        permits_payload_default: false,
         explicit_identity: false,
         identity: 0u64
     };
