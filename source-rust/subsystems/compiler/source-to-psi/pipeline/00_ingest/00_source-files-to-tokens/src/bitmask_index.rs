@@ -216,12 +216,18 @@ pub fn index_unit_bitmask_reusing<'source>(
     let chunk_count = source.len().div_ceil(64);
     starts_masks.reserve(chunk_count);
 
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    let fast_scan_result = scan_bitmask_into_buf_aarch64(source, &mut starts_masks);
-    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
-    let fast_scan_result = scan_bitmask_chunks(source, |chunk_index, mask| {
-        simd::write_reserved_mask_slot(&mut starts_masks, chunk_index, mask);
-    });
+    #[cfg(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    ))]
+    let fast_scan_result = scan_bitmask_into_buf_fast(source, &mut starts_masks);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    )))]
+    let fast_scan_result: Result<Option<usize>, LexError> = compile_error!(
+        "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+    );
 
     let scan_result = match fast_scan_result {
         Ok(None) => scan_split_radix_chunks(source, |chunk_index, mask| {
@@ -317,10 +323,14 @@ pub(crate) fn scan_split_radix_chunks(
     Ok(count)
 }
 
-/// Runs the AArch64 clean and special scanners over 64-byte chunks. The masked
-/// bridge handles boundary carry, overlapping operators and complex tokens.
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-fn scan_bitmask_into_buf_aarch64(
+/// Runs the hoisted-register clean and special scanners over 64-byte chunks (AArch64 NEON
+/// and x86-64 AVX-512 VBMI / AVX2+PCLMULQDQ). The masked bridge handles boundary carry,
+/// overlapping operators, and rare cold chunks.
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
+fn scan_bitmask_into_buf_fast(
     source: &str,
     starts_masks: &mut Vec<u64>,
 ) -> Result<Option<usize>, LexError> {
@@ -336,6 +346,8 @@ fn scan_bitmask_into_buf_aarch64(
     let full_chunks = len / 64;
     let mut state = simd::FastScanState::default();
     let mut pending_end: usize = 0;
+    #[cfg(target_arch = "x86_64")]
+    let x86_tier = simd::resolve_x86_simd_tier();
 
     while state.chunk_idx < full_chunks {
         // Skip any chunks completely covered by a multi-chunk `/*...*/` block comment or string.
@@ -350,27 +362,43 @@ fn scan_bitmask_into_buf_aarch64(
         }
 
         if pending_end <= state.chunk_idx * 64 {
-            if (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0 {
-                if simd::scan_fast_run_aarch64(source, full_chunks, starts_masks, &mut state) {
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            {
+                if (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0 {
+                    let split_radix =
+                        simd::scan_fast_run_aarch64(source, full_chunks, starts_masks, &mut state);
+                    if split_radix {
+                        return Ok(None);
+                    }
+                    if state.chunk_idx >= full_chunks {
+                        break;
+                    }
+                }
+                let before_special = state.chunk_idx;
+                let split_radix =
+                    simd::scan_special_run_aarch64(source, full_chunks, starts_masks, &mut state);
+                if split_radix {
                     return Ok(None);
                 }
                 if state.chunk_idx >= full_chunks {
                     break;
                 }
+                if state.chunk_idx > before_special
+                    && (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0
+                {
+                    continue;
+                }
             }
-            let before_special = state.chunk_idx;
-            if simd::scan_special_run_aarch64(source, full_chunks, starts_masks, &mut state) {
-                return Ok(None);
-            }
-            if state.chunk_idx >= full_chunks {
-                break;
-            }
-            // If the `pmull` string / `//` comment loop made progress and returned on a clean
-            // chunk, return to the clean loop.
-            if state.chunk_idx > before_special
-                && (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0
+            #[cfg(target_arch = "x86_64")]
             {
-                continue;
+                let split_radix =
+                    simd::scan_run_x86_64(x86_tier, source, full_chunks, starts_masks, &mut state);
+                if split_radix {
+                    return Ok(None);
+                }
+                if state.chunk_idx >= full_chunks {
+                    break;
+                }
             }
         }
 
