@@ -1611,3 +1611,104 @@ public machine test_select_empty_selections_skips_fusions_and_immediate_folds(
     require_ok(bufs.selected_program.immediate_folds == 0u64);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_ADD_RR);
 }
+
+public machine test_init_block_state_prefix_clear_isolates_functions(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap {
+    // Function 0 defines a high virtual register (120) and returns it.
+    // Function 1 defines only vreg 1: valid when returning 1, refused if it tries to reuse stale vreg 120.
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.refusal_code = |abstract_ir|::ADMIT_OK;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.function_count = 2u64;
+    bufs.abstract_program.block_count = 2u64;
+    bufs.abstract_program.operation_count = 2u64;
+    bufs.abstract_program.functions[0u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |abstract_cf|::AbstractFunctionRow {
+            machine_id: 1u64,
+            entry_block_id: 1u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64,
+            blocks_start: 0u64,
+            blocks_len: 1u64
+        },
+        ..
+    };
+    bufs.abstract_program.functions[1u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |abstract_cf|::AbstractFunctionRow {
+            machine_id: 2u64,
+            entry_block_id: 2u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64,
+            blocks_start: 1u64,
+            blocks_len: 1u64
+        },
+        ..
+    };
+    bufs.abstract_program.blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow {
+            block_id: 1u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64,
+            op_count: 1u64
+        },
+        operations_start: 0u64,
+        operations_len: 1u64,
+        scalar_param_count: 0u64,
+        structural_param_count: 0u64
+    };
+    bufs.abstract_program.blocks[1u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow {
+            block_id: 2u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64,
+            op_count: 1u64
+        },
+        operations_start: 1u64,
+        operations_len: 1u64,
+        scalar_param_count: 0u64,
+        structural_param_count: 0u64
+    };
+    bufs.abstract_program.operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_operation: 1u64,
+        result_value_id: 120u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 42u64,
+        ..
+    };
+    bufs.abstract_program.operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_operation: 2u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 7u64,
+        ..
+    };
+    bufs.abstract_program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 120u64,
+        return_kind: 1u8,
+        ..
+    };
+    bufs.abstract_program.terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 1u64,
+        return_kind: 1u8,
+        ..
+    };
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0u64, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.admitted && bufs.selected_program.function_count == 2u64);
+
+    // Negative twin: Function 1 referencing vreg 120 defined in Function 0 must be refused.
+    bufs.abstract_program.terminators[1u64].value_id = 120u64;
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0u64, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_ok(!bufs.selected_program.admitted);
+}
