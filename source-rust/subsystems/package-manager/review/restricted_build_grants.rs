@@ -236,8 +236,7 @@ mod tests {
         BuildDeclarationKind, BuildDependencySource, BuildRequest, DependencyPurpose, ProjectName,
     };
     use package_compilation::build_execution::{
-        BuildNetworkPeer, DatagramAccess, RestrictedBuildBounds, RestrictedBuildGrants,
-        RestrictedBuildSite,
+        DatagramAccess, RestrictedBuildBounds, RestrictedBuildGrants, RestrictedBuildSite,
     };
     use review_evidence::record::PACKAGE_POLICY_ROW_VERSION;
     use semantic_vocabulary::dependency_reach::DependencyReach;
@@ -300,12 +299,9 @@ mod tests {
         )
     }
 
-    fn udp_request(port: u16, host: TargetProfile) -> RestrictedBuildRequest {
-        let peer =
-            BuildNetworkPeer::new(std::net::SocketAddr::from(([127, 0, 0, 1], port)), 512).unwrap();
+    fn udp_request(access: DatagramAccess, host: TargetProfile) -> RestrictedBuildRequest {
         RestrictedBuildRequest::for_udp(
-            DatagramAccess::Send,
-            peer,
+            access,
             "Build::configure".to_owned(),
             RestrictedBuildBounds::from_retained(None, None, Vec::new(), false),
             Some(host),
@@ -414,10 +410,10 @@ mod tests {
             .canonical_text(CanonicalSourceClosureSubjectLimits::default())
             .unwrap();
 
-        let accepted_root_request = udp_request(9101, host);
-        let ungranted_root_request = udp_request(9102, host);
-        let accepted_build_request = udp_request(9201, host);
-        let ungranted_build_request = udp_request(9202, host);
+        let accepted_root_request = udp_request(DatagramAccess::Send, host);
+        let ungranted_root_request = udp_request(DatagramAccess::ReceiveReply, host);
+        let accepted_build_request = udp_request(DatagramAccess::Send, host);
+        let ungranted_build_request = udp_request(DatagramAccess::ReceiveReply, host);
 
         let mut lock_text = String::from("omega_lock 4\ntargets 1\n");
         lock_text.push_str(&format!(

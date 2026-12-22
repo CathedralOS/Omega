@@ -1,7 +1,7 @@
-// Support module for `evaluation::host` implementing a single fixed-peer UDP
-// datagram channel per Build activation.
+// Support module for `evaluation::host` implementing a per-activation UDP
+// datagram channel whose destination peer is supplied in Build code.
 
-use package_compilation::build_execution::{BuildNetworkPeer, DatagramAccess};
+use package_compilation::build_execution::DatagramAccess;
 use semantic_vocabulary::{
     BoundaryMachineId, CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType,
     IntegerValue, StructuralCaseId, StructuralFieldId, StructuralTypeId,
@@ -16,29 +16,48 @@ use terminal_interpreter::{
     TerminalAggregateValue, TerminalEffectRejection, TerminalEffectResult, TerminalScalarValue,
 };
 
+pub(crate) const MAX_DATAGRAM_BYTES: u16 = 65_507;
+
 pub(crate) struct Datagrams {
-    peer: BuildNetworkPeer,
     send_admitted: bool,
     reply: Option<ReplyShape>, // `Some` only when `ReceiveReply` was admitted for this activation.
-    socket: Mutex<Option<UdpSocket>>, // Opened lazily on first successful `send`; `receive` before `send` returns `Unavailable`.
+    socket: Mutex<Option<(SocketAddr, UdpSocket)>>, // Opened lazily on first successful `send`; `receive` before `send` returns `Unavailable`.
+}
+
+fn parse_peer_address(peer_bytes: &[u8]) -> Result<SocketAddr, TerminalEffectRejection> {
+    let text = std::str::from_utf8(peer_bytes).map_err(|_| {
+        TerminalEffectRejection::new("Build datagram peer must be a UTF-8 numeric socket address")
+    })?;
+    let address: SocketAddr = text.parse().map_err(|_| {
+        TerminalEffectRejection::new(
+            "Build datagram peer requires a numeric socket address with port",
+        )
+    })?;
+    if address.port() == 0 || address.ip().to_canonical().is_unspecified() {
+        return Err(TerminalEffectRejection::new(
+            "Build datagram peer requires a destination address and a nonzero port",
+        ));
+    }
+    if matches!(address, SocketAddr::V6(peer) if peer.flowinfo() != 0) {
+        return Err(TerminalEffectRejection::new(
+            "Build datagram peer cannot specify IPv6 flow information",
+        ));
+    }
+    Ok(address)
 }
 
 impl Datagrams {
     pub(crate) fn install(
         module: &terminal_psi::TerminalModule,
-        calls: impl IntoIterator<Item = (DatagramAccess, BuildNetworkPeer, BoundaryMachineId)>,
+        calls: impl IntoIterator<Item = (DatagramAccess, BoundaryMachineId)>,
     ) -> Result<Option<Self>, String> {
         let mut channel: Option<Self> = None;
-        for (access, peer, boundary) in calls {
+        for (access, boundary) in calls {
             let channel = channel.get_or_insert_with(|| Self {
-                peer,
                 send_admitted: false,
                 reply: None,
                 socket: Mutex::new(None),
             });
-            if channel.peer != peer {
-                return Err("Build cannot redirect its allowed UDP peer".into());
-            }
             match access {
                 DatagramAccess::Send => channel.send_admitted = true,
                 DatagramAccess::ReceiveReply => {
@@ -55,30 +74,37 @@ impl Datagrams {
         Ok(channel)
     }
 
-    pub(super) fn send(&self, bytes: &[u8]) -> Result<bool, TerminalEffectRejection> {
+    pub(super) fn send(
+        &self,
+        peer_bytes: &[u8],
+        bytes: &[u8],
+    ) -> Result<bool, TerminalEffectRejection> {
         if !self.send_admitted {
             return Err(TerminalEffectRejection::new(
                 "Build send has no admitted network operation",
             ));
         }
-        if bytes.len() > usize::from(self.peer.max_datagram_bytes()) {
+        let peer = parse_peer_address(peer_bytes)?;
+        if bytes.len() > usize::from(MAX_DATAGRAM_BYTES) {
             return Err(TerminalEffectRejection::new(
-                "Build datagram exceeds the admitted peer's byte limit",
+                "Build datagram exceeds the maximum UDP payload of 65507 bytes",
             ));
         }
-        let mut socket = self
+        let mut socket_slot = self
             .socket
             .lock()
             .map_err(|_| TerminalEffectRejection::new("Build UDP socket lock failed"))?;
-        if let Some(socket) = socket.as_ref() {
+        if let Some((connected_peer, socket)) = socket_slot.as_ref()
+            && *connected_peer == peer
+        {
             return Ok(socket.send(bytes).is_ok_and(|len| len == bytes.len()));
         }
-        let Ok(opened) = open_peer(self.peer.address()) else {
+        let Ok(opened) = open_peer(peer) else {
             return Ok(false);
         };
         let sent = opened.send(bytes).is_ok_and(|len| len == bytes.len());
         if sent {
-            *socket = Some(opened);
+            *socket_slot = Some((peer, opened));
         }
         Ok(sent)
     }
@@ -90,13 +116,15 @@ impl Datagrams {
         let result = self.reply.as_ref().ok_or_else(|| {
             TerminalEffectRejection::new("Build receive has no admitted network operation")
         })?;
-        let socket = self
+        let socket_slot = self
             .socket
             .lock()
             .map_err(|_| TerminalEffectRejection::new("Build UDP socket lock failed"))?;
-        let outcome = socket.as_ref().map_or(Reply::Unavailable, |socket| {
-            receive_reply(socket, destination, self.peer.max_datagram_bytes())
-        });
+        let outcome = socket_slot
+            .as_ref()
+            .map_or(Reply::Unavailable, |(_, socket)| {
+                receive_reply(socket, destination, MAX_DATAGRAM_BYTES)
+            });
         Ok(result.finish(outcome))
     }
 }
@@ -240,20 +268,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zero_byte_grant_sends_empty_datagrams_and_refuses_any_payload() {
+    fn send_validates_peer_address_and_udp_payload_limit() {
         let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         receiver
             .set_read_timeout(Some(Duration::from_secs(1)))
             .unwrap();
+        let peer_text = receiver.local_addr().unwrap().to_string();
         let channel = Datagrams {
-            peer: BuildNetworkPeer::new(receiver.local_addr().unwrap(), 0).unwrap(),
             send_admitted: true,
             reply: None,
             socket: Mutex::default(),
         };
-        assert!(channel.send(b"").unwrap());
+        assert!(channel.send(peer_text.as_bytes(), b"").unwrap());
         assert_eq!(receiver.recv(&mut [0; 1]).unwrap(), 0);
-        assert!(channel.send(b"x").is_err());
+        assert!(channel.send(b"127.0.0.1:0", b"x").is_err());
+        assert!(channel.send(b"0.0.0.0:8080", b"x").is_err());
+        assert!(channel.send(b"example.org:8080", b"x").is_err());
+        assert!(
+            channel
+                .send(
+                    peer_text.as_bytes(),
+                    &vec![0u8; usize::from(MAX_DATAGRAM_BYTES) + 1]
+                )
+                .is_err()
+        );
         receiver.set_nonblocking(true).unwrap();
         assert_eq!(
             receiver.recv(&mut [0; 1]).unwrap_err().kind(),

@@ -248,8 +248,6 @@ data BuildValue [copy] {
     case WorkBudget;
     case BuildDirectoryMapping;
     case AllowService;
-    case NetworkPeer;
-    case NetworkMaxDatagram;
     case ProgramRead;
     case ProgramWrite;
     case ProgramTimeout;
@@ -320,8 +318,6 @@ machine missing_build_value(
                             false -> |compile|::BuildRefusal::MissingBuildDirectoryMapping
                         },
                     BuildValue::AllowService -> |compile|::BuildRefusal::MissingGrantValue,
-                    BuildValue::NetworkPeer -> |compile|::BuildRefusal::MissingGrantValue,
-                    BuildValue::NetworkMaxDatagram -> |compile|::BuildRefusal::MissingGrantValue,
                     BuildValue::ProgramRead -> |compile|::BuildRefusal::MissingGrantValue,
                     BuildValue::ProgramWrite -> |compile|::BuildRefusal::MissingGrantValue,
                     BuildValue::ProgramTimeout -> |compile|::BuildRefusal::MissingGrantValue,
@@ -449,19 +445,6 @@ machine accept_build_value(
                     }
             }
         },
-        kind in BuildValue::NetworkMaxDatagram -> {
-            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(value);
-            transition parsed.found && parsed.value <= |policies|::MAX_NETWORK_DATAGRAM_BYTES {
-                false -> BuildStep::Stop {
-                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidNetworkMaxDatagram }
-                    },
-                true -> {
-                    options.grants.has_max_datagram = true;
-                    options.grants.max_datagram = parsed.value;
-                    BuildStep::Next
-                }
-            }
-        },
         kind in BuildValue::ProgramRead || kind in BuildValue::ProgramWrite || kind in BuildValue::ProgramTimeout -> {
             let is_timeout: bool8 = kind in BuildValue::ProgramTimeout;
             let timeout_valid: bool8 = match is_timeout {
@@ -512,10 +495,6 @@ machine accept_build_value(
                 },
                 BuildValue::Profile -> {
                     options.profile_arg_index = index;
-                },
-                BuildValue::NetworkPeer -> {
-                    options.grants.has_peer = true;
-                    options.grants.peer_arg_index = index;
                 },
                 BuildValue::BootstrapAssumptions -> {
                     options.bootstrap_assumptions_arg_index = index;
@@ -603,8 +582,6 @@ machine build_option(
         |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
             BuildStep::Value { kind: BuildValue::BuildDirectoryMapping },
         |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
-        |tokens|::bytes_equal(token, "--network-peer") -> build_value(BuildValue::NetworkPeer, options.grants.has_peer, token.length),
-        |tokens|::bytes_equal(token, "--network-max-datagram") -> build_value(BuildValue::NetworkMaxDatagram, options.grants.has_max_datagram, token.length),
         |tokens|::bytes_equal(token, "--program") -> BuildStep::Program,
         |tokens|::bytes_equal(token, "--program-read") -> BuildStep::Value { kind: BuildValue::ProgramRead },
         |tokens|::bytes_equal(token, "--program-write") -> BuildStep::Value { kind: BuildValue::ProgramWrite },

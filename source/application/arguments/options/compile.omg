@@ -237,10 +237,6 @@ public data PsiInput [copy] {
 public data BuildGrantState [copy] {
     allow_network: bool8;
     allow_program_launch: bool8;
-    has_peer: bool8;
-    peer_arg_index: u64;
-    has_max_datagram: bool8;
-    max_datagram: u64;
     program_count: u64;
     has_program_timeout: bool8;
 }
@@ -337,7 +333,6 @@ public data BuildRefusal [copy] {
     case MissingGrantValue;
     case InvalidGrantService;
     case InvalidGrantCombination;
-    case InvalidNetworkMaxDatagram;
     case InvalidProgramTimeout;
     case MissingAssumptionPath;
     case AssumptionsWithCheckOnly;
@@ -368,18 +363,14 @@ public machine finish_build_arguments(
     let has_disabled_opts: bool8 = options.disabled_opt_count > 0;
     let has_assumptions: bool8 = options.bootstrap_assumptions_arg_index != 0 || options.interrupt_delivery_assumptions_arg_index != 0;
     let has_validators: bool8 = options.validator_mask != 0u8 || options.every_validator;
-    let has_grants: bool8 = options.grants.allow_network || options.grants.allow_program_launch || options.grants.has_peer || options.grants.has_max_datagram
-        || options.grants.program_count > 0;
+    let has_grants: bool8 = options.grants.allow_network || options.grants.allow_program_launch || options.grants.program_count > 0;
     let has_saved_disallowed: bool8 = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
         || options.report_arg_index != 0 || options.timings || options.timings_tsv || options.stats || options.no_opt || has_disabled_opts || options.dump_psi
         || options.dump_checked || options.dump_psi_opt || options.dump_published || has_validators || options.profile_arg_index != 0 || options.build_dir_mapping_count > 0
         || has_assumptions || has_grants;
     let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
         options.grants.program_count > 0,
-        options.grants.allow_program_launch,
-        options.grants.has_peer,
-        options.grants.allow_network,
-        options.grants.has_max_datagram
+        options.grants.allow_program_launch
     );
     let mode: CompileFlagValidation = validate_compile_flag_combinations(
         options.no_opt,

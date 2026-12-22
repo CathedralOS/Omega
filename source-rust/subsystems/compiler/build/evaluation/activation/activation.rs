@@ -416,7 +416,7 @@ impl TerminalBuildHost {
                 providers
                     .network
                     .iter()
-                    .map(|call| (call.access, call.peer, call.boundary)),
+                    .map(|call| (call.access, call.boundary)),
             )?,
             Arc::clone(&filesystem),
             original.clone(),

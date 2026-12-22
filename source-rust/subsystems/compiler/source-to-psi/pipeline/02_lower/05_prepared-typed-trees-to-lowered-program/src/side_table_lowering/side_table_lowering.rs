@@ -6741,7 +6741,21 @@ fn lower_from_side_tables_internal(
                                         )
                                     })
                                     .and_then(|file| file.core_revision_digest());
-                                Some((name, revision, parent_keys, package_owner, core_revision))
+                                let build_companion = context.sources.is_some_and(|sources| {
+                                    sources
+                                        .build_companion_file(
+                                            definition.name.source_span().source_id,
+                                        )
+                                        .is_some()
+                                });
+                                Some((
+                                    name,
+                                    revision,
+                                    parent_keys,
+                                    package_owner,
+                                    core_revision,
+                                    build_companion,
+                                ))
                             }
                             _ => None,
                         }
@@ -6783,7 +6797,7 @@ fn lower_from_side_tables_internal(
                                         sources.get(definition.name.source_span().source_id)
                                     })
                                     .and_then(|file| file.package_identity);
-                                Some((name, None, parent_keys, package_owner, None))
+                                Some((name, None, parent_keys, package_owner, None, false))
                             }
                             _ => None,
                         }
@@ -6795,13 +6809,14 @@ fn lower_from_side_tables_internal(
                         Vec::new(),
                         None,
                         None,
+                        false,
                     )),
                     context::ServiceKey::Unresolved(_) => None,
                 });
             let is_core_assembly_service = matches!(
                 service_decl_info
                     .as_ref()
-                    .map(|(name, revision, _, _, _)| (name.as_str(), revision.is_some())),
+                    .map(|(name, revision, _, _, _, _)| (name.as_str(), revision.is_some())),
                 Some((
                     "MachineControl"
                         | "PortIo"
@@ -6811,7 +6826,7 @@ fn lower_from_side_tables_internal(
                     false
                 ))
             );
-            if let Some((ref name, revision_opt, ref parent_keys, _, _)) = service_decl_info
+            if let Some((ref name, revision_opt, ref parent_keys, _, _, _)) = service_decl_info
                 && (revision_opt.is_some() || is_core_assembly_service)
             {
                 use application_identity::type_identity::encoding::{
@@ -6909,10 +6924,10 @@ fn lower_from_side_tables_internal(
             } else {
                 let service_name = service_decl_info
                     .as_ref()
-                    .map(|(name, _, _, _, _)| name.as_str());
+                    .map(|(name, _, _, _, _, _)| name.as_str());
                 let package_owner = service_decl_info
                     .as_ref()
-                    .and_then(|(_, _, _, pkg, _)| *pkg);
+                    .and_then(|(_, _, _, pkg, _, _)| *pkg);
                 let identity = service_name
                     .map(|name| identities.intern(name))
                     .filter(|&candidate| {
@@ -6927,7 +6942,7 @@ fn lower_from_side_tables_internal(
                         identities.intern(&format!("side_table::service#{}", service_id.get()))
                     });
                 let mut parents = Vec::new();
-                if let Some((_, _, ref parent_keys, _, _)) = service_decl_info {
+                if let Some((_, _, ref parent_keys, _, _, _)) = service_decl_info {
                     for (_, parent_key) in parent_keys {
                         let parent_id = context.intern_service_key(parent_key.clone());
                         parents.push(parent_id);
@@ -6949,22 +6964,40 @@ fn lower_from_side_tables_internal(
                     });
                 let core_revision = service_decl_info
                     .as_ref()
-                    .and_then(|(_, _, _, _, revision)| *revision);
+                    .and_then(|(_, _, _, _, revision, _)| *revision);
+                let is_build_companion = service_decl_info
+                    .as_ref()
+                    .is_some_and(|(_, _, _, _, _, companion)| *companion);
                 if let Some(name) = service_name
-                    && (package_owner.is_some() || core_revision.is_some())
+                    && (package_owner.is_some() || core_revision.is_some() || is_build_companion)
                 {
                     use application_identity::type_identity::encoding::{
                         CoordinateTag, atom, byte_atom, compound,
                     };
                     use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
-                    let owner = match (package_owner, core_revision) {
-                        (Some(package), _) => byte_atom(OwnerForm::Package, &package.digest()),
-                        (None, Some(digest)) => byte_atom(OwnerForm::ToolchainSource, digest),
-                        (None, None) => unreachable!("checked service origin"),
+                    let declaration_id = match (package_owner, core_revision) {
+                        (Some(package), _) => {
+                            let decl_str = compound(
+                                NameForm::Nominal,
+                                [
+                                    byte_atom(OwnerForm::Package, &package.digest()),
+                                    atom(CoordinateTag::Path, name),
+                                ],
+                            );
+                            identities.intern(&decl_str)
+                        }
+                        (None, Some(digest)) => {
+                            let decl_str = compound(
+                                NameForm::Nominal,
+                                [
+                                    byte_atom(OwnerForm::ToolchainSource, digest),
+                                    atom(CoordinateTag::Path, name),
+                                ],
+                            );
+                            identities.intern(&decl_str)
+                        }
+                        (None, None) => identities.intern(name),
                     };
-                    let decl_str =
-                        compound(NameForm::Nominal, [owner, atom(CoordinateTag::Path, name)]);
-                    let declaration_id = identities.intern(&decl_str);
                     let app_text = identities.text(identity).unwrap_or(name).to_owned();
                     if !elaboration
                         .module

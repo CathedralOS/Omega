@@ -1,6 +1,6 @@
 // Support submodule for `arguments`: parses Build and runtime Product `Network` and `ProgramLaunch` grant flags.
 use package_compilation::build_execution::{
-    BuildNetworkInvocation, BuildNetworkPeer, BuildProgramBinding, BuildProgramInvocation,
+    BuildNetworkInvocation, BuildProgramBinding, BuildProgramInvocation,
 };
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -186,9 +186,7 @@ impl RunProgramLaunchConfig {
 #[derive(Default)]
 pub(super) struct Arguments {
     programs: ProgramGrantArguments,
-    allow_network: bool, // Explicit `--allow Network` ceiling; required if `peer` is set.
-    peer: Option<std::net::SocketAddr>, // Fixed numeric UDP destination (`--network-peer`).
-    max_datagram_bytes: Option<u16>, // Per-send UDP payload cap (`--network-max-datagram`); requires `peer`.
+    allow_network: bool, // Explicit `--allow Network` ceiling for the root Build.
 }
 
 impl Arguments {
@@ -197,44 +195,16 @@ impl Arguments {
         argument: &OsStr,
         arguments: &mut super::Arguments,
     ) -> Result<bool, String> {
-        match argument.to_str() {
-            Some("--allow") => {
-                let name = super::take_text(arguments, "--allow")?;
-                match name.as_str() {
-                    "ProgramLaunch" => {
-                        super::set_flag(&mut self.programs.allow, "--allow ProgramLaunch")?
-                    }
-                    "Network" => super::set_flag(&mut self.allow_network, "--allow Network")?,
-                    _ => return Err(format!("unsupported root Build service `{name}`")),
+        if argument.to_str() == Some("--allow") {
+            let name = super::take_text(arguments, "--allow")?;
+            match name.as_str() {
+                "ProgramLaunch" => {
+                    super::set_flag(&mut self.programs.allow, "--allow ProgramLaunch")?
                 }
-                return Ok(true);
+                "Network" => super::set_flag(&mut self.allow_network, "--allow Network")?,
+                _ => return Err(format!("unsupported root Build service `{name}`")),
             }
-            Some("--network-peer") => {
-                super::set_once(&mut self.peer, "--network-peer", || {
-                    super::take_text(arguments, "--network-peer")?
-                        .parse()
-                        .map_err(|_| {
-                            "--network-peer requires a numeric socket address with port".to_string()
-                        })
-                })?;
-                return Ok(true);
-            }
-            Some("--network-max-datagram") => {
-                super::set_once(
-                    &mut self.max_datagram_bytes,
-                    "--network-max-datagram",
-                    || {
-                        super::take_text(arguments, "--network-max-datagram")?
-                            .parse()
-                            .map_err(|_| {
-                                "--network-max-datagram requires a byte count from 0 through 65507"
-                                    .to_string()
-                            })
-                    },
-                )?;
-                return Ok(true);
-            }
-            _ => {}
+            return Ok(true);
         }
         self.programs.take(argument, arguments, BUILD_PROGRAM_FLAGS)
     }
@@ -245,22 +215,6 @@ impl Arguments {
             bindings: self.programs.bindings,
             ..Default::default()
         };
-        if self.max_datagram_bytes.is_some() && self.peer.is_none() {
-            return Err("--network-max-datagram requires --network-peer".into());
-        }
-        if self.peer.is_some() && !self.allow_network {
-            return Err("--network-peer requires --allow Network".into());
-        }
-        let peer = self
-            .peer
-            .map(|address| {
-                BuildNetworkPeer::new(
-                    address,
-                    self.max_datagram_bytes
-                        .unwrap_or(BuildNetworkPeer::MAX_DATAGRAM_BYTES),
-                )
-            })
-            .transpose()?;
 
         if !programs.bindings.is_empty() && !programs.allow {
             return Err(
@@ -278,7 +232,7 @@ impl Arguments {
         Ok((
             programs,
             if self.allow_network {
-                BuildNetworkInvocation::Granted { peer }
+                BuildNetworkInvocation::Granted
             } else {
                 BuildNetworkInvocation::Offline
             },
@@ -292,26 +246,13 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
-    fn network_flags_reject_ambiguous_or_incomplete_bindings() {
+    fn network_flags_reject_duplicate_and_removed_options() {
         for (flags, diagnostic) in [
-            ("--network-peer 127.0.0.1:9", "--allow Network"),
+            ("--allow Network --allow Network", "duplicate"),
+            ("--network-peer 127.0.0.1:9", "unrecognized option"),
             (
                 "--allow Network --network-max-datagram 25",
-                "requires --network-peer",
-            ),
-            (
-                "--allow Network --network-peer example.org:9",
-                "numeric socket address",
-            ),
-            ("--allow Network --network-peer 127.0.0.1:0", "nonzero port"),
-            (
-                "--allow Network --network-peer 127.0.0.1:9 --network-max-datagram 65508",
-                "65507",
-            ),
-            ("--allow Network --allow Network", "duplicate"),
-            (
-                "--allow Network --network-peer 127.0.0.1:9 --network-peer 127.0.0.1:7",
-                "duplicate",
+                "unrecognized option",
             ),
         ] {
             let tokens = ["build"]

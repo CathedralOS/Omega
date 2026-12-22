@@ -1,11 +1,8 @@
 // We define the portable consent vocabulary a Build presents to its receiving
 // host before executing restricted operations: confined program launches
-// (`RestrictedProgramLaunch`), fixed-peer UDP datagrams (`BuildNetworkPeer`),
-// and scoped or unscoped real-filesystem execution (`RestrictedBuildGrant`,
-// `RestrictedBuildBounds`). Every wire-persisted record re-validates its
-// invariants on `Record::read` (for instance, `BuildNetworkPeer::new` rejects
-// unspecified addresses, port 0, nonzero IPv6 flowinfo, and payloads above
-// 65,507 bytes) so forged wire bytes cannot widen an approval.
+// (`RestrictedProgramLaunch`), UDP datagram sends/receives (`SendDatagram`,
+// `ReceiveDatagram`), and scoped or unscoped real-filesystem execution
+// (`RestrictedBuildGrant`, `RestrictedBuildBounds`).
 //
 // Scope boundary: this crate describes what is being requested and serializes
 // portable approval keys; it does not prompt users, persist consent decisions,
@@ -46,8 +43,8 @@ pub struct RestrictedBuildSite {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum RestrictedBuildOperation {
     ProgramLaunch(Box<RestrictedProgramLaunch>),
-    SendDatagram { peer: BuildNetworkPeer },
-    ReceiveDatagram { peer: BuildNetworkPeer },
+    SendDatagram,
+    ReceiveDatagram,
     ScopedFilesystemExecution, // Execute against scoped real filesystem read/write roots.
     UnscopedFilesystemExecution, // Execute against the real filesystem without path grants.
 }
@@ -59,137 +56,23 @@ pub enum DatagramAccess {
 }
 
 impl RestrictedBuildOperation {
-    pub const fn datagram_peer(&self) -> Option<BuildNetworkPeer> {
+    /// Physical network authority classes implied by live Build datagram
+    /// operations. Because the Build supplies the destination peer at runtime,
+    /// both host-stack and off-machine transmission apply.
+    pub fn datagram_physical_authority(
+        &self,
+    ) -> Option<&'static [semantic_vocabulary::TerminalAuthorityClass]> {
+        use semantic_vocabulary::TerminalAuthorityClass::{
+            HostNetworkStack, OffMachineNetworkTransmit,
+        };
         match self {
-            Self::SendDatagram { peer } | Self::ReceiveDatagram { peer } => Some(*peer),
+            Self::SendDatagram | Self::ReceiveDatagram => {
+                Some(&[HostNetworkStack, OffMachineNetworkTransmit])
+            }
             Self::ProgramLaunch(_)
             | Self::ScopedFilesystemExecution
             | Self::UnscopedFilesystemExecution => None,
         }
-    }
-}
-
-/// The complete scope of a fixed-peer UDP installation. The reviewed endpoint
-/// cannot be redirected by the caller of the send operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuildNetworkPeer {
-    address: std::net::SocketAddr, // Nonzero port, non-unspecified IP, zero IPv6 flowinfo.
-    max_datagram_bytes: u16,       // Bounded by `MAX_DATAGRAM_BYTES` (65,507).
-}
-
-impl BuildNetworkPeer {
-    pub const MAX_DATAGRAM_BYTES: u16 = 65_507;
-
-    pub fn new(address: std::net::SocketAddr, max_datagram_bytes: u16) -> Result<Self, String> {
-        if address.port() == 0 || address.ip().to_canonical().is_unspecified() {
-            return Err(
-                "a fixed UDP peer requires a destination address and a nonzero port".into(),
-            );
-        }
-        if matches!(address, std::net::SocketAddr::V6(peer) if peer.flowinfo() != 0) {
-            return Err("a fixed UDP peer cannot specify IPv6 flow information".into());
-        }
-        if max_datagram_bytes > Self::MAX_DATAGRAM_BYTES {
-            return Err("the maximum UDP datagram payload is 65507 bytes".into());
-        }
-        Ok(Self {
-            address,
-            max_datagram_bytes,
-        })
-    }
-
-    pub const fn address(self) -> std::net::SocketAddr {
-        self.address
-    }
-
-    /// A fixed UDP socket always uses the host stack. Only a destination confined
-    /// to loopback proves that this provider cannot transmit off the machine.
-    pub fn physical_authority(self) -> &'static [semantic_vocabulary::TerminalAuthorityClass] {
-        use semantic_vocabulary::TerminalAuthorityClass::{
-            HostNetworkStack, OffMachineNetworkTransmit,
-        };
-        if self.address.ip().to_canonical().is_loopback() {
-            &[HostNetworkStack]
-        } else {
-            &[HostNetworkStack, OffMachineNetworkTransmit]
-        }
-    }
-
-    pub const fn max_datagram_bytes(self) -> u16 {
-        self.max_datagram_bytes
-    }
-}
-
-fn read_octets<const N: usize, Context>(
-    input: &mut record_storage::RecordReader<'_, Context>,
-) -> Result<[u8; N], record_storage::RecordError> {
-    let length = input.sequence::<u8>()?;
-    if length != N {
-        return Err(input.error("fixed array has another length"));
-    }
-    input
-        .take(N)?
-        .try_into()
-        .map_err(|_| input.error("fixed array construction failed"))
-}
-
-impl record_storage::Record for BuildNetworkPeer {
-    fn write(
-        &self,
-        output: &mut record_storage::RecordWriter,
-    ) -> Result<(), record_storage::RecordError> {
-        output.record(|output| {
-            match self.address {
-                std::net::SocketAddr::V4(v4) => {
-                    0u8.write(output)?;
-                    output.sequence(4)?;
-                    output.extend(&v4.ip().octets())?;
-                    v4.port().write(output)?;
-                }
-                std::net::SocketAddr::V6(v6) => {
-                    1u8.write(output)?;
-                    output.sequence(16)?;
-                    output.extend(&v6.ip().octets())?;
-                    v6.port().write(output)?;
-                    v6.flowinfo().write(output)?;
-                    v6.scope_id().write(output)?;
-                }
-            }
-            self.max_datagram_bytes.write(output)
-        })
-    }
-
-    fn read<Context>(
-        input: &mut record_storage::RecordReader<'_, Context>,
-    ) -> Result<Self, record_storage::RecordError> {
-        input.record(|input| {
-            let address = match u8::read(input)? {
-                0 => {
-                    let octets = read_octets::<4, _>(input)?;
-                    let port = u16::read(input)?;
-                    std::net::SocketAddr::V4(std::net::SocketAddrV4::new(
-                        std::net::Ipv4Addr::from(octets),
-                        port,
-                    ))
-                }
-                1 => {
-                    let octets = read_octets::<16, _>(input)?;
-                    let port = u16::read(input)?;
-                    let flowinfo = u32::read(input)?;
-                    let scope_id = u32::read(input)?;
-                    std::net::SocketAddr::V6(std::net::SocketAddrV6::new(
-                        std::net::Ipv6Addr::from(octets),
-                        port,
-                        flowinfo,
-                        scope_id,
-                    ))
-                }
-                _ => return Err(input.error("unknown SocketAddr variant")),
-            };
-            let max_datagram_bytes = u16::read(input)?;
-            Self::new(address, max_datagram_bytes)
-                .map_err(|_| input.error("invalid BuildNetworkPeer"))
-        })
     }
 }
 
@@ -320,14 +203,13 @@ impl RestrictedBuildRequest {
 
     pub fn for_udp(
         access: DatagramAccess,
-        peer: BuildNetworkPeer,
         call_path: String,
         bounds: RestrictedBuildBounds,
         profile: Option<target::TargetProfile>,
     ) -> Self {
         let operation = match access {
-            DatagramAccess::Send => RestrictedBuildOperation::SendDatagram { peer },
-            DatagramAccess::ReceiveReply => RestrictedBuildOperation::ReceiveDatagram { peer },
+            DatagramAccess::Send => RestrictedBuildOperation::SendDatagram,
+            DatagramAccess::ReceiveReply => RestrictedBuildOperation::ReceiveDatagram,
         };
         Self {
             call_path: Some(call_path),
@@ -401,20 +283,6 @@ mod tests {
     use target::TargetProfile::{LinuxArm64, LinuxX64};
 
     #[test]
-    fn network_scope_requires_a_recoverable_destination_and_a_portable_udp_limit() {
-        let peer = |address: &str, limit| BuildNetworkPeer::new(address.parse().unwrap(), limit);
-        assert!(peer("127.0.0.1:8080", 0).is_ok());
-        assert!(peer("[::1]:8080", 65_507).is_ok());
-        assert!(peer("127.0.0.1:8080", 65_508).is_err());
-        assert!(peer("127.0.0.1:0", 8).is_err());
-        assert!(peer("0.0.0.0:8080", 8).is_err());
-        assert!(peer("[::]:8080", 8).is_err());
-        assert!(peer("[::ffff:0.0.0.0]:8080", 8).is_err());
-        let routed = std::net::SocketAddrV6::new(std::net::Ipv6Addr::LOCALHOST, 8080, 1, 0);
-        assert!(BuildNetworkPeer::new(routed.into(), 8).is_err());
-    }
-
-    #[test]
     fn assigning_a_product_target_preserves_the_required_grants_and_execution_profile() {
         let request = RestrictedBuildRequest::from_retained(
             RestrictedBuildOperation::ScopedFilesystemExecution,
@@ -441,51 +309,22 @@ mod tests {
     }
 
     #[test]
-    fn network_peer_record_round_trips_exact_wire_bytes_and_rejects_forged_records() {
-        use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+    fn datagram_operations_report_host_and_off_machine_network_authority() {
         use semantic_vocabulary::TerminalAuthorityClass::{
             HostNetworkStack, OffMachineNetworkTransmit,
         };
-
-        let v4 = BuildNetworkPeer::new("127.0.0.1:8080".parse().unwrap(), 512).unwrap();
-        assert_eq!(v4.physical_authority(), &[HostNetworkStack]);
-        let mapped_lo =
-            BuildNetworkPeer::new("[::ffff:127.0.0.1]:8080".parse().unwrap(), 128).unwrap();
-        assert_eq!(mapped_lo.physical_authority(), &[HostNetworkStack]);
-        let remote = BuildNetworkPeer::new("192.0.2.1:443".parse().unwrap(), 1200).unwrap();
+        for operation in [
+            RestrictedBuildOperation::SendDatagram,
+            RestrictedBuildOperation::ReceiveDatagram,
+        ] {
+            assert_eq!(
+                operation.datagram_physical_authority(),
+                Some(&[HostNetworkStack, OffMachineNetworkTransmit][..])
+            );
+        }
         assert_eq!(
-            remote.physical_authority(),
-            &[HostNetworkStack, OffMachineNetworkTransmit]
+            RestrictedBuildOperation::ScopedFilesystemExecution.datagram_physical_authority(),
+            None
         );
-
-        let mut writer = RecordWriter::new(RecordLimits::default());
-        v4.write(&mut writer).unwrap();
-        let mut bytes = writer.finish();
-        assert_eq!(bytes, [0, 4, 127, 0, 0, 1, 0x90, 0x1f, 0x00, 0x02]);
-        let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
-        assert_eq!(BuildNetworkPeer::read(&mut reader).unwrap(), v4);
-        reader.finish().unwrap();
-
-        // Reject forged unspecified IPv4 over the wire.
-        bytes[2] = 0;
-        bytes[5] = 0;
-        let mut forged = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
-        assert!(BuildNetworkPeer::read(&mut forged).is_err());
-
-        // IPv6 wire round-trip (30 bytes: tag + 1-byte varint len 16 + 16 octets + port + flowinfo + scope_id + max_datagram) and truncation rejection.
-        let v6_addr = std::net::SocketAddrV6::new(std::net::Ipv6Addr::LOCALHOST, 9000, 0, 7);
-        let v6 =
-            BuildNetworkPeer::new(v6_addr.into(), BuildNetworkPeer::MAX_DATAGRAM_BYTES).unwrap();
-        let mut writer = RecordWriter::new(RecordLimits::default());
-        v6.write(&mut writer).unwrap();
-        let v6_bytes = writer.finish();
-        assert_eq!(v6_bytes.len(), 30);
-        let mut reader = RecordReader::<()>::new(&v6_bytes, RecordLimits::default()).unwrap();
-        assert_eq!(BuildNetworkPeer::read(&mut reader).unwrap(), v6);
-        reader.finish().unwrap();
-        let mut trunc =
-            RecordReader::<()>::new(&v6_bytes[..v6_bytes.len() - 1], RecordLimits::default())
-                .unwrap();
-        assert!(BuildNetworkPeer::read(&mut trunc).is_err());
     }
 }

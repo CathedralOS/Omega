@@ -346,10 +346,8 @@ pub(super) fn realization(
 
 pub(super) fn operation(operation: &PackagePolicyRestrictedBuildOperation) -> (&'static str, u8) {
     match operation {
-        PackagePolicyRestrictedBuildOperation::SendDatagram { .. } => ("send_datagram", 3),
-        PackagePolicyRestrictedBuildOperation::ReceiveDatagram { .. } => {
-            ("receive_datagram_reply", 4)
-        }
+        PackagePolicyRestrictedBuildOperation::SendDatagram => ("send_datagram", 3),
+        PackagePolicyRestrictedBuildOperation::ReceiveDatagram => ("receive_datagram_reply", 4),
         PackagePolicyRestrictedBuildOperation::ProgramLaunch(_) => ("program_launch", 2),
         PackagePolicyRestrictedBuildOperation::ScopedFilesystemExecution => {
             ("scoped_filesystem_execution", 0)
@@ -380,13 +378,9 @@ pub(super) fn request(
         })?;
         encoder.u64_field("timeout_ms", program.timeout_ms)?;
     }
-    if let Some(peer) = request.operation.datagram_peer() {
-        let mut peer_buffer = SocketAddressBuffer::new();
-        let peer_address = peer_buffer.format(peer.address())?;
-        encoder.string_field("peer", peer_address)?;
-        encoder.u32_field("max_datagram_bytes", u32::from(peer.max_datagram_bytes()))?;
+    if let Some(classes) = request.operation.datagram_physical_authority() {
         encoder.field("physical_authority", |encoder| {
-            terminal_permissions::physical_classes(encoder, peer.physical_authority())
+            terminal_permissions::physical_classes(encoder, classes)
         })?;
     }
     encoder.sequence_field("read_grants", &request.read_grants, grant)?;
@@ -497,48 +491,4 @@ pub(in crate::encoding::encode::baseline) fn profile(
     encoder.option(profile.as_ref(), |encoder, profile| {
         encoder.string(profile.identity().as_str())
     })
-}
-
-// Formats `SocketAddr` into a fixed stack buffer so encoding datagram peers
-// never allocates on the heap; 64 bytes covers the longest IPv6 bracketed
-// address plus 5-digit port (47 bytes max).
-struct SocketAddressBuffer {
-    bytes: [u8; 64],
-    len: usize, // Valid UTF-8 prefix length written by the most recent `format` call.
-}
-
-impl SocketAddressBuffer {
-    const fn new() -> Self {
-        Self {
-            bytes: [0; 64],
-            len: 0,
-        }
-    }
-
-    fn format(
-        &mut self,
-        address: std::net::SocketAddr,
-    ) -> Result<&str, PackageReviewEncodingError> {
-        use std::fmt::Write as _;
-        self.len = 0;
-        write!(self, "{address}").map_err(|_| {
-            PackageReviewEncodingError::new("datagram peer address exceeds stack buffer")
-        })?;
-        std::str::from_utf8(&self.bytes[..self.len]).map_err(|_| {
-            PackageReviewEncodingError::new("datagram peer address is not valid UTF-8")
-        })
-    }
-}
-
-impl std::fmt::Write for SocketAddressBuffer {
-    fn write_str(&mut self, text: &str) -> std::fmt::Result {
-        let bytes = text.as_bytes();
-        let end = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
-        if end > self.bytes.len() {
-            return Err(std::fmt::Error);
-        }
-        self.bytes[self.len..end].copy_from_slice(bytes);
-        self.len = end;
-        Ok(())
-    }
 }

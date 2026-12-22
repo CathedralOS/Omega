@@ -3,11 +3,11 @@
 // Each test stages temporary packages around a non-blocking loopback `UdpSocket`
 // peer (`Fixture`), then drives `omega packages update`, `omega build`, or
 // `open_products` to verify that Build datagram sends and reply receives require
-// explicit `--allow Network` and `--network-peer` backing, exact review-file
-// acceptance with tamper detection, per-registration `Networking::Inherit`
-// delegation without implicit grandchild forwarding, per-child reply isolation,
-// and checked provider recordings without live network access. On Unix, `git.rs`
-// adds Git-fetched dependency consent coverage.
+// explicit `--allow Network` backing, exact review-file acceptance with tamper
+// detection, per-registration `Networking::Inherit` delegation without implicit
+// grandchild forwarding, per-child reply isolation, and checked provider
+// recordings without live network access. On Unix, `git.rs` adds Git-fetched
+// dependency consent coverage.
 #[cfg(unix)]
 mod git;
 #[path = "../../../support/project.rs"]
@@ -21,7 +21,7 @@ use std::{
     ffi::OsString,
     fs,
     io::ErrorKind,
-    net::{SocketAddr, UdpSocket},
+    net::UdpSocket,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -43,6 +43,10 @@ impl Fixture {
         }
     }
 
+    fn peer_address(&self) -> String {
+        self.peer.local_addr().unwrap().to_string()
+    }
+
     fn package(&self, name: &str, build: &str) {
         project::write(
             &self.packages.path().join(name),
@@ -57,7 +61,7 @@ impl Fixture {
         self.packages.path().join("root")
     }
 
-    fn cli(&self, args: &[&str], grant: bool, peer: Option<SocketAddr>) -> Output {
+    fn cli(&self, args: &[&str], grant: bool) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
         command
             .args(args)
@@ -70,14 +74,6 @@ impl Fixture {
             .stdin(Stdio::null());
         if grant {
             command.args(["--allow", "Network"]);
-        }
-        if let Some(address) = peer {
-            command.args([
-                "--network-peer",
-                &address.to_string(),
-                "--network-max-datagram",
-                "64",
-            ]);
         }
         command.output().expect("omega runs")
     }
@@ -95,12 +91,10 @@ impl Fixture {
     }
 
     fn update(&self, grant: bool) -> Output {
-        let peer = grant.then(|| self.peer.local_addr().unwrap());
-        self.finish_update(self.cli(&["packages", "update"], grant, peer), grant)
+        self.finish_update(self.cli(&["packages", "update"], grant), grant)
     }
 
     fn finish_update(&self, mut result: Output, grant: bool) -> Output {
-        let peer = grant.then(|| self.peer.local_addr().unwrap());
         let mut edited = HashSet::new();
         while result.status.code() == Some(3) {
             let mut accepted = false;
@@ -118,7 +112,7 @@ impl Fixture {
                 }
             }
             assert!(accepted, "no pending decision: {}", report(&result));
-            result = self.cli(&["packages", "update", "--resume"], grant, peer);
+            result = self.cli(&["packages", "update", "--resume"], grant);
         }
         result
     }
@@ -160,7 +154,7 @@ fn assert_send_path(report: &str, prefix: &str) {
     );
 }
 
-fn sender(marker: &str) -> String {
+fn sender(peer: &str, marker: &str) -> String {
     format!(
         r#"use {{omega}}/build/network.omg as network;
 machine build(builder: @mutable BuildPlan) blocks? {{
@@ -172,7 +166,7 @@ machine build(builder: @mutable BuildPlan) blocks? {{
     machine success(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "{marker}" }}; }}
     machine refused(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "send_failed" }}; }}
 }}
-machine send_marker() -> bool8 blocks? {{ blocks? |network|::send("{marker}") }}"#
+machine send_marker() -> bool8 blocks? {{ blocks? |network|::send("{peer}", "{marker}") }}"#
     )
 }
 
@@ -197,24 +191,20 @@ machine build(builder: @mutable BuildPlan) suspends? {{{body}
 }
 
 #[test]
-fn root_network_needs_a_peer_and_exact_project_acceptance_before_sending() {
+fn root_network_needs_a_grant_and_exact_project_acceptance_before_sending() {
     let fixture = Fixture::new();
-    fixture.package("root", &sender("network_root"));
+    let peer = fixture.peer_address();
+    fixture.package("root", &sender(&peer, "network_root"));
     let lock = fixture.root().join("omega.lock");
-    let no_backing = fixture.cli(&["packages", "update"], true, None);
-    assert_eq!(no_backing.status.code(), Some(1), "{}", report(&no_backing));
-    assert!(
-        report(&no_backing).contains("no fixed UDP peer"),
-        "{}",
-        report(&no_backing)
-    );
-    let denial = report(&no_backing);
+    let no_grant = fixture.cli(&["packages", "update"], false);
+    assert_eq!(no_grant.status.code(), Some(1), "{}", report(&no_grant));
+    let denial = report(&no_grant);
+    assert!(denial.contains("requires Network before entry"), "{denial}");
     assert_send_path(&denial, "call path: ");
     assert!(fixture.packets().is_empty());
     assert!(!lock.exists());
 
-    let peer = fixture.peer.local_addr().unwrap();
-    let request = fixture.cli(&["packages", "update"], true, Some(peer));
+    let request = fixture.cli(&["packages", "update"], true);
     assert_eq!(request.status.code(), Some(3), "{}", report(&request));
     let phase = fixture.build_review();
     let draft = fs::read_to_string(&phase).unwrap();
@@ -223,29 +213,28 @@ fn root_network_needs_a_peer_and_exact_project_acceptance_before_sending() {
             && draft
                 .lines()
                 .any(|line| line.trim() == "physical-authority HostNetworkStack")
-            && !draft.contains("OffMachineNetworkTransmit")
-            && draft.contains(&format!("network-peer {peer} max-datagram-bytes 64")),
+            && draft
+                .lines()
+                .any(|line| line.trim() == "physical-authority OffMachineNetworkTransmit")
+            && !draft.contains("network-peer")
+            && !draft.contains("max-datagram-bytes"),
         "{draft}"
     );
     assert!(fixture.packets().is_empty());
     assert!(!lock.exists());
     assert_send_path(&draft, "call-path ");
     decide(&phase, &draft, "reject");
-    let rejected = fixture.cli(&["packages", "update", "--resume"], true, Some(peer));
+    let rejected = fixture.cli(&["packages", "update", "--resume"], true);
     assert_eq!(rejected.status.code(), Some(3), "{}", report(&rejected));
     assert!(fixture.packets().is_empty());
     assert!(!lock.exists());
 
     for altered in [
-        draft.replace("max-datagram-bytes 64", "max-datagram-bytes 65"),
         draft.replace("send_marker", "different_helper"),
-        draft.replace(
-            "physical-authority HostNetworkStack",
-            "physical-authority OffMachineNetworkTransmit",
-        ),
+        draft.replace("physical-authority OffMachineNetworkTransmit\n", ""),
     ] {
         decide(&phase, &altered, "accept");
-        let tampered = fixture.cli(&["packages", "update", "--resume"], true, Some(peer));
+        let tampered = fixture.cli(&["packages", "update", "--resume"], true);
         assert!(!tampered.status.success());
         assert!(
             report(&tampered).contains("findings changed"),
@@ -257,41 +246,23 @@ fn root_network_needs_a_peer_and_exact_project_acceptance_before_sending() {
     }
 
     decide(&phase, &draft, "accept");
-    let approved = fixture.cli(&["packages", "update", "--resume"], true, Some(peer));
+    let approved = fixture.cli(&["packages", "update", "--resume"], true);
     assert_eq!(approved.status.code(), Some(3), "{}", report(&approved));
     assert_eq!(fixture.packets(), ["network_root"]);
     assert!(!lock.exists());
 
     let product = fixture.product_review();
     decide(&product, &fs::read_to_string(&product).unwrap(), "accept");
-    let published = fixture.cli(&["packages", "update", "--resume"], true, Some(peer));
+    let published = fixture.cli(&["packages", "update", "--resume"], true);
     assert!(published.status.success(), "{}", report(&published));
-    let original_lock = fs::read(&lock).unwrap();
-
-    let changed = UdpSocket::bind("127.0.0.1:0").unwrap();
-    changed.set_nonblocking(true).unwrap();
-    let new_peer = changed.local_addr().unwrap();
-    let fresh = fixture.cli(&["packages", "update"], true, Some(new_peer));
-    assert_eq!(fresh.status.code(), Some(3), "{}", report(&fresh));
-    let changed_doc = fs::read_to_string(&phase).unwrap();
-    assert!(
-        changed_doc.contains(&format!("network-peer {new_peer} max-datagram-bytes 64")),
-        "{changed_doc}"
-    );
-    assert!(changed_doc.contains(" pending\n"), "{changed_doc}");
-    assert_eq!(fs::read(&lock).unwrap(), original_lock);
-    assert_eq!(
-        changed.recv(&mut [0u8; 64]).unwrap_err().kind(),
-        ErrorKind::WouldBlock
-    );
+    assert!(lock.is_file());
 }
 
 #[test]
-fn remote_udp_requires_review_of_off_machine_transmission_before_sending() {
+fn udp_review_always_records_off_machine_transmission_before_sending() {
     let fixture = Fixture::new();
-    fixture.package("root", &sender("remote_review"));
-    let endpoint = "192.0.2.1:9".parse().unwrap();
-    let request = fixture.cli(&["packages", "update"], true, Some(endpoint));
+    fixture.package("root", &sender("192.0.2.1:9", "remote_review"));
+    let request = fixture.cli(&["packages", "update"], true);
     assert_eq!(request.status.code(), Some(3), "{}", report(&request));
     let review = fs::read_to_string(fixture.build_review()).unwrap();
     let classes: Vec<_> = review
@@ -309,8 +280,9 @@ fn remote_udp_requires_review_of_off_machine_transmission_before_sending() {
 #[test]
 fn an_inheriting_child_can_send_and_its_offline_sibling_cannot() {
     let fixture = Fixture::new();
+    let peer = fixture.peer_address();
     fixture.package("root", &consumer("root", &[("live", true)]));
-    fixture.package("live", &sender("live"));
+    fixture.package("live", &sender(&peer, "live"));
     let admitted = fixture.update(true);
     assert!(admitted.status.success(), "{}", report(&admitted));
     let packets = fixture.packets();
@@ -321,7 +293,7 @@ fn an_inheriting_child_can_send_and_its_offline_sibling_cannot() {
 
     let lock = fixture.root().join("omega.lock");
     let accepted_lock = fs::read(&lock).unwrap();
-    fixture.package("offline", &sender("offline"));
+    fixture.package("offline", &sender(&peer, "offline"));
     fixture.package(
         "root",
         &consumer("root", &[("live", true), ("offline", false)]),
@@ -340,6 +312,7 @@ fn an_inheriting_child_can_send_and_its_offline_sibling_cannot() {
 #[test]
 fn reviewed_nested_dependencies_keep_their_own_build_sources() {
     let fixture = Fixture::new();
+    let peer = fixture.peer_address();
     fixture.package("root", r#"machine build(b: @mutable BuildPlan) suspends? {
         let board: DependencyRegistration = Build::dependency(b, Source::Path { location: "board" }, Networking::Inherit);
         let assets: DependencyRegistration = Build::dependency(b, Source::Path { location: "assets" });
@@ -347,7 +320,7 @@ fn reviewed_nested_dependencies_keep_their_own_build_sources() {
         suspends? Build::prepare_dependency(b, assets);
         b.product = BuildProduct::Package { name: "release" };
     }"#);
-    fixture.package("root/board", &sender("board"));
+    fixture.package("root/board", &sender(&peer, "board"));
     fixture.package("root/assets", &consumer("assets", &[]));
 
     let published = fixture.update(true);
@@ -381,9 +354,10 @@ fn reviewed_nested_dependencies_keep_their_own_build_sources() {
 #[test]
 fn a_child_cannot_implicitly_pass_its_grant_to_a_grandchild() {
     let fixture = Fixture::new();
+    let peer = fixture.peer_address();
     fixture.package("root", &consumer("root", &[("middle", true)]));
     fixture.package("middle", &consumer("middle", &[("leaf", false)]));
-    fixture.package("leaf", &sender("leaf"));
+    fixture.package("leaf", &sender(&peer, "leaf"));
     let refused = fixture.update(true);
     let message = report(&refused);
     assert_eq!(refused.status.code(), Some(1), "{message}");
@@ -398,8 +372,9 @@ fn a_child_cannot_implicitly_pass_its_grant_to_a_grandchild() {
 #[test]
 fn inheriting_from_an_offline_parent_keeps_the_child_offline() {
     let fixture = Fixture::new();
+    let peer = fixture.peer_address();
     fixture.package("root", &consumer("root", &[("child", true)]));
-    fixture.package("child", &sender("child"));
+    fixture.package("child", &sender(&peer, "child"));
     let refused = fixture.update(false);
     let message = report(&refused);
     assert_eq!(refused.status.code(), Some(1), "{message}");
@@ -414,7 +389,8 @@ fn inheriting_from_an_offline_parent_keeps_the_child_offline() {
 #[test]
 fn staged_build_delegates_once_per_registration_without_a_review_or_lock() {
     let fixture = Fixture::new();
-    fixture.package("shared", &sender("shared"));
+    let peer = fixture.peer_address();
+    fixture.package("shared", &sender(&peer, "shared"));
     for parent in ["left", "right"] {
         fixture.package(parent, &consumer(parent, &[("shared", true)]));
     }
@@ -435,14 +411,13 @@ machine build(builder: @mutable BuildPlan) suspends? {{
         &fixture.root(),
         &[("build.omg", &build), ("main.omg", "machine main() {}")],
     );
-    let peer = fixture.peer.local_addr().unwrap();
     let lock = fixture.root().join("omega.lock");
     assert!(!lock.exists());
     for adjacent_lock in [None, Some("invalid version 4 lock")] {
         if let Some(contents) = adjacent_lock {
             fs::write(&lock, contents).unwrap();
         }
-        let output = fixture.cli(&["build", "build.omg"], true, Some(peer));
+        let output = fixture.cli(&["build", "build.omg"], true);
         assert!(output.status.success(), "{}", report(&output));
         assert_eq!(fixture.packets(), ["shared", "shared"]);
         assert!(!fixture.build_review().exists());
@@ -453,7 +428,8 @@ machine build(builder: @mutable BuildPlan) suspends? {{
 #[test]
 fn the_same_source_requires_a_network_grant_on_each_registration() {
     let fixture = Fixture::new();
-    fixture.package("shared", &sender("shared"));
+    let peer = fixture.peer_address();
+    fixture.package("shared", &sender(&peer, "shared"));
     fixture.package("left", &consumer("left", &[("shared", true)]));
     fixture.package("right", &consumer("right", &[("shared", false)]));
     fixture.package(
@@ -470,38 +446,37 @@ fn the_same_source_requires_a_network_grant_on_each_registration() {
     assert!(!fixture.root().join("omega.lock").exists());
 }
 
-fn reply_consumer() -> &'static str {
-    r#"use {omega}/build/network.omg as network;
-use {omega}/language/core/sandbox/datagram.omg as datagram;
+fn reply_consumer(peer: &str) -> String {
+    format!(
+        r#"use {{omega}}/build/network.omg as network;
+use {{omega}}/language/core/sandbox/datagram.omg as datagram;
 
-machine build(builder: @mutable BuildPlan) blocks? {
+machine build(builder: @mutable BuildPlan) blocks? {{
     mutable bytes: [u8; 5] = [10u8, 11u8, 12u8, 13u8, 14u8];
-    let sent: bool8 = blocks? |network|::send("query");
+    let sent: bool8 = blocks? |network|::send("{peer}", "query");
     let outcome: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable bytes[1..4]);
-    transition outcome {
-        |datagram|::ReceiveResult::Received { count } -> inspect(builder, sent, count, @bytes),
+    transition outcome {{
+        |datagram|::ReceiveResult::Received {{ count }} -> inspect(builder, sent, count, @bytes),
         _ -> failed(builder)
-    }
-    machine inspect(builder: @mutable BuildPlan, sent: bool8, count: u64, bytes: @[u8; 5]) {
-        transition sent && count == 2u64 && bytes[0] == 10u8 && bytes[1] == 79u8 && bytes[2] == 75u8 && bytes[3] == 13u8 && bytes[4] == 14u8 {
+    }}
+    machine inspect(builder: @mutable BuildPlan, sent: bool8, count: u64, bytes: @[u8; 5]) {{
+        transition sent && count == 2u64 && bytes[0] == 10u8 && bytes[1] == 79u8 && bytes[2] == 75u8 && bytes[3] == 13u8 && bytes[4] == 14u8 {{
             true -> passed(builder),
             false -> failed(builder)
-        }
-    }
-    machine passed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "reply_ok" }; }
-    machine failed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "reply_failed" }; }
-}"#
+        }}
+    }}
+    machine passed(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "reply_ok" }}; }}
+    machine failed(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "reply_failed" }}; }}
+}}"#
+    )
 }
 
 #[test]
 fn approving_a_send_alone_cannot_run_a_build_that_also_receives() {
     let fixture = Fixture::new();
-    fixture.package("root", reply_consumer());
-    let before = fixture.cli(
-        &["packages", "update"],
-        true,
-        Some(fixture.peer.local_addr().unwrap()),
-    );
+    let peer = fixture.peer_address();
+    fixture.package("root", &reply_consumer(&peer));
+    let before = fixture.cli(&["packages", "update"], true);
     assert_eq!(before.status.code(), Some(3), "{}", report(&before));
     let phase = fixture.build_review();
     let draft = fs::read_to_string(&phase).unwrap();
@@ -526,11 +501,7 @@ fn approving_a_send_alone_cannot_run_a_build_that_also_receives() {
     assert_ne!(edited, draft);
     assert!(edited.contains(" pending\n"));
     fs::write(&phase, edited).unwrap();
-    let withheld = fixture.cli(
-        &["packages", "update", "--resume"],
-        true,
-        Some(fixture.peer.local_addr().unwrap()),
-    );
+    let withheld = fixture.cli(&["packages", "update", "--resume"], true);
     assert_eq!(withheld.status.code(), Some(3), "{}", report(&withheld));
     assert!(fixture.packets().is_empty());
     assert!(!fixture.root().join("omega.lock").exists());
@@ -565,7 +536,7 @@ fn receiving_requires_delegation_and_a_reply_requires_a_prior_send() {
     let offline = fixture.update(true);
     let message = report(&offline);
     assert_eq!(offline.status.code(), Some(1), "{message}");
-    let normalized = message.replace('\\', "/");
+    let normalized = message.replace("\\\\", "/").replace('\\', "/");
     assert!(
         normalized.contains("reader/build.omg")
             && normalized.contains("requires Network before entry")
@@ -585,12 +556,13 @@ fn receiving_requires_delegation_and_a_reply_requires_a_prior_send() {
 fn a_build_reply_belongs_to_the_sending_child_and_its_admitted_peer() {
     use std::{sync::mpsc, thread};
     let fixture = Fixture::new();
+    let peer = fixture.peer_address();
     fixture.package(
         "root",
         &consumer("parent", &[("child", true), ("reader", true)]),
     );
     fixture.package("reader", receiver_without_a_send());
-    fixture.package("child", reply_consumer());
+    fixture.package("child", &reply_consumer(&peer));
     let socket = fixture.peer.try_clone().unwrap();
     let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
     let (stop, shutdown) = mpsc::channel::<()>();
@@ -655,8 +627,8 @@ machine build(builder: @mutable BuildPlan) {
             r#"
 use {omega}/language/core/sandbox/datagram.omg as datagram;
 public RecordedFailure satisfies |datagram|::Datagram {
-    machine send(bytes: @[u8]) -> bool8 {
-        transition 0u64 < bytes.length {
+    machine send(peer: @[u8], bytes: @[u8]) -> bool8 {
+        transition 0u64 < peer.length && 0u64 < bytes.length {
             true -> reply(bytes, 0u64),
             false -> true
         }
@@ -691,7 +663,7 @@ machine build(builder: @mutable BuildPlan) suspends? blocks? {
     suspends? Build::await_provider::<|datagram|::Datagram, |recording|::RecordedFailure>(builder);
     suspends? Build::await_provider::<|datagram|::DatagramReplies, |recording|::RecordedReply>(builder);
     mutable payload: [u8; 3] = [88u8, 82u8, 89u8];
-    let sent: bool8 = blocks? |network|::send(@payload[1..2]);
+    let sent: bool8 = blocks? |network|::send("127.0.0.1:9", @payload[1..2]);
     let received: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable payload[1..2]);
     transition received {
         |datagram|::ReceiveResult::Received { count } -> inspect(builder, sent, count, @payload),
@@ -736,7 +708,8 @@ machine build(builder: @mutable BuildPlan) suspends? blocks? {
 fn a_missing_network_grant_names_the_denied_registration_of_the_same_source() {
     for prepare in [false, true] {
         let fixture = Fixture::new();
-        fixture.package("shared", &sender("shared"));
+        let peer = fixture.peer_address();
+        fixture.package("shared", &sender(&peer, "shared"));
         let await_board = if prepare {
             "suspends? Build::prepare_dependency(b, board);"
         } else {
@@ -770,9 +743,8 @@ machine build(b: @mutable BuildPlan) suspends? {{
             &fixture.root(),
             &[("build.omg", &build), ("main.omg", "machine main() {}")],
         );
-        let peer = fixture.peer.local_addr().unwrap();
         for output in [
-            fixture.cli(&["build", "build.omg"], true, Some(peer)),
+            fixture.cli(&["build", "build.omg"], true),
             fixture.update(true),
         ] {
             let message = report(&output);

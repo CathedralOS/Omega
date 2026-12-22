@@ -127,16 +127,14 @@ public machine test_settled_executions_and_staged_grants(
     require_true(r5.err == |hp|::ERR_CAPACITY);
 
     // StagedGrants::admits
-    let grants: |hp|::StagedGrants = |hp|::StagedGrants {
-        network_kind: |hp|::NET_GRANTED_PEER,
-        network_peer_id: 88,
-        program_launch: true
-    };
-    require_true(|hp|::staged_grants_admits(grants, |hp|::OP_SEND_DATAGRAM, 88u64));
-    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_RECV_DATAGRAM, 89u64));
-    require_true(|hp|::staged_grants_admits(grants, |hp|::OP_PROGRAM_LAUNCH, 0u64));
-    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_SCOPED_FS, 0u64));
-    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_UNSCOPED_FS, 0u64));
+    let grants: |hp|::StagedGrants = |hp|::StagedGrants { network_kind: |hp|::NET_GRANTED, program_launch: true };
+    let offline_grants: |hp|::StagedGrants = |hp|::StagedGrants { network_kind: |hp|::NET_DENIED, program_launch: true };
+    require_true(|hp|::staged_grants_admits(grants, |hp|::OP_SEND_DATAGRAM));
+    require_true(|hp|::staged_grants_admits(grants, |hp|::OP_RECV_DATAGRAM));
+    require_true(!|hp|::staged_grants_admits(offline_grants, |hp|::OP_RECV_DATAGRAM));
+    require_true(|hp|::staged_grants_admits(grants, |hp|::OP_PROGRAM_LAUNCH));
+    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_SCOPED_FS));
+    require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_UNSCOPED_FS));
 }
 
 machine span(

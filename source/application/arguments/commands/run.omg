@@ -31,10 +31,7 @@ machine finalize_run(
     let issue: |capture|::Issue = |capture|::finish(inputs);
     let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
         state.options.run_program_count > 0u64,
-        state.options.run_allow_program_launch,
-        false,
-        false,
-        false
+        state.options.run_allow_program_launch
     );
     transition {
         state.help -> |request|::Invocation::RunHelp,

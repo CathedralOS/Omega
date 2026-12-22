@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn repeated_access_to_one_live_registration_keeps_its_execution() {
-        let network = Arc::new(package_compilation::BuildNetworkInvocation::Granted { peer: None });
+        let network = Arc::new(package_compilation::BuildNetworkInvocation::Granted);
         let issued = project_build::build_execution::DependencyBacking {
             network: Some(Arc::clone(&network)),
             ..Default::default()

@@ -591,43 +591,30 @@ fn saved_effects_keep_applications_distinct_and_reject_another_declarations_rece
 }
 
 #[test]
-fn a_network_review_binds_one_endpoint_and_one_payload_limit() {
+fn a_network_review_records_host_and_off_machine_network_authority() {
     use crate::encoding::restricted_build_request_acceptance_text;
-    use build_consent::{
-        BuildNetworkPeer, DatagramAccess, RestrictedBuildBounds, RestrictedBuildRequest,
-    };
+    use build_consent::{DatagramAccess, RestrictedBuildBounds, RestrictedBuildRequest};
 
     let mut policy = policy(vec![1, 3]);
     assert_eq!(recover(&policy), Ok(policy.clone()));
 
-    let request_at = |peer: &str, maximum, path: &str| {
+    let request_at = |path: &str| {
         RestrictedBuildRequest::for_udp(
             DatagramAccess::Send,
-            BuildNetworkPeer::new(peer.parse().unwrap(), maximum).unwrap(),
             path.to_owned(),
             RestrictedBuildBounds::from_retained(None, None, vec![], false),
             Some(policy.target),
         )
         .for_target(Some(policy.target))
     };
-    let request = |peer: &str, maximum| request_at(peer, maximum, "entry -> helper -> send");
-    let endpoint = "[fe80::1%3]:8080";
-    let original = request(endpoint, 512);
+    let original = request_at("entry -> helper -> send");
     let review = |request: &RestrictedBuildRequest| {
         restricted_build_request_acceptance_text(policy.package, policy.target, request).unwrap()
     };
     let accepted = review(&original);
-    let renamed = request_at(endpoint, 512, "entry -> private_helper -> send");
+    let renamed = request_at("entry -> private_helper -> send");
     assert_ne!(original.call_path(), renamed.call_path());
     assert_eq!(accepted, review(&renamed));
-    assert_ne!(accepted, review(&request("[fe80::1%4]:8080", 512)));
-    assert_ne!(accepted, review(&request("[fe80::1%3]:8081", 512)));
-    assert_ne!(accepted, review(&request(endpoint, 513)));
-    for loopback in ["127.0.0.2:8080", "[::1]:8080", "[::ffff:127.0.0.2]:8080"] {
-        let local = review(&request(loopback, 512));
-        assert!(local.contains("host_network_stack"));
-        assert!(!local.contains("off_machine_network_transmit"));
-    }
     assert!(
         accepted.contains("host_network_stack")
             && accepted.contains("off_machine_network_transmit")
@@ -659,15 +646,11 @@ fn a_network_review_binds_one_endpoint_and_one_payload_limit() {
 #[test]
 fn receiving_a_udp_reply_requires_a_distinct_current_approval() {
     use crate::encoding::restricted_build_request_acceptance_text;
-    use build_consent::{
-        BuildNetworkPeer, DatagramAccess, RestrictedBuildBounds, RestrictedBuildRequest,
-    };
+    use build_consent::{DatagramAccess, RestrictedBuildBounds, RestrictedBuildRequest};
     let mut policy = policy(vec![1, 3]);
-    let peer = BuildNetworkPeer::new("127.0.0.1:9000".parse().unwrap(), 32).unwrap();
     let request = |access| {
         RestrictedBuildRequest::for_udp(
             access,
-            peer,
             "entry -> datagram".into(),
             RestrictedBuildBounds::from_retained(None, None, vec![], false),
             Some(policy.target),
@@ -680,7 +663,11 @@ fn receiving_a_udp_reply_requires_a_distinct_current_approval() {
     let recv = request(DatagramAccess::ReceiveReply);
     let reviewed = accept(&recv);
     assert_ne!(reviewed, accept(&request(DatagramAccess::Send)));
-    assert!(reviewed.contains("receive_datagram_reply") && reviewed.contains("host_network_stack"));
+    assert!(
+        reviewed.contains("receive_datagram_reply")
+            && reviewed.contains("host_network_stack")
+            && reviewed.contains("off_machine_network_transmit")
+    );
     policy.restricted_build_requests.push((&recv).into());
     assert_eq!(recover(&policy), Ok(policy.clone()));
 }

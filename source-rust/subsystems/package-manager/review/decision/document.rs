@@ -478,8 +478,8 @@ fn build_request<W: Write>(output: &mut W, request: &RestrictedBuildRequest) -> 
     };
     let operation = match request.operation() {
         RestrictedBuildOperation::ProgramLaunch(_) => "program-launch",
-        RestrictedBuildOperation::SendDatagram { .. } => "send-datagram",
-        RestrictedBuildOperation::ReceiveDatagram { .. } => "receive-datagram-reply",
+        RestrictedBuildOperation::SendDatagram => "send-datagram",
+        RestrictedBuildOperation::ReceiveDatagram => "receive-datagram-reply",
         RestrictedBuildOperation::ScopedFilesystemExecution => "scoped-filesystem-execution",
         RestrictedBuildOperation::UnscopedFilesystemExecution => "unscoped-filesystem-execution",
     };
@@ -487,14 +487,8 @@ fn build_request<W: Write>(output: &mut W, request: &RestrictedBuildRequest) -> 
     if let Some(path) = request.call_path() {
         writeln!(output, "call-path {}", path.escape_debug())?;
     }
-    if let Some(peer) = request.operation().datagram_peer() {
-        writeln!(
-            output,
-            "network-peer {} max-datagram-bytes {}",
-            peer.address(),
-            peer.max_datagram_bytes()
-        )?;
-        for class in peer.physical_authority() {
+    if let Some(classes) = request.operation().datagram_physical_authority() {
+        for class in classes {
             writeln!(output, "physical-authority {class:?}")?;
         }
     }

@@ -551,10 +551,7 @@ machine inspect_cli_flag(
             match |byte_text|::bytes_equal(flag_name, "--allow") || |byte_text|::bytes_equal(flag_name, "--program-read") || |byte_text|::bytes_equal(
                     flag_name,
                     "--program-write"
-                ) || |byte_text|::bytes_equal(flag_name, "--program-timeout") || |byte_text|::bytes_equal(flag_name, "--network-peer") || |byte_text|::bytes_equal(
-                    flag_name,
-                    "--network-max-datagram"
-                ) {
+                ) || |byte_text|::bytes_equal(flag_name, "--program-timeout") {
                 true ->
                     FlagMatch {
                         known: true,

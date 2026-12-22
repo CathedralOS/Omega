@@ -262,24 +262,30 @@ pub(in crate::encoding::recovery::policy::components::baseline) const GRANT_MINI
     3;
 pub(in crate::encoding::recovery::policy::components::baseline) const REQUIRED_OUTPUT_MINIMUM_BYTES: usize = 8;
 
-fn datagram_peer(reader: &mut Reader<'_>) -> Result<build_consent::BuildNetworkPeer, Error> {
-    let address = reader.string()?.parse().map_err(|_| Error::InvalidValue)?;
-    let maximum = u16::try_from(reader.u32()?).map_err(|_| Error::InvalidValue)?;
-    let peer =
-        build_consent::BuildNetworkPeer::new(address, maximum).map_err(|_| Error::InvalidValue)?;
-    // The serialized disposition classes must match what `peer` itself requires, never widen or narrow them.
-    if terminal_permissions::disposition(reader)?.classes() != peer.physical_authority() {
+fn verify_datagram_physical_authority(reader: &mut Reader<'_>) -> Result<(), Error> {
+    use semantic_vocabulary::TerminalAuthorityClass::{
+        HostNetworkStack, OffMachineNetworkTransmit,
+    };
+    if terminal_permissions::disposition(reader)?.classes()
+        != [HostNetworkStack, OffMachineNetworkTransmit]
+    {
         return Err(Error::InvalidValue);
     }
-    Ok(peer)
+    Ok(())
 }
 
 pub(in crate::encoding::recovery) fn request(
     reader: &mut Reader<'_>,
 ) -> Result<PackagePolicyRestrictedBuildRequest, Error> {
     let operation = super::tag!(reader => {
-        3 => PackagePolicyRestrictedBuildOperation::SendDatagram { peer: datagram_peer(reader)? },
-        4 => PackagePolicyRestrictedBuildOperation::ReceiveDatagram { peer: datagram_peer(reader)? },
+        3 => {
+            verify_datagram_physical_authority(reader)?;
+            PackagePolicyRestrictedBuildOperation::SendDatagram
+        },
+        4 => {
+            verify_datagram_physical_authority(reader)?;
+            PackagePolicyRestrictedBuildOperation::ReceiveDatagram
+        },
         0 => PackagePolicyRestrictedBuildOperation::ScopedFilesystemExecution,
         1 => PackagePolicyRestrictedBuildOperation::UnscopedFilesystemExecution,
         2 => PackagePolicyRestrictedBuildOperation::ProgramLaunch(Box::new(
