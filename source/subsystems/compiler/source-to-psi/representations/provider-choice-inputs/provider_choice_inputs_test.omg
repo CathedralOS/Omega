@@ -262,6 +262,25 @@ public machine test_subject_equivalence_and_accessors(
     };
     assert_true(!|pci|::subject_same_declaration_as(subj_t1, subj_t3, @bufs.text_pool[..]));
 
+    mutable local: |pci|::ProviderSelectionSubject = subj_t1;
+    local.identity.has_application_identity = false;
+    mutable next: |pci|::ProviderSelectionSubject = local;
+    assert_true(|pci|::subject_same_declaration_as(local, next, @bufs.text_pool[..]));
+    next.identity.application.generation = 2;
+    assert_true(!|pci|::subject_same_declaration_as(local, next, @bufs.text_pool[..]));
+    assert_true(!|pci|::subject_same_declaration_as(local, subj_t1, @bufs.text_pool[..]));
+    next.identity.application.index = 0;
+    assert_true(!|pci|::identity_valid(next.identity, @bufs.text_pool[..]));
+    next.identity.applied = false;
+    assert_true(|pci|::identity_valid(next.identity, @bufs.text_pool[..]));
+    assert_true(!|pci|::subject_same_declaration_as(local, next, @bufs.text_pool[..]));
+    next = subj_t1;
+    next.identity.application.generation = 7;
+    assert_true(|pci|::subject_same_declaration_as(next, subj_t2, @bufs.text_pool[..]));
+    next.identity.application_identity.start = 18446744073709551615u64;
+    assert_true(!|pci|::identity_valid(next.identity, @bufs.text_pool[..]));
+    assert_true(!|pci|::subject_same_declaration_as(next, next, @bufs.text_pool[..]));
+
     let subj_req: |pci|::ProviderSelectionSubject = |pci|::ProviderSelectionSubject {
         kind: |pci|::SUBJ_BOUNDARY_REQUIREMENT,
         identity: id_left,
