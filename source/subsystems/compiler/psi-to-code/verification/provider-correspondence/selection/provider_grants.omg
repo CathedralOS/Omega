@@ -1,4 +1,4 @@
-// Authored root-grant matching against sorted selected provider plans.
+// Authored root-grant matching against selected provider plans.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/trust/provider_grants.rs` 1:1.
 
 public const GRANT_OK: u8 = 0;
@@ -136,58 +136,27 @@ public machine lookup_plan_range(
 
 data LinearPlanScan [copy] {
     count: u64;
-    first_idx: u64;
+    match_idx: u64;
 }
 
-data DualPlanScan [copy] {
-    primary_count: u64;
-    primary_first: u64;
-    fallback_count: u64;
-    fallback_first: u64;
-}
-
-machine scan_plans_primary_and_fallback(
-    ps: @[SelectedPlanKey],
-    decl_id: u32,
-    primary_app: u32,
-    has_app: bool8,
-    app_id: u32,
+machine scan_plans(
+    plans: @[SelectedPlanKey],
+    declaration: u32,
+    application: u32,
     idx: u64,
-    acc: DualPlanScan
-) -> DualPlanScan
-    requires idx <= ps.length && acc.primary_count <= idx && acc.fallback_count <= idx
-    terminates by ps.length - idx {
-    transition idx < ps.length {
+    acc: LinearPlanScan
+) -> LinearPlanScan
+    requires idx <= plans.length && acc.count <= idx
+    terminates by plans.length - idx {
+    transition idx < plans.length {
         false -> acc,
         true -> {
-            let p: SelectedPlanKey = ps[idx];
-            let next: DualPlanScan = match p.provider_type_id == decl_id && p.application_id == primary_app {
-                true ->
-                    DualPlanScan {
-                        primary_count: acc.primary_count + 1u64,
-                        primary_first: match acc.primary_count == 0u64 {
-                            true -> idx,
-                            _ -> acc.primary_first
-                        },
-                        fallback_count: acc.fallback_count,
-                        fallback_first: acc.fallback_first
-                    },
-                _ ->
-                    match has_app && p.provider_type_id == app_id && p.application_id == app_id {
-                        true ->
-                            DualPlanScan {
-                                primary_count: acc.primary_count,
-                                primary_first: acc.primary_first,
-                                fallback_count: acc.fallback_count + 1u64,
-                                fallback_first: match acc.fallback_count == 0u64 {
-                                    true -> idx,
-                                    _ -> acc.fallback_first
-                                }
-                            },
-                        _ -> acc
-                    }
+            let plan: SelectedPlanKey = plans[idx];
+            let next: LinearPlanScan = match plan.provider_type_id == declaration && plan.application_id == application {
+                true -> LinearPlanScan { count: acc.count + 1u64, match_idx: idx },
+                false -> acc
             };
-            scan_plans_primary_and_fallback(ps, decl_id, primary_app, has_app, app_id, idx + 1u64, next)
+            scan_plans(plans, declaration, application, idx + 1u64, next)
         }
     }
 }
@@ -202,38 +171,17 @@ public machine match_provider_grant(
     subject_has_pkg: bool8,
     subject_pkg_id: u32
 ) -> GrantMatchResult {
-    let primary_app: u32 = match has_app {
+    let application: u32 = match has_app {
         true -> app_id,
-        _ -> 0u32
+        false -> 0u32
     };
-    let dual: DualPlanScan = scan_plans_primary_and_fallback(
-        plans,
-        decl_id,
-        primary_app,
-        has_app,
-        app_id,
-        0u64,
-        DualPlanScan {
-            primary_count: 0u64,
-            primary_first: 0u64,
-            fallback_count: 0u64,
-            fallback_first: 0u64
-        }
-    );
-    let scan: LinearPlanScan = match dual.primary_count > 0u64 {
-        true -> LinearPlanScan { count: dual.primary_count, first_idx: dual.primary_first },
-        _ ->
-            match has_app {
-                true -> LinearPlanScan { count: dual.fallback_count, first_idx: dual.fallback_first },
-                _ -> LinearPlanScan { count: 0u64, first_idx: 0u64 }
-            }
-    };
+    let scan: LinearPlanScan = scan_plans(plans, decl_id, application, 0u64, LinearPlanScan { count: 0u64, match_idx: 0u64 });
     match scan.count == 0 && has_target_filter && !target_matches {
         true -> GrantMatchResult { status: GRANT_SKIPPED_TARGET, plan_index: 0, match_count: 0 },
         _ ->
-            match scan.count == 1 && scan.first_idx < plans.length {
+            match scan.count == 1 && scan.match_idx < plans.length {
                 true -> {
-                    let chosen: SelectedPlanKey = plans[scan.first_idx];
+                    let chosen: SelectedPlanKey = plans[scan.match_idx];
                     let pkg_ok: bool8 = chosen.has_package == subject_has_pkg && (!subject_has_pkg || chosen.package_id == subject_pkg_id);
                     match pkg_ok {
                         true -> GrantMatchResult {
