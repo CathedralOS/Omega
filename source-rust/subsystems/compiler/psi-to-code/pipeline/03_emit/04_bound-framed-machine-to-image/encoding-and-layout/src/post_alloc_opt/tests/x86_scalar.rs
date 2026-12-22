@@ -801,3 +801,68 @@ fn scalar_reload_rejects_aliases_width_changes_and_rip_relative_addresses() {
         }
     }
 }
+
+#[test]
+fn dead_lea_is_eliminated_after_address_fold_and_preserves_live_dest() {
+    // lea rbp, [rdi + r9]
+    let lea_rbp: &[u8] = &[0x4a, 0x8d, 0x2c, 0x0f];
+    // mov eax, 1 (independent intervening instruction)
+    let mov_eax_1: &[u8] = &[0xb8, 0x01, 0x00, 0x00, 0x00];
+    // mov edi, [rbp + 0]
+    let load_from_rbp: &[u8] = &[0x8b, 0x7d, 0x00];
+    // mov ebp, 0x16 (redefines rbp)
+    let redefine_rbp: &[u8] = &[0xbd, 0x16, 0x00, 0x00, 0x00];
+    // Expected folded load: mov edi, [rdi + r9]
+    let expected_folded_load: &[u8] = &[0x42, 0x8b, 0x3c, 0x0f];
+
+    // Positive twin 1: adjacent lea + memory load + redefinition eliminates dead lea.
+    let adjacent = optimize(&[lea_rbp, load_from_rbp, redefine_rbp], u16::MAX);
+    assert!(adjacent[0].is_empty(), "dead lea should be removed");
+    assert_eq!(adjacent[1], expected_folded_load);
+    assert_eq!(adjacent[2], redefine_rbp);
+
+    // Positive twin 2: non-stack lea folded across an independent instruction + redefinition.
+    let across_gap = optimize(&[lea_rbp, mov_eax_1, load_from_rbp, redefine_rbp], u16::MAX);
+    assert!(
+        across_gap[0].is_empty(),
+        "dead lea across gap should be removed"
+    );
+    assert_eq!(across_gap[1], mov_eax_1);
+    assert_eq!(across_gap[2], expected_folded_load);
+    assert_eq!(across_gap[3], redefine_rbp);
+
+    // Positive twin 3: dead `mov rbp, rdi; add rbp, r9` turned into `lea` by Pass 1d
+    // followed by redefinition of rbp is eliminated.
+    let mov_rbp_rdi: &[u8] = &[0x48, 0x89, 0xfd];
+    let add_rbp_r9: &[u8] = &[0x4c, 0x01, 0xcd];
+    let mut fragment = make_x86_single_block_fragment(&[
+        mov_rbp_rdi,
+        add_rbp_r9,
+        expected_folded_load,
+        redefine_rbp,
+    ]);
+    let rows = &mut fragment.blocks[0].instructions;
+    optimize_x86_64_region(rows, true, u16::MAX);
+    assert!(rows[0].bytes.is_empty());
+    assert!(
+        rows[1].bytes.is_empty(),
+        "dead lea created by Pass 1d should be removed"
+    );
+    assert_eq!(rows[2].bytes, expected_folded_load);
+    assert_eq!(rows[3].bytes, redefine_rbp);
+
+    // Negative twin 1: live rbp after the load must preserve lea.
+    let live_end = optimize(&[lea_rbp, load_from_rbp], u16::MAX);
+    assert_eq!(live_end[0], lea_rbp);
+    assert_eq!(live_end[1], load_from_rbp);
+
+    // Negative twin 2: intervening live clobber of address base `rdi` prevents folding across gap.
+    let clobber_rdi: &[u8] = &[0xbf, 0x02, 0x00, 0x00, 0x00]; // mov edi, 2
+    let load_eax_from_rbp: &[u8] = &[0x8b, 0x45, 0x00]; // mov eax, [rbp + 0]
+    let blocked = optimize(
+        &[lea_rbp, clobber_rdi, load_eax_from_rbp, redefine_rbp],
+        u16::MAX,
+    );
+    assert_eq!(blocked[0], lea_rbp);
+    assert_eq!(blocked[2], load_eax_from_rbp);
+}

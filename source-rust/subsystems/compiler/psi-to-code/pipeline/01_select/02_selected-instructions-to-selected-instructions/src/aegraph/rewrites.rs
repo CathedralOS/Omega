@@ -503,13 +503,6 @@ fn collect_node_rewrites(
                 let Some(c) = c_opt else {
                     continue;
                 };
-                // IMUL sign-extends both immediate widths. Test the entire
-                // 64-bit bit pattern before admitting this alternative.
-                if caps.has_mul_imm
-                    && let Ok(factor) = i32::try_from(c as i64)
-                {
-                    equivs.push((class, ENode::MulImm(var, factor)));
-                }
                 if c == 0 {
                     equivs.push((class, ENode::Const(0)));
                 } else if c == 1 {
@@ -520,6 +513,14 @@ fn collect_node_rewrites(
                         equivs.push((class, ENode::ShlImm(var, k)));
                     }
                 } else {
+                    // IMUL sign-extends both immediate widths. Test the entire
+                    // 64-bit bit pattern before admitting this alternative.
+                    // Never emit 3-cycle IMUL for 0, 1, or power-of-2 factors.
+                    if caps.has_mul_imm
+                        && let Ok(factor) = i32::try_from(c as i64)
+                    {
+                        equivs.push((class, ENode::MulImm(var, factor)));
+                    }
                     // x - (x << shift) = x * (1 - 2^shift) modulo 2^64.
                     // Both ADD and SUB work at shift 63. Keep both choices.
                     let scale = 1u64.wrapping_sub(c);
@@ -567,9 +568,20 @@ fn collect_node_rewrites(
             }
         }
 
-        // The general multiply is already in the class. It owns folding,
-        // constant decomposition and facts shared by both encodings.
-        ENode::MulImm(..) => {}
+        // Strength-reduce wrapping immediate multiplies by 0, 1, or positive
+        // powers of two so pre-existing MulImm nodes also lower to 1-cycle shifts.
+        ENode::MulImm(source, immediate) => {
+            if immediate == 0 {
+                equivs.push((class, ENode::Const(0)));
+            } else if immediate == 1 {
+                unions.push((class, source));
+            } else if immediate > 1 && (immediate as u32).is_power_of_two() {
+                let shift = immediate.trailing_zeros() as u8;
+                if caps.can_introduce_shift_or_mask {
+                    equivs.push((class, ENode::ShlImm(source, shift)));
+                }
+            }
+        }
         ENode::AddImm(a, off) => {
             if off == 0 {
                 unions.push((class, a));
@@ -752,17 +764,13 @@ fn collect_node_rewrites(
                 equivs.push((class, ENode::Const(ca.wrapping_shl(u32::from(c2)))));
                 return;
             }
-            // x86 shifts are destructive. A three-operand IMUL or a
-            // doubled address can avoid the input copy. The signed imm32
-            // field cannot represent positive 2^31. Use only rows whose
-            // clobbers are safe for this region's live register units.
-            if caps.architecture == target::Architecture::X86_64 {
-                if c2 == 1 && caps.max_add_shifted_left != 0 {
-                    equivs.push((class, ENode::Add(a, a)));
-                }
-                if caps.has_mul_imm && (1..=30).contains(&c2) {
-                    equivs.push((class, ENode::MulImm(a, 1i32 << c2)));
-                }
+            // x86 shifts are destructive; a doubled address (`lea [a + a]`) can
+            // avoid the input copy for shift 1 without paying 3-cycle IMUL latency.
+            if caps.architecture == target::Architecture::X86_64
+                && c2 == 1
+                && caps.max_add_shifted_left != 0
+            {
+                equivs.push((class, ENode::Add(a, a)));
             }
             for &child_nid in eg.class_nodes(a) {
                 if let ENode::ShlImm(inner, inner_count @ 0..=63) = eg.node(child_nid) {

@@ -168,6 +168,7 @@ const fn is_strength_reduce_candidate_kind(kind: &SelectedInstructionKind) -> bo
         kind,
         SelectedInstructionKind::MultiplyAddI64
             | SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::WrappingMultiplyI64Immediate { .. }
             | SelectedInstructionKind::ExactMultiplyI64 { .. }
             | SelectedInstructionKind::ExactDivideU64 { .. }
             | SelectedInstructionKind::ExactRemainderU64 { .. }
@@ -913,6 +914,65 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         }
                     }
                 }
+            } else if simple
+                && let SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate } =
+                    inst.kind
+                && inst.operands.len() == 2
+            {
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                if immediate == 0 {
+                    if let Some(materialize_row) = mat_row
+                        && !row_clobbers_beyond(materialize_row, &inst.clobbers)
+                    {
+                        new_insts.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(0),
+                            },
+                            constraint: keys.materialize_i64,
+                            operands: make_operands(materialize_row, &[destination]),
+                            implicit_uses: materialize_row.implicit_uses.clone(),
+                            implicit_defs: materialize_row.implicit_defs.clone(),
+                            clobbers: materialize_row.clobbers.clone(),
+                            provenance: std::mem::take(&mut inst.provenance),
+                        });
+                        handled = true;
+                    }
+                } else if immediate == 1 {
+                    if let Some(copy_constraint) = copy_row
+                        && !row_clobbers_beyond(copy_constraint, &inst.clobbers)
+                    {
+                        new_insts.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::CopyI64,
+                            constraint: keys.copy_i64,
+                            operands: make_operands(copy_constraint, &[source, destination]),
+                            implicit_uses: copy_constraint.implicit_uses.clone(),
+                            implicit_defs: copy_constraint.implicit_defs.clone(),
+                            clobbers: copy_constraint.clobbers.clone(),
+                            provenance: std::mem::take(&mut inst.provenance),
+                        });
+                        handled = true;
+                    }
+                } else if immediate > 1 && (immediate as u32).is_power_of_two() {
+                    let shift = immediate.trailing_zeros() as u8;
+                    if let Some(shift_constraint) = shift_row
+                        && !row_clobbers_beyond(shift_constraint, &inst.clobbers)
+                    {
+                        new_insts.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+                            constraint: keys.extend_integer_word,
+                            operands: make_operands(shift_constraint, &[source, destination]),
+                            implicit_uses: shift_constraint.implicit_uses.clone(),
+                            implicit_defs: shift_constraint.implicit_defs.clone(),
+                            clobbers: shift_constraint.clobbers.clone(),
+                            provenance: std::mem::take(&mut inst.provenance),
+                        });
+                        handled = true;
+                    }
+                }
             } else if (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && matches!(
                     inst.kind,
@@ -1261,6 +1321,65 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         });
                     }
                     handled = true;
+                }
+            } else if simple
+                && let SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate } =
+                    inst.kind
+                && inst.operands.len() == 2
+            {
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                if immediate == 0 {
+                    if let Some(materialize_row) = mat_row
+                        && !row_clobbers_beyond(materialize_row, &inst.clobbers)
+                    {
+                        new_insts.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(0),
+                            },
+                            constraint: keys.materialize_i64,
+                            operands: make_operands(materialize_row, &[destination]),
+                            implicit_uses: materialize_row.implicit_uses.clone(),
+                            implicit_defs: materialize_row.implicit_defs.clone(),
+                            clobbers: materialize_row.clobbers.clone(),
+                            provenance: std::mem::take(&mut inst.provenance),
+                        });
+                        handled = true;
+                    }
+                } else if immediate == 1 {
+                    if let Some(copy_constraint) = copy_row
+                        && !row_clobbers_beyond(copy_constraint, &inst.clobbers)
+                    {
+                        new_insts.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::CopyI64,
+                            constraint: keys.copy_i64,
+                            operands: make_operands(copy_constraint, &[source, destination]),
+                            implicit_uses: copy_constraint.implicit_uses.clone(),
+                            implicit_defs: copy_constraint.implicit_defs.clone(),
+                            clobbers: copy_constraint.clobbers.clone(),
+                            provenance: std::mem::take(&mut inst.provenance),
+                        });
+                        handled = true;
+                    }
+                } else if immediate > 1 && (immediate as u32).is_power_of_two() {
+                    let shift = immediate.trailing_zeros() as u8;
+                    if let Some(shift_constraint) = shift_row
+                        && !row_clobbers_beyond(shift_constraint, &inst.clobbers)
+                    {
+                        new_insts.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+                            constraint: keys.extend_integer_word,
+                            operands: make_operands(shift_constraint, &[source, destination]),
+                            implicit_uses: shift_constraint.implicit_uses.clone(),
+                            implicit_defs: shift_constraint.implicit_defs.clone(),
+                            clobbers: shift_constraint.clobbers.clone(),
+                            provenance: std::mem::take(&mut inst.provenance),
+                        });
+                        handled = true;
+                    }
                 }
             } else if (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && matches!(
@@ -5304,5 +5423,321 @@ mod tests {
             !super::fuse_shifted_alu_and_adds(&mut early_clobber_shift, &env, &keys, gpr_class),
             "must not fuse across an early_clobber shift Use operand"
         );
+    }
+
+    #[test]
+    fn strength_reduce_power_of_two_multiplies_to_shift_on_x86_and_aarch64() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator,
+            VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId,
+        };
+
+        let i64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+        for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+            let env = register_environment::baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let gpr_class = env.constraint(keys.add_i64).unwrap().operands[0].class;
+            let mat_row = env.constraint(keys.materialize_i64).unwrap();
+            let mul_row = env.constraint(keys.multiply_i64).unwrap();
+            let ret_row = env.constraint(keys.return_i64).unwrap();
+
+            let build_function =
+                |virtual_registers: Vec<VirtualRegister>,
+                 instructions: Vec<SelectedInstruction>,
+                 return_vreg: VirtualRegisterId,
+                 return_id: SelectedInstructionId| {
+                    SelectedFunction {
+                        contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                            machine: MachineId::new(1).unwrap(),
+                            attachment: None,
+                            provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                            structural: None,
+                            local_storage_slots: vec![],
+                            outgoing_arguments: vec![],
+                            calls: vec![],
+                            normalized_foreign_calls: vec![],
+                            memory_accesses: vec![],
+                            boundary_settlements: vec![],
+                            structural_block_parameters: vec![],
+                            virtual_registers,
+                        }),
+                        entry_block: SelectedBlockId(0),
+                        blocks: vec![SelectedBlock {
+                            id: SelectedBlockId(0),
+                            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                            instructions,
+                            terminator: SelectedTerminator::Return {
+                                instruction: SelectedInstruction {
+                                    id: return_id,
+                                    kind: SelectedInstructionKind::ReturnScalar,
+                                    constraint: keys.return_i64,
+                                    operands: super::make_operands(ret_row, &[return_vreg]),
+                                    implicit_uses: ret_row.implicit_uses.clone(),
+                                    implicit_defs: ret_row.implicit_defs.clone(),
+                                    clobbers: ret_row.clobbers.clone(),
+                                    provenance: SelectedInstructionProvenance::default(),
+                                },
+                                psi_return_edge: EdgeId::new(1).unwrap(),
+                            },
+                        }]
+                        .into(),
+                    }
+                };
+
+            let make_mul_vregs = || {
+                vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr_class,
+                        scalar_type: i64_type,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        class: gpr_class,
+                        scalar_type: i64_type,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        class: gpr_class,
+                        scalar_type: i64_type,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 2,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ]
+            };
+
+            // Positive twins: WrappingMultiplyI64 by 2, 4, 8, 64 lowers to ShiftLeftI64Immediate.
+            for (factor, expected_shift) in [(2u64, 1u8), (4, 2), (8, 3), (64, 6)] {
+                let mut function = build_function(
+                    make_mul_vregs(),
+                    vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(0),
+                            kind: SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(u128::from(factor)),
+                            },
+                            constraint: keys.materialize_i64,
+                            operands: super::make_operands(mat_row, &[VirtualRegisterId(1)]),
+                            implicit_uses: mat_row.implicit_uses.clone(),
+                            implicit_defs: mat_row.implicit_defs.clone(),
+                            clobbers: mat_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::WrappingMultiplyI64,
+                            constraint: keys.multiply_i64,
+                            operands: super::make_operands(
+                                mul_row,
+                                &[
+                                    VirtualRegisterId(0),
+                                    VirtualRegisterId(1),
+                                    VirtualRegisterId(2),
+                                ],
+                            ),
+                            implicit_uses: mul_row.implicit_uses.clone(),
+                            implicit_defs: mul_row.implicit_defs.clone(),
+                            clobbers: mul_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                    ],
+                    VirtualRegisterId(2),
+                    SelectedInstructionId(2),
+                );
+
+                assert!(
+                    super::strength_reduce_constant_multiplies(
+                        &mut function,
+                        &env,
+                        &keys,
+                        gpr_class,
+                    ),
+                    "expected strength reduction for factor {factor} on {target:?}"
+                );
+                assert_eq!(
+                    function.blocks[0].instructions[1].kind,
+                    SelectedInstructionKind::ShiftLeftI64Immediate {
+                        shift: expected_shift,
+                    },
+                    "expected shift {expected_shift} for factor {factor} on {target:?}"
+                );
+            }
+
+            // Negative twin: non-power-of-2 factor (7) does not lower to ShiftLeftI64Immediate.
+            let mut non_pow2_function = build_function(
+                make_mul_vregs(),
+                vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(7),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: super::make_operands(mat_row, &[VirtualRegisterId(1)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::WrappingMultiplyI64,
+                        constraint: keys.multiply_i64,
+                        operands: super::make_operands(
+                            mul_row,
+                            &[
+                                VirtualRegisterId(0),
+                                VirtualRegisterId(1),
+                                VirtualRegisterId(2),
+                            ],
+                        ),
+                        implicit_uses: mul_row.implicit_uses.clone(),
+                        implicit_defs: mul_row.implicit_defs.clone(),
+                        clobbers: mul_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                VirtualRegisterId(2),
+                SelectedInstructionId(2),
+            );
+            super::strength_reduce_constant_multiplies(
+                &mut non_pow2_function,
+                &env,
+                &keys,
+                gpr_class,
+            );
+            assert!(
+                matches!(
+                    non_pow2_function.blocks[0].instructions[1].kind,
+                    SelectedInstructionKind::WrappingMultiplyI64
+                        | SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate: 7 }
+                ),
+                "non-power-of-2 multiply must remain a multiply on {target:?}"
+            );
+
+            // WrappingMultiplyI64Immediate: power-of-2/0/1 reduces, non-power-of-2 (3, 5, 6, -4) stays multiply.
+            if let Some(mul_imm_key) = keys.multiply_i64_immediate
+                && let Some(mul_imm_row) = env.constraint(mul_imm_key)
+            {
+                let build_imm = |immediate: i32| {
+                    build_function(
+                        vec![
+                            VirtualRegister {
+                                id: VirtualRegisterId(0),
+                                class: gpr_class,
+                                scalar_type: i64_type,
+                                origin: VirtualRegisterOrigin::EntryParameter {
+                                    source_value: ValueId::new(1).unwrap(),
+                                    parameter_index: 0,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            },
+                            VirtualRegister {
+                                id: VirtualRegisterId(1),
+                                class: gpr_class,
+                                scalar_type: i64_type,
+                                origin: VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: SelectedInstructionId(0),
+                                    operand: 1,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            },
+                        ],
+                        vec![SelectedInstruction {
+                            id: SelectedInstructionId(0),
+                            kind: SelectedInstructionKind::WrappingMultiplyI64Immediate {
+                                immediate,
+                            },
+                            constraint: mul_imm_key,
+                            operands: super::make_operands(
+                                mul_imm_row,
+                                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                            ),
+                            implicit_uses: mul_imm_row.implicit_uses.clone(),
+                            implicit_defs: mul_imm_row.implicit_defs.clone(),
+                            clobbers: mul_imm_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        }],
+                        VirtualRegisterId(1),
+                        SelectedInstructionId(1),
+                    )
+                };
+
+                for (immediate, expected_kind) in [
+                    (
+                        0,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(0),
+                        },
+                    ),
+                    (1, SelectedInstructionKind::CopyI64),
+                    (
+                        2,
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 },
+                    ),
+                    (
+                        4,
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+                    ),
+                    (
+                        8,
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
+                    ),
+                    (
+                        64,
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 6 },
+                    ),
+                ] {
+                    let mut function = build_imm(immediate);
+                    assert!(super::strength_reduce_constant_multiplies(
+                        &mut function,
+                        &env,
+                        &keys,
+                        gpr_class,
+                    ));
+                    assert_eq!(function.blocks[0].instructions[0].kind, expected_kind);
+                }
+
+                for non_pow2 in [3, 5, 6, -4] {
+                    let mut function = build_imm(non_pow2);
+                    assert!(!super::strength_reduce_constant_multiplies(
+                        &mut function,
+                        &env,
+                        &keys,
+                        gpr_class,
+                    ));
+                    assert_eq!(
+                        function.blocks[0].instructions[0].kind,
+                        SelectedInstructionKind::WrappingMultiplyI64Immediate {
+                            immediate: non_pow2,
+                        }
+                    );
+                }
+            }
+        }
     }
 }

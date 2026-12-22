@@ -510,6 +510,18 @@ pub(super) fn optimize_with_branch(
         }
     }
 
+    // Post-fold dead-LEA cleanup: Pass 1d (`mov + alu -> lea`) or address/operand
+    // folding can leave a pure `lea` whose destination is overwritten before any read.
+    for index in (0..len).rev() {
+        if let Some((destination, _)) = match_lea64(&region[index].bytes)
+            && destination != 4
+            && is_gpr_dead_from(region, index + 1, destination, live_gpr_at_end)
+        {
+            region[index].bytes.clear();
+            changed = true;
+        }
+    }
+
     changed
 }
 
@@ -2267,13 +2279,20 @@ fn fold_scalar_operands(
         }
         if let Some((temporary, address)) = match_lea64(&region[index].bytes)
             && temporary != 4
-            && let Some((consumer, rewritten)) =
-                fold_address(region, index, temporary, address, live_gpr_at_end)
         {
-            region[index].bytes.clear();
-            rewritten.write_into(&mut region[consumer].bytes);
-            changed = true;
-            continue;
+            if is_gpr_dead_from(region, index + 1, temporary, live_gpr_at_end) {
+                region[index].bytes.clear();
+                changed = true;
+                continue;
+            }
+            if let Some((consumer, rewritten)) =
+                fold_address(region, index, temporary, address, live_gpr_at_end)
+            {
+                region[index].bytes.clear();
+                rewritten.write_into(&mut region[consumer].bytes);
+                changed = true;
+                continue;
+            }
         }
         let load = match_mov_mem_to_gpr(&region[index].bytes);
         if let Some(load) = load
@@ -2475,8 +2494,9 @@ fn fold_self_extension(before: &mut [FunctionFragmentInstructionSpan], bytes: &[
     false
 }
 
-/// Keep the adjacent rule for arbitrary addresses. For a fixed frame
-/// address, the only dependencies across a gap are RSP and the temporary.
+/// Fold a `lea` address into a later memory operand within `SCALAR_WINDOW` as
+/// long as no intervening instruction is a barrier, clobbers any base/index
+/// register read by `address`, or reads/writes `temporary`.
 fn fold_address(
     region: &[FunctionFragmentInstructionSpan],
     index: usize,
@@ -2485,7 +2505,8 @@ fn fold_address(
     live_gpr_at_end: u16,
 ) -> Option<(usize, EncodedInsn16)> {
     let first = next_non_empty(region, index + 1)?;
-    let stack = matches!(address.base_and_offset(), Some((4, _)));
+    let address_reads = u128::from(address.gpr_reads());
+    let temporary_mask = 1u128 << temporary;
     for (consumer, row) in region.iter().enumerate().skip(first).take(SCALAR_WINDOW) {
         if row.bytes.is_empty() {
             continue;
@@ -2495,13 +2516,10 @@ fn fold_address(
         {
             return Some((consumer, rewritten));
         }
-        if !stack {
-            return None;
-        }
         let decoded = decode_liveness(&row.bytes);
         if decoded.is_barrier
-            || decoded.writes & (1 << 4) != 0
-            || (decoded.reads | decoded.writes) & (1 << temporary) != 0
+            || decoded.writes & address_reads != 0
+            || (decoded.reads | decoded.writes) & temporary_mask != 0
         {
             return None;
         }

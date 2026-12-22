@@ -471,10 +471,11 @@ fn untied_x86_left_shifts_can_avoid_a_copy_without_clobbering_live_flags() {
                 };
                 Some((source, factor))
             });
-            let expected = (!live && shift <= 30).then(|| (input, 1i32 << shift));
-            assert!(
-                products.eq(expected),
-                "wrong product for shift {shift} with live flags {live}"
+            // Shifts must never rewrite into 3-cycle IMUL.
+            assert_eq!(
+                products.count(),
+                0,
+                "unexpected MulImm product for shift {shift} with live flags {live}"
             );
         }
         let (before, after, _) = optimize(
@@ -484,14 +485,14 @@ fn untied_x86_left_shifts_can_avoid_a_copy_without_clobbering_live_flags() {
             [None; 3],
         );
         assert_eq!(before, if shift == 1 { 6 } else { 7 });
-        assert_eq!(after, if shift <= 6 { 4 } else { 7 }, "shift {shift}");
+        assert_eq!(after, if shift == 1 { 4 } else { 7 }, "shift {shift}");
     }
 }
 
 #[test]
 fn a_shared_shift_can_be_cheaper_than_folding_it_twice() {
-    // All three results can use four-byte forms. Reusing the untied
-    // product beats folding the shift into an address plus a literal.
+    // Shift-by-1 reuses `lea [x + x]` (4 bytes); shifts 2..=3 stay 1-cycle shifts
+    // rather than lowering to 3-cycle `imul`.
     for shift in 1..=3 {
         for offset in [1, 3, 19] {
             let nodes = [
@@ -507,7 +508,11 @@ fn a_shared_shift_can_be_cheaper_than_folding_it_twice() {
                 None,
             );
             assert_eq!(before, if shift == 1 { 14 } else { 15 });
-            assert_eq!(after, 12, "shift {shift}, offset {offset}");
+            assert_eq!(
+                after,
+                if shift == 1 { 12 } else { 13 },
+                "shift {shift}, offset {offset}"
+            );
         }
     }
 }
