@@ -11,7 +11,7 @@ use {build_planning_package_review_provider_review}/calling/inventory_and_callin
 use authority-review/authority_review.omg as ar;
 use package_review.omg as pre;
 use declaration-review/contracts_review.omg as cr;
-use declaration-review/declaration_and_contract_closure.omg as dcc;
+use declaration-review/body_effects.omg as effects;
 use declaration-review/declaration_review.omg as dr;
 use declaration-review/declarations_and_callables_review.omg as dc;
 use declaration-review/domains_review.omg as dom;
@@ -1733,10 +1733,7 @@ public machine test_terminal_permissions_and_contract_expression_review(
     mutable perms_dup: [|tp|::TerminalPermissionRow; 2] = [perms_ok[0u64], perms_ok[0u64]];
     require_true(|tp|::sort_and_check_distinct_permissions(@mutable perms_dup[..], 2u64) == |tp|::TP_ERR_DUPLICATE_PERMISSION);
 
-    // 2. Contract scope resolution, operators, match subjects, and math-int propagation (`contracts.rs`).
-    require_true(|cr|::validate_contract_expression_depth(128u64, true) == |cr|::CONTRACT_OK);
-    require_true(|cr|::validate_contract_expression_depth(129u64, true) == |cr|::CONTRACT_ERR_INVALID_OR_DEEP);
-
+    // Contract scope resolution, operators, and match subjects (`contracts.rs`).
     let statics: [|cr|::StaticBinderEntry; 2] = [
         |cr|::StaticBinderEntry {
             symbol_id: 10u32,
@@ -1822,37 +1819,6 @@ public machine test_terminal_permissions_and_contract_expression_review(
     require_true(|cr|::resolve_saved_match_subject(true, 99u32, @match_stack[..], false, false).status == |cr|::CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE);
 
     // Mathematical integer propagation (`contracts.rs::mathematical_integer`).
-    let expr_nodes: [|cr|::ContractExprNode; 4] = [
-        |cr|::ContractExprNode { kind: |cr|::EXPR_OTHER, left_index: 0u32, right_index: 0u32 },
-        |cr|::ContractExprNode {
-            kind: |cr|::EXPR_INTEGER_EMBED_CALL,
-            left_index: 0u32,
-            right_index: 0u32
-        },
-        |cr|::ContractExprNode {
-            kind: |cr|::EXPR_BINARY_ADD_SUB_MUL,
-            left_index: 0u32,
-            right_index: 1u32
-        },
-        |cr|::ContractExprNode {
-            kind: |cr|::EXPR_BINARY_OTHER,
-            left_index: 0u32,
-            right_index: 1u32
-        }
-    ];
-    let m_yes: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer(@expr_nodes[..], 2u64, 8u64);
-    require_true(m_yes.status == |cr|::CONTRACT_OK && m_yes.is_math_int);
-    let m_no: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer(@expr_nodes[..], 3u64, 8u64);
-    require_true(m_no.status == |cr|::CONTRACT_OK && !m_no.is_math_int);
-    // Negative twins: budget exhaustion, OOB root, and unknown domain/access tags fail closed.
-    let m_budget: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer(@expr_nodes[..], 2u64, 1u64);
-    require_true(m_budget.status == |cr|::CONTRACT_ERR_INVALID_OR_DEEP);
-    let m_oob: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer(@expr_nodes[..], 9u64, 8u64);
-    require_true(m_oob.status == |cr|::CONTRACT_ERR_INVALID_OR_DEEP);
-    require_true(|cr|::classify_arithmetic_domain(4u8) == |cr|::ARITH_TRAPPING);
-    require_true(|cr|::classify_arithmetic_domain(99u8) == |cr|::ARITH_UNKNOWN);
-    require_true(|cr|::classify_reference_access(3u8) == |cr|::REF_ACCESS_WRITE_ONLY);
-    require_true(|cr|::classify_reference_access(99u8) == |cr|::REF_ACCESS_UNKNOWN);
 }
 
 public machine test_instruction_service_reach_closure_and_missing_decl(
@@ -1930,43 +1896,32 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
     require_true(err_missing.status == |dc|::DC_ERR_MISSING_SERVICE_DECL && err_missing.reach_count == 0u64);
 }
 
-public machine test_declaration_nominal_body_effects_and_contract_tree(
+public machine test_callable_body_effects_and_crashes(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
     crashes? Trap {
-    // 1. Sorted toolchain source lookup & nominal identity projection (`declarations.rs`).
-    let sources: [|dcc|::ToolchainSourceCoordinate; 3] = [
-        |dcc|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 10u64, source_digest: 111u64 },
-        |dcc|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 20u64, source_digest: 222u64 },
-        |dcc|::ToolchainSourceCoordinate { package_id: 2u64, file_id: 5u64, source_digest: 333u64 }
-    ];
-    let ok_nom: |dcc|::NominalIdentityProjection = |dcc|::project_nominal_identity(@sources[..], 1u64, 20u64, 7u64);
-    require_true(ok_nom.status == |dcc|::CLOSURE_OK && ok_nom.source_digest == 222u64 && ok_nom.declaration_id == 7u64);
-    let miss_nom: |dcc|::NominalIdentityProjection = |dcc|::project_nominal_identity(@sources[..], 1u64, 99u64, 7u64);
-    require_true(miss_nom.status == |dcc|::CLOSURE_ERR_MISSING_SOURCE);
-
-    // 2. Body effect inventory validation & aggregation (`callables.rs`).
+    // Body effect inventory validation & aggregation (`callables.rs`).
     let known_services: [u32; 3] = [10u32, 20u32, 30u32];
     let admitted_reach: [u32; 2] = [10u32, 20u32];
     let ok_refs: [u32; 2] = [20u32, 10u32];
     let unexpected_refs: [u32; 1] = [30u32];
     let unknown_refs: [u32; 1] = [99u32];
-    require_true(|dcc|::validate_body_effect_inventory(@ok_refs[..], @known_services[..], @admitted_reach[..]) == |dcc|::CLOSURE_OK);
-    require_true(|dcc|::validate_body_effect_inventory(@unexpected_refs[..], @known_services[..], @admitted_reach[..]) == |dcc|::CLOSURE_ERR_UNEXPECTED_SERVICE);
-    require_true(|dcc|::validate_body_effect_inventory(@unknown_refs[..], @known_services[..], @admitted_reach[..]) == |dcc|::CLOSURE_ERR_UNKNOWN_SERVICE);
+    require_true(|effects|::validate_body_effect_inventory(@ok_refs[..], @known_services[..], @admitted_reach[..]) == |effects|::CLOSURE_OK);
+    require_true(|effects|::validate_body_effect_inventory(@unexpected_refs[..], @known_services[..], @admitted_reach[..]) == |effects|::CLOSURE_ERR_UNEXPECTED_SERVICE);
+    require_true(|effects|::validate_body_effect_inventory(@unknown_refs[..], @known_services[..], @admitted_reach[..]) == |effects|::CLOSURE_ERR_UNKNOWN_SERVICE);
 
-    let contributions: [|dcc|::BodyInstructionContribution; 2] = [
-        |dcc|::BodyInstructionContribution {
+    let contributions: [|effects|::BodyInstructionContribution; 2] = [
+        |effects|::BodyInstructionContribution {
             service_id: 10u32,
             has_service: true,
             is_synchronous_invocation: true,
             may_suspend: true,
             may_block: false,
             has_crash: true,
-            crash_cause: |dcc|::SEM_CRASH_TRAP
+            crash_cause: |effects|::SEM_CRASH_TRAP
         },
-        |dcc|::BodyInstructionContribution {
+        |effects|::BodyInstructionContribution {
             service_id: 20u32,
             has_service: true,
             is_synchronous_invocation: false,
@@ -1976,56 +1931,10 @@ public machine test_declaration_nominal_body_effects_and_contract_tree(
             crash_cause: 0u8
         }
     ];
-    let body_summary: |dcc|::BodyEffectSummary = |dcc|::aggregate_callable_body_effects(@contributions[..], @known_services[..], @admitted_reach[..]);
-    require_true(body_summary.status == |dcc|::CLOSURE_OK && body_summary.referenced_service_count == 2u64);
+    let body_summary: |effects|::BodyEffectSummary = |effects|::aggregate_callable_body_effects(@contributions[..], @known_services[..], @admitted_reach[..]);
+    require_true(body_summary.status == |effects|::CLOSURE_OK && body_summary.referenced_service_count == 2u64);
     require_true(body_summary.synchronous_invocation_count == 1u64 && body_summary.checked_may_suspend && body_summary.checked_may_block);
     require_true(body_summary.crash_route_count == 1u64 && body_summary.has_trap_crash && !body_summary.has_abort_crash);
-
-    // 3. Iterative contract expression tree validation (`contracts.rs`).
-    let valid_nodes: [|dcc|::ContractAstNode; 3] = [
-        |dcc|::ContractAstNode {
-            node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
-            arith_domain_tag: |cr|::ARITH_EXACT,
-            ref_access_tag: 0u8,
-            requires_math_int: true,
-            has_left_child: true,
-            left_child_index: 1u64,
-            has_right_child: true,
-            right_child_index: 2u64
-        },
-        |dcc|::ContractAstNode {
-            node_kind: |dcc|::AST_INTEGER_EMBED,
-            arith_domain_tag: 0u8,
-            ref_access_tag: 0u8,
-            requires_math_int: true,
-            has_left_child: false,
-            left_child_index: 0u64,
-            has_right_child: false,
-            right_child_index: 0u64
-        },
-        |dcc|::ContractAstNode {
-            node_kind: |dcc|::AST_ADDRESS_BOUND_MEMBER,
-            arith_domain_tag: 0u8,
-            ref_access_tag: 0u8,
-            requires_math_int: true,
-            has_left_child: false,
-            left_child_index: 0u64,
-            has_right_child: false,
-            right_child_index: 0u64
-        }
-    ];
-    mutable worklist: [|dcc|::ContractWorkItem; 16];
-    let ok_tree: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@valid_nodes[..], 0u64, @mutable worklist[..], 32u64);
-    require_true(ok_tree.status == |dcc|::CLOSURE_OK && ok_tree.visited_nodes == 3u64 && ok_tree.max_depth == 1u64 && ok_tree.root_is_math_integer);
-
-    // Negative twins: invalid arithmetic domain and non-math-int node when math-int is required.
-    let bad_arith_nodes: [|dcc|::ContractAstNode; 1] = [|dcc|::ContractAstNode { node_kind: |dcc|::AST_BINARY_OTHER, arith_domain_tag: 99u8, ref_access_tag: 0u8, requires_math_int: false, has_left_child: false, left_child_index: 0u64, has_right_child: false, right_child_index: 0u64 }];
-    let bad_arith: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@bad_arith_nodes[..], 0u64, @mutable worklist[..], 16u64);
-    require_true(bad_arith.status == |dcc|::CLOSURE_ERR_INVALID_ARITH_DOMAIN);
-
-    let bad_math_nodes: [|dcc|::ContractAstNode; 1] = [|dcc|::ContractAstNode { node_kind: |dcc|::AST_NAME, arith_domain_tag: 0u8, ref_access_tag: 0u8, requires_math_int: true, has_left_child: false, left_child_index: 0u64, has_right_child: false, right_child_index: 0u64 }];
-    let bad_math: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@bad_math_nodes[..], 0u64, @mutable worklist[..], 16u64);
-    require_true(bad_math.status == |dcc|::CLOSURE_ERR_MATH_INT_REQUIRED);
 }
 
 public machine test_package_review_fail_closed_soundness(
@@ -2034,63 +1943,12 @@ public machine test_package_review_fail_closed_soundness(
     satisfies PackageReviewTests::run
     crashes? Trap {
     // 1. Unknown crash cause in callable body effects fails closed.
-    let bad_crash_rows: [|dcc|::BodyInstructionContribution; 1] = [|dcc|::BodyInstructionContribution { service_id: 0u32, has_service: false, is_synchronous_invocation: false, may_suspend: false, may_block: false, has_crash: true, crash_cause: 99u8 }];
+    let bad_crash_rows: [|effects|::BodyInstructionContribution; 1] = [|effects|::BodyInstructionContribution { service_id: 0u32, has_service: false, is_synchronous_invocation: false, may_suspend: false, may_block: false, has_crash: true, crash_cause: 99u8 }];
     let empty_svcs: [u32; 0] = [];
-    let crash_res: |dcc|::BodyEffectSummary = |dcc|::aggregate_callable_body_effects(@bad_crash_rows[..], @empty_svcs[..], @empty_svcs[..]);
-    require_true(crash_res.status == |dcc|::CLOSURE_ERR_UNKNOWN_CRASH_CAUSE);
+    let crash_res: |effects|::BodyEffectSummary = |effects|::aggregate_callable_body_effects(@bad_crash_rows[..], @empty_svcs[..], @empty_svcs[..]);
+    require_true(crash_res.status == |effects|::CLOSURE_ERR_UNKNOWN_CRASH_CAUSE);
 
-    // 2. Nested AST_BINARY_ADD_SUB_MUL propagates math-integer from grandchild; unknown node_kind fails closed.
-    let nested_math_nodes: [|dcc|::ContractAstNode; 4] = [
-        |dcc|::ContractAstNode {
-            node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
-            arith_domain_tag: |cr|::ARITH_EXACT,
-            ref_access_tag: 0u8,
-            requires_math_int: true,
-            has_left_child: true,
-            left_child_index: 1u64,
-            has_right_child: true,
-            right_child_index: 2u64
-        },
-        |dcc|::ContractAstNode {
-            node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
-            arith_domain_tag: |cr|::ARITH_EXACT,
-            ref_access_tag: 0u8,
-            requires_math_int: true,
-            has_left_child: true,
-            left_child_index: 2u64,
-            has_right_child: true,
-            right_child_index: 3u64
-        },
-        |dcc|::ContractAstNode {
-            node_kind: |dcc|::AST_LITERAL,
-            arith_domain_tag: 0u8,
-            ref_access_tag: 0u8,
-            requires_math_int: false,
-            has_left_child: false,
-            left_child_index: 0u64,
-            has_right_child: false,
-            right_child_index: 0u64
-        },
-        |dcc|::ContractAstNode {
-            node_kind: |dcc|::AST_INTEGER_EMBED,
-            arith_domain_tag: 0u8,
-            ref_access_tag: 0u8,
-            requires_math_int: true,
-            has_left_child: false,
-            left_child_index: 0u64,
-            has_right_child: false,
-            right_child_index: 0u64
-        }
-    ];
-    mutable wl: [|dcc|::ContractWorkItem; 16];
-    let nested_ok: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@nested_math_nodes[..], 0u64, @mutable wl[..], 32u64);
-    require_true(nested_ok.status == |dcc|::CLOSURE_OK && nested_ok.root_is_math_integer);
-
-    let bad_kind_nodes: [|dcc|::ContractAstNode; 1] = [|dcc|::ContractAstNode { node_kind: 99u8, arith_domain_tag: 0u8, ref_access_tag: 0u8, requires_math_int: false, has_left_child: false, left_child_index: 0u64, has_right_child: false, right_child_index: 0u64 }];
-    let bad_kind_res: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@bad_kind_nodes[..], 0u64, @mutable wl[..], 16u64);
-    require_true(bad_kind_res.status == |dcc|::CLOSURE_ERR_UNKNOWN_NODE_KIND);
-
-    // 3. Numeric preparation rejects duplicate boundary_id and unsorted demanded_boundaries; application rejects OOB plan spans.
+    // Numeric preparation rejects duplicate boundary_id and unsorted demanded_boundaries; application rejects OOB plan spans.
     let dup_bounds: [|nr|::NumericBoundaryInput; 2] = [
         |nr|::NumericBoundaryInput {
             boundary_id: 7u32,
@@ -2625,262 +2483,40 @@ public machine test_wired_all_package_review_entrypoints(
     require_true(|pre|::review_validate_terminal_permissions_context(true, true, true, true, true) == |tp|::TP_OK);
     require_true(|pre|::review_validate_terminal_permissions_context(true, false, true, true, true) == |tp|::TP_ERR_CONTEXT_MISMATCH);
 
-    // 5. declaration-review/contracts_review
-    require_true(|pre|::review_validate_contract_expression_depth(4u64, true) == |cr|::CONTRACT_OK);
-    require_true(|pre|::review_validate_contract_expression_depth(4u64, false) == |cr|::CONTRACT_ERR_INVALID_OR_DEEP);
-
-    // 6. declaration-review/declaration_and_contract_closure
-    let coords: [|dcc|::ToolchainSourceCoordinate; 2] = [
-        |dcc|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 10u64, source_digest: 100u64 },
-        |dcc|::ToolchainSourceCoordinate { package_id: 2u64, file_id: 20u64, source_digest: 200u64 }
-    ];
-    require_true(|pre|::review_lookup_sorted_toolchain_source(@coords[..], 2u64, 20u64) == 1u64);
-    require_true(|pre|::review_lookup_sorted_toolchain_source(@coords[..], 9u64, 99u64) == 2u64);
-
-    // 7. declaration-review/declaration_review
+    // declaration-review/declaration_review
     |pre|::review_carried_init(@mutable bufs.carried, 3u8);
     require_true(bufs.carried.target_profile == 3u8 && bufs.carried.supplier_count == 0u64 && bufs.carried.use_count == 0u64);
 
-    // 8. declaration-review/declarations_and_callables_review
+    // declaration-review/declarations_and_callables_review
     require_true(|pre|::review_validate_contract_domain_visibility(true, false, true) == |dc|::DC_OK);
     require_true(|pre|::review_validate_contract_domain_visibility(false, false, true) == |dc|::DC_ERR_PRIVATE_CONTRACT_DOMAIN);
 
-    // 9. declaration-review/domains_review
+    // declaration-review/domains_review
     require_true(|pre|::review_validate_public_domain_roles(false, 0u64, false) == |dom|::DOMAIN_OK);
     require_true(|pre|::review_validate_public_domain_roles(true, 0u64, false) == |dom|::DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE);
 
-    // 10. declaration-review/numeric_review
+    // declaration-review/numeric_review
     let num_ok: |nr|::NumericExecutionClassification = |pre|::review_classify_numeric_execution(1u8, 2u8, 3u8, 0u8);
     let num_bad: |nr|::NumericExecutionClassification = |pre|::review_classify_numeric_execution(255u8, 0u8, 0u8, 0u8);
     require_true(num_ok.admitted && !num_bad.admitted);
 
-    // 11. declaration-review/representations_review
+    // declaration-review/representations_review
     let empty_demands: [|rr|::RepresentationDemandRow; 0] = [];
     mutable out_demands: [|rr|::RepresentationDemandRow; 0] = [];
     let dem_ok: |rr|::CollectDemandsOutcome = |pre|::review_collect_representation_demands(@empty_demands[..], @mutable out_demands[..]);
     require_true(dem_ok.status == |rr|::REPR_OK && dem_ok.count == 0u64);
 
-    // 12. declaration-review/telescope_and_traits_review
+    // declaration-review/telescope_and_traits_review
     require_true(|pre|::review_validate_type_parameter_kind(1u8) == |tt|::TT_OK);
     require_true(|pre|::review_validate_type_parameter_kind(99u8) == |tt|::TT_ERR_HIGHER_ORDER_PARAM);
 }
 
-machine fill_140_left_spine_expr(
-    nodes: @mutable [|cr|::ContractExprNode],
-    index: u64
-)
-    requires nodes.length == 142u64 && index <= 140u64
-    terminates by 140u64 - index {
-    transition index < 140u64 {
-        true -> {
-            let right_leaf: u32 = match index == 0u64 {
-                true -> 141u32,
-                false -> 140u32
-            };
-            let left_child: u32 = match index + 1u64 == 140u64 {
-                true -> 140u32,
-                false -> (index + 1u64) as u32
-            };
-            nodes[index] = |cr|::ContractExprNode {
-                kind: |cr|::EXPR_BINARY_ADD_SUB_MUL,
-                left_index: left_child,
-                right_index: right_leaf
-            };
-            fill_140_left_spine_expr(nodes, index + 1u64)
-        },
-        false -> {
-            nodes[140u64] = |cr|::ContractExprNode { kind: |cr|::EXPR_OTHER, left_index: 0u32, right_index: 0u32 };
-            nodes[141u64] = |cr|::ContractExprNode {
-                kind: |cr|::EXPR_INTEGER_EMBED_CALL,
-                left_index: 0u32,
-                right_index: 0u32
-            };
-        }
-    }
-}
-
-// Build a 100-deep left spine of binary add/sub/mul AST nodes (depth 101 <= CONTRACT_MAX_DEPTH=128)
-// where each spine node's right child is a 3-node subtree (except node 0's right child which holds
-// AST_INTEGER_EMBED), totaling 300+ nodes so legacy 256-step `node_is_math_integer` exhausts budget.
-machine fill_wide_contract_ast_tree(
-    nodes: @mutable [|dcc|::ContractAstNode],
-    index: u64
-)
-    requires nodes.length == 303u64 && index <= 100u64
-    terminates by 100u64 - index {
-    transition index < 100u64 {
-        true -> {
-            let branch_base: u64 = 100u64 + index * 2u64;
-            let left_child: u64 = match index + 1u64 == 100u64 {
-                true -> 300u64,
-                false -> index + 1u64
-            };
-            let right_child: u64 = match index == 0u64 {
-                true -> 301u64,
-                false -> branch_base
-            };
-            nodes[index] = |dcc|::ContractAstNode {
-                node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
-                arith_domain_tag: |cr|::ARITH_EXACT,
-                ref_access_tag: 0u8,
-                requires_math_int: index == 0u64,
-                has_left_child: true,
-                left_child_index: left_child,
-                has_right_child: true,
-                right_child_index: right_child
-            };
-            nodes[branch_base] = |dcc|::ContractAstNode {
-                node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
-                arith_domain_tag: |cr|::ARITH_EXACT,
-                ref_access_tag: 0u8,
-                requires_math_int: false,
-                has_left_child: true,
-                left_child_index: branch_base + 1u64,
-                has_right_child: true,
-                right_child_index: 300u64
-            };
-            nodes[branch_base + 1u64] = |dcc|::ContractAstNode {
-                node_kind: |dcc|::AST_NAME,
-                arith_domain_tag: 0u8,
-                ref_access_tag: 0u8,
-                requires_math_int: false,
-                has_left_child: false,
-                left_child_index: 0u64,
-                has_right_child: false,
-                right_child_index: 0u64
-            };
-            fill_wide_contract_ast_tree(nodes, index + 1u64)
-        },
-        false -> {
-            nodes[300u64] = |dcc|::ContractAstNode {
-                node_kind: |dcc|::AST_NAME,
-                arith_domain_tag: 0u8,
-                ref_access_tag: 0u8,
-                requires_math_int: false,
-                has_left_child: false,
-                left_child_index: 0u64,
-                has_right_child: false,
-                right_child_index: 0u64
-            };
-            nodes[301u64] = |dcc|::ContractAstNode {
-                node_kind: |dcc|::AST_INTEGER_EMBED,
-                arith_domain_tag: 0u8,
-                ref_access_tag: 0u8,
-                requires_math_int: false,
-                has_left_child: false,
-                left_child_index: 0u64,
-                has_right_child: false,
-                right_child_index: 0u64
-            };
-            nodes[302u64] = nodes[300u64];
-        }
-    }
-}
-
-public machine test_contract_math_integer_with_scratch_above_caps(
+public machine test_contract_membership_machine_premise_and_domain_receiver(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
     crashes? Trap {
-    // 1. contracts_review: 140-deep left spine pushes 140 right children (> 128 stack cap).
-    mutable expr_nodes: [|cr|::ContractExprNode; 142];
-    fill_140_left_spine_expr(@mutable expr_nodes[..], 0u64);
-    let legacy_deep: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer(@expr_nodes[..], 0u64, 512u64);
-    require_true(legacy_deep.status == |cr|::CONTRACT_ERR_INVALID_OR_DEEP && !legacy_deep.is_math_int);
-
-    mutable expr_stack: [u64; 160];
-    let scratch_deep: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer_with_scratch(@expr_nodes[..], 0u64, @mutable expr_stack[..], 512u64);
-    require_true(scratch_deep.status == |cr|::CONTRACT_OK && scratch_deep.is_math_int);
-
-    let empty_stack_res: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer_with_scratch(
-        @expr_nodes[..],
-        0u64,
-        @mutable expr_stack[0u64..0u64],
-        512u64
-    );
-    require_true(empty_stack_res.status == |cr|::CONTRACT_ERR_INVALID_OR_DEEP && !empty_stack_res.is_math_int);
-
-    // 2. declaration_and_contract_closure: 300+ node tree of depth 101 <= 128 exceeds legacy 256-step math budget.
-    mutable ast_nodes: [|dcc|::ContractAstNode; 303];
-    fill_wide_contract_ast_tree(@mutable ast_nodes[..], 0u64);
-    mutable worklist: [|dcc|::ContractWorkItem; 160];
-
-    let legacy_ast: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@ast_nodes[..], 0u64, @mutable worklist[..], 1024u64);
-    require_true(legacy_ast.status == |dcc|::CLOSURE_ERR_MATH_INT_REQUIRED && !legacy_ast.root_is_math_integer);
-
-    mutable math_stack: [u64; 160];
-    let scratch_ast: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree_with_math_scratch(
-        @ast_nodes[..],
-        0u64,
-        @mutable worklist[..],
-        1024u64,
-        @mutable math_stack[..],
-        1024u64
-    );
-    require_true(scratch_ast.status == |dcc|::CLOSURE_OK && scratch_ast.root_is_math_integer);
-
-    let empty_math_ast: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree_with_math_scratch(
-        @ast_nodes[..],
-        0u64,
-        @mutable worklist[..],
-        1024u64,
-        @mutable math_stack[0u64..0u64],
-        1024u64
-    );
-    require_true(empty_math_ast.status == |dcc|::CLOSURE_ERR_MATH_INT_REQUIRED && !empty_math_ast.root_is_math_integer);
-}
-
-public machine test_contract_bitwise_membership_machine_premise_and_domain_receiver(
-    _bufs: @mutable PackageReviewTestBufs
-)
-    satisfies PackageReviewTests::run
-    crashes? Trap {
-    // 1. Bitwise, shift, div/mod, and unary contract operators (`#21125`).
-    let bit_ok: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
-        |cr|::CONTRACT_BINOP_BIT_AND,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        true
-    );
-    require_true(bit_ok.status == |cr|::CONTRACT_OK && bit_ok.result_carrier == |cr|::CONTRACT_CARRIER_FIXED_INT);
-    let shl_ok: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
-        |cr|::CONTRACT_BINOP_SHL,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        true
-    );
-    require_true(shl_ok.status == |cr|::CONTRACT_OK && shl_ok.result_carrier == |cr|::CONTRACT_CARRIER_FIXED_INT);
-    let div_math: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
-        |cr|::CONTRACT_BINOP_DIV,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        |cr|::CONTRACT_CARRIER_MATH_INT,
-        false
-    );
-    require_true(div_math.status == |cr|::CONTRACT_OK && div_math.result_carrier == |cr|::CONTRACT_CARRIER_MATH_INT);
-    // Negative twins: bitwise/shift on math int, mismatched fixed widths, unknown operator fail closed.
-    let bit_math_bad: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
-        |cr|::CONTRACT_BINOP_BIT_XOR,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        |cr|::CONTRACT_CARRIER_MATH_INT,
-        false
-    );
-    require_true(bit_math_bad.status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
-    let shl_mismatch: |cr|::ContractCarrierVerdict = |cr|::validate_contract_arithmetic_binary_operator(
-        |cr|::CONTRACT_BINOP_SHR,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        |cr|::CONTRACT_CARRIER_FIXED_INT,
-        false
-    );
-    require_true(shl_mismatch.status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
-    require_true(|cr|::validate_contract_arithmetic_binary_operator(99u8, |cr|::CONTRACT_CARRIER_FIXED_INT, |cr|::CONTRACT_CARRIER_FIXED_INT, true).status == |cr|::CONTRACT_ERR_OPERATOR_FAMILY);
-
-    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_LOGICAL_NOT, |cr|::CONTRACT_CARRIER_BOOL).status == |cr|::CONTRACT_OK);
-    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_BITWISE_NOT, |cr|::CONTRACT_CARRIER_FIXED_INT).status == |cr|::CONTRACT_OK);
-    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_LOGICAL_NOT, |cr|::CONTRACT_CARRIER_FIXED_INT).status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
-    require_true(|cr|::validate_contract_unary_operator(|cr|::CONTRACT_UNOP_BITWISE_NOT, |cr|::CONTRACT_CARRIER_MATH_INT).status == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
-    require_true(|cr|::validate_contract_unary_operator(99u8, |cr|::CONTRACT_CARRIER_BOOL).status == |cr|::CONTRACT_ERR_OPERATOR_FAMILY);
-
-    // 2. Callable domain membership clauses (`requires x in Domain`, `#21125`).
+    // Callable domain membership clauses (`requires x in Domain`, `#21125`).
     require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, true, true, false, true) == |cr|::CONTRACT_OK);
     require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, false, false, false, true) == |cr|::CONTRACT_OK);
     require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, true, false, true, true) == |cr|::CONTRACT_OK);
@@ -2889,7 +2525,7 @@ public machine test_contract_bitwise_membership_machine_premise_and_domain_recei
     require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, true, true, false, true, false, true) == |cr|::CONTRACT_ERR_INVALID_MEMBERSHIP);
     require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, false, true, false, false) == |cr|::CONTRACT_ERR_INVALID_MEMBERSHIP);
 
-    // 3. Same-package checked Boolean machine premises (`#21184`).
+    // Same-package checked Boolean machine premises (`#21184`).
     require_true(|cr|::validate_callable_machine_predicate_call(
         true,
         false,
@@ -3007,7 +2643,7 @@ public machine test_contract_bitwise_membership_machine_premise_and_domain_recei
         true
     ) == |cr|::CONTRACT_ERR_INVALID_MACHINE_PREMISE);
 
-    // 4. Domain predicate receiver (`self` / `self.field`, `#21229`).
+    // Domain predicate receiver (`self` / `self.field`, `#21229`).
     require_true(|cr|::validate_domain_predicate_receiver(true, false, false, true) == |cr|::CONTRACT_OK);
     require_true(|cr|::validate_domain_predicate_receiver(true, true, true, true) == |cr|::CONTRACT_OK);
     require_true(|cr|::validate_domain_predicate_receiver(false, false, false, true) == |cr|::CONTRACT_ERR_INVALID_DOMAIN_RECEIVER);

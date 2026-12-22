@@ -1,0 +1,384 @@
+// Package review reads the checked syntax page and its resolved operand
+// bindings. Only accepted integer embeddings convert runtime values into
+// mathematical integers. Unsuffixed literals can join a compatible peer.
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as policy;
+use {syntax_trees_text}/expressions/values.omg as syntax;
+use {syntax_trees_text}/storage/relocation.omg as page;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+
+public data Operand [copy] {
+    case Unavailable;
+    case Integer(carrier: |numbers|::LandedIntegerType);
+    case Literal(value: i128);
+    case MathematicalInteger;
+    case Address;
+    case Boolean;
+    case Reference(access: u8);
+}
+
+public data Resolution [copy] {
+    case Builtin;
+    case Binding(operand: Operand);
+    case IntegerEmbed;
+    case Old;
+    case AddressBound;
+    case Overloaded;
+}
+
+public data Work [copy] {
+    active: bool8;
+    complete: bool8;
+    parent: u64;
+    operand: Operand;
+}
+
+data Read [copy] {
+    case Need(index: u64);
+    case Done(operand: Operand);
+}
+
+machine failed(
+) -> Read {
+    Read::Done { operand: Operand::Unavailable }
+}
+
+machine admits(
+    value: i128,
+    peer: Operand,
+    bitwise: bool8
+) -> Operand {
+    match peer {
+        Operand::Integer { carrier } ->
+            match |numbers|::landed_admits_i128(carrier, value) {
+                true -> peer,
+                false -> Operand::Unavailable
+            },
+        Operand::MathematicalInteger ->
+            match bitwise {
+                false -> peer,
+                true -> Operand::Unavailable
+            },
+        _ -> Operand::Unavailable
+    }
+}
+
+machine combine(
+    left: Operand,
+    right: Operand,
+    bitwise: bool8
+) -> Operand {
+    match left {
+        Operand::Literal { value } -> admits(value, right, bitwise),
+        Operand::Integer { carrier } ->
+            match right {
+                Operand::Literal { value } -> admits(value, left, bitwise),
+                Operand::Integer { carrier as other } ->
+                    match |numbers|::landed_eq(carrier, other) {
+                        true -> left,
+                        false -> Operand::Unavailable
+                    },
+                _ -> Operand::Unavailable
+            },
+        Operand::MathematicalInteger ->
+            match right {
+                Operand::Literal { value } -> admits(value, left, bitwise),
+                Operand::MathematicalInteger ->
+                    match bitwise {
+                        false -> left,
+                        true -> Operand::Unavailable
+                    },
+                _ -> Operand::Unavailable
+            },
+        _ -> Operand::Unavailable
+    }
+}
+
+machine arithmetic(
+    operator: |syntax|::BinaryOperator,
+    left: Operand,
+    right: Operand
+) -> Operand {
+    match operator {
+        |syntax|::BinaryOperator::Add -> combine(left, right, false),
+        |syntax|::BinaryOperator::Subtract -> combine(left, right, false),
+        |syntax|::BinaryOperator::Multiply -> combine(left, right, false),
+        |syntax|::BinaryOperator::Divide -> combine(left, right, false),
+        |syntax|::BinaryOperator::Modulo -> combine(left, right, false),
+        |syntax|::BinaryOperator::BitwiseAnd -> combine(left, right, true),
+        |syntax|::BinaryOperator::BitwiseOr -> combine(left, right, true),
+        |syntax|::BinaryOperator::BitwiseXor -> combine(left, right, true),
+        |syntax|::BinaryOperator::ShiftLeft -> combine(left, right, true),
+        |syntax|::BinaryOperator::ShiftRight -> combine(left, right, true),
+        _ -> Operand::Unavailable
+    }
+}
+
+machine child(
+    handle: |page|::PageHandle,
+    generation: u32,
+    work: @[Work]
+) -> Read {
+    match handle.arena_index > 0 && handle.generation == generation {
+        false -> failed(),
+        true -> {
+            let index: u64 = (handle.arena_index - 1) as u64;
+            match {
+                index >= work.length -> failed(),
+                work[index].complete -> Read::Done { operand: work[index].operand },
+                work[index].active -> failed(),
+                _ -> Read::Need { index: index }
+            }
+        }
+    }
+}
+
+machine binary(
+    expr: |syntax|::TableBinaryExpression,
+    generation: u32,
+    work: @[Work]
+) -> Read {
+    match expr.negation || expr.policy != |policy|::ARITH_EXACT {
+        true -> failed(),
+        false -> {
+            let lhs: Read = child(expr.left, generation, work);
+            match lhs {
+                Read::Need { .. } -> lhs,
+                Read::Done { operand as left } -> {
+                    let rhs: Read = child(expr.right, generation, work);
+                    match rhs {
+                        Read::Need { .. } -> rhs,
+                        Read::Done { operand as right } -> Read::Done { operand: arithmetic(expr.operator, left, right) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unary(
+    expr: |syntax|::TableUnaryExpression,
+    generation: u32,
+    work: @[Work]
+) -> Read {
+    let source: Read = child(expr.operand, generation, work);
+    match source {
+        Read::Need { .. } -> source,
+        Read::Done { operand } ->
+            match expr.operator {
+                |syntax|::UnaryOperator::LogicalNot ->
+                    match operand {
+                        Operand::Boolean -> source,
+                        _ -> failed()
+                    },
+                |syntax|::UnaryOperator::BitwiseNot ->
+                    match operand {
+                        Operand::Integer { .. } -> source,
+                        _ -> failed()
+                    },
+                |syntax|::UnaryOperator::Dereference -> failed()
+            }
+    }
+}
+
+machine intrinsic(
+    call: |syntax|::TableCallExpression,
+    binding: Resolution,
+    generation: u32,
+    arguments: @[|page|::PageHandle],
+    work: @[Work]
+) -> Read {
+    let first: |page|::PageHandle = call.arguments.start;
+    match {
+        call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.machine_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+            failed(),
+        call.arguments.count != 1 || first.arena_index == 0 || first.generation != generation -> failed(),
+        _ -> {
+            let slot: u64 = (first.arena_index - 1) as u64;
+            match slot < arguments.length {
+                false -> failed(),
+                true -> {
+                    let arg: Read = child(arguments[slot], generation, work);
+                    match binding {
+                        Resolution::Old -> arg,
+                        Resolution::IntegerEmbed ->
+                            match arg {
+                                Read::Need { .. } -> arg,
+                                Read::Done { operand } ->
+                                    match operand {
+                                        Operand::Integer { .. } -> Read::Done { operand: Operand::MathematicalInteger },
+                                        Operand::Address -> Read::Done { operand: Operand::MathematicalInteger },
+                                        _ -> failed()
+                                    }
+                            },
+                        _ -> failed()
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bound(
+    binding: Resolution
+) -> Read {
+    match binding {
+        Resolution::AddressBound -> Read::Done { operand: Operand::MathematicalInteger },
+        Resolution::Binding { operand } ->
+            match operand {
+                Operand::Integer { carrier } ->
+                    match |numbers|::landed_admits_i128(carrier, 0i128) {
+                        true -> Read::Done { operand: operand },
+                        false -> failed()
+                    },
+                Operand::Address -> Read::Done { operand: operand },
+                Operand::Boolean -> Read::Done { operand: operand },
+                Operand::MathematicalInteger -> Read::Done { operand: operand },
+                _ -> failed()
+            },
+        _ -> failed()
+    }
+}
+
+machine literal(
+    value: |numbers|::IntegerLiteral
+) -> Read {
+    let mag: i128 = value.magnitude as i128;
+    let number: i128 = match value.negative {
+        true -> -mag,
+        false -> mag
+    };
+    match {
+        value.is_large -> failed(),
+        !value.has_landing -> Read::Done { operand: Operand::Literal { value: number } },
+        value.landing.domain != |policy|::ARITH_EXACT || !|numbers|::landed_admits_i128(value.landing.landed_type, number) -> failed(),
+        _ -> Read::Done {
+                operand: Operand::Integer { carrier: value.landing.landed_type }
+            }
+    }
+}
+
+machine inspect(
+    node: |syntax|::ExpressionNode,
+    binding: Resolution,
+    generation: u32,
+    arguments: @[|page|::PageHandle],
+    work: @[Work]
+) -> Read {
+    match node {
+        |syntax|::ExpressionNode::Name { .. } -> bound(binding),
+        |syntax|::ExpressionNode::Member { .. } -> bound(binding),
+        |syntax|::ExpressionNode::Call { value } -> intrinsic(value, binding, generation, arguments, work),
+        |syntax|::ExpressionNode::Integer { value,.. } -> literal(value),
+        |syntax|::ExpressionNode::Boolean { .. } -> Read::Done { operand: Operand::Boolean },
+        |syntax|::ExpressionNode::Binary { expression } ->
+            match binding {
+                Resolution::Builtin -> binary(expression, generation, work),
+                _ -> failed()
+            },
+        |syntax|::ExpressionNode::Unary { expression } ->
+            match binding {
+                Resolution::Builtin -> unary(expression, generation, work),
+                _ -> failed()
+            },
+        |syntax|::ExpressionNode::Borrow { expression } ->
+            match expression.access == |semantics|::REF_SHARED || expression.access == |semantics|::REF_MUTABLE || expression.access == |semantics|::REF_WRITE_ONLY {
+                false -> failed(),
+                true -> {
+                    let source: Read = child(expression.target, generation, work);
+                    match source {
+                        Read::Need { .. } -> source,
+                        Read::Done { operand } ->
+                            match operand {
+                                Operand::Unavailable -> failed(),
+                                _ -> Read::Done { operand: Operand::Reference { access: expression.access } }
+                            }
+                    }
+                }
+            },
+        _ -> failed()
+    }
+}
+
+machine clear(
+    work: @mutable [Work],
+    n: u64
+)
+    requires n <= work.length
+    terminates by n {
+    match n > 0 {
+        false -> {},
+        true -> {
+            work[n - 1] = Work { operand: Operand::Unavailable, .. };
+            clear(work, n - 1)
+        }
+    }
+}
+
+// A node is first visited once and resumed at most once per child.
+// Parent links stay in scratch, so shared expressions never restart a walk.
+machine walk(
+    nodes: @[|syntax|::ExpressionNode],
+    arguments: @[|page|::PageHandle],
+    bindings: @[Resolution],
+    generation: u32,
+    work: @mutable [Work],
+    current: u64,
+    steps: u128
+) -> Operand
+    requires nodes.length == work.length && nodes.length <= bindings.length
+    terminates by steps {
+    match {
+        steps == 0u128 || current >= nodes.length -> Operand::Unavailable,
+        _ -> {
+            work[current].active = true;
+            let action: Read = inspect(nodes[current], bindings[current], generation, arguments, @work[..]);
+            match action {
+                Read::Need { index } ->
+                    match index < work.length {
+                        false -> Operand::Unavailable,
+                        true -> {
+                            work[index].parent = current;
+                            walk(nodes, arguments, bindings, generation, work, index, steps - 1u128)
+                        }
+                    },
+                Read::Done { operand } ->
+                    match operand {
+                        Operand::Unavailable -> Operand::Unavailable,
+                        _ -> {
+                            let parent: u64 = work[current].parent;
+                            work[current] = Work { complete: true, operand: operand, .. };
+                            match parent == nodes.length {
+                                true -> operand,
+                                false -> walk(nodes, arguments, bindings, generation, work, parent, steps - 1u128)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine review_operand(
+    nodes: @[|syntax|::ExpressionNode],
+    arguments: @[|page|::PageHandle],
+    bindings: @[Resolution],
+    generation: u32,
+    root: |page|::PageHandle,
+    work: @mutable [Work]
+) -> Operand {
+    match root.generation == generation && root.arena_index > 0 && nodes.length <= work.length && nodes.length <= bindings.length {
+        false -> Operand::Unavailable,
+        true -> {
+            let index: u64 = (root.arena_index - 1) as u64;
+            match index < nodes.length {
+                false -> Operand::Unavailable,
+                true -> {
+                    clear(work, nodes.length);
+                    work[index].parent = nodes.length;
+                    walk(nodes, arguments, bindings, generation, @mutable work[..nodes.length], index, 3u128 * (nodes.length as u128))
+                }
+            }
+        }
+    }
+}

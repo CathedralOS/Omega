@@ -107,7 +107,6 @@
 56 source/subsystems/compiler/build/model/policy/values.omg
 56 source/subsystems/compiler/build/planning/package-review/authority-review/terminal_permissions_review.omg
 56 source/subsystems/compiler/build/planning/package-review/declaration-review/contracts_review.omg
-108 source/subsystems/compiler/build/planning/package-review/declaration-review/declaration_and_contract_closure.omg
 56 source/subsystems/compiler/build/planning/package-review/declaration-review/declaration_review.omg
 64 source/subsystems/compiler/build/planning/package-review/declaration-review/declarations_and_callables_review.omg
 84 source/subsystems/compiler/build/planning/package-review/declaration-review/domains_review.omg

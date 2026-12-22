@@ -1,0 +1,234 @@
+// Callable service reach, suspension and reviewed crash causes.
+
+public const CLOSURE_OK: u8 = 0u8;
+public const CLOSURE_ERR_UNKNOWN_SERVICE: u8 = 2u8;
+public const CLOSURE_ERR_UNEXPECTED_SERVICE: u8 = 3u8;
+public const CLOSURE_ERR_UNKNOWN_CRASH_CAUSE: u8 = 10u8;
+
+// Semantic -> reviewed crash cause mapping (`callables.rs::reviewed_crash_cause`).
+public const SEM_CRASH_TRAP: u8 = 1u8;
+public const SEM_CRASH_ABORT: u8 = 2u8;
+public const SEM_CRASH_USER: u8 = 3u8;
+
+public const REVIEW_CRASH_TRAP: u8 = 1u8;
+public const REVIEW_CRASH_ABORT: u8 = 2u8;
+public const REVIEW_CRASH_USER: u8 = 3u8;
+public const REVIEW_CRASH_UNKNOWN: u8 = 0u8;
+
+public data BodyInstructionContribution [copy] {
+    service_id: u32;
+    has_service: bool8;
+    is_synchronous_invocation: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
+    has_crash: bool8;
+    crash_cause: u8;
+}
+
+public data BodyEffectSummary [copy] {
+    status: u8;
+    referenced_service_count: u64;
+    synchronous_invocation_count: u64;
+    checked_may_suspend: bool8;
+    checked_may_block: bool8;
+    crash_route_count: u64;
+    has_trap_crash: bool8;
+    has_abort_crash: bool8;
+}
+
+machine binary_contains_u32(
+    sorted_ids: @[u32],
+    target_id: u32,
+    low: u64,
+    high: u64
+) -> bool8
+    requires low <= high && high <= sorted_ids.length
+    terminates by high - low {
+    match low < high {
+        false -> false,
+        true -> {
+            let midpoint: u64 = low + (high - low) / 2u64;
+            let value: u32 = sorted_ids[midpoint];
+            match value == target_id {
+                true -> true,
+                false ->
+                    match value < target_id {
+                        true -> {
+                            let next_low: u64 = midpoint + 1u64;
+                            match high - next_low < high - low {
+                                true -> binary_contains_u32(sorted_ids, target_id, next_low, high),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match midpoint - low < high - low {
+                                true -> binary_contains_u32(sorted_ids, target_id, low, midpoint),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `callables.rs::validate_body_effect_inventory`:
+// every referenced service must exist in the sorted known-service inventory AND
+// in the callable's admitted reach ceiling.
+public machine validate_body_effect_inventory(
+    referenced_services: @[u32],
+    sorted_known_services: @[u32],
+    sorted_admitted_reach: @[u32]
+) -> u8 {
+    validate_step(referenced_services, sorted_known_services, sorted_admitted_reach, 0u64)
+
+    machine validate_step(
+        refs: @[u32],
+        known: @[u32],
+        admitted: @[u32],
+        ref_index: u64
+    ) -> u8
+        requires ref_index <= refs.length
+        terminates by refs.length - ref_index {
+        match ref_index < refs.length {
+            false -> CLOSURE_OK,
+            true -> {
+                let service_id: u32 = refs[ref_index];
+                match !binary_contains_u32(known, service_id, 0u64, known.length) {
+                    true -> CLOSURE_ERR_UNKNOWN_SERVICE,
+                    false ->
+                        match !binary_contains_u32(admitted, service_id, 0u64, admitted.length) {
+                            true -> CLOSURE_ERR_UNEXPECTED_SERVICE,
+                            false -> validate_step(refs, known, admitted, ref_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `callables.rs::reviewed_crash_cause`.
+public machine classify_reviewed_crash_cause(
+    semantic_cause: u8
+) -> u8 {
+    match semantic_cause {
+        1u8 -> REVIEW_CRASH_TRAP,
+        2u8 -> REVIEW_CRASH_ABORT,
+        3u8 -> REVIEW_CRASH_USER,
+        _ -> REVIEW_CRASH_UNKNOWN
+    }
+}
+
+// Mirrors `callables.rs::{body_effects, contribution, crashes}`.
+public machine aggregate_callable_body_effects(
+    contributions: @[BodyInstructionContribution],
+    sorted_known_services: @[u32],
+    sorted_admitted_reach: @[u32]
+) -> BodyEffectSummary {
+    accumulate(contributions, sorted_known_services, sorted_admitted_reach, 0u64, 0u64, 0u64, false, false, 0u64, false, false)
+
+    machine accumulate(
+        rows: @[BodyInstructionContribution],
+        known: @[u32],
+        admitted: @[u32],
+        row_index: u64,
+        service_count: u64,
+        sync_count: u64,
+        may_suspend: bool8,
+        may_block: bool8,
+        crash_count: u64,
+        has_trap: bool8,
+        has_abort: bool8
+    ) -> BodyEffectSummary
+        requires row_index <= rows.length
+        requires service_count <= row_index
+        requires sync_count <= row_index
+        requires crash_count <= row_index
+        terminates by rows.length - row_index {
+        match row_index < rows.length {
+            false ->
+                BodyEffectSummary {
+                    status: CLOSURE_OK,
+                    referenced_service_count: service_count,
+                    synchronous_invocation_count: sync_count,
+                    checked_may_suspend: may_suspend,
+                    checked_may_block: may_block,
+                    crash_route_count: crash_count,
+                    has_trap_crash: has_trap,
+                    has_abort_crash: has_abort
+                },
+            true -> {
+                let row: BodyInstructionContribution = rows[row_index];
+                let service_status: u8 = match row.has_service {
+                    false -> CLOSURE_OK,
+                    true ->
+                        match !binary_contains_u32(known, row.service_id, 0u64, known.length) {
+                            true -> CLOSURE_ERR_UNKNOWN_SERVICE,
+                            false ->
+                                match !binary_contains_u32(admitted, row.service_id, 0u64, admitted.length) {
+                                    true -> CLOSURE_ERR_UNEXPECTED_SERVICE,
+                                    false -> CLOSURE_OK
+                                }
+                        }
+                };
+                match service_status != CLOSURE_OK {
+                    true ->
+                        BodyEffectSummary {
+                            status: service_status,
+                            referenced_service_count: service_count,
+                            synchronous_invocation_count: sync_count,
+                            checked_may_suspend: may_suspend,
+                            checked_may_block: may_block,
+                            crash_route_count: crash_count,
+                            has_trap_crash: has_trap,
+                            has_abort_crash: has_abort
+                        },
+                    false -> {
+                        let next_services: u64 = match row.has_service {
+                            true -> service_count + 1u64,
+                            false -> service_count
+                        };
+                        let next_sync: u64 = match row.is_synchronous_invocation {
+                            true -> sync_count + 1u64,
+                            false -> sync_count
+                        };
+                        let next_crashes: u64 = match row.has_crash {
+                            true -> crash_count + 1u64,
+                            false -> crash_count
+                        };
+                        let reviewed_cause: u8 = match row.has_crash {
+                            true -> classify_reviewed_crash_cause(row.crash_cause),
+                            false -> REVIEW_CRASH_UNKNOWN
+                        };
+                        match row.has_crash && reviewed_cause == REVIEW_CRASH_UNKNOWN {
+                            true ->
+                                BodyEffectSummary {
+                                    status: CLOSURE_ERR_UNKNOWN_CRASH_CAUSE,
+                                    referenced_service_count: service_count,
+                                    synchronous_invocation_count: sync_count,
+                                    checked_may_suspend: may_suspend,
+                                    checked_may_block: may_block,
+                                    crash_route_count: crash_count,
+                                    has_trap_crash: has_trap,
+                                    has_abort_crash: has_abort
+                                },
+                            false ->
+                                accumulate(
+                                    rows,
+                                    known,
+                                    admitted,
+                                    row_index + 1u64,
+                                    next_services,
+                                    next_sync,
+                                    may_suspend || row.may_suspend,
+                                    may_block || row.may_block,
+                                    next_crashes,
+                                    has_trap || reviewed_cause == REVIEW_CRASH_TRAP,
+                                    has_abort || reviewed_cause == REVIEW_CRASH_ABORT
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
