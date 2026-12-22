@@ -176,7 +176,7 @@ public machine applied_type(
         let slot: u64 = (current as u64) -| 1;
         transition {
             current == 0 -> |type_rows|::image(@rows[..], declared),
-            remaining == 0 || slot >= limit -> |tside|::TYPE_NONE,
+            remaining == 0 || slot >= limit || slot >= |tside|::MAX_TYPES -> |tside|::TYPE_NONE,
             _ -> {
                 let image: u32 = match {
                     is_wrapper(typed.pool.kind[slot]) -> wrapper_image(@typed.pool, slot, |type_rows|::image(@rows[..], typed.pool.data_a[slot])),

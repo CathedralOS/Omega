@@ -39,7 +39,7 @@ machine enqueue(
     let slot: u64 = find_row(@rows[..], key);
     transition {
         subject == 0 || key > LIMIT -> false,
-        slot >= rows.length -> {
+        slot >= rows.length || slot >= LIMIT -> {
             pending.table_full = true;
             false
         },
