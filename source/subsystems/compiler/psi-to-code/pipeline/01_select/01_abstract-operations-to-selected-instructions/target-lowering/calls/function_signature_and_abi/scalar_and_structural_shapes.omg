@@ -665,9 +665,13 @@ public machine lookup_structural_catalog_entry(
     catalog_count: u64,
     structural_type: u32
 ) -> CatalogLookupResult {
-    match catalog_count <= type_catalog.length {
-        false -> CatalogLookupResult { found: false, entry: empty_catalog_entry() },
-        true -> find_catalog_entry_loop(type_catalog, catalog_count, structural_type, 0u64)
+    let slot: u64 = structural_type as u64;
+    transition {
+        catalog_count > type_catalog.length -> CatalogLookupResult { found: false, entry: empty_catalog_entry() },
+        slot > 0u64 && slot <= catalog_count && type_catalog[slot - 1u64].structural_type == structural_type ->
+            CatalogLookupResult { found: true, entry: type_catalog[slot - 1u64] },
+        slot < catalog_count && type_catalog[slot].structural_type == structural_type -> CatalogLookupResult { found: true, entry: type_catalog[slot] },
+        _ -> find_catalog_entry_loop(type_catalog, catalog_count, structural_type, 0u64)
     }
 }
 
@@ -1105,9 +1109,13 @@ public machine lookup_borrowed_storage_layout(
     layout_count: u64,
     structural_type: u32
 ) -> BorrowedLayoutLookupResult {
-    match layout_count <= layouts.length {
-        false -> BorrowedLayoutLookupResult { found: false, layout: empty_borrowed_layout() },
-        true -> lookup_borrowed_layout_loop(layouts, layout_count, structural_type, 0u64)
+    let slot: u64 = structural_type as u64;
+    transition {
+        layout_count > layouts.length -> BorrowedLayoutLookupResult { found: false, layout: empty_borrowed_layout() },
+        slot > 0u64 && slot <= layout_count && layouts[slot - 1u64].structural_type == structural_type ->
+            BorrowedLayoutLookupResult { found: true, layout: layouts[slot - 1u64] },
+        slot < layout_count && layouts[slot].structural_type == structural_type -> BorrowedLayoutLookupResult { found: true, layout: layouts[slot] },
+        _ -> lookup_borrowed_layout_loop(layouts, layout_count, structural_type, 0u64)
     }
 }
 
