@@ -1898,12 +1898,12 @@ public machine test_mixed_proof_application_consumes_each_argument()
     require_ok(|wire|::write_bool(@mutable writer, @mutable bytes[..], true));
 
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    require_ok(|catalog|::skip_proof_terms_pub(@mutable reader, @bytes[..]));
+    require_ok(|catalog|::skip_proof_terms(@mutable reader, @bytes[..]));
     require_true(reader.offset == writer.offset);
     writer.offset = second;
     require_ok(|wire|::write_u8(@mutable writer, @mutable bytes[..], 2));
     reader.offset = 0;
-    require_true(|catalog|::skip_proof_terms_pub(@mutable reader, @bytes[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|catalog|::skip_proof_terms(@mutable reader, @bytes[..]) == |codec|::CODEC_ERR_INVALID_TAG);
 }
 
 public machine test_sync_retry_ranked_scc_roundtrip_and_refusals()

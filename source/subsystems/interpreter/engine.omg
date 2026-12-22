@@ -237,16 +237,16 @@ machine index_no_normal_call(
     transition {
         callee.status != |codec|::CODEC_OK -> callee.status,
         !|st|::find_machine_index(machines, callee.value).found -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |machine_body|::skip_counted_ids_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |machine_body|::skip_scalar_terms_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |machine_body|::skip_proof_terms_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_counted_ids(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_scalar_terms(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_proof_terms(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         |machine_body|::skip_structural_arguments_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let transfers: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
             transition {
                 transfers.status != |codec|::CODEC_OK -> transfers.status,
                 transfers.value != 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                |machine_body|::skip_counted_ids_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                |machine_body|::skip_counted_ids(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> |routes|::read(reader, semantic).status
             }
         }
@@ -354,9 +354,9 @@ machine read_block_count(
     is_entry: bool8
 ) -> |wire|::ReadU32Result {
     let status: u8 = match {
-        |machine_body|::skip_value_declarations_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |machine_body|::skip_value_declarations_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |machine_body|::skip_proof_formals_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_value_declarations(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_value_declarations(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_proof_formals(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> |machine_body|::skip_block_structural_params_pub(reader, semantic, is_entry)
     };
     match status == |codec|::CODEC_OK {
@@ -1178,7 +1178,7 @@ machine bind_struct_param_rows_loop(
                 false -> |wire|::ReadU8Result { status: mult.status, value: 0u8 }
             };
             let s0: u8 = match acc.status == |codec|::CODEC_OK {
-                true -> |machine_body|::skip_counted_ids_pub(reader, semantic),
+                true -> |machine_body|::skip_counted_ids(reader, semantic),
                 false -> acc.status
             };
             let s1: u8 = match s0 == |codec|::CODEC_OK {
@@ -1245,9 +1245,9 @@ machine enter_block(
                             match bind_value_decl_params_loop(@mutable r, semantic, vm, 0u64, in_scalars) {
                                 false -> false,
                                 true -> {
-                                    let s0: u8 = |machine_body|::skip_value_declarations_pub(@mutable r, semantic);
+                                    let s0: u8 = |machine_body|::skip_value_declarations(@mutable r, semantic);
                                     let s1: u8 = match s0 == |codec|::CODEC_OK {
-                                        true -> |machine_body|::skip_proof_formals_pub(@mutable r, semantic),
+                                        true -> |machine_body|::skip_proof_formals(@mutable r, semantic),
                                         false -> s0
                                     };
                                     match s1 != |codec|::CODEC_OK {
@@ -6203,11 +6203,11 @@ machine exec_call_op(
                     in_sc = cnt.value as u64;
                     let ev: bool8 = cnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, in_sc);
                     let t1: u8 = match ev {
-                        true -> |machine_body|::skip_scalar_terms_pub(r, semantic),
+                        true -> |machine_body|::skip_scalar_terms(r, semantic),
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                     };
                     let t2: u8 = match t1 == |codec|::CODEC_OK {
-                        true -> |machine_body|::skip_proof_terms_pub(r, semantic),
+                        true -> |machine_body|::skip_proof_terms(r, semantic),
                         false -> t1
                     };
                     t2 == |codec|::CODEC_OK
@@ -6706,11 +6706,11 @@ machine exec_successor_edge(
                     };
                     let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
                     let s1: u8 = match sc_ok {
-                        true -> |machine_body|::skip_scalar_terms_pub(r, semantic),
+                        true -> |machine_body|::skip_scalar_terms(r, semantic),
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                     };
                     let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> |machine_body|::skip_proof_terms_pub(r, semantic),
+                        true -> |machine_body|::skip_proof_terms(r, semantic),
                         false -> s1
                     };
                     let stcnt: |wire|::ReadU32Result = match s2 == |codec|::CODEC_OK {
@@ -6833,7 +6833,7 @@ machine exec_structural_case_arms(
                             }
                         },
                         false -> {
-                            let s0: u8 = |machine_body|::skip_counted_ids_pub(r, semantic);
+                            let s0: u8 = |machine_body|::skip_counted_ids(r, semantic);
                             let s1: u8 = match s0 == |codec|::CODEC_OK {
                                 true -> |machine_body|::skip_structural_arguments_pub(r, semantic),
                                 false -> s0
@@ -7079,11 +7079,11 @@ machine exec_terminator(
                                         scnt.value as u64
                                     );
                                     let t1: u8 = match sc_ok {
-                                        true -> |machine_body|::skip_scalar_terms_pub(@mutable r, semantic),
+                                        true -> |machine_body|::skip_scalar_terms(@mutable r, semantic),
                                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                                     };
                                     let t2: u8 = match t1 == |codec|::CODEC_OK {
-                                        true -> |machine_body|::skip_proof_terms_pub(@mutable r, semantic),
+                                        true -> |machine_body|::skip_proof_terms(@mutable r, semantic),
                                         false -> t1
                                     };
                                     let stcnt: |wire|::ReadU32Result = match t2 == |codec|::CODEC_OK {
