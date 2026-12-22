@@ -7,7 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "cleanup" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cleanup-passes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "external-coalescing" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "licm" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "licm-and-slot-analysis" }));
     _ = builder.tests.group::<|test|::CleanupTests::run>();
 }

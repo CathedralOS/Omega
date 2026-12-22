@@ -1,6 +1,5 @@
 use scalar_float_promotion.omg as sfp;
 use block_params_and_dead_pruning.omg as bp;
-use scalar_float_promotion_entrypoints.omg as entry;
 
 public trait ScalarFloatPromotionTests {
     machine run()
@@ -66,7 +65,7 @@ public machine test_ops_hsum_and_bridge_modes()
     require_true(|sfp|::resolve_bridge_mode(true, false, true, false, true, false) == |sfp|::BRIDGE_UNSUPPORTED);
 }
 
-public machine test_frame_addrs_invalidation_and_rpo()
+public machine test_frame_addrs_and_invalidation()
     satisfies ScalarFloatPromotionTests::run
     crashes? Trap {
     let insts: [|sfp|::FrameAddrInst; 4] = [
@@ -110,7 +109,16 @@ public machine test_frame_addrs_invalidation_and_rpo()
         |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 }
     ];
 
-    |sfp|::collect_non_escaping_frame_addrs(@insts[..], 4u64, @non_escaping[..], @multi_def[..], @mutable addrs[..]);
+    mutable work: [|sfp|::FrameWork; 6];
+    mutable links: [u64; 4];
+    require_true(|sfp|::collect_non_escaping_frame_addrs(
+        @insts[..],
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable addrs[..],
+        @mutable work[..],
+        @mutable links[..]
+    ));
     require_true(addrs[1u64].known && addrs[1u64].slot == 1u32 && addrs[1u64].byte_offset == 4u32);
     require_true(addrs[2u64].known && addrs[2u64].slot == 1u32 && addrs[2u64].byte_offset == 16u32);
     require_true(addrs[3u64].known && addrs[3u64].slot == 1u32 && addrs[3u64].byte_offset == 16u32);
@@ -165,21 +173,6 @@ public machine test_frame_addrs_invalidation_and_rpo()
 
     |sfp|::invalidate_vreg(12u32, @mutable gx[..], @mutable pl[..], @mutable stores[..]);
     require_true(!pl[1u64].active);
-
-    // Diamond CFG 0 -> {1, 2}, 1 -> 3, 2 -> 3, plus unreachable block 4.
-    let cfg: [|sfp|::CfgBlockEdges; 5] = [
-        |sfp|::CfgBlockEdges { succ_count: 2u8, succ0: 1u32, succ1: 2u32 },
-        |sfp|::CfgBlockEdges { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
-        |sfp|::CfgBlockEdges { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
-        |sfp|::CfgBlockEdges { succ_count: 0u8, succ0: 0u32, succ1: 0u32 },
-        |sfp|::CfgBlockEdges { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
-    ];
-    mutable rpo: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-    let rpo_len: u64 = |sfp|::compute_rpo(@cfg[..], 5u64, 0u64, @mutable rpo[..]);
-    require_true(rpo_len == 5u64);
-    require_true(rpo[0u64] == 0u32);
-    require_true(rpo[3u64] == 3u32);
-    require_true(rpo[4u64] == 4u32);
 }
 
 public machine test_float_block_param_planning_and_materialization()
@@ -693,7 +686,16 @@ public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
         false
     ];
     mutable addrs: [|sfp|::FrameAddrEntry; 10];
-    |sfp|::collect_non_escaping_frame_addrs(@insts[..], 8u64, @non_escaping[..], @multi_def[..], @mutable addrs[..]);
+    mutable work: [|sfp|::FrameWork; 10];
+    mutable links: [u64; 8];
+    require_true(|sfp|::collect_non_escaping_frame_addrs(
+        @insts[..],
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable addrs[..],
+        @mutable work[..],
+        @mutable links[..]
+    ));
     require_true(addrs[1u64].known && addrs[1u64].slot == 3u32 && addrs[1u64].byte_offset == 4u32);
     require_true(addrs[2u64].known && addrs[2u64].slot == 3u32 && addrs[2u64].byte_offset == 12u32);
     require_true(addrs[3u64].known && addrs[3u64].slot == 3u32 && addrs[3u64].byte_offset == 12u32);
@@ -722,47 +724,59 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
     mutable multi_def: [bool8; 72];
     multi_def[71u64] = true;
     mutable addrs: [|sfp|::FrameAddrEntry; 72];
-    mutable worklist: [u64; 72];
-    mutable edge_counts: [u64; 72];
-    edge_counts[0u64] = 99u64;
-    mutable edge_offsets: [u64; 73];
-    mutable write_cursors: [u64; 72];
-    mutable edge_dsts: [u64; 70];
-    mutable edge_deltas: [u32; 70];
-
-    |entry|::scalar_float_promotion_collect_non_escaping_frame_addrs_with_scratch(
+    mutable work: [|sfp|::FrameWork; 72];
+    mutable links: [u64; 70];
+    work[0u64].first_use = 99u64;
+    links[1u64] = 1u64;
+    require_true(|sfp|::collect_non_escaping_frame_addrs(
         @insts[..],
-        70u64,
         @non_escaping[..],
         @multi_def[..],
         @mutable addrs[..],
-        @mutable worklist[..],
-        @mutable edge_counts[..],
-        @mutable edge_offsets[..],
-        @mutable write_cursors[..],
-        @mutable edge_dsts[..],
-        @mutable edge_deltas[..]
-    );
+        @mutable work[..],
+        @mutable links[..]
+    ));
     require_true(addrs[0u64].known && addrs[0u64].slot == 1u32 && addrs[0u64].byte_offset == 4u32);
     require_true(addrs[69u64].known && addrs[69u64].slot == 1u32 && addrs[69u64].byte_offset == 280u32);
     require_true(!addrs[71u64].known);
 
-    // Undersized scratch fallback twin: still computes exact results deterministically.
-    mutable fallback_addrs: [|sfp|::FrameAddrEntry; 72];
-    |entry|::scalar_float_promotion_collect_non_escaping_frame_addrs_with_scratch(
+    // Missing scratch must never expose a partial or stale address map.
+    require_true(!|sfp|::collect_non_escaping_frame_addrs(
         @insts[..],
-        70u64,
         @non_escaping[..],
         @multi_def[..],
-        @mutable fallback_addrs[..],
-        @mutable worklist[0u64..0u64],
-        @mutable edge_counts[0u64..0u64],
-        @mutable edge_offsets[0u64..0u64],
-        @mutable write_cursors[0u64..0u64],
-        @mutable edge_dsts[0u64..0u64],
-        @mutable edge_deltas[0u64..0u64]
-    );
-    require_true(fallback_addrs[0u64].known && fallback_addrs[69u64].known && fallback_addrs[69u64].byte_offset == 280u32 && !fallback_addrs[71u64].known);
+        @mutable addrs[..],
+        @mutable work[..71u64],
+        @mutable links[..]
+    ));
+    require_true(!addrs[0u64].known && !addrs[69u64].known);
+    require_true(!|sfp|::collect_non_escaping_frame_addrs(
+        @insts[..],
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable addrs[..],
+        @mutable work[..],
+        @mutable links[..69u64]
+    ));
+    require_true(|sfp|::collect_non_escaping_frame_addrs(
+        @insts[..],
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable addrs[..],
+        @mutable work[..],
+        @mutable links[..]
+    ));
+    require_true(addrs[69u64].known && addrs[69u64].byte_offset == 280u32);
+    insts[0u64].dst_vreg = 72u32;
+    require_true(!|sfp|::collect_non_escaping_frame_addrs(
+        @insts[..],
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable addrs[..],
+        @mutable work[..],
+        @mutable links[..]
+    ));
+    require_true(!addrs[0u64].known && !addrs[69u64].known);
 
     machine fill_reverse_insts(
         buf: @mutable [|sfp|::FrameAddrInst],
@@ -797,95 +811,7 @@ public machine test_boundary_settlements_gate_for_scalar_float_promotion()
     require_true(!|bp|::can_promote_scalar_floats_in_function(0u64, false));
 }
 
-public machine test_wired_all_scalar_float_promotion_entrypoints()
-    satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
-    require_true(|entry|::scalar_float_promotion_can_promote_in_function(0u64, true));
-    require_true(!|entry|::scalar_float_promotion_can_promote_in_function(1u64, true));
-    require_true(|entry|::scalar_float_promotion_is_supported_binary(|sfp|::OP_ADD));
-}
-
-machine init_40_cfg_blocks(
-    blocks: @mutable [|sfp|::CfgBlockEdges],
-    idx: u64
-)
-    requires
-    blocks.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
-        false -> {},
-        true -> {
-            // Reachable chain 0 -> 1 -> ... -> 37, with unreachable tail blocks 38, 39.
-            blocks[idx] = match idx < 37u64 {
-                true -> |sfp|::CfgBlockEdges { succ_count: 1u8, succ0: (idx + 1u64) as u32, succ1: 0u32 },
-                false -> |sfp|::CfgBlockEdges { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
-            };
-            init_40_cfg_blocks(blocks, idx + 1u64)
-        }
-    }
-}
-
-public machine test_compute_rpo_into_exceeding_8_blocks()
-    satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
-    mutable blocks40: [|sfp|::CfgBlockEdges; 40];
-    init_40_cfg_blocks(@mutable blocks40[..], 0u64);
-    mutable out_rpo40: [u32; 40];
-    mutable visited40: [bool8; 40];
-    visited40[0u64] = true;
-    visited40[37u64] = true;
-    mutable stack_node120: [u64; 120];
-    mutable stack_expanded120: [bool8; 120];
-    stack_expanded120[0u64] = true;
-    mutable post_order40: [u32; 40];
-
-    // Positive: 40 blocks (> legacy 8) with dirty visited/stack_expanded scratch.
-    let n: u64 = |entry|::scalar_float_promotion_compute_rpo_into(
-        @blocks40[..],
-        40u64,
-        0u64,
-        @mutable out_rpo40[..],
-        @mutable visited40[..],
-        @mutable stack_node120[..],
-        @mutable stack_expanded120[..],
-        @mutable post_order40[..]
-    );
-    require_true(n == 40u64 && out_rpo40[0u64] == 0u32 && out_rpo40[37u64] == 37u32 && out_rpo40[38u64] == 38u32 && out_rpo40[39u64] == 39u32);
-
-    // Negative twins: undersized visited, empty stack, mismatched stack slices fail closed with 0.
-    require_true(|entry|::scalar_float_promotion_compute_rpo_into(
-        @blocks40[..],
-        40u64,
-        0u64,
-        @mutable out_rpo40[..],
-        @mutable visited40[0u64..8u64],
-        @mutable stack_node120[..],
-        @mutable stack_expanded120[..],
-        @mutable post_order40[..]
-    ) == 0u64);
-    require_true(|entry|::scalar_float_promotion_compute_rpo_into(
-        @blocks40[..],
-        40u64,
-        0u64,
-        @mutable out_rpo40[..],
-        @mutable visited40[..],
-        @mutable stack_node120[0u64..0u64],
-        @mutable stack_expanded120[0u64..0u64],
-        @mutable post_order40[..]
-    ) == 0u64);
-    require_true(|entry|::scalar_float_promotion_compute_rpo_into(
-        @blocks40[..],
-        40u64,
-        0u64,
-        @mutable out_rpo40[..],
-        @mutable visited40[..],
-        @mutable stack_node120[0u64..80u64],
-        @mutable stack_expanded120[0u64..40u64],
-        @mutable post_order40[..]
-    ) == 0u64);
-}
-
-public machine test_wired_float_param_csr_offsets_and_lookup()
+public machine test_float_param_csr_offsets_and_lookup()
     satisfies ScalarFloatPromotionTests::run
     crashes? Trap {
     let planned: [|bp|::PlannedFloatBlockParam; 3] = [
@@ -912,22 +838,22 @@ public machine test_wired_float_param_csr_offsets_and_lookup()
         }
     ];
     mutable offsets: [u64; 5];
-    |entry|::scalar_float_promotion_build_float_param_csr_offsets(4u64, @planned[..], 3u64, @mutable offsets[..]);
+    |bp|::build_float_param_csr_offsets(4u64, @planned[..], 3u64, @mutable offsets[..]);
     require_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 2u64 && offsets[3u64] == 2u64 && offsets[4u64] == 3u64);
 
-    let span0: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 0u64);
-    let span1: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 1u64);
-    let span2: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 2u64);
-    let span3: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 3u64);
+    let span0: |bp|::FloatBlockParamSpan = |bp|::lookup_float_param_csr_span(@offsets[..], 0u64);
+    let span1: |bp|::FloatBlockParamSpan = |bp|::lookup_float_param_csr_span(@offsets[..], 1u64);
+    let span2: |bp|::FloatBlockParamSpan = |bp|::lookup_float_param_csr_span(@offsets[..], 2u64);
+    let span3: |bp|::FloatBlockParamSpan = |bp|::lookup_float_param_csr_span(@offsets[..], 3u64);
     require_true(span0.start_index == 0u64 && span0.param_count == 0u64);
     require_true(span1.start_index == 0u64 && span1.param_count == 2u64);
     require_true(span2.start_index == 2u64 && span2.param_count == 0u64);
     require_true(span3.start_index == 2u64 && span3.param_count == 1u64);
 
     // Negative twins: out-of-range block index and inverted offsets fail closed with empty span.
-    let oob: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@offsets[..], 4u64);
+    let oob: |bp|::FloatBlockParamSpan = |bp|::lookup_float_param_csr_span(@offsets[..], 4u64);
     require_true(oob.start_index == 0u64 && oob.param_count == 0u64);
     let inverted_offsets: [u64; 3] = [0u64, 5u64, 2u64];
-    let bad: |bp|::FloatBlockParamSpan = |entry|::scalar_float_promotion_lookup_float_param_csr_span(@inverted_offsets[..], 1u64);
+    let bad: |bp|::FloatBlockParamSpan = |bp|::lookup_float_param_csr_span(@inverted_offsets[..], 1u64);
     require_true(bad.start_index == 0u64 && bad.param_count == 0u64);
 }

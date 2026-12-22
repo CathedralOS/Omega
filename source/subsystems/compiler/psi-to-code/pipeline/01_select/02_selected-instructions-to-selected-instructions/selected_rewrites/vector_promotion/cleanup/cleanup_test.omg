@@ -1553,13 +1553,7 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     require_true(|cl|::external_coalescing_offset_supported(false, 20u32, 16u32));
     require_true(!|cl|::external_coalescing_offset_supported(false, 2147483648u32, 16u32));
 
-    // 3. licm: CFG backedge detection (loop vs DAG).
-    let loop_cfg: [u64; 2] = [2u64, 1u64];
-    let dag_cfg: [u64; 2] = [2u64, 0u64];
-    require_true(|cl|::cfg_has_rpo_backedge(@loop_cfg[..], 0u64));
-    require_true(!|cl|::cfg_has_rpo_backedge(@dag_cfg[..], 0u64));
-
-    // 4. licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
+    // 3. licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
     let hr: |lsa_licm|::Headroom = |cl|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
     require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 4u64);
     mutable q: |lsa_licm|::LoadHoistQuery;

@@ -22,20 +22,20 @@ public machine compute_chunk_liveness(
     blocks: @[|cfg|::Block],
     targets: @[u64],
     incoming: @[u64],
-    postorder: @[u64],
+    order: @[u64],
     stride: u64,
     chunks: @mutable [ChunkWord],
     pending: @mutable [Pending]
 ) -> bool8 {
     let n: u64 = blocks.length;
     let ok: bool8 = match {
-        !analysis.valid || analysis.reachable > n || analysis.reachable > postorder.length || n != pending.length -> false,
+        !analysis.valid || analysis.reachable > n || analysis.reachable > order.length || n != pending.length -> false,
         n == 0u64 || stride == 0u64 -> chunks.length == 0u64,
         n > NONE / stride || chunks.length != n *% stride -> false,
         targets.length >(NONE - n) / 64u64 -> false,
         _ -> {
             fill(chunks, 0u64, 0u64);
-            columns(blocks, targets, incoming, postorder, analysis.reachable, stride, chunks, pending, 0u64, n +% (targets.length *% 64u64))
+            columns(blocks, targets, incoming, order, analysis.reachable, stride, chunks, pending, 0u64, n +% (targets.length *% 64u64))
         }
     };
     transition ok {
@@ -84,7 +84,7 @@ machine columns(
         false -> true,
         true -> {
             reset_queue(pending, 0u64);
-            let first: u64 = seed(pending, order, count, NONE);
+            let first: u64 = seed(pending, @order[..count], 0u64, NONE);
             transition {
                 count != 0u64 && first == NONE -> false,
                 !drain(blocks, targets, incoming, stride, word, chunks, pending, first, budget) -> false,
@@ -109,23 +109,24 @@ machine reset_queue(
     }
 }
 
+// Prepend the reachable RPO prefix so successors run before predecessors.
 machine seed(
     pending: @mutable [Pending],
     order: @[u64],
-    n: u64,
+    i: u64,
     head: u64
 ) -> u64
-    requires n <= order.length
-    terminates by n {
-    transition n > 0u64 {
+    requires i <= order.length
+    terminates by order.length - i {
+    transition i < order.length {
         false -> head,
         true -> {
-            let node: u64 = order[n - 1u64];
+            let node: u64 = order[i];
             transition {
                 node >= pending.length || pending[node].queued -> NONE,
                 _ -> {
                     pending[node] = Pending { queued: true, next: head };
-                    seed(pending, order, n - 1u64, node)
+                    seed(pending, order, i + 1u64, node)
                 }
             }
         }

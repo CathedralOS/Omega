@@ -82,12 +82,6 @@ public data LocalVec128StoreEntry [copy] {
     vec_vreg: u32;
 }
 
-public data CfgBlockEdges [copy] {
-    succ_count: u8;
-    succ0: u32;
-    succ1: u32;
-}
-
 public machine is_supported_binary(
     op: u8
 ) -> bool8 {
@@ -260,454 +254,210 @@ public machine resolve_bridge_mode(
     }
 }
 
-// Mirrors `scalar_float_promotion.rs::collect_non_escaping_frame_addrs`
-// over caller-supplied CSR scratch slices (falling back to fixpoint sweep only
-// if caller scratch is undersized).
-public machine collect_non_escaping_frame_addrs_with_scratch(
-    insts: @[FrameAddrInst],
-    inst_count: u64,
-    non_escaping_slot: @[bool8],
-    multi_def: @[bool8],
-    out_addrs: @mutable [FrameAddrEntry],
-    worklist: @mutable [u64],
-    edge_counts: @mutable [u64],
-    edge_offsets: @mutable [u64],
-    write_cursors: @mutable [u64],
-    edge_dsts: @mutable [u64],
-    edge_deltas: @mutable [u32]
+// One use-chain head and one queue slot per register. Links index the
+// instructions themselves, so no second copy of the propagation edges is needed.
+public data FrameWork [copy] {
+    first_use: u64;
+    queued: u64;
+}
+
+machine clear_addresses(
+    out: @mutable [FrameAddrEntry],
+    n: u64
 )
-    requires inst_count <= insts.length && out_addrs.length <= multi_def.length {
-    let out_len: u64 = out_addrs.length;
-    clear_out(out_addrs, 0u64);
-    let csr_ok: bool8 = out_len <= worklist.length && out_len <= edge_counts.length && out_len < edge_offsets.length && out_len <= write_cursors.length
-        && inst_count <= edge_dsts.length && inst_count <= edge_deltas.length;
-    match csr_ok {
+    requires n <= out.length
+    terminates by n {
+    transition n > 0u64 {
+        false -> {},
         true -> {
-            let root_count: u64 = seed_frame_addrs_worklist(insts, inst_count, non_escaping_slot, multi_def, out_addrs, worklist, 0u64, 0u64);
-            match root_count > 0u64 {
-                true -> {
-                    let edge_cap: u64 = inst_count;
-                    zero_u64_prefix(edge_counts, out_len, 0u64);
-                    count_prop_edges(insts, inst_count, out_len, edge_cap, multi_def, 0u64, edge_counts);
-                    prefix_sum_edges(@edge_counts[..], out_len, edge_cap, 0u64, 0u64, edge_offsets, write_cursors);
-                    fill_prop_edges(insts, inst_count, out_len, edge_cap, multi_def, 0u64, write_cursors, edge_dsts, edge_deltas);
-                    bfs_propagate_edges(@edge_offsets[..], @edge_dsts[..], @edge_deltas[..], edge_cap, out_addrs, worklist, 0u64, root_count, out_len);
-                },
-                false -> {}
-            };
-        },
-        false -> {
-            seed_frame_addrs(insts, inst_count, non_escaping_slot, multi_def, out_addrs, 0u64);
-            propagate(insts, inst_count, multi_def, out_addrs, out_len);
-        }
-    };
-
-    machine clear_out(
-        out_addrs: @mutable [FrameAddrEntry],
-        i: u64
-    )
-        requires i <= out_addrs.length
-        terminates by out_addrs.length - i {
-        transition i < out_addrs.length {
-            true -> {
-                out_addrs[i] = FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 };
-                clear_out(out_addrs, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine zero_u64_prefix(
-        buf: @mutable [u64],
-        count: u64,
-        i: u64
-    )
-        requires count <= buf.length && i <= count
-        terminates by count - i {
-        transition i < count {
-            false -> {},
-            true -> {
-                buf[i] = 0u64;
-                zero_u64_prefix(buf, count, i + 1u64)
-            }
-        }
-    }
-
-    machine seed_frame_addrs_worklist(
-        insts: @[FrameAddrInst],
-        n: u64,
-        non_escaping_slot: @[bool8],
-        multi_def: @[bool8],
-        out_addrs: @mutable [FrameAddrEntry],
-        worklist: @mutable [u64],
-        i: u64,
-        root_count: u64
-    ) -> u64
-        requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length && out_addrs.length <= worklist.length && root_count <= out_addrs.length
-        ensures result <= out_addrs.length
-        terminates by n - i {
-        transition i < n {
-            false -> root_count,
-            true -> {
-                let row: FrameAddrInst = insts[i];
-                let slot_idx: u64 = row.slot as u64;
-                let dst_idx: u64 = row.dst_vreg as u64;
-                let next_roots: u64 = match row.kind == FRAME_INST_FRAME_ADDRESS && slot_idx < non_escaping_slot.length && dst_idx < out_addrs.length
-                        && dst_idx < multi_def.length {
-                    true ->
-                        match non_escaping_slot[slot_idx] && !multi_def[dst_idx] && !out_addrs[dst_idx].known && root_count < out_addrs.length
-                                && root_count < worklist.length {
-                            true -> {
-                                out_addrs[dst_idx] = FrameAddrEntry { known: true, slot: row.slot, byte_offset: row.byte_offset };
-                                worklist[root_count] = dst_idx;
-                                root_count + 1u64
-                            },
-                            false -> root_count
-                        },
-                    false -> root_count
-                };
-                seed_frame_addrs_worklist(insts, n, non_escaping_slot, multi_def, out_addrs, worklist, i + 1u64, next_roots)
-            }
-        }
-    }
-
-    machine count_prop_edges(
-        insts: @[FrameAddrInst],
-        n: u64,
-        vreg_count: u64,
-        edge_cap: u64,
-        multi_def: @[bool8],
-        i: u64,
-        edge_counts: @mutable [u64]
-    )
-        requires n <= insts.length && i <= n && vreg_count <= multi_def.length && vreg_count <= edge_counts.length
-        terminates by n - i {
-        transition i < n {
-            false -> {},
-            true -> {
-                let row: FrameAddrInst = insts[i];
-                let src_idx: u64 = row.src_vreg as u64;
-                let dst_idx: u64 = row.dst_vreg as u64;
-                match (row.kind == FRAME_INST_ADDRESS_OFFSET || row.kind == FRAME_INST_COPY_I64) && src_idx < vreg_count && src_idx < edge_counts.length
-                        && dst_idx < vreg_count && dst_idx < multi_def.length {
-                    true -> {
-                        match !multi_def[dst_idx] && edge_counts[src_idx] < edge_cap {
-                            true -> {
-                                edge_counts[src_idx] = edge_counts[src_idx] + 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                count_prop_edges(insts, n, vreg_count, edge_cap, multi_def, i + 1u64, edge_counts)
-            }
-        }
-    }
-
-    machine prefix_sum_edges(
-        edge_counts: @[u64],
-        vreg_count: u64,
-        edge_cap: u64,
-        vreg_index: u64,
-        running_offset: u64,
-        edge_offsets: @mutable [u64],
-        write_cursors: @mutable [u64]
-    )
-        requires vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
-        requires vreg_index <= vreg_count && running_offset <= edge_cap
-        terminates by vreg_count - vreg_index {
-        transition vreg_index < vreg_count {
-            false -> {
-                edge_offsets[vreg_index] = running_offset;
-            },
-            true -> {
-                edge_offsets[vreg_index] = running_offset;
-                write_cursors[vreg_index] = running_offset;
-                let count: u64 = edge_counts[vreg_index];
-                let next_offset: u64 = match count <= edge_cap - running_offset {
-                    true -> running_offset + count,
-                    false -> edge_cap
-                };
-                prefix_sum_edges(edge_counts, vreg_count, edge_cap, vreg_index + 1u64, next_offset, edge_offsets, write_cursors)
-            }
-        }
-    }
-
-    machine fill_prop_edges(
-        insts: @[FrameAddrInst],
-        n: u64,
-        vreg_count: u64,
-        edge_cap: u64,
-        multi_def: @[bool8],
-        i: u64,
-        write_cursors: @mutable [u64],
-        edge_dsts: @mutable [u64],
-        edge_deltas: @mutable [u32]
-    )
-        requires n <= insts.length
-            && i <= n
-            && vreg_count <= multi_def.length
-            && vreg_count <= write_cursors.length
-            && edge_cap <= edge_dsts.length
-            && edge_cap <= edge_deltas.length
-        terminates by n - i {
-        transition i < n {
-            false -> {},
-            true -> {
-                let row: FrameAddrInst = insts[i];
-                let src_idx: u64 = row.src_vreg as u64;
-                let dst_idx: u64 = row.dst_vreg as u64;
-                match (row.kind == FRAME_INST_ADDRESS_OFFSET || row.kind == FRAME_INST_COPY_I64) && src_idx < vreg_count && src_idx < write_cursors.length
-                        && dst_idx < vreg_count && dst_idx < multi_def.length {
-                    true -> {
-                        match !multi_def[dst_idx] {
-                            true -> {
-                                let cursor: u64 = write_cursors[src_idx];
-                                match cursor < edge_cap && cursor < edge_dsts.length && cursor < edge_deltas.length {
-                                    true -> {
-                                        edge_dsts[cursor] = dst_idx;
-                                        edge_deltas[cursor] = match row.kind == FRAME_INST_ADDRESS_OFFSET {
-                                            true -> row.byte_offset,
-                                            false -> 0u32
-                                        };
-                                        write_cursors[src_idx] = cursor + 1u64;
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                fill_prop_edges(insts, n, vreg_count, edge_cap, multi_def, i + 1u64, write_cursors, edge_dsts, edge_deltas)
-            }
-        }
-    }
-
-    machine relax_outgoing_edges(
-        edge_dsts: @[u64],
-        edge_deltas: @[u32],
-        edge_index: u64,
-        edge_end: u64,
-        base_entry: FrameAddrEntry,
-        out_addrs: @mutable [FrameAddrEntry],
-        worklist: @mutable [u64],
-        tail_index: u64
-    ) -> u64
-        requires edge_end <= edge_dsts.length
-            && edge_end <= edge_deltas.length
-            && edge_index <= edge_end
-            && out_addrs.length <= worklist.length
-            && tail_index <= out_addrs.length
-        ensures result <= out_addrs.length
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
-            false -> tail_index,
-            true -> {
-                let dst_idx: u64 = edge_dsts[edge_index];
-                let delta: u32 = edge_deltas[edge_index];
-                let next_tail: u64 = match dst_idx < out_addrs.length && tail_index < out_addrs.length && tail_index < worklist.length {
-                    false -> tail_index,
-                    true ->
-                        match !out_addrs[dst_idx].known {
-                            false -> tail_index,
-                            true -> {
-                                let sum64: u64 = (base_entry.byte_offset as u64) + (delta as u64);
-                                match sum64 <= 4294967295u64 {
-                                    true -> {
-                                        out_addrs[dst_idx] = FrameAddrEntry {
-                                            known: true,
-                                            slot: base_entry.slot,
-                                            byte_offset: sum64 as u32
-                                        };
-                                        worklist[tail_index] = dst_idx;
-                                        tail_index + 1u64
-                                    },
-                                    false -> tail_index
-                                }
-                            }
-                        }
-                };
-                relax_outgoing_edges(edge_dsts, edge_deltas, edge_index + 1u64, edge_end, base_entry, out_addrs, worklist, next_tail)
-            }
-        }
-    }
-
-    machine bfs_propagate_edges(
-        edge_offsets: @[u64],
-        edge_dsts: @[u64],
-        edge_deltas: @[u32],
-        edge_cap: u64,
-        out_addrs: @mutable [FrameAddrEntry],
-        worklist: @mutable [u64],
-        head_index: u64,
-        tail_index: u64,
-        remaining_steps: u64
-    )
-        requires out_addrs.length < edge_offsets.length
-            && edge_cap <= edge_dsts.length
-            && edge_cap <= edge_deltas.length
-            && out_addrs.length <= worklist.length
-            && head_index <= out_addrs.length
-            && tail_index <= out_addrs.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 && head_index < tail_index && head_index < out_addrs.length {
-            false -> {},
-            true -> {
-                let src_idx: u64 = worklist[head_index];
-                let next_tail: u64 = match src_idx < out_addrs.length && src_idx + 1u64 < edge_offsets.length {
-                    false -> tail_index,
-                    true -> {
-                        let base_entry: FrameAddrEntry = out_addrs[src_idx];
-                        let edge_start: u64 = edge_offsets[src_idx];
-                        let edge_end: u64 = edge_offsets[src_idx + 1u64];
-                        match base_entry.known && edge_start <= edge_end && edge_end <= edge_cap && edge_end <= edge_dsts.length && edge_end <= edge_deltas.length {
-                            true -> relax_outgoing_edges(edge_dsts, edge_deltas, edge_start, edge_end, base_entry, out_addrs, worklist, tail_index),
-                            false -> tail_index
-                        }
-                    }
-                };
-                bfs_propagate_edges(edge_offsets, edge_dsts, edge_deltas, edge_cap, out_addrs, worklist, head_index + 1u64, next_tail, remaining_steps - 1u64)
-            }
-        }
-    }
-
-    machine seed_frame_addrs(
-        insts: @[FrameAddrInst],
-        n: u64,
-        non_escaping_slot: @[bool8],
-        multi_def: @[bool8],
-        out_addrs: @mutable [FrameAddrEntry],
-        i: u64
-    )
-        requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length
-        terminates by n - i {
-        transition i < n {
-            true -> {
-                let row: FrameAddrInst = insts[i];
-                let slot_idx: u64 = row.slot as u64;
-                let dst_idx: u64 = row.dst_vreg as u64;
-                match row.kind == FRAME_INST_FRAME_ADDRESS && slot_idx < non_escaping_slot.length && dst_idx < out_addrs.length {
-                    true ->
-                        match non_escaping_slot[slot_idx] && !multi_def[dst_idx] && !out_addrs[dst_idx].known {
-                            true -> {
-                                out_addrs[dst_idx] = FrameAddrEntry { known: true, slot: row.slot, byte_offset: row.byte_offset };
-                            },
-                            _ -> {}
-                        },
-                    _ -> {}
-                };
-                seed_frame_addrs(insts, n, non_escaping_slot, multi_def, out_addrs, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine propagate_pass(
-        insts: @[FrameAddrInst],
-        n: u64,
-        multi_def: @[bool8],
-        out_addrs: @mutable [FrameAddrEntry],
-        i: u64,
-        changed: bool8
-    ) -> bool8
-        requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length
-        terminates by n - i {
-        transition i < n {
-            true -> {
-                let row: FrameAddrInst = insts[i];
-                let src_idx: u64 = row.src_vreg as u64;
-                let dst_idx: u64 = row.dst_vreg as u64;
-                let did_change: bool8 = match src_idx < out_addrs.length && dst_idx < out_addrs.length {
-                    true ->
-                        match !multi_def[dst_idx] && !out_addrs[dst_idx].known && out_addrs[src_idx].known {
-                            true -> {
-                                let base_entry: FrameAddrEntry = out_addrs[src_idx];
-                                match row.kind == FRAME_INST_ADDRESS_OFFSET {
-                                    true -> {
-                                        let sum64: u64 = (base_entry.byte_offset as u64) + (row.byte_offset as u64);
-                                        match sum64 <= 4294967295u64 {
-                                            true -> {
-                                                out_addrs[dst_idx] = FrameAddrEntry {
-                                                    known: true,
-                                                    slot: base_entry.slot,
-                                                    byte_offset: sum64 as u32
-                                                };
-                                                true
-                                            },
-                                            _ -> false
-                                        }
-                                    },
-                                    _ ->
-                                        match row.kind == FRAME_INST_COPY_I64 {
-                                            true -> {
-                                                out_addrs[dst_idx] = base_entry;
-                                                true
-                                            },
-                                            _ -> false
-                                        }
-                                }
-                            },
-                            _ -> false
-                        },
-                    _ -> false
-                };
-                propagate_pass(insts, n, multi_def, out_addrs, i + 1u64, changed || did_change)
-            },
-            _ -> changed
-        }
-    }
-
-    machine propagate(
-        insts: @[FrameAddrInst],
-        n: u64,
-        multi_def: @[bool8],
-        out_addrs: @mutable [FrameAddrEntry],
-        rem: u64
-    )
-        requires n <= insts.length && out_addrs.length <= multi_def.length
-        terminates by rem {
-        transition rem > 0u64 {
-            true ->
-                match propagate_pass(insts, n, multi_def, out_addrs, 0u64, false) {
-                    true -> propagate(insts, n, multi_def, out_addrs, rem - 1u64),
-                    _ -> {}
-                },
-            _ -> {}
+            out[n - 1u64] = FrameAddrEntry { .. };
+            clear_addresses(out, n - 1u64)
         }
     }
 }
 
-// Mirrors `scalar_float_promotion.rs::collect_non_escaping_frame_addrs`.
+machine reset_work(
+    work: @mutable [FrameWork],
+    end: u64,
+    n: u64
+)
+    requires n <= work.length
+    terminates by n {
+    transition n > 0u64 {
+        false -> {},
+        true -> {
+            work[n - 1u64] = FrameWork { first_use: end, .. };
+            reset_work(work, end, n - 1u64)
+        }
+    }
+}
+
+// Prepend uses in reverse instruction order. This preserves Rust's stable
+// per-source ordering, including the first successful offset for a destination.
+machine link_uses(
+    insts: @[FrameAddrInst],
+    multi_def: @[bool8],
+    work: @mutable [FrameWork],
+    links: @mutable [u64],
+    n: u64
+) -> bool8
+    requires n <= insts.length && n <= links.length && multi_def.length == work.length
+    terminates by n {
+    transition n > 0u64 {
+        false -> true,
+        true -> {
+            let i: u64 = n - 1u64;
+            let row: FrameAddrInst = insts[i];
+            let src: u64 = row.src_vreg as u64;
+            let dst: u64 = row.dst_vreg as u64;
+            transition {
+                row.kind == FRAME_INST_OTHER -> link_uses(insts, multi_def, work, links, i),
+                dst >= multi_def.length -> false,
+                row.kind == FRAME_INST_FRAME_ADDRESS -> link_uses(insts, multi_def, work, links, i),
+                row.kind != FRAME_INST_COPY_I64 && row.kind != FRAME_INST_ADDRESS_OFFSET -> false,
+                src >= work.length -> false,
+                multi_def[dst] -> link_uses(insts, multi_def, work, links, i),
+                _ -> {
+                    links[i] = work[src].first_use;
+                    work[src].first_use = i;
+                    link_uses(insts, multi_def, work, links, i)
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_address(
+    out: @mutable [FrameAddrEntry],
+    work: @mutable [FrameWork],
+    tail: u64,
+    dst: u64,
+    slot: u32,
+    offset: u64
+) -> u64
+    requires tail <= work.length
+    ensures result <= work.length {
+    match dst < out.length && offset <= 4294967295u64 && tail < work.length {
+        false -> tail,
+        true ->
+            match out[dst].known {
+                true -> tail,
+                false -> {
+                    out[dst] = FrameAddrEntry { known: true, slot: slot, byte_offset: offset as u32 };
+                    work[tail].queued = dst;
+                    tail + 1u64
+                }
+            }
+    }
+}
+
+machine seed_addresses(
+    insts: @[FrameAddrInst],
+    local: @[bool8],
+    multi_def: @[bool8],
+    out: @mutable [FrameAddrEntry],
+    work: @mutable [FrameWork],
+    i: u64,
+    tail: u64
+) -> u64
+    requires i <= insts.length && tail <= work.length
+    ensures result <= work.length
+    terminates by insts.length - i {
+    transition i < insts.length {
+        false -> tail,
+        true -> {
+            let row: FrameAddrInst = insts[i];
+            let slot: u64 = row.slot as u64;
+            let dst: u64 = row.dst_vreg as u64;
+            let next: u64 = match row.kind == FRAME_INST_FRAME_ADDRESS && slot < local.length && dst < multi_def.length && local[slot] && !multi_def[dst] {
+                true -> enqueue_address(out, work, tail, dst, row.slot, row.byte_offset as u64),
+                false -> tail
+            };
+            seed_addresses(insts, local, multi_def, out, work, i + 1u64, next)
+        }
+    }
+}
+
+// Queue each register once. Every visit consumes one register or one
+// distinct instruction, including cycles and checked-add failures.
+machine propagate_addresses(
+    insts: @[FrameAddrInst],
+    links: @[u64],
+    out: @mutable [FrameAddrEntry],
+    work: @mutable [FrameWork],
+    head: u64,
+    tail: u64,
+    edge: u64,
+    steps: u128
+) -> bool8
+    requires tail <= work.length && insts.length <= links.length
+    terminates by steps {
+    transition {
+        head >= tail -> true,
+        steps == 0u128 -> false,
+        _ -> {
+            let src: u64 = work[head].queued;
+            transition {
+                src >= out.length -> false,
+                edge >= insts.length -> {
+                    let next: u64 = head + 1u64;
+                    transition {
+                        next >= tail -> true,
+                        work[next].queued >= work.length -> false,
+                        _ -> propagate_addresses(insts, links, out, work, next, tail, work[work[next].queued].first_use, steps - 1u128)
+                    }
+                },
+                _ -> {
+                    let row: FrameAddrInst = insts[edge];
+                    let base: FrameAddrEntry = out[src];
+                    let delta: u64 = match row.kind == FRAME_INST_ADDRESS_OFFSET {
+                        true -> row.byte_offset as u64,
+                        false -> 0u64
+                    };
+                    let end: u64 = enqueue_address(out, work, tail, row.dst_vreg as u64, base.slot, (base.byte_offset as u64) + delta);
+                    propagate_addresses(insts, links, out, work, head, end, links[edge], steps - 1u128)
+                }
+            }
+        }
+    }
+}
+
 public machine collect_non_escaping_frame_addrs(
     insts: @[FrameAddrInst],
-    inst_count: u64,
     non_escaping_slot: @[bool8],
     multi_def: @[bool8],
-    out_addrs: @mutable [FrameAddrEntry]
-)
-    requires inst_count <= insts.length && out_addrs.length <= multi_def.length {
-    mutable worklist: [u64; 64];
-    mutable edge_counts: [u64; 64];
-    mutable edge_offsets: [u64; 65];
-    mutable write_cursors: [u64; 64];
-    mutable edge_dsts: [u64; 64];
-    mutable edge_deltas: [u32; 64];
-    collect_non_escaping_frame_addrs_with_scratch(
-        insts,
-        inst_count,
-        non_escaping_slot,
-        multi_def,
-        out_addrs,
-        @mutable worklist[..],
-        @mutable edge_counts[..],
-        @mutable edge_offsets[..],
-        @mutable write_cursors[..],
-        @mutable edge_dsts[..],
-        @mutable edge_deltas[..]
-    );
+    out: @mutable [FrameAddrEntry],
+    work: @mutable [FrameWork],
+    links: @mutable [u64]
+) -> bool8 {
+    clear_addresses(out, out.length);
+    let ok: bool8 = match {
+        out.length != multi_def.length || out.length > work.length || insts.length > links.length -> false,
+        _ -> {
+            reset_work(work, insts.length, out.length);
+            match link_uses(insts, multi_def, @mutable work[..out.length], links, insts.length) {
+                false -> false,
+                true -> {
+                    let tail: u64 = seed_addresses(insts, non_escaping_slot, multi_def, out, work, 0u64, 0u64);
+                    match {
+                        tail == 0u64 -> true,
+                        work[0u64].queued >= work.length -> false,
+                        _ -> {
+                            let first: u64 = work[work[0u64].queued].first_use;
+                            propagate_addresses(insts, @links[..], out, work, 0u64, tail, first, (insts.length as u128) + (out.length as u128))
+                        }
+                    }
+                }
+            }
+        }
+    };
+    match ok {
+        true -> true,
+        false -> {
+            clear_addresses(out, out.length);
+            false
+        }
+    }
 }
 
 // Mirrors `scalar_float_promotion.rs::invalidate_vreg`.
@@ -930,214 +680,6 @@ public machine invalidate_store_at_frame(
             _ -> {}
         }
     }
-}
-
-// Mirrors iterative reverse-postorder CFG traversal in `promote_scalar_floats`
-// over caller-owned scratch slices (lifting the legacy 8-block cap).
-public machine compute_rpo_into(
-    blocks: @[CfgBlockEdges],
-    block_count: u64,
-    entry_idx: u64,
-    out_rpo: @mutable [u32],
-    visited_scratch: @mutable [bool8],
-    stack_node_scratch: @mutable [u64],
-    stack_expanded_scratch: @mutable [bool8],
-    post_order_scratch: @mutable [u32]
-) -> u64 {
-    transition block_count == 0u64 || block_count > blocks.length || block_count > out_rpo.length || block_count > visited_scratch.length || block_count > post_order_scratch.length
-            || block_count > 1073741823u64 || entry_idx >= block_count || stack_node_scratch.length == 0u64 || stack_node_scratch.length != stack_expanded_scratch.length
-            || stack_node_scratch.length > 1073741823u64 {
-        true -> 0u64,
-        _ -> {
-            clear_bools(visited_scratch, block_count, 0u64);
-            stack_node_scratch[0u64] = entry_idx;
-            stack_expanded_scratch[0u64] = false;
-            let raw_post_len: u64 = dfs(
-                blocks,
-                block_count,
-                visited_scratch,
-                stack_node_scratch,
-                stack_expanded_scratch,
-                1u64,
-                post_order_scratch,
-                0u64,
-                block_count
-            );
-            let post_len: u64 = match raw_post_len <= block_count {
-                true -> raw_post_len,
-                _ -> block_count
-            };
-            let raw_out_len: u64 = reverse_copy(@post_order_scratch[..], post_len, out_rpo, 0u64);
-            let out_len: u64 = match raw_out_len <= out_rpo.length {
-                true -> raw_out_len,
-                _ -> out_rpo.length
-            };
-            append_unvisited(@visited_scratch[..], block_count, out_rpo, 0u64, out_len)
-        }
-    }
-
-    machine clear_bools(
-        buf: @mutable [bool8],
-        len: u64,
-        idx: u64
-    )
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
-            false -> {},
-            true -> {
-                buf[idx] = false;
-                clear_bools(buf, len, idx + 1u64)
-            }
-        }
-    }
-
-    machine dfs(
-        blocks: @[CfgBlockEdges],
-        block_count: u64,
-        visited: @mutable [bool8],
-        stack_node: @mutable [u64],
-        stack_expanded: @mutable [bool8],
-        sp: u64,
-        post_order: @mutable [u32],
-        post_len: u64,
-        rem_unvisited: u64
-    ) -> u64
-        requires block_count <= 1073741823u64 && block_count <=
-        blocks.length
-            && block_count <= visited.length
-            && block_count <= post_order.length
-            && sp <= stack_node.length
-            && stack_node.length <= 1073741823u64
-            && stack_node.length == stack_expanded.length
-            && post_len <= post_order.length
-            && rem_unvisited <= 1073741823u64
-        terminates by 1073741824u64 * rem_unvisited + sp {
-        transition sp > 0u64 {
-            true -> {
-                let top: u64 = sp - 1u64;
-                let u: u64 = stack_node[top];
-                let expanded: bool8 = stack_expanded[top];
-                match expanded {
-                    true ->
-                        match u < block_count && post_len < post_order.length {
-                            true -> {
-                                post_order[post_len] = u as u32;
-                                dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len + 1u64, rem_unvisited)
-                            },
-                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, rem_unvisited)
-                        },
-                    _ ->
-                        match u < block_count && !visited[u] && rem_unvisited > 0u64 {
-                            true -> {
-                                visited[u] = true;
-                                stack_node[top] = u;
-                                stack_expanded[top] = true;
-                                let sp1: u64 = top + 1u64;
-                                let edges: CfgBlockEdges = blocks[u];
-                                let sp2: u64 = match edges.succ_count >= 1u8 {
-                                    true -> {
-                                        let v0: u64 = edges.succ0 as u64;
-                                        match v0 < block_count && !visited[v0] && sp1 < stack_node.length {
-                                            true -> {
-                                                stack_node[sp1] = v0;
-                                                stack_expanded[sp1] = false;
-                                                sp1 + 1u64
-                                            },
-                                            _ -> sp1
-                                        }
-                                    },
-                                    _ -> sp1
-                                };
-                                let sp3: u64 = match edges.succ_count >= 2u8 {
-                                    true -> {
-                                        let v1: u64 = edges.succ1 as u64;
-                                        match v1 < block_count && !visited[v1] && sp2 < stack_node.length {
-                                            true -> {
-                                                stack_node[sp2] = v1;
-                                                stack_expanded[sp2] = false;
-                                                sp2 + 1u64
-                                            },
-                                            _ -> sp2
-                                        }
-                                    },
-                                    _ -> sp2
-                                };
-                                let next_rem: u64 = rem_unvisited - 1u64;
-                                dfs(blocks, block_count, visited, stack_node, stack_expanded, sp3, post_order, post_len, next_rem)
-                            },
-                            _ -> dfs(blocks, block_count, visited, stack_node, stack_expanded, top, post_order, post_len, rem_unvisited)
-                        }
-                }
-            },
-            _ -> post_len
-        }
-    }
-
-    machine reverse_copy(
-        post_order: @[u32],
-        post_len: u64,
-        out_rpo: @mutable [u32],
-        i: u64
-    ) -> u64
-        requires post_len <= post_order.length && i <= post_len && i <= out_rpo.length
-        terminates by post_len - i {
-        transition i < post_len && i < out_rpo.length {
-            true -> {
-                let src_idx: u64 = post_len - 1u64 - i;
-                out_rpo[i] = post_order[src_idx];
-                reverse_copy(post_order, post_len, out_rpo, i + 1u64)
-            },
-            _ -> i
-        }
-    }
-
-    machine append_unvisited(
-        visited: @[bool8],
-        block_count: u64,
-        out_rpo: @mutable [u32],
-        i: u64,
-        out_len: u64
-    ) -> u64
-        requires block_count <= 1073741823u64 && block_count <= visited.length && i <= block_count && out_len <= out_rpo.length
-        terminates by block_count - i {
-        transition i < block_count && out_len < out_rpo.length {
-            true ->
-                match !visited[i] {
-                    true -> {
-                        out_rpo[out_len] = i as u32;
-                        append_unvisited(visited, block_count, out_rpo, i + 1u64, out_len + 1u64)
-                    },
-                    _ -> append_unvisited(visited, block_count, out_rpo, i + 1u64, out_len)
-                },
-            _ -> out_len
-        }
-    }
-}
-
-// Legacy 8-block facade delegating to `compute_rpo_into`.
-public machine compute_rpo(
-    blocks: @[CfgBlockEdges],
-    block_count: u64,
-    entry_idx: u64,
-    out_rpo: @mutable [u32]
-) -> u64
-    requires block_count <=
-    blocks.length && block_count <= out_rpo.length && block_count <= 8u64 && (block_count == 0u64 || entry_idx < block_count) {
-    mutable visited: [bool8; 8];
-    mutable stack_node: [u64; 32];
-    mutable stack_expanded: [bool8; 32];
-    mutable post_order: [u32; 8];
-    compute_rpo_into(
-        blocks,
-        block_count,
-        entry_idx,
-        out_rpo,
-        @mutable visited[..],
-        @mutable stack_node[..],
-        @mutable stack_expanded[..],
-        @mutable post_order[..]
-    )
 }
 
 public data SortedVec128StoreEntry [copy] {
