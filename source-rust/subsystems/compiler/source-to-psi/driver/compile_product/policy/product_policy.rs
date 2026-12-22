@@ -210,12 +210,14 @@ mod tests {
     fn admit_product_policy_from_side_tables_admits_bindings_audits_grants_and_exclusions() {
         let build_source = "machine build() { }\n";
         let product_source = "\
+use {omega}/language/core/memory/representation.omg as representation;
 public boundary trait Clock {
     machine now() reaches none;
 }
 public boundary machine host_tick() reaches none;
 boundary data Handle;
 data RawHandle { raw: u64; }
+HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle> { }
 ";
         let mut build_sources = crate::source_inputs::SourceMap::from_files(Vec::new());
         let mut build_file = build_sources
@@ -242,7 +244,29 @@ data RawHandle { raw: u64; }
 
         let mut syntax = syntax_trees::SyntaxTrees::default();
         let mut scratch = tokens::TokenScratch::default();
+        use language_core::bundled_files::BundledFile;
+        crate::append_bundled_core_files(
+            &mut syntax,
+            &mut sources,
+            &[BundledFile::CoreFoundation, BundledFile::CoreRepresentation],
+        )
+        .expect("parse the bundled representation trait");
+        let conversion = std::fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../../source/library/core/types/conversion.omg"),
+        )
+        .expect("read representation dependency");
+        let conversion_id = sources
+            .add_with_metadata(
+                PathBuf::from("core/types/conversion.omg"),
+                conversion.clone(),
+                PathBuf::from("core"),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+            )
+            .source_id;
         for (source_id, text) in [
+            (conversion_id, conversion.as_str()),
             (build_source_id, build_source),
             (product_source_id, product_source),
         ] {
@@ -256,10 +280,14 @@ data RawHandle { raw: u64; }
             )
             .expect("parse policy source");
         }
-        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
-            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+        request.sources = Some(Arc::new(sources.clone()));
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request);
+        assert!(
+            resolved.is_ok(),
+            "unexpected Stage 02 refusals: {:?}",
+            resolved.resolution_diagnostics()
         );
-        assert!(resolved.is_ok(), "unexpected Stage 02 refusals");
 
         let build_span =
             source_text::SourceSpan::new(build_source_id, source_text::Span::new(8, 13));
@@ -293,7 +321,7 @@ data RawHandle { raw: u64; }
                     application: None,
                 },
                 ProductDeclarationOperand {
-                    path: "RawHandle".to_owned(),
+                    path: "HandleStorage".to_owned(),
                     source_span: build_span,
                     application: None,
                 },

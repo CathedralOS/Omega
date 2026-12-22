@@ -187,8 +187,6 @@ pub(super) fn selected_representations(
     let mut selected = Vec::with_capacity(selections.len());
     for selection in selections {
         let incomplete = || unavailable("the selected opaque representation");
-        let conformance_symbol = selection.conformance_symbol.ok_or_else(incomplete)?;
-        let trait_symbol = selection.trait_symbol.ok_or_else(incomplete)?;
         let find_item = |symbol| {
             let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
                 syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
@@ -198,7 +196,7 @@ pub(super) fn selected_representations(
             };
             Ok(ast.root_item(handle))
         };
-        let Item::Conformance(witness) = find_item(conformance_symbol)? else {
+        let Item::Conformance(witness) = find_item(selection.witness.conformance_symbol)? else {
             return Err(incomplete());
         };
         if witness.alias.is_none()
@@ -223,7 +221,7 @@ pub(super) fn selected_representations(
         };
         let conf_alias = witness.alias.as_ref().ok_or_else(incomplete)?;
         let declaration = nominal(conf_alias)?;
-        let Item::Trait(schema) = find_item(trait_symbol)? else {
+        let Item::Trait(schema) = find_item(selection.witness.trait_symbol)? else {
             return Err(incomplete());
         };
         if !declarations.is_representation_trait(files, schema) {
@@ -233,7 +231,7 @@ pub(super) fn selected_representations(
         let Item::Data(opaque_data) = find_item(selection.opaque_symbol)? else {
             return Err(incomplete());
         };
-        let Item::Data(carrier_data) = find_item(selection.carrier_symbol)? else {
+        let Item::Data(carrier_data) = find_item(selection.witness.carrier_symbol)? else {
             return Err(incomplete());
         };
         let opaque = nominal(&opaque_data.name)?;

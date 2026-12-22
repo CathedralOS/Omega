@@ -1710,58 +1710,28 @@ impl<'a> SideTableContext<'a> {
                 CaseFieldNames::new(),
             ));
         };
-        let carrier_id = if let Some(carrier_reference) = selection.carrier_type_reference {
-            let carrier_type_id = self.type_reference_type(carrier_reference).ok_or_else(|| {
-                refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("opaque carrier missing TypeId in TypedSideTable"),
-                )
-            })?;
-            match self.lower_type_for_reference(
+        let carrier_reference = selection.carrier_type_reference;
+        let carrier_type_id = self.type_reference_type(carrier_reference).ok_or_else(|| {
+            refuse(
                 machine_id,
-                carrier_reference,
-                carrier_type_id,
-                &[],
-            )? {
-                Some(ValueType::Record(record, ..)) => record,
-                _ => {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("opaque carrier did not lower to a structural storage type"),
-                    ));
-                }
-            }
-        } else if let Some(existing) = self.record_for_symbol(selection.carrier_symbol_id) {
-            existing
-        } else {
-            let carrier_handle = self
-                .item_for_symbol(selection.carrier_symbol_id)
-                .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Declaration("opaque carrier symbol lost its data declaration"),
-                    )
-                })?;
-            let syntax_trees::item::Item::Data(carrier_def) = self.syntax.root_item(carrier_handle)
-            else {
+                Construct::Machine,
+                Unserved::Type("opaque carrier missing TypeId in TypedSideTable"),
+            )
+        })?;
+        let carrier_id = match self.lower_type_for_reference(
+            machine_id,
+            carrier_reference,
+            carrier_type_id,
+            &[],
+        )? {
+            Some(ValueType::Record(record, ..)) => record,
+            _ => {
                 return Err(refuse(
                     machine_id,
                     Construct::Machine,
-                    Unserved::Declaration("opaque carrier symbol is not a data declaration"),
+                    Unserved::Type("opaque carrier did not lower to a structural storage type"),
                 ));
-            };
-            let record = self.declare_data_record(
-                machine_id,
-                selection.carrier_symbol_id,
-                carrier_def,
-                &[],
-                &[],
-            )?;
-            self.bind_symbol_record(selection.carrier_symbol_id, record);
-            record
+            }
         };
         // Keep `StorageShape::Opaque` during body lowering so guest operations
         // never project or split into carrier fields. The physical carrier shape

@@ -1051,7 +1051,6 @@
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_contracts.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_shapes.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/authored_requests/authored_requests.omg
-108 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/opaque_representations_and_root_grants/opaque_representations.omg
 76 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/opaque_representations_and_root_grants/root_grants.omg
 56 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/policy_exclusions_and_retained_applications/behavior_exclusions.omg
 72 source/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_choices/provider_choices.omg

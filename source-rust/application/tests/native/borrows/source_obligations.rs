@@ -136,3 +136,94 @@ fn carrier() {
         "opaque type cannot contain fields with independent ownership or cleanup",
     );
 }
+
+// Declaration depth, generic reuse, and storage cycles are different facts.
+#[test]
+fn carrier_depth_and_recursion() {
+    use std::fmt::Write;
+    let build = include_str!("../../fixtures/source_obligations/accept/carrier/build.omg");
+    let mut declarations = String::from(
+        "use {omega}/language/core/memory/representation.omg;\n\
+         public boundary data Token;\n\
+         public data Layer<Value> { value: Value; }\n\
+         public data Link0 { bits: u32; }\n",
+    );
+    for index in 1..=144 {
+        writeln!(
+            declarations,
+            "public data Link{index} {{ value: Link{}; }}",
+            index - 1
+        )
+        .unwrap();
+    }
+    for (field, code) in [("Link144", 0), ("Storage", 1)] {
+        let source = format!(
+            "{declarations}public data Storage {{ value: Layer<Layer<{field}>>; }}\n\
+             public TokenStorage satisfies |representation|::OpaqueRepresentation<Token, Storage> {{ }}\n\
+             public machine entry() {{}}\n"
+        );
+        let directory = project::stage(
+            "carrier-graph",
+            &[("build.omg", build), ("main.omg", &source)],
+        );
+        let output = project::omega(
+            directory.path(),
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{field}: {message}");
+        if code != 0 {
+            assert!(
+                message.contains(
+                    "opaque type cannot contain fields with independent ownership or cleanup"
+                ),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn carrier_selection_requires_a_named_witness_and_structural_copy() {
+    let build = include_str!("../../fixtures/source_obligations/accept/carrier/build.omg");
+    for (operand, leaf, expected) in [
+        (
+            "Storage",
+            "[copy]",
+            Some("must name one visible OpaqueRepresentation conformance"),
+        ),
+        (
+            "TokenStorage",
+            "",
+            Some("copyable opaque type must have a structurally copyable underlying type"),
+        ),
+        ("TokenStorage", "[copy]", None),
+    ] {
+        let build = build.replace("::TokenStorage", &format!("::{operand}"));
+        let source = format!(
+            "use {{omega}}/language/core/memory/representation.omg;\n\
+             public boundary data Token [copy];\n\
+             public data Word {leaf} {{ bits: u32; }}\n\
+             public data Storage [copy] {{ value: Word; }}\n\
+             public TokenStorage satisfies |representation|::OpaqueRepresentation<Token, Storage> {{ }}\n\
+             public machine entry() {{}}\n"
+        );
+        let directory = project::stage(
+            "carrier-selection",
+            &[("build.omg", &build), ("main.omg", &source)],
+        );
+        let output = project::omega(
+            directory.path(),
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(expected.is_some())),
+            "{operand}: {message}"
+        );
+        if let Some(reason) = expected {
+            assert!(message.contains(reason), "{message}");
+        }
+    }
+}
