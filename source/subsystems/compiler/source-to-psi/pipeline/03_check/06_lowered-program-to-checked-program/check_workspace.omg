@@ -20,7 +20,7 @@ const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
 const MAX_ACTIVE_LOANS: u64 = 64u64;
 
-data LocalStateTable {
+public data LocalStateTable {
     initialized: [bool8; |lpir|::MAX_LOWERED_LOCALS];
     // Numeric observation joined on each edge. For a slice this is
     // the count, never a range for the reference or the elements.
@@ -38,7 +38,7 @@ data CrashContract [copy] {
 
 // Only a closed count discharges an index obligation. An array with a
 // symbolic or unavailable bound still needs the check.
-data MachineCheckWorkspace {
+public data MachineCheckWorkspace {
     calls: |call_progress|::CallGraph;
     deadlock: |deadlock_graph|::MachineSync;
     unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];

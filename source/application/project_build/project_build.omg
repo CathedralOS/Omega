@@ -938,8 +938,14 @@ machine check_lowered_product(
     slabs: @|page_slabs|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
-    reaches |process|::StandardError {
-    let checked: SourceCheck = check_product_verdict(loaded, source, workspace);
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let checked: SourceCheck = match {
+        !(loaded in SourceCheck::Pending) -> loaded,
+        !|ir|::is_ok(@workspace.lowered) -> lowering_verdict(source, workspace),
+        _ -> stage06_verdict(source, workspace, check_in_fresh_scratch(workspace))
+    };
     match accepted(checked) && loaded in SourceCheck::Pending {
         true -> {
             unused_imports(source, logical_path, @workspace.parsed.roots, 0);
@@ -950,6 +956,7 @@ machine check_lowered_product(
     checked
 }
 
+// A host without page access keeps the Stage 06 state on its stack.
 machine check_product_verdict(
     loaded: SourceCheck,
     source: @[u8],
@@ -957,11 +964,55 @@ machine check_product_verdict(
 ) -> SourceCheck {
     transition {
         !(loaded in SourceCheck::Pending) -> loaded,
-        !|ir|::is_ok(@workspace.lowered) ->
-            finished(source, |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }, @workspace.lowered),
-        !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
-            finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }, @workspace.lowered),
-        _ -> finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
+        !|ir|::is_ok(@workspace.lowered) -> lowering_verdict(source, workspace),
+        _ -> stage06_verdict(source, workspace, |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict))
+    }
+}
+
+machine lowering_verdict(
+    source: @[u8],
+    workspace: @|frontend|::Stage06Workspace
+) -> SourceCheck {
+    finished(source, |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }, @workspace.lowered)
+}
+
+machine stage06_verdict(
+    source: @[u8],
+    workspace: @|frontend|::Stage06Workspace,
+    admitted: bool8
+) -> SourceCheck {
+    transition admitted {
+        false -> finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }, @workspace.lowered),
+        true -> finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
+    }
+}
+
+// Each check gets its own fresh zero-filled Stage 06 scratch. If the
+// pages cannot be mapped, the same check runs with its state on the stack.
+machine check_in_fresh_scratch(
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |page_slabs|::allocate_check_scratch() {
+        |page_slabs|::CheckScratchAllocation::Failed -> |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict),
+        |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
+            mutable scratch: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Scratch> = move owned_scratch;
+            let admitted: bool8 = check_in_scratch(workspace, |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch));
+            |page_slabs|::release_check_scratch(move scratch);
+            admitted
+        }
+    }
+}
+
+machine check_in_scratch(
+    workspace: @mutable |frontend|::Stage06Workspace,
+    scratches: @mutable [|frontend|::Stage06Scratch]
+) -> bool8 {
+    transition scratches.length > 0 {
+        false -> |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict),
+        true -> |frontend|::check_lowered_in(@workspace.lowered, @workspace.typed, @mutable scratches[0], @mutable workspace.verdict)
     }
 }
 
