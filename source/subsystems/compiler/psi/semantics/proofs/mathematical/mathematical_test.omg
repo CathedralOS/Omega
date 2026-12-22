@@ -114,13 +114,13 @@ public machine test_level_folding_arity_and_instantiation()
     let args: |lv|::Arguments = |lv|::Arguments { first: start, count: 3 };
     let invalid_args: |lv|::Arguments = |lv|::Arguments { first: a1.handle, count: 3 };
     // The successor appends a row at len. That row is not an argument.
-    let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, invalid_args, @mutable level_visits[..], 16);
+    let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, invalid_args, @mutable level_visits[..], 16);
     require_true(invalid.status == |lv|::LEVEL_ERR_INVALID_HANDLE);
-    let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, p0.handle, args, @mutable level_visits[..0], 1);
+    let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, p0.handle, args, @mutable level_visits[..0], 1);
     require_true(leaf.status == |lv|::LEVEL_OK && leaf.handle == start && leaf.next_len == len);
-    let exhausted: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, args, @mutable level_visits[..], 1);
+    let exhausted: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, args, @mutable level_visits[..], 1);
     require_true(exhausted.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
-    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, args, @mutable level_visits[..], 16);
+    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, args, @mutable level_visits[..], 16);
     require_true(inst.status == |lv|::LEVEL_OK);
     len = inst.next_len;
     require_true(|lv|::compare_levels(@arena[..], len, inst.handle, c5.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
@@ -129,14 +129,22 @@ public machine test_level_folding_arity_and_instantiation()
     // should be allocated when substituting the shared graph.
     let shared: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, sp0.handle, sp0.handle);
     require_true(shared.status == |lv|::LEVEL_OK);
-    let once: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], shared.next_len, shared.handle, args, @mutable level_visits[..], 16);
+    let once: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable arena[..],
+        shared.next_len,
+        shared.next_len,
+        shared.handle,
+        args,
+        @mutable level_visits[..],
+        16
+    );
     require_true(once.status == |lv|::LEVEL_OK && (once.next_len as u64) == (shared.next_len as u64) + 2);
     len = once.next_len;
     require_true(|lv|::compare_levels(@arena[..], len, once.handle, c3.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
     // Missing parameter 2 fails closed with unbound_param == 2.
     let short_args: |lv|::Arguments = |lv|::Arguments { first: start, count: 2 };
-    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, short_args, @mutable level_visits[..], 16);
+    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, short_args, @mutable level_visits[..], 16);
     require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
 
     // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
@@ -4562,12 +4570,20 @@ public machine test_levels_unbounded_slices()
     len = c5.next_len;
     let args: |lv|::Arguments = |lv|::Arguments { first: len, count: 72 };
     len = fill_const_args(@mutable nodes[..], len, 72);
-    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, fwd_root, args, @mutable level_visits[..], 8192u64);
+    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, len, fwd_root, args, @mutable level_visits[..], 8192u64);
     require_true(inst_ok.status == |lv|::LEVEL_OK);
     let inst_idx: u64 = inst_ok.handle as u64;
     require_true(inst_idx < nodes.length && nodes[inst_idx].tag == |lv|::LEVEL_CONSTANT && nodes[inst_idx].payload == 6u32);
 
-    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], inst_ok.next_len, fwd_root, args, @mutable level_visits[..71], 8192u64);
+    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable nodes[..],
+        inst_ok.next_len,
+        inst_ok.next_len,
+        fwd_root,
+        args,
+        @mutable level_visits[..71],
+        8192u64
+    );
     require_true(inst_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
     machine build_succ_params(
@@ -5755,4 +5771,126 @@ public machine test_weak_head_focus_and_rebuild()
         mutable work: [|tw|::RemapFrame; 3];
         |tw|::weak_head_normalize(nodes, 11, @decls[..], root, |tw|::Budget { remaining_steps: steps }, @mutable slots[..], @mutable work[..], 256)
     }
+}
+
+public machine test_infer_instantiated_constant()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable levels: [|lv|::LevelNode; 8];
+    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
+    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_SUCCESSOR, left: 0, .. };
+    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 4, .. };
+    mutable terms: [|tw|::TermNode; 8];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 1, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, c0: 2, c1: 1, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, c0: 0, c1: 1, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, c0: 2, c1: 1, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, c0: 3, c1: 1, .. };
+    let decls: [|tw|::Declaration; 2] = [
+        |tw|::Declaration {
+            level_arity: 1,
+            ty: 0,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        },
+        |tw|::Declaration {
+            level_arity: 0,
+            ty: 1,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        }
+    ];
+    let ctx: [u32; 0] = [];
+    mutable visits: [|lv|::LevelVisit; 8];
+    mutable slots: [|rm|::RemapSlot; 8];
+    mutable work: [|tw|::RemapFrame; 8];
+    let r2: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        6,
+        @mutable levels[..],
+        3,
+        @decls[..],
+        @ctx[..],
+        0,
+        0,
+        2,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        64,
+        @mutable visits[..]
+    );
+    require_true(r2.status == |tc|::TYPE_ERR_ARITY_MISMATCH);
+    let r3: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        6,
+        @mutable levels[..],
+        3,
+        @decls[..],
+        @ctx[..],
+        0,
+        0,
+        3,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        64,
+        @mutable visits[..]
+    );
+    require_true(r3.status == |tc|::TYPE_ERR_UNBOUND_LEVEL);
+    let r4: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        6,
+        @mutable levels[..],
+        3,
+        @decls[..],
+        @ctx[..],
+        0,
+        0,
+        4,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        64,
+        @mutable visits[..]
+    );
+    require_true(r4.status == |tc|::TYPE_ERR_ARITY_MISMATCH);
+    let r5: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        6,
+        @mutable levels[..],
+        3,
+        @decls[..],
+        @ctx[..],
+        0,
+        0,
+        5,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        64,
+        @mutable visits[..]
+    );
+    require_true(r5.status == |tc|::TYPE_ERR_INVALID_HANDLE);
+    let r1: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        6,
+        @mutable levels[..],
+        3,
+        @decls[..],
+        @ctx[..],
+        0,
+        0,
+        1,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        64,
+        @mutable visits[..]
+    );
+    require_true(r1.status == |tc|::TYPE_OK);
+    require_true(r1.term == 6 && r1.next_term_len == 7 && r1.next_level_len == 4);
+    require_true(terms[6].tag == |tw|::TERM_SORT && terms[6].c0 == 3);
+    require_true(levels[3].tag == |lv|::LEVEL_CONSTANT && levels[3].payload == 5);
 }
