@@ -51,14 +51,11 @@ mbx build --release --locked -p omega </dev/null
 mkdir -p complexity-report
 OMEGA_LIBRARY_ROOT="$PWD/baseline/source/library" \
   baseline/target/release/omega run --psi-work-budget 100000000 \
+  --run-directories-readonly "$PWD/baseline/target/release"::/tools \
   --run-directories-readonly "$PWD/baseline/source-rust/application/tests/fixtures/complexity/valid/traversal"::/baseline_traversal \
   --run-directories-readonly "$PWD/candidate/source-rust/application/tests/fixtures/complexity/valid/traversal"::/candidate_traversal \
   --run-directories-readwrite "$PWD/complexity-report"::/out \
   --run-allow ProgramLaunch \
-  --run-program /tools/omega "$PWD/baseline/target/release/omega" \
-  --run-program-read baseline_traversal \
-  --run-program-read candidate_traversal \
-  --run-program-timeout 90000 \
   baseline/tools/complexity/build.omg -- compare \
     --target linux_x86_64 \
     --analysis-limit 250000 \
@@ -69,14 +66,11 @@ OMEGA_LIBRARY_ROOT="$PWD/baseline/source/library" \
 
 To include up to three changed baseline sample projects
 (`samples/programs/<group>/<project>`), add paired mounts
-`baseline_extra_1..3` and `candidate_extra_1..3` along with matching
-`--run-program-read` grants and `--extra` flags:
+`baseline_extra_1..3` and `candidate_extra_1..3` along with matching `--extra` flags:
 
 ```bash
   --run-directories-readonly "$PWD/baseline/samples/programs/basics/standalone"::/baseline_extra_1 \
   --run-directories-readonly "$PWD/candidate/samples/programs/basics/standalone"::/candidate_extra_1 \
-  --run-program-read baseline_extra_1 \
-  --run-program-read candidate_extra_1 \
   ... -- --extra samples/programs/basics/standalone
 ```
 
@@ -97,14 +91,11 @@ pure-Omega runner directly via `./target/release/xtask vm start`:
 ./target/release/xtask vm start omega-linux complexity-advisory -- \
   env OMEGA_LIBRARY_ROOT="$HOME/omega-baseline/source/library" \
   "$HOME/omega-baseline/target/release/omega" run --psi-work-budget 100000000 \
+    --run-directories-readonly "$HOME/omega-baseline/target/release"::/tools \
     --run-directories-readonly "$HOME/omega-baseline/source-rust/application/tests/fixtures/complexity/valid/traversal"::/baseline_traversal \
     --run-directories-readonly "$HOME/omega-candidate/source-rust/application/tests/fixtures/complexity/valid/traversal"::/candidate_traversal \
     --run-directories-readwrite "$HOME/omega-agent/jobs/complexity-advisory/out"::/out \
     --run-allow ProgramLaunch \
-    --run-program /tools/omega "$HOME/omega-baseline/target/release/omega" \
-    --run-program-read baseline_traversal \
-    --run-program-read candidate_traversal \
-    --run-program-timeout 90000 \
     "$HOME/omega-baseline/tools/complexity/build.omg" -- compare \
       --target linux_x86_64 \
       --analysis-limit 250000 \

@@ -80,6 +80,22 @@ impl ProgramInstallation {
         })
     }
 
+    fn lookup_grant(&self, logical_path: &str) -> Option<&ProgramGrant> {
+        self.table.get(logical_path).or_else(|| {
+            #[cfg(windows)]
+            {
+                let stripped = logical_path
+                    .strip_suffix(".exe")
+                    .or_else(|| logical_path.strip_suffix(".EXE"))?;
+                self.table.get(stripped)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        })
+    }
+
     /// Attenuate this activation's launch table for one child registration:
     /// keep only explicitly delegated paths, verify the parent holds each one,
     /// apply child directory remaps, and forward the parent's file bindings.
@@ -95,7 +111,7 @@ impl ProgramInstallation {
         let mut child_table = ProgramLaunchTable::new();
         for path in requested_paths {
             validate_logical_program_path(path)?;
-            let parent_grant = self.table.get(path).ok_or_else(|| {
+            let parent_grant = self.lookup_grant(path).ok_or_else(|| {
                 format!(
                     "Build `{}` cannot delegate ungranted program `{path}`",
                     self.entry_name
@@ -300,7 +316,7 @@ impl ProgramInstallation {
                 self.entry_name
             )
         })?;
-        let grant = self.table.get(logical_path).ok_or_else(|| {
+        let grant = self.lookup_grant(logical_path).ok_or_else(|| {
             format!(
                 "Build `{}` has no ProgramLaunch grant for logical path `{logical_path}`",
                 self.entry_name

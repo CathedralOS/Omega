@@ -73,11 +73,6 @@ machine run_usage_message(
         |args|::RunUsageReason::InvalidDirectoryMapping -> "directory mapping must be formatted as <host::/guest>",
         |args|::RunUsageReason::InvalidGrantService -> "--run-allow only supports ProgramLaunch (unsupported runtime Product service)",
         |args|::RunUsageReason::DuplicateAllow -> "duplicate --run-allow ProgramLaunch",
-        |args|::RunUsageReason::InvalidGrantCombination -> "--run-program requires --run-allow ProgramLaunch",
-        |args|::RunUsageReason::InvalidProgramTimeout -> "--run-program-timeout requires a positive millisecond count",
-        |args|::RunUsageReason::DuplicateProgramTimeout -> "duplicate timeout for --run-program binding",
-        |args|::RunUsageReason::DuplicateArtifactStore -> "duplicate --run-program-artifact-store for --run-program binding",
-        |args|::RunUsageReason::ModifierRequiresProgram -> "--run-program-* modifier must follow a --run-program binding",
         |args|::RunUsageReason::MissingValue -> "missing option value",
         |args|::RunUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
         |args|::RunUsageReason::InvalidWorkBudget -> "--psi-work-budget requires a positive u64",
@@ -627,7 +622,6 @@ machine build_usage_error(
         |compile|::BuildRefusal::MissingGrantValue -> |err|::ErrorConsole::write_line("Build grant option requires a value"),
         |compile|::BuildRefusal::InvalidGrantService -> |err|::ErrorConsole::write_line("--allow requires Network or ProgramLaunch"),
         |compile|::BuildRefusal::InvalidGrantCombination -> |err|::ErrorConsole::write_line("invalid Build grant option combination"),
-        |compile|::BuildRefusal::InvalidProgramTimeout -> |err|::ErrorConsole::write_line("--program-timeout requires a positive millisecond count"),
         |compile|::BuildRefusal::MissingAssumptionPath -> |err|::ErrorConsole::write_line("installation assumption option requires a review record path"),
         |compile|::BuildRefusal::AssumptionsWithCheckOnly -> |err|::ErrorConsole::write_line("installation assumptions apply only to native compilation")
     };

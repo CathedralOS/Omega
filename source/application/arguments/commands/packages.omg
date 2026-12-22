@@ -11,8 +11,6 @@ use {cli_options}/subcommands.omg as tokens;
 data GrantParseState {
     allow_network: bool8;
     allow_program_launch: bool8;
-    has_program_bindings: bool8;
-    has_program_timeout: bool8;
 }
 
 data PackagesAuditParseState {
@@ -99,66 +97,6 @@ machine take_root_build_grant(
                 |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
                 _ -> GrantTakeOutcome::ReadError
             },
-        |tokens|::bytes_equal(token, "--program") ->
-            match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
-                |argv|::ArgumentRead::Ok { length as _ } ->
-                    match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
-                        |argv|::ArgumentRead::Ok { length as _ } -> {
-                            grants.has_program_bindings = true;
-                            grants.has_program_timeout = false;
-                            GrantTakeOutcome::Consumed
-                        },
-                        |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
-                        _ -> GrantTakeOutcome::ReadError
-                    },
-                |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
-                _ -> GrantTakeOutcome::ReadError
-            },
-        |tokens|::bytes_equal(token, "--program-read") || |tokens|::bytes_equal(token, "--program-write") || |tokens|::bytes_equal(token, "--program-timeout") -> {
-            let is_timeout: bool8 = |tokens|::bytes_equal(token, "--program-timeout");
-            match !grants.has_program_bindings {
-                true -> GrantTakeOutcome::Usage {
-                        reason: |request|::PackagesUsageReason::InvalidGrantCombination
-                    },
-                false ->
-                    match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
-                        |argv|::ArgumentRead::Ok { length as value_len } -> {
-                            transition value_len <= value_scratch.length {
-                                false -> GrantTakeOutcome::ReadError,
-                                true -> {
-                                    let timeout_valid: bool8 = match is_timeout {
-                                        true -> |policies|::parse_positive_u64(@value_scratch[0u64..value_len]).found,
-                                        false -> true
-                                    };
-                                    match |tokens|::validate_program_modifier(
-                                            grants.has_program_bindings,
-                                            false,
-                                            false,
-                                            is_timeout,
-                                            grants.has_program_timeout,
-                                            timeout_valid
-                                        ) {
-                                        |tokens|::ProgramModifierStatus::Valid -> {
-                                            match is_timeout {
-                                                true -> {
-                                                    grants.has_program_timeout = true;
-                                                },
-                                                false -> {}
-                                            };
-                                            GrantTakeOutcome::Consumed
-                                        },
-                                        _ -> GrantTakeOutcome::Usage {
-                                                reason: |request|::PackagesUsageReason::InvalidGrantCombination
-                                            }
-                                    }
-                                }
-                            }
-                        },
-                        |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
-                        _ -> GrantTakeOutcome::ReadError
-                    }
-            }
-        },
         _ -> GrantTakeOutcome::NotGrant
     }
 }
@@ -170,61 +108,46 @@ machine finalize_packages_audit(
     match state.help {
         true -> |request|::Invocation::PackagesAuditHelp,
         false -> {
-            let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
-                state.grants.has_program_bindings,
-                state.grants.allow_program_launch
-            );
-            let grants_ok: bool8 = match grant_verdict {
-                |policies|::GrantValidation::Valid -> true,
-                _ -> false
-            };
-            match !grants_ok {
-                true -> |request|::Invocation::PackagesAuditUsage {
-                        reason: |request|::PackagesUsageReason::InvalidGrantCombination
+            let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
+            let has_project_args: bool8 = has_grants || state.has_project || has_targets || state.details || state.offline || state.has_build_inputs;
+            let has_locator_args: bool8 = state.has_source_kind || state.has_rev || state.has_locator;
+            match |policies|::validate_audit_flag_combinations(
+                    has_project_args,
+                    has_locator_args,
+                    state.has_source_kind,
+                    state.is_local_kind,
+                    state.has_rev,
+                    state.has_locator
+                ) {
+                |policies|::AuditFlagValidation::ProjectAudit ->
+                    |request|::Invocation::PackagesAuditProject {
+                        has_project: state.has_project,
+                        project_length: state.project_length,
+                        details: state.details,
+                        offline: state.offline
                     },
-                false -> {
-                    let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
-                    let has_project_args: bool8 = has_grants || state.has_project || has_targets || state.details || state.offline || state.has_build_inputs;
-                    let has_locator_args: bool8 = state.has_source_kind || state.has_rev || state.has_locator;
-                    match |policies|::validate_audit_flag_combinations(
-                            has_project_args,
-                            has_locator_args,
-                            state.has_source_kind,
-                            state.is_local_kind,
-                            state.has_rev,
-                            state.has_locator
-                        ) {
-                        |policies|::AuditFlagValidation::ProjectAudit ->
-                            |request|::Invocation::PackagesAuditProject {
-                                has_project: state.has_project,
-                                project_length: state.project_length,
-                                details: state.details,
-                                offline: state.offline
-                            },
-                        |policies|::AuditFlagValidation::LocatorAudit ->
-                            match !state.locator_nonempty {
-                                true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::EmptyLocator },
-                                false ->
-                                    |request|::Invocation::PackagesAuditSource {
-                                        is_git: !state.is_local_kind,
-                                        locator_length: state.locator_length,
-                                        has_rev: state.has_rev
-                                    }
-                            },
-                        |policies|::AuditFlagValidation::MixedLocatorAndProject ->
-                            |request|::Invocation::PackagesAuditUsage {
-                                reason: |request|::PackagesUsageReason::MixedLocatorAndProject
-                            },
-                        |policies|::AuditFlagValidation::MissingSourceKind ->
-                            |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingSourceKind },
-                        |policies|::AuditFlagValidation::RevDisallowedForLocal ->
-                            |request|::Invocation::PackagesAuditUsage {
-                                reason: |request|::PackagesUsageReason::RevDisallowedForLocal
-                            },
-                        |policies|::AuditFlagValidation::MissingLocator ->
-                            |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingLocator }
-                    }
-                }
+                |policies|::AuditFlagValidation::LocatorAudit ->
+                    match !state.locator_nonempty {
+                        true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::EmptyLocator },
+                        false ->
+                            |request|::Invocation::PackagesAuditSource {
+                                is_git: !state.is_local_kind,
+                                locator_length: state.locator_length,
+                                has_rev: state.has_rev
+                            }
+                    },
+                |policies|::AuditFlagValidation::MixedLocatorAndProject ->
+                    |request|::Invocation::PackagesAuditUsage {
+                        reason: |request|::PackagesUsageReason::MixedLocatorAndProject
+                    },
+                |policies|::AuditFlagValidation::MissingSourceKind ->
+                    |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingSourceKind },
+                |policies|::AuditFlagValidation::RevDisallowedForLocal ->
+                    |request|::Invocation::PackagesAuditUsage {
+                        reason: |request|::PackagesUsageReason::RevDisallowedForLocal
+                    },
+                |policies|::AuditFlagValidation::MissingLocator ->
+                    |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::MissingLocator }
             }
         }
     }
@@ -423,12 +346,7 @@ machine parse_packages_audit(
         has_locator: false,
         locator_length: 0u64,
         locator_nonempty: false,
-        grants: GrantParseState {
-            allow_network: false,
-            allow_program_launch: false,
-            has_program_bindings: false,
-            has_program_timeout: false
-        }
+        grants: GrantParseState { allow_network: false, allow_program_launch: false }
     };
     parse_packages_audit_loop(args, output, @mutable scratch[..], @mutable state, names)
 }
@@ -453,44 +371,31 @@ machine finalize_packages_command(
                 |tokens|::PackageCommandKind::Update -> |request|::Invocation::PackagesUpdateHelp
             },
         false -> {
-            let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
-                state.grants.has_program_bindings,
-                state.grants.allow_program_launch
+            let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
+            let combo: |tokens|::PackageArgumentStatus = |tokens|::validate_package_command_combination(
+                state.kind,
+                state.resume,
+                state.discard_review,
+                state.selection.accept_all,
+                has_grants,
+                state.selection.count,
+                state.selection.revision.length > 0,
+                state.selection.alias.length > 0,
+                state.selection.member.length > 0,
+                state.has_build_inputs,
+                has_targets
             );
-            let grants_ok: bool8 = match grant_verdict {
-                |policies|::GrantValidation::Valid -> true,
-                _ -> false
-            };
-            match !grants_ok {
-                true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::InvalidGrantCombination),
-                false -> {
-                    let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
-                    let combo: |tokens|::PackageArgumentStatus = |tokens|::validate_package_command_combination(
-                        state.kind,
-                        state.resume,
-                        state.discard_review,
-                        state.selection.accept_all,
-                        has_grants,
-                        state.selection.count,
-                        state.selection.revision.length > 0,
-                        state.selection.alias.length > 0,
-                        state.selection.member.length > 0,
-                        state.has_build_inputs,
-                        has_targets
-                    );
-                    match combo {
-                        |tokens|::PackageArgumentStatus::Valid ->
-                            |request|::Invocation::PackagesCommandRun {
-                                selection: state.selection,
-                                resume: state.resume,
-                                discard_review: state.discard_review,
-                                has_project: state.has_project,
-                                project_length: state.project_length
-                            },
-                        |tokens|::PackageArgumentStatus::Rejected { issue } ->
-                            package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
-                    }
-                }
+            match combo {
+                |tokens|::PackageArgumentStatus::Valid ->
+                    |request|::Invocation::PackagesCommandRun {
+                        selection: state.selection,
+                        resume: state.resume,
+                        discard_review: state.discard_review,
+                        has_project: state.has_project,
+                        project_length: state.project_length
+                    },
+                |tokens|::PackageArgumentStatus::Rejected { issue } ->
+                    package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
             }
         }
     }
@@ -740,12 +645,7 @@ machine parse_packages_command(
         has_project: false,
         project_length: 0u64,
         has_build_inputs: false,
-        grants: GrantParseState {
-            allow_network: false,
-            allow_program_launch: false,
-            has_program_bindings: false,
-            has_program_timeout: false
-        }
+        grants: GrantParseState { allow_network: false, allow_program_launch: false }
     };
     parse_packages_command_loop(args, output, @mutable scratch[..], @mutable state, names, storage)
 }

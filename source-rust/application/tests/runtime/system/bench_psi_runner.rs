@@ -41,8 +41,8 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     fs::create_dir(&out_dir).unwrap();
 
     let ro_mount = format!("{}::/workloads", workloads.display());
+    let ro_tools = format!("{}::/tools", omega.parent().unwrap().display());
     let rw_mount = format!("{}::/out", out_dir.display());
-    let omega_str = omega.to_str().unwrap();
 
     // 1. `list` prints the frozen suite/v1 roster.
     let list = Command::new(&omega)
@@ -52,19 +52,12 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
             "run",
             "--run-directories-readonly",
             &ro_mount,
+            "--run-directories-readonly",
+            &ro_tools,
             "--run-directories-readwrite",
             &rw_mount,
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega_str,
-            "--run-program-read",
-            "workloads",
-            "--run-program-read",
-            "out/generated",
-            "--run-program-timeout",
-            "120000",
         ])
         .arg(&bench_build)
         .args(["--", "list"])
@@ -97,19 +90,12 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
             "run",
             "--run-directories-readonly",
             &ro_mount,
+            "--run-directories-readonly",
+            &ro_tools,
             "--run-directories-readwrite",
             &rw_mount,
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega_str,
-            "--run-program-read",
-            "workloads",
-            "--run-program-read",
-            "out/generated",
-            "--run-program-timeout",
-            "120000",
         ])
         .arg(&bench_build)
         .args([
@@ -194,13 +180,12 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
             "run",
             "--run-directories-readonly",
             &ro_mount,
+            "--run-directories-readonly",
+            &ro_tools,
             "--run-directories-readwrite",
             &rw_mount,
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega_str,
         ])
         .arg(&bench_build)
         .args(["--", "diff", "/out/synth_base.tsv", "/out/synth_cand.tsv"])
@@ -278,11 +263,10 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
     fs::copy(&built_exe, &copied_bin).unwrap();
 
     let ro_workloads = format!("{}::/workloads", workloads.display());
+    let ro_tools = format!("{}::/tools", omega.parent().unwrap().display());
     let ro_runtime = format!("{}::/tools/bench/runtime", runtime_dir.display());
     let ro_source = format!("{}::/source/subsystems/source", omega_source_dir.display());
     let rw_out = format!("{}::/out", out_dir.display());
-    let omega_str = omega.to_str().unwrap();
-    let bin_str = copied_bin.to_str().unwrap();
 
     // 1. `runtime-list` prints all 5 frozen runtime/v1 kernels.
     let list = Command::new(&omega)
@@ -293,6 +277,8 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
             "--run-directories-readonly",
             &ro_workloads,
             "--run-directories-readonly",
+            &ro_tools,
+            "--run-directories-readonly",
             &ro_runtime,
             "--run-directories-readonly",
             &ro_source,
@@ -300,9 +286,6 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
             &rw_out,
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega_str,
         ])
         .arg(&bench_build)
         .args(["--", "runtime-list"])
@@ -333,6 +316,8 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
             "--run-directories-readonly",
             &ro_workloads,
             "--run-directories-readonly",
+            &ro_tools,
+            "--run-directories-readonly",
             &ro_runtime,
             "--run-directories-readonly",
             &ro_source,
@@ -340,22 +325,6 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
             &rw_out,
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega_str,
-            "--run-program-read",
-            "workloads",
-            "--run-program-read",
-            "tools/bench/runtime",
-            "--run-program-read",
-            "source/subsystems/source",
-            "--run-program-timeout",
-            "120000",
-            "--run-program",
-            "/kernels/call_heavy",
-            bin_str,
-            "--run-program-timeout",
-            "120000",
         ])
         .arg(&bench_build)
         .args([
@@ -418,13 +387,12 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
                 "run",
                 "--run-directories-readonly",
                 &ro_workloads,
+                "--run-directories-readonly",
+                &ro_tools,
                 "--run-directories-readwrite",
                 &rw_out,
                 "--run-allow",
                 "ProgramLaunch",
-                "--run-program",
-                "/tools/omega",
-                omega_str,
             ])
             .arg(&bench_build)
             .args(["--", "runtime-diff", "/out/rt_synth_base.tsv", candidate])
@@ -540,6 +508,8 @@ fn tools_bench_runtime_simd_agrees_between_psi_and_native() {
             "--run-directories-readonly",
             &format!("{}::/workloads", workloads.display()),
             "--run-directories-readonly",
+            &format!("{}::/tools", omega.parent().unwrap().display()),
+            "--run-directories-readonly",
             &format!("{}::/tools/bench/runtime", runtime_dir.display()),
             "--run-directories-readonly",
             &format!("{}::/source/subsystems/source", omega_source_dir.display()),
@@ -547,22 +517,6 @@ fn tools_bench_runtime_simd_agrees_between_psi_and_native() {
             &format!("{}::/out", out_dir.display()),
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega.to_str().unwrap(),
-            "--run-program-read",
-            "workloads",
-            "--run-program-read",
-            "tools/bench/runtime",
-            "--run-program-read",
-            "source/subsystems/source",
-            "--run-program-timeout",
-            "120000",
-            "--run-program",
-            "/kernels/simd",
-            copied_bin.to_str().unwrap(),
-            "--run-program-timeout",
-            "120000",
         ])
         .arg(&bench_build)
         .args([

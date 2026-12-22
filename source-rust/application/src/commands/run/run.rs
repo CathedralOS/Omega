@@ -1,12 +1,12 @@
 // Console adapter for `omega run`.
 //
-// We pin runtime `--run-program` bindings before any Build or guest starts,
-// open saved `.psi` inputs if requested, and branch between batch case runs
-// (`--inputs`/`--input` + `--outputs`) and single execution. For a single run,
-// we prepare/compile inside the worker budget (warming the integer-proof
-// prefix when multiple workers are available) and then interpret on the
-// process main thread so platform GUI hosts such as macOS AppKit run on the
-// OS main thread.
+// We wire runtime `--run-allow ProgramLaunch` delegation before any Build or
+// guest starts, open saved `.psi` inputs if requested, and branch between batch
+// case runs (`--inputs`/`--input` + `--outputs`) and single execution. For a
+// single run, we prepare/compile inside the worker budget (warming the
+// integer-proof prefix when multiple workers are available) and then interpret
+// on the process main thread so platform GUI hosts such as macOS AppKit run on
+// the OS main thread.
 //
 // Exit code mapping keeps CLI/runtime failures disjoint from guest exit codes:
 // - `0`: guest returned `Unit` (or `--outputs` recorded a completed execution).
@@ -29,18 +29,17 @@ use std::io::Write;
 use std::path::PathBuf;
 
 pub(crate) fn run(
-    mut arguments: RunArguments,
+    arguments: RunArguments,
     output: DiagnosticOutput,
     budget: &worker_budget::ExecutionBudget,
 ) -> ! {
-    // Pin runtime `--run-program` executables before any Build or guest starts
-    // so replacing a file on disk cannot alter an already granted binary.
-    let program_launch = std::mem::take(&mut arguments.run_programs)
-        .pin()
-        .unwrap_or_else(|why| {
-            eprintln!("runtime ProgramLaunch grant failed: {why}");
-            std::process::exit(200);
-        });
+    let program_launch = if arguments.run_allow_program_launch {
+        terminal_runtime::TerminalProgramLaunchDelegation::Granted(
+            terminal_runtime::RuntimeProgramLaunchTable::new(),
+        )
+    } else {
+        terminal_runtime::TerminalProgramLaunchDelegation::Unprovided
+    };
     let artifact = if arguments
         .main_path
         .extension()

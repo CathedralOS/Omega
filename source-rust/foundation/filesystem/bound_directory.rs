@@ -57,6 +57,10 @@ impl BoundDirectory {
         })
     }
 
+    pub fn host_root(&self) -> &Path {
+        self.host_root.as_path()
+    }
+
     /// Retain this directory or one of its children without reopening a host pathname.
     pub fn subtree(&self, path: &[u8]) -> io::Result<Self> {
         if path.is_empty() {

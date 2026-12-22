@@ -108,11 +108,11 @@ public machine kernel_prog_path(
     requires idx < KERNEL_COUNT
     terminates? {
     transition idx {
-        0 -> "/kernels/omega_lexer",
-        1 -> "/kernels/numerical",
-        2 -> "/kernels/aggregate_memory",
-        3 -> "/kernels/call_heavy",
-        _ -> "/kernels/simd"
+        0 -> "/out/bins/bench_runtime_omega_lexer",
+        1 -> "/out/bins/bench_runtime_numerical",
+        2 -> "/out/bins/bench_runtime_aggregate_memory",
+        3 -> "/out/bins/bench_runtime_call_heavy",
+        _ -> "/out/bins/bench_runtime_simd"
     }
 }
 
@@ -651,11 +651,11 @@ machine verify_kernel_agreement(
                     "1",
                     "/corpus/compiler_snapshot/build.omg"
                 ];
-                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 180000, @mutable stdout_buf[..], @mutable stderr_buf[..])
             },
             false -> {
                 let args: [@[u8]; 5] = ["run", bpath, "--", "4", seed];
-                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 180000, @mutable stdout_buf[..], @mutable stderr_buf[..])
             }
         }
     }
@@ -704,11 +704,11 @@ machine verify_kernel_agreement(
         transition idx == 0 {
             true -> {
                 let args: [@[u8]; 2] = ["1", "corpus/compiler_snapshot/build.omg"];
-                blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 120000, @mutable stdout_buf[..], @mutable stderr_buf[..])
             },
             false -> {
                 let args: [@[u8]; 2] = ["4", seed];
-                blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
+                blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 120000, @mutable stdout_buf[..], @mutable stderr_buf[..])
             }
         }
     }
@@ -751,11 +751,11 @@ machine launch_kernel_timed(
                 "corpus/compiler_snapshot/flat_ir.omg",
                 "corpus/compiler_snapshot/program.omg"
             ];
-            blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
+            blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 120000, @mutable stdout_buf[..], @mutable stderr_buf[..])
         },
         false -> {
             let args: [@[u8]; 2] = [iters_str, seed];
-            blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
+            blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 120000, @mutable stdout_buf[..], @mutable stderr_buf[..])
         }
     }
 }
@@ -1080,7 +1080,7 @@ machine run_rust_lexer_head_to_head(
 
     transition !started {
         true -> {
-            |console|::Console::write_line("  rust_psi00_lexer: not bound (pass `--run-program /tools/rust_lexer <lexing_lexer_timing>` for head-to-head parity)");
+            |console|::Console::write_line("  rust_psi00_lexer: not present in /out/bins/rust_lexer (skipping head-to-head parity)");
         },
         false ->
             blocks? emit_rust_result(ok, runs, warmup, iters, omega_meas, @mutable k_ns, @mutable w_ns, @mutable c_ns, @mutable rsss, @parsed, text_buf, ks)
@@ -1109,9 +1109,9 @@ machine run_rust_lexer_head_to_head(
                     "corpus/compiler_snapshot/program.omg"
                 ];
                 let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured(
-                    "/tools/rust_lexer",
+                    "/out/bins/rust_lexer",
                     @args[..],
-                    0,
+                    120000,
                     @mutable stdout_buf[..],
                     @mutable stderr_buf[..]
                 );
@@ -1187,9 +1187,9 @@ machine run_rust_lexer_head_to_head(
             "corpus/compiler_snapshot/program.omg"
         ];
         let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured(
-            "/tools/rust_lexer",
+            "/out/bins/rust_lexer",
             @args[..],
-            0,
+            120000,
             @mutable stdout_buf[..],
             @mutable stderr_buf[..]
         );

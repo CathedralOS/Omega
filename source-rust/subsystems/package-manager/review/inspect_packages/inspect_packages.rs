@@ -45,6 +45,7 @@ pub struct PackageInspectionOptions {
     pub details: bool, // include full compiler-owned normalized policy after the readable summary
     pub offline: bool, // restrict Git acquisition to cached exact pins, without selector refresh
     pub build_inputs: Option<package_compilation::BuildSourceCaptureRequest>, // caller-selected immutable root inputs relative to the project source root
+    pub build_directories: platform_custody::directory_mappings::DirectoryMappings, // caller-mapped Build directories
 }
 
 #[derive(Debug)]
@@ -95,11 +96,21 @@ impl PackageInspectionTransaction {
             .transpose()?;
         let targets = select_targets(self.options.targets.clone(), accepted.as_ref())?;
         let storage = CommandStorage::open(storage, self.project_root()).map_err(failure);
-        let build_snapshot = self
-            .options
-            .build_inputs
-            .clone()
-            .map(|inputs| BuildSnapshotRequest::scoped(Vec::new(), inputs));
+        let build_directories = self.options.build_directories.clone();
+        let build_snapshot = match (
+            self.options.build_inputs.clone(),
+            !build_directories.is_empty(),
+        ) {
+            (Some(inputs), true) => Some(
+                BuildSnapshotRequest::scoped(Vec::new(), inputs)
+                    .with_directories(build_directories),
+            ),
+            (Some(inputs), false) => Some(BuildSnapshotRequest::scoped(Vec::new(), inputs)),
+            (None, true) => Some(
+                BuildSnapshotRequest::for_activation(false).with_directories(build_directories),
+            ),
+            (None, false) => None,
+        };
         Ok(PreparedPackageInspection {
             identity: Arc::new(InspectionIdentity),
             transaction: self,

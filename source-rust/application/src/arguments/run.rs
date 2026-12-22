@@ -3,7 +3,7 @@
 pub(crate) struct RunArguments {
     pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings, // Mapped only into root Build evaluation; refused for saved `.psi`.
     pub(crate) run_directories: platform_custody::directory_mappings::DirectoryMappings, // Mapped into runtime Product execution; empty falls back to cwd at `/`.
-    pub(crate) run_programs: super::build_grants::RunProgramLaunchConfig, // Runtime-only `ProgramLaunch` bindings, never exposed to `build.omg`.
+    pub(crate) run_allow_program_launch: bool, // Runtime-only `ProgramLaunch` ceiling, never exposed to `build.omg`.
     pub(crate) profile_name: Option<String>,
     pub(crate) build_arguments: Vec<String>, // Forwarded to root Build between `--build-args` and `--`.
     pub(crate) guest_arguments: Vec<String>, // Forwarded verbatim to the guest program after `--`.
@@ -22,7 +22,7 @@ pub(crate) struct RunArguments {
 
 macro_rules! run_help {
     (synopsis) => {
-        "omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]"
+        "omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]"
     };
     (host_packages) => {
         "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
@@ -40,7 +40,7 @@ pub(super) const USAGE: &str = concat!(
     run_help!(work_budget),
     "\n",
     run_help!(host_packages),
-    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch and --run-program* grant program launch exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.",
+    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch grants program launch from mapped Product directories exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.",
 );
 
 pub(super) fn parse_arguments(
@@ -49,7 +49,7 @@ pub(super) fn parse_arguments(
     let mut build_inputs = Vec::new();
     let mut build_directories = Default::default();
     let mut run_directories = Default::default();
-    let mut run_programs = super::build_grants::ProgramGrantArguments::default();
+    let mut run_programs = super::build_grants::RunProgramGrantArguments::default();
     let mut profile_name = None;
     let mut build_arguments = None;
     let mut guest_arguments = Vec::new();
@@ -79,7 +79,7 @@ pub(super) fn parse_arguments(
             guest_arguments = arguments.take_section("guest", "--", false)?;
             break;
         }
-        if run_programs.take_run(&argument, arguments)? {
+        if run_programs.take(&argument, arguments)? {
             continue;
         }
         match argument.to_str() {
@@ -155,7 +155,7 @@ pub(super) fn parse_arguments(
     if cases && outputs.is_none() {
         return Err("--inputs or --input is used together with --outputs".into());
     }
-    let run_programs = run_programs.finish_run()?;
+    let run_allow_program_launch = run_programs.finish();
     let main_path = main_path.ok_or_else(|| "missing root Omega source path".to_owned())?;
     let build_inputs = if build_inputs.is_empty() {
         None
@@ -197,7 +197,7 @@ pub(super) fn parse_arguments(
         build_inputs,
         build_directories,
         run_directories,
-        run_programs,
+        run_allow_program_launch,
         profile_name,
         build_arguments: build_arguments.unwrap_or_default(),
         guest_arguments,
@@ -412,14 +412,10 @@ mod tests {
     }
 
     #[test]
-    fn runtime_program_launch_flags_validate_paths_limits_and_ceiling() {
+    fn runtime_program_launch_flags_accept_ceiling_and_reject_removed_micro_flags() {
         for (flags, diagnostic) in [
             (
-                &["--run-program", "/tools/probe", "./probe", "main.omg"][..],
-                "--run-allow ProgramLaunch",
-            ),
-            (
-                &["--run-allow", "Network", "main.omg"],
+                &["--run-allow", "Network", "main.omg"][..],
                 "unsupported runtime Product service",
             ),
             (
@@ -433,26 +429,8 @@ mod tests {
                 "duplicate",
             ),
             (
-                &[
-                    "--run-allow",
-                    "ProgramLaunch",
-                    "--run-program",
-                    "probe",
-                    "./probe",
-                    "main.omg",
-                ],
-                "normalized absolute path",
-            ),
-            (
-                &[
-                    "--run-allow",
-                    "ProgramLaunch",
-                    "--run-program",
-                    "/tools/../probe",
-                    "./probe",
-                    "main.omg",
-                ],
-                "normalized absolute path",
+                &["--run-program", "/tools/probe", "./probe", "main.omg"],
+                "unrecognized option",
             ),
             (
                 &[
@@ -460,13 +438,10 @@ mod tests {
                     "ProgramLaunch",
                     "--run-program",
                     "/tools/probe",
-                    "./a",
-                    "--run-program",
-                    "/tools/probe",
-                    "./b",
+                    "./probe",
                     "main.omg",
                 ],
-                "duplicate program grant",
+                "unrecognized option",
             ),
             (
                 &[
@@ -476,35 +451,37 @@ mod tests {
                     "in.txt",
                     "main.omg",
                 ],
-                "must follow",
+                "unrecognized option",
             ),
             (
                 &[
                     "--run-allow",
                     "ProgramLaunch",
-                    "--run-program",
-                    "/tools/probe",
-                    "./probe",
-                    "--run-program-timeout",
-                    "0",
+                    "--run-program-write",
+                    "out.txt",
                     "main.omg",
                 ],
-                "positive millisecond",
+                "unrecognized option",
             ),
             (
                 &[
                     "--run-allow",
                     "ProgramLaunch",
-                    "--run-program",
-                    "/tools/probe",
-                    "./probe",
                     "--run-program-timeout",
-                    "50",
-                    "--run-program-timeout",
-                    "100",
+                    "5000",
                     "main.omg",
                 ],
-                "duplicate timeout",
+                "unrecognized option",
+            ),
+            (
+                &[
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program-artifact-store",
+                    "/tmp/store",
+                    "main.omg",
+                ],
+                "unrecognized option",
             ),
         ] {
             let error = parse(flags).err().expect("invalid flags must reject");
@@ -517,15 +494,6 @@ mod tests {
         let parsed = parse(&[
             "--run-allow",
             "ProgramLaunch",
-            "--run-program",
-            "/tools/probe",
-            "./probe.exe",
-            "--run-program-read",
-            "in.txt",
-            "--run-program-write",
-            "out.txt",
-            "--run-program-timeout",
-            "5000",
             "main.omg",
             "--",
             "run",
@@ -535,38 +503,14 @@ mod tests {
             "-h",
         ])
         .unwrap();
-        assert!(parsed.run_programs.allow);
-        assert_eq!(parsed.run_programs.bindings.len(), 1);
-        assert_eq!(parsed.run_programs.bindings[0].logical_path, "/tools/probe");
-        assert_eq!(
-            parsed.run_programs.bindings[0].read.to_vecs(),
-            [b"in.txt".to_vec()]
-        );
-        assert_eq!(
-            parsed.run_programs.bindings[0].write.to_vecs(),
-            [b"out.txt".to_vec()]
-        );
-        assert_eq!(
-            parsed.run_programs.bindings[0].timeout,
-            Some(std::time::Duration::from_millis(5000))
-        );
+        assert!(parsed.run_allow_program_launch);
         assert_eq!(
             parsed.guest_arguments,
             vec!["run", "--only", "fib", "--verbose", "-h"]
         );
 
-        let saved = parse(&[
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/probe",
-            "./probe.exe",
-            "app.psi",
-            "--",
-            "diff",
-        ])
-        .unwrap();
-        assert!(saved.run_programs.allow);
+        let saved = parse(&["--run-allow", "ProgramLaunch", "app.psi", "--", "diff"]).unwrap();
+        assert!(saved.run_allow_program_launch);
         assert_eq!(saved.guest_arguments, vec!["diff"]);
     }
 }

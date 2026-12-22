@@ -636,16 +636,9 @@ fn execute_targets<Observer: BuildObserver>(
         request.build_arguments.clone(),
     );
     let root = request.root_path.clone();
-    let mut programs = request.programs.clone();
-    programs.pin_bindings().map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
-        ]
-    })?;
     let root_inputs = package_manager::project::RootBuildInputs {
         snapshot,
-        programs,
+        programs: request.programs.clone(),
         network: request.network,
         ..Default::default()
     };
