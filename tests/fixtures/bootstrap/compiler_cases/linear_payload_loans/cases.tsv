@@ -19,3 +19,11 @@ overrun	refuse	2	0	used: [
 overlap	refuse	1
 word-carrier	refuse	2
 word-authority	refuse	2
+applied-scatter	exit	42
+applied-reverse	exit	42
+applied-overrun	refuse	2	0	used: [
+applied-private	refuse	2	1	mapping: Grant
+applied-copy	refuse	2	0	value: |limits|::Outcome
+applied-short	refuse	2	1	mapping: Grant
+applied-recursive	refuse	2	1	public data Outcome
+applied-owner	refuse	2	0	mapping: Grant
