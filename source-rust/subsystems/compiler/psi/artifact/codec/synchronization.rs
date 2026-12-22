@@ -611,13 +611,12 @@ impl HardwareInventory {
         review_rows(
             module,
             root,
-            move |row| match row {
-                SynchronizationRow::BoundaryCall(id) => {
+            move |row| {
+                if let SynchronizationRow::BoundaryCall(id) = row {
                     local_provider_choice(module, id, admission, interrupts)
                         || (admission != Admission::Native && open_service_contract(module, id))
                         || (module.activation_operation(id).is_some() && *portable)
-                }
-                _ => {
+                } else {
                     reviewed_for_publication(row)
                         || (matches!(row, SynchronizationRow::Other(121 | 122)) && *portable)
                         || (row == SynchronizationRow::Other(121) && *dormant_crossings)
@@ -648,9 +647,12 @@ fn first_unreviewed_with(
     let review = review_rows(
         module,
         root,
-        move |row| match row {
-            SynchronizationRow::BoundaryCall(id) => pending_provider(id),
-            _ => admit_row(row),
+        move |row| {
+            if let SynchronizationRow::BoundaryCall(id) = row {
+                pending_provider(id)
+            } else {
+                admit_row(row)
+            }
         },
         interrupts,
         callbacks,
