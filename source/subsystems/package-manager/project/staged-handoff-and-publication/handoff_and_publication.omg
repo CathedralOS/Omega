@@ -26,8 +26,7 @@ public const OP_UNSCOPED_FS: u8 = 5;
 
 // BuildNetworkInvocation tags
 public const NET_DENIED: u8 = 0;
-public const NET_GRANTED_ANY: u8 = 1;
-public const NET_GRANTED_PEER: u8 = 2;
+public const NET_GRANTED: u8 = 1;
 
 // Common OK
 public const STATUS_OK: u8 = 0;
@@ -225,18 +224,16 @@ public machine remember_settled(
 
 public data StagedGrants [copy] {
     network_kind: u8;
-    network_peer_id: u64;
     program_launch: bool8;
 }
 
 public machine staged_grants_admits(
     grants: StagedGrants,
-    op_kind: u8,
-    peer_id: u64
+    op_kind: u8
 ) -> bool8 {
     transition op_kind == OP_SEND_DATAGRAM || op_kind == OP_RECV_DATAGRAM {
         true -> {
-            grants.network_kind == NET_GRANTED_PEER && grants.network_peer_id == peer_id
+            grants.network_kind == NET_GRANTED
         },
         false -> {
             match op_kind == OP_PROGRAM_LAUNCH {

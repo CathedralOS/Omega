@@ -1,9 +1,7 @@
 // Admits Build's interpreted providers, host boundary bindings, network/diagnostic/filesystem grants, and runtime supplies before entry.
 
 use diagnostics::Diagnostic;
-use package_compilation::build_execution::{
-    BuildNetworkInvocation, BuildNetworkPeer, DatagramAccess,
-};
+use package_compilation::build_execution::{BuildNetworkInvocation, DatagramAccess};
 use source_compiler::publication::TerminalBuildRequestOperation as Action;
 
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -17,7 +15,6 @@ pub(crate) struct BuildProviderScope {
 pub(crate) struct AdmittedDatagram {
     pub(crate) access: DatagramAccess,
     pub(crate) boundary: semantic_vocabulary::BoundaryMachineId,
-    pub(crate) peer: BuildNetworkPeer,
     pub(crate) call_path: String,
 }
 
@@ -78,25 +75,15 @@ impl AdmittedDatagram {
             application_identity::type_identity::callable_display_path(identity).into_owned(),
         );
         let path = path.join(" -> ");
-        let peer = match network {
-            BuildNetworkInvocation::Granted { peer: Some(peer) } => *peer,
-            BuildNetworkInvocation::Granted { peer: None } => {
-                return Err(failure(format!(
-                    "Build `{}` requires Network before entry; no fixed UDP peer was supplied; call path: {path}",
-                    root_path.display()
-                )));
-            }
-            BuildNetworkInvocation::Offline => {
-                return Err(failure(format!(
-                    "Build `{}` requires Network before entry; this Build occurrence has no Network grant; call path: {path}",
-                    root_path.display()
-                )));
-            }
-        };
+        if !network.is_granted() {
+            return Err(failure(format!(
+                "Build `{}` requires Network before entry; this Build occurrence has no Network grant; call path: {path}",
+                root_path.display()
+            )));
+        }
         Ok(Self {
             access,
             boundary,
-            peer,
             call_path: path,
         })
     }

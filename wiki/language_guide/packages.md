@@ -179,12 +179,12 @@ machine register_firmware<Backing, const Files: Filesystem<Backing>>(
 
   See [child Build filesystems](../spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build).
 
-- **Networking.** Dependencies are offline by default. Grant a specific peer
-  and datagram limit at the CLI, then opt only the needed dependency in with
-  `Networking::Inherit`:
+- **Networking.** Dependencies are offline by default. Grant live networking
+  to the root Build with `--allow Network`, then opt only the needed dependency
+  in with `Networking::Inherit`:
 
 ```sh
-omega build --allow Network --network-peer 127.0.0.1:9000 --network-max-datagram 64 release/build.omg
+omega build --allow Network release/build.omg
 ```
 
 ```omega

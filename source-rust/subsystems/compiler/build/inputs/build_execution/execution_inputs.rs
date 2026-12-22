@@ -13,20 +13,17 @@ pub struct BuildExecutionContract {
     pub snapshot: Option<BuildSnapshotRequest>,
 }
 
-/// Host-provided network authority for a single Build occurrence. A ceiling can
-/// be present before the host installs a live provider.
+/// Host-provided coarse network authority for a single Build occurrence.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BuildNetworkInvocation {
     #[default]
     Offline,
-    Granted {
-        peer: Option<super::BuildNetworkPeer>,
-    },
+    Granted,
 }
 
 impl BuildNetworkInvocation {
     pub fn is_granted(&self) -> bool {
-        matches!(self, Self::Granted { .. })
+        matches!(self, Self::Granted)
     }
 }
 

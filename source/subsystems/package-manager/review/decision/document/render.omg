@@ -151,10 +151,6 @@ public data ReviewBuildRequest [copy] {
     operation_kind: u8;
     has_call_path: bool8;
     call_path: TextSpan;
-    has_datagram_peer: bool8;
-    peer_address: TextSpan;
-    peer_max_datagram_bytes: u16;
-    peer_is_loopback: bool8;
     program_logical_path: TextSpan;
     program_image_sha256: [u8; 32];
     program_timeout_ms: u64;
@@ -1220,22 +1216,12 @@ machine emit_build_request_block(
         false -> {}
     };
 
-    match req.has_datagram_peer {
+    match req.operation_kind == BUILD_OP_SEND_DATAGRAM || req.operation_kind == BUILD_OP_RECEIVE_DATAGRAM_REPLY {
         true -> {
-            emit_bytes(emitter, out_buf, "network-peer ");
-            emit_span(emitter, out_buf, pool, req.peer_address);
-            emit_bytes(emitter, out_buf, " max-datagram-bytes ");
-            emit_u64(emitter, out_buf, req.peer_max_datagram_bytes as u64);
-            emit_newline(emitter, out_buf, verifier, actual_text);
             emit_bytes(emitter, out_buf, "physical-authority HostNetworkStack");
             emit_newline(emitter, out_buf, verifier, actual_text);
-            match !req.peer_is_loopback {
-                true -> {
-                    emit_bytes(emitter, out_buf, "physical-authority OffMachineNetworkTransmit");
-                    emit_newline(emitter, out_buf, verifier, actual_text);
-                },
-                false -> {}
-            };
+            emit_bytes(emitter, out_buf, "physical-authority OffMachineNetworkTransmit");
+            emit_newline(emitter, out_buf, verifier, actual_text);
         },
         false -> {}
     };

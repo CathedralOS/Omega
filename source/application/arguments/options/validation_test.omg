@@ -261,19 +261,13 @@ public machine test_flag_combination_validators()
         }
     };
 
-    match |cap|::validate_program_network_grants(false, false, false, false, true) {
-        |cap|::GrantValidation::MaxDatagramRequiresPeer -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |cap|::validate_program_network_grants(true, false, false, false, false) {
+    match |cap|::validate_program_network_grants(true, false) {
         |cap|::GrantValidation::BindingsRequireAllowProgramLaunch -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_program_network_grants(true, true, true, true, true) {
+    match |cap|::validate_program_network_grants(true, true) {
         |cap|::GrantValidation::Valid -> {},
         _ -> {
             crash Trap;

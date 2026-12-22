@@ -492,9 +492,8 @@ impl package_compilation::build_execution::RestrictedBuildGrants for StagedGrant
             BuildNetworkInvocation, RestrictedBuildOperation,
         };
         Ok(match request.operation() {
-            RestrictedBuildOperation::SendDatagram { peer }
-            | RestrictedBuildOperation::ReceiveDatagram { peer } => {
-                self.network == (BuildNetworkInvocation::Granted { peer: Some(*peer) })
+            RestrictedBuildOperation::SendDatagram | RestrictedBuildOperation::ReceiveDatagram => {
+                self.network == BuildNetworkInvocation::Granted
             }
             RestrictedBuildOperation::ProgramLaunch(_) => self.program_launch,
             // Explicit directory mappings already have per-path custody in the

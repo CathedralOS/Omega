@@ -23,8 +23,6 @@ public const ADMIT_ERR_INVALID_PRODUCT_DIR: u8 = 3u8;
 
 public data BuildNetworkState [copy] {
     kind: u8;
-    has_peer: bool8;
-    peer_id: u64;
 }
 
 public data BuildSnapshotState [copy] {

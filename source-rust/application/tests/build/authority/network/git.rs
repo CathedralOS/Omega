@@ -6,7 +6,8 @@ use std::{fs, process::Command};
 fn a_downloaded_build_names_its_registration_and_waits_for_consent() {
     const LOCATOR: &str = "ssh://git@board-fixture.invalid/board.git";
     let mut fixture = Fixture::new();
-    fixture.package("repository", &sender("board"));
+    let peer = fixture.peer_address();
+    fixture.package("repository", &sender(&peer, "board"));
     let repository = fixture.packages.path().join("repository");
     let git = |args: &[&str]| {
         let output = Command::new("git")
@@ -55,8 +56,7 @@ fn a_downloaded_build_names_its_registration_and_waits_for_consent() {
         )
     };
     fixture.package("root", &root(""));
-    let peer = Some(fixture.peer.local_addr().unwrap());
-    let denied = fixture.cli(&["packages", "update"], true, peer);
+    let denied = fixture.cli(&["packages", "update"], true);
     let message = report(&denied);
     assert_eq!(denied.status.code(), Some(1), "{message}");
     assert!(
@@ -70,7 +70,7 @@ fn a_downloaded_build_names_its_registration_and_waits_for_consent() {
     assert!(!fixture.root().join("omega.lock").exists());
 
     fixture.package("root", &root(", Networking::Inherit"));
-    let pending = fixture.cli(&["packages", "update"], true, peer);
+    let pending = fixture.cli(&["packages", "update"], true);
     assert_eq!(pending.status.code(), Some(3), "{}", report(&pending));
     let review = fs::read_to_string(fixture.build_review()).unwrap();
     assert!(

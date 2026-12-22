@@ -1,9 +1,11 @@
 use authority/network_authority.omg as authority;
 
-// The invocation supplies the peer. A true result means the local transport
-// accepted the entire datagram. It does not acknowledge receipt by the peer.
+// A true result means the local transport accepted the entire datagram to
+// `peer` (numeric socket address with nonzero port). It does not acknowledge
+// receipt by the peer.
 public boundary trait Datagram {
     machine send(
+        peer: @[u8],
         bytes: @[u8]
     ) -> bool8
         reaches |authority|::NetworkSend

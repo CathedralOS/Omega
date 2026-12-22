@@ -627,8 +627,6 @@ machine build_usage_error(
         |compile|::BuildRefusal::MissingGrantValue -> |err|::ErrorConsole::write_line("Build grant option requires a value"),
         |compile|::BuildRefusal::InvalidGrantService -> |err|::ErrorConsole::write_line("--allow requires Network or ProgramLaunch"),
         |compile|::BuildRefusal::InvalidGrantCombination -> |err|::ErrorConsole::write_line("invalid Build grant option combination"),
-        |compile|::BuildRefusal::InvalidNetworkMaxDatagram ->
-            |err|::ErrorConsole::write_line("--network-max-datagram requires a byte count from 0 through 65507"),
         |compile|::BuildRefusal::InvalidProgramTimeout -> |err|::ErrorConsole::write_line("--program-timeout requires a positive millisecond count"),
         |compile|::BuildRefusal::MissingAssumptionPath -> |err|::ErrorConsole::write_line("installation assumption option requires a review record path"),
         |compile|::BuildRefusal::AssumptionsWithCheckOnly -> |err|::ErrorConsole::write_line("installation assumptions apply only to native compilation")

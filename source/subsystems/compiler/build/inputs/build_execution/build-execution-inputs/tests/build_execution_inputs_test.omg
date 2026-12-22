@@ -45,8 +45,8 @@ public machine test_execution_defaults_snapshot_dir_and_admission()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap {
     // 1. Network state & whole-subject-first check.
-    let net_off: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_OFFLINE, has_peer: false, peer_id: 0u64 };
-    let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED, has_peer: true, peer_id: 7u64 };
+    let net_off: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_OFFLINE };
+    let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED };
     require_true(!|es|::network_is_granted(net_off));
     require_true(|es|::network_is_granted(net_on));
 
@@ -1188,8 +1188,8 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
     require_true(|bei_ep|::bei_local_sources_begin("build.omg", @mutable imps));
 
     // 2. execution_and_snapshot + restricted_requests
-    let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED, has_peer: false, peer_id: 0u64 };
-    let net_off: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_OFFLINE, has_peer: false, peer_id: 0u64 };
+    let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED };
+    let net_off: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_OFFLINE };
     require_true(|bei_ep|::bei_network_is_granted(net_on));
     require_true(!|bei_ep|::bei_network_is_granted(net_off));
     let gr_row: |rr|::FilesystemGrantRootRow = |rr|::FilesystemGrantRootRow {

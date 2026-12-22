@@ -11,8 +11,6 @@ use {cli_options}/subcommands.omg as tokens;
 data GrantParseState {
     allow_network: bool8;
     allow_program_launch: bool8;
-    has_peer: bool8;
-    has_max_datagram: bool8;
     has_program_bindings: bool8;
     has_program_timeout: bool8;
 }
@@ -101,24 +99,6 @@ machine take_root_build_grant(
                 |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
                 _ -> GrantTakeOutcome::ReadError
             },
-        |tokens|::bytes_equal(token, "--network-peer") ->
-            match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
-                |argv|::ArgumentRead::Ok { length as _ } -> {
-                    grants.has_peer = true;
-                    GrantTakeOutcome::Consumed
-                },
-                |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
-                _ -> GrantTakeOutcome::ReadError
-            },
-        |tokens|::bytes_equal(token, "--network-max-datagram") ->
-            match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
-                |argv|::ArgumentRead::Ok { length as _ } -> {
-                    grants.has_max_datagram = true;
-                    GrantTakeOutcome::Consumed
-                },
-                |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: |request|::PackagesUsageReason::MissingValue },
-                _ -> GrantTakeOutcome::ReadError
-            },
         |tokens|::bytes_equal(token, "--program") ->
             match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
                 |argv|::ArgumentRead::Ok { length as _ } ->
@@ -192,10 +172,7 @@ machine finalize_packages_audit(
         false -> {
             let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
                 state.grants.has_program_bindings,
-                state.grants.allow_program_launch,
-                state.grants.has_peer,
-                state.grants.allow_network,
-                state.grants.has_max_datagram
+                state.grants.allow_program_launch
             );
             let grants_ok: bool8 = match grant_verdict {
                 |policies|::GrantValidation::Valid -> true,
@@ -449,8 +426,6 @@ machine parse_packages_audit(
         grants: GrantParseState {
             allow_network: false,
             allow_program_launch: false,
-            has_peer: false,
-            has_max_datagram: false,
             has_program_bindings: false,
             has_program_timeout: false
         }
@@ -480,10 +455,7 @@ machine finalize_packages_command(
         false -> {
             let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
                 state.grants.has_program_bindings,
-                state.grants.allow_program_launch,
-                state.grants.has_peer,
-                state.grants.allow_network,
-                state.grants.has_max_datagram
+                state.grants.allow_program_launch
             );
             let grants_ok: bool8 = match grant_verdict {
                 |policies|::GrantValidation::Valid -> true,
@@ -771,8 +743,6 @@ machine parse_packages_command(
         grants: GrantParseState {
             allow_network: false,
             allow_program_launch: false,
-            has_peer: false,
-            has_max_datagram: false,
             has_program_bindings: false,
             has_program_timeout: false
         }

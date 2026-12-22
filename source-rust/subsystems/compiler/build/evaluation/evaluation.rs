@@ -426,7 +426,6 @@ pub(crate) fn prepare_build_evaluation(
     for call in &providers.network {
         restricted_build_requests.push(RestrictedBuildRequest::for_udp(
             call.access,
-            call.peer,
             call.call_path.clone(),
             bounds.clone(),
             execution_profile,

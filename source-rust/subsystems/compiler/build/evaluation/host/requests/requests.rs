@@ -706,12 +706,18 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             ));
         }
         if call.action == Operation::SendDatagram {
-            let ([], [_], [Some(bytes)], terminal_psi::BoundaryMachineResult::Scalar(result)) = (
+            let (
+                [],
+                [_, _],
+                [Some(peer_bytes), Some(bytes)],
+                terminal_psi::BoundaryMachineResult::Scalar(result),
+            ) = (
                 arguments.as_slice(),
                 structural_arguments.as_slice(),
                 byte_sequence_arguments.as_slice(),
                 result,
-            ) else {
+            )
+            else {
                 return Err(refuse(
                     "internal compiler error: network send does not match its expected signature",
                 ));
@@ -719,13 +725,13 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             if result.scalar_type != semantic_vocabulary::ScalarType::Boolean {
                 return Err(refuse("network send must return a boolean"));
             }
-            let peer = self
+            let datagrams = self
                 .host
                 .datagrams
                 .as_ref()
-                .ok_or_else(|| refuse("Build send has no allowed network peer"))?;
+                .ok_or_else(|| refuse("Build send has no allowed network grant"))?;
             return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Boolean(
-                peer.send(bytes)?,
+                datagrams.send(peer_bytes, bytes)?,
             )));
         }
         if call.action == Operation::SandboxWrite {

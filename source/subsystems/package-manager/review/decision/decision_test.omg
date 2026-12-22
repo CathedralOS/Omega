@@ -838,10 +838,6 @@ public machine test_render_build_lineage_and_build_request(
         operation_kind: |dr|::BUILD_OP_PROGRAM_LAUNCH,
         has_call_path: true,
         call_path: sp_call,
-        has_datagram_peer: false,
-        peer_address: |dr|::TextSpan { offset: 0u64, length: 0u64 },
-        peer_max_datagram_bytes: 0u16,
-        peer_is_loopback: true,
         program_logical_path: sp_prog,
         program_image_sha256: make_digest(0x11u8),
         program_timeout_ms: 5000u64,
@@ -885,15 +881,11 @@ public machine test_render_build_lineage_and_build_request(
         false -> require_true(false)
     };
 
-    // 3. render_build_request: SendDatagram (non-loopback) emits both physical-authority classes.
+    // 3. render_build_request: SendDatagram emits both physical-authority classes without a CLI peer line.
     let net_req: |dr|::ReviewBuildRequest = |dr|::ReviewBuildRequest {
         operation_kind: |dr|::BUILD_OP_SEND_DATAGRAM,
         has_call_path: false,
         call_path: |dr|::TextSpan { offset: 0u64, length: 0u64 },
-        has_datagram_peer: true,
-        peer_address: sp_peer,
-        peer_max_datagram_bytes: 1200u16,
-        peer_is_loopback: false,
         program_logical_path: |dr|::TextSpan { offset: 0u64, length: 0u64 },
         program_image_sha256: make_digest(0u8),
         program_timeout_ms: 0u64,
@@ -932,7 +924,7 @@ public machine test_render_build_lineage_and_build_request(
         true ->
             require_true(test_bytes_eq(
                 @out_buf[0u64..net_res.written_bytes],
-                "build-request send-datagram\nnetwork-peer 203.0.113.10:9000 max-datagram-bytes 1200\nphysical-authority HostNetworkStack\nphysical-authority OffMachineNetworkTransmit\nbounds filesystem-sponsor none\nbounds evaluation-sponsor none\nartifact-only false\nbuild-profile none\ntarget linux_x86_64\nend-build-request\n"
+                "build-request send-datagram\nphysical-authority HostNetworkStack\nphysical-authority OffMachineNetworkTransmit\nbounds filesystem-sponsor none\nbounds evaluation-sponsor none\nartifact-only false\nbuild-profile none\ntarget linux_x86_64\nend-build-request\n"
             )),
         false -> require_true(false)
     };
