@@ -171,7 +171,7 @@ machine pool_eq(
 public machine product_target_from_code(
     code: u64
 ) -> u8 {
-    match code < 17u64 {
+    match code < (TARGET_COUNT as u64) {
         true -> code as u8,
         _ -> TARGET_NONE
     }
@@ -228,7 +228,7 @@ public machine product_target_write_canonical_name(
 ) -> |cb|::WriteResult
     requires pos <= out.length {
     let target_index: u64 = target as u64;
-    match target_index < 17u64 {
+    match target_index < (TARGET_COUNT as u64) {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
         true -> write_slice(target_index, out, pos)
     }
@@ -238,7 +238,7 @@ public machine product_target_write_canonical_name(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires target_index < 17u64 && pos <= out.length {
+        requires target_index < (TARGET_COUNT as u64) && pos <= out.length {
         let start: u64 = TARGET_NAME_START[target_index];
         let len: u64 = TARGET_NAME_LEN[target_index];
         |cb|::write_bytes(out, pos, @TARGET_NAME_POOL[start..(start + len)])
@@ -252,7 +252,7 @@ public machine product_target_write_source_case(
 ) -> |cb|::WriteResult
     requires pos <= out.length {
     let target_index: u64 = target as u64;
-    match target_index < 17u64 {
+    match target_index < (TARGET_COUNT as u64) {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
         true -> write_slice(target_index, out, pos)
     }
@@ -262,7 +262,7 @@ public machine product_target_write_source_case(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires target_index < 17u64 && pos <= out.length {
+        requires target_index < (TARGET_COUNT as u64) && pos <= out.length {
         let start: u64 = TARGET_CASE_START[target_index];
         let len: u64 = TARGET_CASE_LEN[target_index];
         |cb|::write_bytes(out, pos, @TARGET_CASE_POOL[start..(start + len)])
@@ -329,6 +329,8 @@ public machine profile_target_name(
         14u8 -> "wasm64_wasi",
         15u8 -> "wasm64_freestanding",
         16u8 -> "linux_riscv64",
+        17u8 -> "ios_arm64",
+        18u8 -> "ios_arm64_simulator",
         _ -> ""
     }
 }
