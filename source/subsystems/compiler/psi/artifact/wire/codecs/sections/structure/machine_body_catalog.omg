@@ -1,4 +1,5 @@
 use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {wire}/record_views.omg as views;
 // Streaming wire decoder for TerminalMachine header and control-flow blocks
@@ -3519,11 +3520,7 @@ machine decode_terminator_crash(
                 cause_tag.status != |codec|::CODEC_OK -> cause_tag.status,
                 cause_tag.value != 1u8 && cause_tag.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
-                    let guard_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
-                    let guard_status: u8 = match guard_count.status == |codec|::CODEC_OK {
-                        true -> skip_proposition_rows(reader, bytes, guard_count.value),
-                        false -> guard_count.status
-                    };
+                    let guard_status: u8 = |tables|::read_list(reader, bytes, |tables|::ListKind::Clauses).status;
                     match guard_status == |codec|::CODEC_OK {
                         true -> skip_counted_ids(reader, bytes),
                         false -> guard_status
@@ -4985,24 +4982,6 @@ machine skip_math_signature_rows(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-machine skip_proposition_rows(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_propositions: u64
-) -> u8
-    terminates by remaining_propositions {
-    match remaining_propositions == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let prop_status: u8 = |propositions|::read(reader, bytes).status;
-            match prop_status != |codec|::CODEC_OK {
-                true -> prop_status,
-                false -> skip_proposition_rows(reader, bytes, remaining_propositions - 1u64)
             }
         }
     }

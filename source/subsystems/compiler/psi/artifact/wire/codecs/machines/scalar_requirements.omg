@@ -1,4 +1,5 @@
 use codecs/machines/edge_predicates.omg as guarantees;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/layout/place_set.omg as sets;
 // Decode a machine's ordered predicates once. Caller substitution operates
 // on typed operands and never has to reopen a wire span.
@@ -608,7 +609,7 @@ public machine read(
     pos: @mutable |cursor|::Cursor
 ) -> Comparison {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
+    let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
     pos.offset = reader.offset;
     comparison(bytes, locals, formals, row)
 }
@@ -732,7 +733,7 @@ machine read_predicate(
     pos: @mutable |cursor|::Cursor
 ) -> Comparison {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
+    let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
     pos.offset = reader.offset;
     transition {
         row.tag != |proposition|::CASE_MEMBERSHIP -> comparison(bytes, locals, formals, row),

@@ -1,10 +1,197 @@
-// Canonical clause order uses checking-identity bytes, including the
-// little-endian row count. It is separate from semantic crash guard order.
+// Read one postorder proposition table or a counted list of tables.
 use wire.omg as w;
 use declarations/structural_fields.omg as field;
 use error.omg as err;
 use terms/terms_table_and_fields.omg as table;
 use terms/proposition_table.omg as prop;
+
+// A framed proof claim can be inspected before verification. Published
+// predicates additionally require canonical operand and clause order.
+public data Mode [copy] {
+    case Framed;
+    case Canonical;
+}
+
+// Structural clauses have position-based identities. Only contract sets
+// require increasing checking-identity keys between adjacent tables.
+public data ListKind [copy] {
+    case Claims;
+    case Clauses;
+    case Set;
+}
+
+public machine read_list(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    kind: ListKind
+) -> |w|::ReadU64Result {
+    // Bound by the count field alone so an empty table reaches the root check.
+    let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
+    transition count.status == |err|::CODEC_OK {
+        false -> count,
+        true -> {
+            let mode: Mode = match kind {
+                ListKind::Claims -> Mode::Framed,
+                _ -> Mode::Canonical
+            };
+            let sorted: bool8 = match kind {
+                ListKind::Set -> true,
+                _ -> false
+            };
+            let first: u64 = reader.offset;
+            let status: u8 = items(reader, bytes, mode, sorted, first, count.value);
+            match status == |err|::CODEC_OK {
+                true -> count,
+                false -> |w|::ReadU64Result { status: status, value: 0 }
+            }
+        }
+    }
+
+    machine items(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        mode: Mode,
+        sorted: bool8,
+        previous: u64,
+        remaining: u64
+    ) -> u8
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> |err|::CODEC_OK,
+            false -> {
+                let start: u64 = reader.offset;
+                let status: u8 = read(reader, bytes, mode).status;
+                let end: u64 = reader.offset;
+                transition {
+                    status != |err|::CODEC_OK -> status,
+                    previous > start || start > end || end > bytes.length -> |err|::CODEC_ERR_UNEXPECTED_END,
+                    sorted && previous < start && compare_bytes(@bytes[previous..start], @bytes[start..end], 0) != BEFORE ->
+                        |err|::CODEC_ERR_NON_CANONICAL_ORDER,
+                    _ -> items(reader, bytes, mode, sorted, start, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine read(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    mode: Mode
+) -> |prop|::Statement {
+    let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
+    transition {
+        begin.status != |err|::CODEC_OK -> |prop|::Statement { status: begin.status, .. },
+        begin.stack.row_count == 0 -> |prop|::Statement { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
+        _ -> {
+            mutable stack: |table|::TermTableStack = begin.stack;
+            let start: u64 = reader.offset;
+            match mode {
+                Mode::Framed -> {
+                    mutable empty: [Clause; 0] = [];
+                    read_rows(reader, bytes, @mutable stack, @mutable empty[..], start, begin.stack.row_count, |err|::CODEC_OK)
+                },
+                Mode::Canonical -> {
+                    mutable roots: [Clause; |table|::TERM_STACK_CAP];
+                    read_rows(reader, bytes, @mutable stack, @mutable roots[..], start, begin.stack.row_count, |err|::CODEC_OK)
+                }
+            }
+        }
+    }
+}
+
+// Track the child spans alongside the live postorder handles. Once an
+// ordering error is known, finish framing so wire errors keep precedence.
+machine read_rows(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    stack: @mutable |table|::TermTableStack,
+    roots: @mutable [Clause],
+    start: u64,
+    remaining: u32,
+    order: u8
+) -> |prop|::Statement
+    terminates by remaining {
+    let row: u64 = reader.offset;
+    let live: u64 = stack.len;
+    let current: u32 = stack.current_row;
+    mutable operands: |prop|::Operands;
+    let status: u8 = |prop|::decode_proposition_row(reader, bytes, stack, @mutable operands);
+    transition {
+        status != |err|::CODEC_OK -> |prop|::Statement { status: status, .. },
+        row >= bytes.length -> |prop|::Statement { status: |err|::CODEC_ERR_UNEXPECTED_END, .. },
+        _ -> {
+            let base: u64 = stack.len;
+            let pushed: u8 = |table|::term_table_push_row(stack);
+            transition pushed == |err|::CODEC_OK {
+                false -> |prop|::Statement { status: pushed, .. },
+                true -> {
+                    let checked: u8 = match roots.length == 0 || order != |err|::CODEC_OK {
+                        true -> order,
+                        false -> record(bytes, roots, base, live, current, row, reader.offset, operands)
+                    };
+                    transition {
+                        remaining > 1 -> read_rows(reader, bytes, stack, roots, start, remaining - 1, checked),
+                        _ -> {
+                            let finish: u8 = |table|::term_table_finish_single_root(stack);
+                            |prop|::Statement {
+                                status: match finish == |err|::CODEC_OK {
+                                    true -> checked,
+                                    false -> finish
+                                },
+                                tag: bytes[row],
+                                operands: operands,
+                                start: start,
+                                end: reader.offset,
+                                children: live,
+                                rows: stack.row_count as u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record(
+    bytes: @[u8],
+    roots: @mutable [Clause],
+    base: u64,
+    live: u64,
+    current: u32,
+    row: u64,
+    end: u64,
+    operands: |prop|::Operands
+) -> u8 {
+    transition {
+        base > live || live > roots.length || base >= roots.length || row >= bytes.length -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+        _ -> {
+            let first: u32 = match base < live {
+                true -> roots[base].first,
+                false -> current
+            };
+            let start: u64 = match base < live {
+                true -> roots[base].start,
+                false -> row
+            };
+            transition {
+                first > current || current == 4294967295u32 -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                _ -> {
+                    let status: u8 = check_row(bytes, bytes[row], operands, end, @roots[base..live]);
+                    roots[base] = Clause {
+                        first: first,
+                        count: current + 1 - first,
+                        start: start,
+                        end: end,
+                        tag: bytes[row]
+                    };
+                    status
+                }
+            }
+        }
+    }
+}
 
 const BEFORE: u8 = 1;
 const SAME: u8 = 2;
@@ -36,6 +223,7 @@ machine compare_bytes(
     }
 }
 
+// Clause order uses little-endian checking-identity bytes, including the row count.
 machine compare_count(
     a: u32,
     b: u32
@@ -223,81 +411,6 @@ machine check_row(
                 comparison == BEFORE || comparison == SAME -> |err|::CODEC_OK,
                 comparison == AFTER -> |err|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> |err|::CODEC_ERR_MALFORMED_PROPOSITION
-            }
-        }
-    }
-}
-
-// Validate the clause order required at contract boundaries. Ordinary
-// decoding only checks framing, and can also read noncanonical claims.
-public machine validate(
-    bytes: @[u8],
-    statement: |prop|::Statement
-) -> u8 {
-    transition {
-        statement.status != |err|::CODEC_OK -> statement.status,
-        statement.rows == 0 || statement.rows > |w|::U32_MAX_U64 || statement.start >= statement.end || statement.end > bytes.length ->
-            |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-        _ -> {
-            mutable roots: [Clause; |table|::TERM_STACK_CAP];
-            mutable stack: |table|::TermTableStack;
-            stack.row_count = statement.rows as u32;
-            mutable reader: |w|::WireReader = |w|::WireReader { offset: statement.start };
-            walk(@bytes[..statement.end], @mutable reader, @mutable stack, @mutable roots[..], statement.rows)
-        }
-    }
-}
-
-machine walk(
-    bytes: @[u8],
-    reader: @mutable |w|::WireReader,
-    stack: @mutable |table|::TermTableStack,
-    roots: @mutable [Clause],
-    remaining: u64
-) -> u8
-    terminates by remaining {
-    transition {
-        remaining == 0 && reader.offset != bytes.length -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-        remaining == 0 -> |table|::term_table_finish_single_root(stack),
-        reader.offset >= bytes.length -> |err|::CODEC_ERR_UNEXPECTED_END,
-        _ -> {
-            let row: u64 = reader.offset;
-            let tag: u8 = bytes[row];
-            let live: u64 = stack.len;
-            let current: u32 = stack.current_row;
-            mutable operands: |prop|::Operands;
-            let status: u8 = |prop|::decode_proposition_row(reader, bytes, stack, @mutable operands);
-            let base: u64 = stack.len;
-            transition {
-                status != |err|::CODEC_OK -> status,
-                base > live || live > roots.length || base >= roots.length -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                _ -> {
-                    let order: u8 = check_row(bytes, tag, operands, reader.offset, @roots[base..live]);
-                    let first: u32 = match base < live {
-                        true -> roots[base].first,
-                        false -> current
-                    };
-                    let start: u64 = match base < live {
-                        true -> roots[base].start,
-                        false -> row
-                    };
-                    let pushed: u8 = |table|::term_table_push_row(stack);
-                    transition {
-                        order != |err|::CODEC_OK -> order,
-                        pushed != |err|::CODEC_OK -> pushed,
-                        first > current || current == 4294967295u32 -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                        _ -> {
-                            roots[base] = Clause {
-                                first: first,
-                                count: current + 1 - first,
-                                start: start,
-                                end: reader.offset,
-                                tag: tag
-                            };
-                            walk(bytes, reader, stack, roots, remaining - 1)
-                        }
-                    }
-                }
             }
         }
     }

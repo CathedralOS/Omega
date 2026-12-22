@@ -17,6 +17,7 @@
 // byte offset on any refusal.
 
 use codecs/proofs/proof_scope.omg as proof;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -1408,12 +1409,12 @@ machine decode_theorem_hypothesis(
         false -> subject_count.status
     };
     let requires_status: u8 = match subjects_status == |codec|::CODEC_OK {
-        true -> |contracts|::decode_propositions_list(reader, bytes).status,
+        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Claims).status,
         false -> subjects_status
     };
     match requires_status != |codec|::CODEC_OK {
         true -> requires_status,
-        false -> |contracts|::decode_propositions_list(reader, bytes).status
+        false -> |tables|::read_list(reader, bytes, |tables|::ListKind::Claims).status
     }
 
     machine read_value_declarations(
@@ -2632,7 +2633,7 @@ public machine decode_scalar_qualifications(
                                 let subject_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                                 match subject_id.status != |codec|::CODEC_OK {
                                     true -> subject_id.status,
-                                    false -> |contracts|::decode_proposition_stream(reader, bytes)
+                                    false -> |tables|::read(reader, bytes, |tables|::Mode::Framed).status
                                 }
                             },
                             _ -> |codec|::CODEC_OK

@@ -2,6 +2,7 @@
 // against the semantic identity and the recorded bytes of each seal. A caller
 // still has to establish site ownership and goal equality before attachment.
 use {wire}/cursor.omg;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use {wire}/hashes/fnv1a.omg as fnv;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -195,14 +196,14 @@ machine read_payload(
     check_steps: bool8
 ) -> u8 {
     let start: u64 = reader.offset;
-    let goal: u8 = |contracts|::decode_proposition_stream(reader, bytes);
+    let goal: u8 = |tables|::read(reader, bytes, |tables|::Mode::Framed).status;
     let end: u64 = reader.offset;
     let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
-        true -> |contracts|::decode_propositions_list(reader, bytes),
+        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Claims),
         false -> |wire|::ReadU64Result { status: goal, value: 0 }
     };
     let axioms: |wire|::ReadU64Result = match assumptions.status == |codec|::CODEC_OK {
-        true -> |contracts|::decode_propositions_list(reader, bytes),
+        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Claims),
         false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
     };
     match axioms.status == |codec|::CODEC_OK {

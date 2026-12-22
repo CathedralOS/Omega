@@ -11,6 +11,7 @@
 //   8. `calling_policy_requests` (`module_wire/calls/calling_signature_wire.rs`)
 
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
@@ -1924,12 +1925,12 @@ machine read_boundary_machine_tail(
     };
     let requires_start: u64 = reader.offset;
     let scalar_requires_status: u8 = match scalar_domains_status == |codec|::CODEC_OK {
-        true -> |contracts|::decode_propositions_list(reader, bytes).status,
+        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Set).status,
         false -> scalar_domains_status
     };
     let ensures_start: u64 = reader.offset;
     let scalar_ensures_status: u8 = match scalar_requires_status == |codec|::CODEC_OK {
-        true -> |contracts|::decode_propositions_list(reader, bytes).status,
+        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Set).status,
         false -> scalar_requires_status
     };
     let ensures_end: u64 = reader.offset;

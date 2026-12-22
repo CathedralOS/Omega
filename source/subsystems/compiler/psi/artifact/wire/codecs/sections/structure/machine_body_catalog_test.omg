@@ -1,6 +1,6 @@
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
-use {psi_declaration_encoding}/terms/proposition_table.omg as propositions;
 use verification/operation_evidence.omg as evidence;
 use codecs/structural/structural_operation_encode.omg as enc;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -1325,7 +1325,7 @@ public machine test_cpu_supports_proposition_tags()
     check_feature(2, 1, |codec|::CODEC_ERR_INVALID_TAG);
     let truncated: [u8; 6] = [1, 0, 0, 0, 30, 0];
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    require_true(|propositions|::read(@mutable reader, @truncated[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|tables|::read(@mutable reader, @truncated[..], |tables|::Mode::Framed).status == |codec|::CODEC_ERR_UNEXPECTED_END);
 
     machine check_feature(
         architecture: u8,
@@ -1335,7 +1335,7 @@ public machine test_cpu_supports_proposition_tags()
         crashes? Trap {
         let bytes: [u8; 7] = [1, 0, 0, 0, 30, architecture, tag];
         mutable reader: |wire|::WireReader = |wire|::reader_new();
-        require_true(|propositions|::read(@mutable reader, @bytes[..]).status == expected_status);
+        require_true(|tables|::read(@mutable reader, @bytes[..], |tables|::Mode::Framed).status == expected_status);
         require_true(reader.offset == bytes.length);
     }
 }

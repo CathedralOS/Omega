@@ -1,4 +1,5 @@
 use {psi_declaration_encoding}/declarations/places.omg as types;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/error.omg as errors;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -683,7 +684,7 @@ machine guarantees(
         |encoding|::read_id(provided, @bytes[..provided_end]).status != 0 -> false,
         _ -> {
             let at: u64 = provided.offset;
-            let status: u8 = |contracts|::decode_proposition_stream(provided, @bytes[..provided_end]);
+            let status: u8 = |tables|::read(provided, @bytes[..provided_end], |tables|::Mode::Framed).status;
             let size: u64 = provided.offset -| at;
             transition {
                 status != 0 || size == 0 || size > expected_end -| expected.offset || !|wire|::spans_equal_loop(bytes, expected.offset, at, size) -> false,

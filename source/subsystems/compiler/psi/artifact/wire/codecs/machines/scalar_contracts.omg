@@ -1,4 +1,5 @@
 use codecs/machines/record_results.omg as returns;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/machines/result_choices.omg as choices;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/edge_predicates.omg as guarantees;
@@ -203,7 +204,7 @@ public machine normal_clauses(
             false -> {
                 let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                 mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-                let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
+                let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
                 pos.offset = reader.offset;
                 transition {
                     !id.ok || id.value != (bound.count -| remaining) +| 1 || row.status != |err|::CODEC_OK -> false,

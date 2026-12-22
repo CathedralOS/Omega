@@ -1,8 +1,8 @@
-use terms/proposition_table.omg as propositions;
 // Round-trip & negative refusal parity tests for `structural_fields.omg`,
 // `quotients.omg`, and `content_projections.omg`.
 
 use error.omg as err;
+use terms/proposition_reader.omg as tables;
 use wire.omg as w;
 use declarations/structural_fields.omg as sf;
 use terms/quotients.omg as qt;
@@ -274,7 +274,7 @@ public machine test_domain_guards()
     )
         crashes? Trap {
         mutable reader: |w|::WireReader = |w|::reader_new();
-        assert_check(|propositions|::read(@mutable reader, bytes).status == |err|::CODEC_OK);
+        assert_check(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |err|::CODEC_OK);
         assert_check(reader.offset == bytes.length);
         assert_check(reject_prefixes(bytes, bytes.length));
     }
@@ -289,7 +289,7 @@ public machine test_domain_guards()
             false -> true,
             true -> {
                 mutable reader: |w|::WireReader = |w|::reader_new();
-                let status: u8 = |propositions|::read(@mutable reader, @bytes[..length - 1]).status;
+                let status: u8 = |tables|::read(@mutable reader, @bytes[..length - 1], |tables|::Mode::Framed).status;
                 match status == |err|::CODEC_OK {
                     true -> false,
                     false -> reject_prefixes(bytes, length - 1)
